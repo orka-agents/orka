@@ -258,6 +258,7 @@ func (r *GatewayReconciler) gatewaysMatching(ctx context.Context, namespace stri
 }
 
 type GatewayBindingReconciler struct {
+	GatewayService *gatewayruntime.Service
 	client.Client
 	Scheme *k8sruntime.Scheme
 }
@@ -309,6 +310,12 @@ func (r *GatewayBindingReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 				capabilities = &copy
 				if rejection := gatewayruntime.CheckedBindingRejection(gatewayObject, object, agent); rejection != "" {
 					message = rejection
+				} else if problem, err := gatewayruntime.ExplicitRepliesRejection(ctx, r.Client, gatewayObject, object, agent); err != nil {
+					return ctrl.Result{}, err
+				} else if problem != "" {
+					message = problem
+				} else if !r.GatewayService.RoomBindingReady(ctx, gatewayObject, object, agent) {
+					message = "Teammate room authorization is unavailable"
 				} else if runtimeMessage, err := r.validateBindingAgentRuntimeDefaults(ctx, object, agent); err != nil {
 					return ctrl.Result{}, err
 				} else if runtimeMessage != "" {
@@ -341,6 +348,9 @@ func (r *GatewayBindingReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	setGatewayCondition(&object.Status.Conditions, "Ready", ready, "Ready", "NotReady", object.Generation, object.Status.Message, now)
 	if err := r.Status().Update(ctx, object); err != nil {
 		return ctrl.Result{}, err
+	}
+	if object.Spec.ExplicitRepliesOnly {
+		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	}
 	return ctrl.Result{}, nil
 }
@@ -590,7 +600,7 @@ func validateGatewaySpec(object *gatewayv1alpha1.Gateway) error {
 	if strings.TrimSpace(object.Spec.GatewayClassName) == "" {
 		return fmt.Errorf("gatewayClassName is required")
 	}
-	if gate := object.Spec.ReplyGate; gate != "" && gate != gatewayv1alpha1.GatewayReplyGateChecked {
+	if gate := object.Spec.ReplyGate; gate != "" && gate != gatewayv1alpha1.GatewayReplyGateChecked && gate != gatewayv1alpha1.GatewayReplyGateTeammateRoom {
 		return fmt.Errorf("unsupported replyGate %q", gate)
 	}
 	inboundName := strings.TrimSpace(object.Spec.InboundAuthRef.Name)
@@ -775,7 +785,7 @@ func validateGatewayReplyGate(replyGate string, observed gatewayv1alpha1.Gateway
 		if observed.VerifiedAudience {
 			return fmt.Errorf("adapter advertises verifiedAudience, which requires replyGate Checked")
 		}
-	case gatewayv1alpha1.GatewayReplyGateChecked:
+	case gatewayv1alpha1.GatewayReplyGateChecked, gatewayv1alpha1.GatewayReplyGateTeammateRoom:
 		if !observed.VerifiedAudience {
 			return fmt.Errorf("replyGate Checked requires an adapter that advertises verifiedAudience")
 		}

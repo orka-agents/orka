@@ -140,6 +140,7 @@ spec:
                 enum:
                 - ""
                 - Checked
+                - TeammateRoom
                 type: string
             required:
             - adapter

@@ -41,20 +41,20 @@ func (s *Service) checkedProjection(ctx context.Context, event *store.GatewayEve
 	if err != nil {
 		return false, fmt.Errorf("read Gateway for reply checks: %w", err)
 	}
-	return !compatibleChatGateway(g) || checkedGateway(g) || string(g.UID) != event.GatewayUID || g.Generation != event.GatewayGeneration, nil
+	return !s.acceptsChatGateway(g) || checkedGateway(g) || string(g.UID) != event.GatewayUID || g.Generation != event.GatewayGeneration, nil
 }
 
 func (s *Service) checkedMessageError(ctx context.Context, g *gatewayv1alpha1.Gateway, event *store.GatewayEvent, raw, text string) error {
 	if err := messageGatewayAdmissionError(g); err != nil {
 		return err
 	}
-	if !compatibleChatGateway(g) {
+	if !s.acceptsChatGateway(g) {
 		return &HTTPError{Code: http.StatusConflict, Message: replyDenied}
 	}
 	if !checkedGateway(g) {
 		return nil
 	}
-	if !checkedReplyAllowed(raw) || !checkedReplyAllowed(text) {
+	if !s.allowsRoomReply(g, raw, text) || !checkedReplyAllowed(raw) || !checkedReplyAllowed(text) {
 		return &HTTPError{Code: http.StatusBadRequest, Message: replyDenied}
 	}
 	if err := s.validateCheckedRoute(ctx, g, event); err != nil {
@@ -72,13 +72,13 @@ func checkedRouteTemporary(err error) bool {
 }
 
 func (s *Service) checkChatDelivery(ctx context.Context, g *gatewayv1alpha1.Gateway, d *store.GatewayDelivery) error {
-	if !compatibleChatGateway(g) {
+	if !s.acceptsChatGateway(g) {
 		return checkedRouteConflict(replyDenied)
 	}
 	if !checkedGateway(g) {
 		return nil
 	}
-	if s.EventStore == nil || !checkedReplyAllowed(d.Text) || d.ReplyTarget == "" || d.ThreadID == "" {
+	if s.EventStore == nil || !s.allowsRoomReply(g, d.Text, d.Text) || (isRoomGateway(g) && d.Kind == protocol.DeliveryKindFinal) || !checkedReplyAllowed(d.Text) || d.ReplyTarget == "" || d.ThreadID == "" {
 		return checkedRouteConflict(replyDenied)
 	}
 	e, err := s.EventStore.GetGatewayEvent(ctx, d.Namespace, d.EventID)

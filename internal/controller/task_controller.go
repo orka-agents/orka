@@ -1755,6 +1755,9 @@ func (r *TaskReconciler) boundMissingToolPolicy(ctx context.Context, task *corev
 
 //nolint:gocyclo // Job creation revalidates provenance, credentials and runtime contract immediately before creation.
 func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider) (ctrl.Result, error) {
+	if gatewayruntime.IsRoomTask(task) {
+		return r.failTask(ctx, task, "room tasks require a verified ACP runtime")
+	}
 	log := logf.FromContext(ctx)
 
 	if holdErr := r.ControllerEpochManager.StorageHold(); holdErr != nil {

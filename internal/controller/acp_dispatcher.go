@@ -21,6 +21,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	gatewayruntime "github.com/orka-agents/orka/internal/gateway"
+
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -115,6 +117,7 @@ const (
 )
 
 type ACPDispatcher struct {
+	GatewayService           *gatewayruntime.Service
 	Identity                 agentidentity.Config
 	Client                   client.Client
 	APIReader                client.Reader
@@ -2111,6 +2114,15 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 				ctx, promptTrace, acpPromptOutcomeFailed,
 				d.failPromptForUnavailableIdentity(ctx, task, attemptID, fence, sessionExecution, unavailable),
 			)
+		}
+		if gatewayruntime.IsRoomTask(task) {
+			ref := bound.binding.Agent
+			proof, proofErr := runtimeClient.CapabilitiesWithProviderHostedTools(runtimeCtx)
+			if ref == nil || proofErr != nil || proof == nil || proof.RequireNoProviderHostedTools(harnessv2.ProfileDigest(bound.body.ProfileDigest)) != nil ||
+				d.GatewayService.ValidateRoomStart(ctx, task, string(ref.UID), ref.Generation) != nil {
+				_ = cleanupRuntimeSession("room_unavailable_before_submission")
+				return recordACPPromptOutcomeIfSettled(ctx, promptTrace, acpPromptOutcomeFailed, d.failPromptForUnavailableIdentity(ctx, task, attemptID, fence, sessionExecution, "room authorization unavailable"))
+			}
 		}
 		promptRequest, err := d.buildPromptRequest(
 			task, runtimeFence, profile, mcpConfiguration, bootstrap, toolboxNote, userPrompt, promptLimits, admissionRetry,

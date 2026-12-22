@@ -93,6 +93,7 @@ type agentExecutionSnapshotBody struct {
 	Connections        []agentExecutionSnapshotConnection      `json:"connections,omitempty"`
 	GatewayGrant       *gatewayruntime.TaskGrant               `json:"gatewayGrant,omitempty"`
 	Teammate           *agentExecutionSnapshotTeammate         `json:"teammate,omitempty"`
+	Room               bool                                    `json:"room,omitempty"`
 }
 
 type agentExecutionSnapshotConnection struct {
@@ -245,11 +246,26 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	if err != nil {
 		return nil, err
 	}
+	if gatewayruntime.IsRoomTask(task) {
+		if err := validateRoomRuntime(task, agent); err != nil {
+			return nil, permanentACPAgentConfiguration(err)
+		}
+		if err := r.GatewayService.ValidateRoomStart(ctx, task, string(agent.UID), agent.Generation); err != nil {
+			return nil, err
+		}
+	}
 	if teammate != nil && strings.TrimSpace(workspaceSessionUID) != "" {
 		return nil, errACPTeammateUnsupported
 	}
+	room, err := acpRoomTaskIdentity(task)
+	if err != nil {
+		return nil, err
+	}
 	if agent != nil && agent.Spec.Runtime != nil && agent.Spec.Runtime.RuntimeRef != nil &&
 		strings.TrimSpace(agent.Spec.Runtime.RuntimeRef.Name) != "" {
+		if room != "" {
+			return nil, permanentACPAgentConfiguration(errors.New("room Tasks require the built-in Claude runtime"))
+		}
 		if strings.TrimSpace(workspaceSessionUID) != "" || taskRequestsExecutionWorkspace(task) {
 			return nil, permanentACPAgentConfiguration(errors.New("external v2 AgentRuntime bindings do not support Task.spec.execution.workspace"))
 		}
@@ -272,6 +288,11 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	}
 	if task, agent, err = adjustInputsForForwardingWrites(ctx, reader, task, agent, connectorClassification); err != nil {
 		return nil, err
+	}
+	if gatewayruntime.IsRoomTask(task) {
+		if err := validateRoomRuntime(task, agent); err != nil {
+			return nil, permanentACPAgentConfiguration(err)
+		}
 	}
 	if len(agentToolboxes(agent)) > 0 && (strings.TrimSpace(workspaceSessionUID) != "" || taskRequestsExecutionWorkspace(task)) {
 		return nil, permanentACPAgentConfiguration(errors.New(
@@ -346,8 +367,9 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	if err != nil {
 		return nil, err
 	}
-	if teammate != nil {
+	if teammate != nil || room != "" {
 		plan.Teammate = teammate.runtimeTeammate()
+		plan.Room = room
 		plan, err = acpRuntimePlanWithImage(plan, plan.Image)
 		if err != nil {
 			return nil, permanentACPAgentConfiguration(err)
@@ -413,6 +435,7 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 		Workspace:        task.Spec.Workspace.DeepCopy(),
 		RuntimeOverride:  task.Spec.AgentRuntime.DeepCopy(),
 		Connections:      frozenConnections,
+		Room:             room != "",
 	}
 	if task.Spec.Timeout != nil {
 		body.Timeout = task.Spec.Timeout.Duration.String()
@@ -438,6 +461,9 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 			AllowedTools:        append([]string(nil), agent.Spec.Runtime.DefaultAllowedTools...),
 			AllowBash:           agent.Spec.Runtime.DefaultAllowBash,
 		}
+	}
+	if _, err := frozenACPRoomIdentity(body); err != nil {
+		return nil, permanentACPAgentConfiguration(err)
 	}
 
 	body.GatewayGrant, err = r.freezeGatewayTaskGrant(ctx, task, agent, mcpConfiguration)
@@ -946,6 +972,10 @@ func validateAgentExecutionSnapshot(
 	if err := validateFrozenACPTeammate(body); err != nil {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
 	}
+	room, err := frozenACPRoomIdentity(body)
+	if err != nil {
+		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, fmt.Errorf("validate frozen room: %w", err)
+	}
 	if binding.Backend == corev1alpha1.AgentExecutionBackendExternalEndpoint {
 		if err := validateExternalAgentExecutionSnapshot(binding, body); err != nil {
 			return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
@@ -975,7 +1005,7 @@ func validateAgentExecutionSnapshot(
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, errors.New("frozen runtime image is not digest pinned")
 	}
 	wantPlan, err := acpRuntimePlanWithImage(ACPRuntimePlan{
-		Profile: body.RuntimeProfile, Digest: profileDigest, Teammate: body.Teammate.runtimeTeammate(),
+		Profile: body.RuntimeProfile, Digest: profileDigest, Teammate: body.Teammate.runtimeTeammate(), Room: room,
 	}, body.RuntimeImage)
 	if err != nil {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
@@ -999,7 +1029,7 @@ func validateAgentExecutionSnapshot(
 	}
 	return ACPRuntimePlan{
 		PoolName: body.PoolName, Image: body.RuntimeImage, Profile: body.RuntimeProfile, Digest: profileDigest,
-		Workspace: workspaceBinding, Teammate: body.Teammate.runtimeTeammate(),
+		Workspace: workspaceBinding, Teammate: body.Teammate.runtimeTeammate(), Room: room,
 	}, configuration, mcpConfiguration, nil
 }
 
@@ -1345,6 +1375,9 @@ func (r *TaskReconciler) loadVerifiedBoundExecutionWithReadyRequirement(
 	if err := requireFrozenACPTeammateTurn(current, body.Teammate); err != nil {
 		return nil, err
 	}
+	if err := requireFrozenACPRoom(current, body.Room); err != nil {
+		return nil, err
+	}
 	var externalRuntime *corev1alpha1.AgentRuntime
 	if persisted.Backend == corev1alpha1.AgentExecutionBackendExternalEndpoint {
 		if persisted.RuntimeRef == nil || body.ExternalRuntime == nil || body.ExternalRuntime.Namespace != current.Namespace {
@@ -1559,6 +1592,9 @@ func (r *TaskReconciler) handleAgentExecutionBindingVerificationFailure(
 		execution.State == corev1alpha1.TaskExecutionStateReserved {
 		if result, settleErr, handled := r.settleACPTeammateAdmissionError(ctx, task, err); handled {
 			return result, settleErr
+		}
+		if errors.Is(err, errACPRoomBindingChanged) {
+			return r.failACPPlanningTask(ctx, task, acpInvalidRuntimeProfileReason, err.Error())
 		}
 	}
 	logf.FromContext(ctx).Error(err, logMessage)
