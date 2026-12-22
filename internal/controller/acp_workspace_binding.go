@@ -191,7 +191,7 @@ func validateACPWorkspaceBindingRequestWithClass(
 	return resolveACPWorkspaceBindingWithClass(task, validationSessionUID, resolvedClass)
 }
 
-func acpWorkspaceSessionIdentityRequest(task *corev1alpha1.Task) (string, string, bool, error) {
+func (r *TaskReconciler) acpWorkspaceSessionIdentityRequest(ctx context.Context, task *corev1alpha1.Task) (string, string, bool, error) {
 	if task == nil || task.Spec.Execution == nil || task.Spec.Execution.Workspace == nil ||
 		task.Spec.Execution.Workspace.ReusePolicy != corev1alpha1.WorkspaceReusePolicySession {
 		return "", "", false, nil
@@ -201,20 +201,17 @@ func acpWorkspaceSessionIdentityRequest(task *corev1alpha1.Task) (string, string
 	}
 	name := strings.TrimSpace(task.Spec.SessionRef.Name)
 	transcriptBackedPrompt := task.Spec.SessionRef.PromptIncluded && strings.TrimSpace(task.Spec.SessionRef.ThroughMessageID) != ""
-	sessionType := defaultACPSessionType
-	if task.Spec.SessionRef.PromptIncluded && strings.HasPrefix(task.Spec.SessionRef.ThroughMessageID, "gateway:") {
-		sessionType = store.SessionTypeGateway
+	if r.DurableControlStore == nil || r.SessionManager == nil || r.SessionManager.store == nil || r.ControllerEpochManager == nil {
+		return "", "", false, errors.New("durable Session control, transcript store, and controller epoch are required for session-reused execution workspaces")
 	}
-	return name, sessionType, transcriptBackedPrompt, nil
+	sessionType, err := taskSessionType(ctx, r.SessionManager.gatewayEventStore, task)
+	return name, sessionType, transcriptBackedPrompt, err
 }
 
 func (r *TaskReconciler) planACPWorkspaceSessionUID(ctx context.Context, task *corev1alpha1.Task) (string, error) {
-	name, sessionType, transcriptBackedPrompt, err := acpWorkspaceSessionIdentityRequest(task)
+	name, sessionType, transcriptBackedPrompt, err := r.acpWorkspaceSessionIdentityRequest(ctx, task)
 	if err != nil || name == "" {
 		return "", err
-	}
-	if r.DurableControlStore == nil || r.SessionManager == nil || r.SessionManager.store == nil || r.ControllerEpochManager == nil {
-		return "", errors.New("durable Session control, transcript store, and controller epoch are required for session-reused execution workspaces")
 	}
 	control, err := r.DurableControlStore.GetSessionControl(ctx, task.Namespace, name)
 	if err == nil {
@@ -234,7 +231,8 @@ func (r *TaskReconciler) planACPWorkspaceSessionUID(ctx context.Context, task *c
 		return "", err
 	}
 	if !task.Spec.SessionRef.Create && !transcriptBackedPrompt {
-		return "", fmt.Errorf("session %s/%s does not exist and create=false: %w", task.Namespace, name, store.ErrNotFound)
+		missing := fmt.Errorf("session %s/%s does not exist and create=false: %w", task.Namespace, name, store.ErrNotFound)
+		return "", missingSessionControlError(ctx, r.SessionManager.store, task.Namespace, name, missing)
 	}
 	transcript, transcriptErr := r.SessionManager.store.GetSession(ctx, task.Namespace, name)
 	if transcriptErr == nil {
@@ -258,12 +256,9 @@ func (r *TaskReconciler) ensureACPWorkspaceSessionUID(
 	task *corev1alpha1.Task,
 	proposedUID string,
 ) (string, error) {
-	name, sessionType, transcriptBackedPrompt, err := acpWorkspaceSessionIdentityRequest(task)
+	name, sessionType, transcriptBackedPrompt, err := r.acpWorkspaceSessionIdentityRequest(ctx, task)
 	if err != nil || name == "" {
 		return "", err
-	}
-	if r.DurableControlStore == nil || r.SessionManager == nil || r.SessionManager.store == nil || r.ControllerEpochManager == nil {
-		return "", errors.New("durable Session control, transcript store, and controller epoch are required for session-reused execution workspaces")
 	}
 	proposedUID = strings.TrimSpace(proposedUID)
 	if err := store.ValidateControlIdentifier("proposed execution workspace Session UID", proposedUID); err != nil {
@@ -272,7 +267,8 @@ func (r *TaskReconciler) ensureACPWorkspaceSessionUID(
 	if !task.Spec.SessionRef.Create && !transcriptBackedPrompt {
 		if _, err := r.DurableControlStore.GetSessionControl(ctx, task.Namespace, name); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return "", fmt.Errorf("session %s/%s does not exist and create=false: %w", task.Namespace, name, store.ErrNotFound)
+				missing := fmt.Errorf("session %s/%s does not exist and create=false: %w", task.Namespace, name, store.ErrNotFound)
+				return "", missingSessionControlError(ctx, r.SessionManager.store, task.Namespace, name, missing)
 			}
 			return "", err
 		}

@@ -12,11 +12,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-const (
-	defaultOutboxClaimLimit = 50
-	maxOutboxClaimLimit     = 500
-)
-
 type controlQueryRower interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
@@ -91,5 +86,3 @@ func nullTimeValue(value *time.Time) any {
 	}
 	return value.UTC()
 }
-
-var _ store.DurableControlStore = (*Store)(nil)

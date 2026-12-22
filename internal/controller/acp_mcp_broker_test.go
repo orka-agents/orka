@@ -90,6 +90,7 @@ func TestRegistryACPMCPToolExecutorReusesCustomToolExecutorWithIdempotency(t *te
 			Parameters: &apiextensionsJSONForMCPTest,
 			HTTP:       &corev1alpha1.HTTPExecution{URL: upstream.URL, Method: http.MethodPost},
 		},
+		Status: validatedToolStatus(0),
 	}
 	descriptor, err := customACPMCPToolDescriptor(tool)
 	if err != nil {
@@ -150,6 +151,7 @@ func TestRegistryACPMCPToolExecutorBindsTaskTransactionAuthority(t *testing.T) {
 				AuthSecretRef: &corev1alpha1.SecretKeySelector{Name: "tool-credential", Key: "token"},
 			},
 		},
+		Status: validatedToolStatus(0),
 	}
 	descriptor, err := customACPMCPToolDescriptor(tool)
 	if err != nil {
@@ -421,8 +423,10 @@ func TestACPMCPBrokerPassesResolvedTaskIdentityToExecutor(t *testing.T) {
 		Prompts: ACPMCPPromptAuthorizerFunc(func(context.Context, harnessv2.MCPBrokerCallRequest) error { return nil }),
 		Executor: ACPMCPToolExecutorFunc(func(ctx context.Context, _ harnessv2.MCPBrokerCallRequest, _ harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
 			got, ok := ACPMCPAuthenticatedTaskFromContext(ctx)
-			if !ok || got != expectedTask {
-				t.Fatalf("executor task identity = %#v, %v; want %#v, true", got, ok, expectedTask)
+			want := expectedTask
+			want.ProviderKind = profile.ProviderKind
+			if !ok || got != want {
+				t.Fatalf("executor task identity = %#v, %v; want %#v, true", got, ok, want)
 			}
 			return json.RawMessage(acpMCPTestOKBody), nil
 		}),
@@ -1306,7 +1310,7 @@ func performMCPBrokerCall(
 	return response
 }
 
-func newMCPBrokerControlStore(t *testing.T) (*storesqlite.Store, store.ControllerEpochFence) {
+func newMCPBrokerControlStore(t *testing.T) (*controlTestStore, store.ControllerEpochFence) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "control.db")
 	db, err := storesqlite.NewDB(path)
@@ -1314,7 +1318,7 @@ func newMCPBrokerControlStore(t *testing.T) (*storesqlite.Store, store.Controlle
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	control := storesqlite.NewStore(db, path)
+	control := newControlTestStore(t, storesqlite.NewStore(db, path))
 	epoch, err := control.CompareAndSwapControllerEpoch(context.Background(), store.ControllerEpochCAS{
 		ExpectedVersion: 0, ExpectedEpoch: 0, NewEpoch: 1, HolderID: "controller-a",
 		RequestDigest: testControllerMCPDigest("epoch"), UpdatedAt: time.Now().UTC(),

@@ -52,14 +52,14 @@ GitHub webhooks use HMAC verification instead of bearer-token authentication.
 |----------|--------|-------------|
 | `/webhooks/github` | POST | Accept GitHub `issues` / `pull_request` label triggers and pull request events for exact-head repository monitor runs |
 
-The controller requires `ORKA_GITHUB_WEBHOOK_SECRET` and verifies the `X-Hub-Signature-256` header. The `orka:implement` issue label queues the managed repository workflow; configured pause-label changes queue fresh reconciliation. Pull request events can also queue exact-head `RepositoryMonitor` runs when a matching monitor has `spec.review.exactEventEnabled: true`. See [Issue-to-PR automation](../guides/issue-to-pr-automation.md#start-from-a-github-label) for configuration and webhook behavior.
+The controller verifies the `X-Hub-Signature-256` header using the key from `ORKA_GITHUB_WEBHOOK_SECRET_FILE` when configured, or `ORKA_GITHUB_WEBHOOK_SECRET` otherwise. The endpoint returns `503` when it has no valid signing key and `401` when a signature does not match. The `orka:implement` issue label queues the managed repository workflow; configured pause-label changes queue fresh reconciliation. Pull request events can also queue exact-head `RepositoryMonitor` runs when a matching monitor has `spec.review.exactEventEnabled: true`. See [Issue-to-PR automation](../guides/issue-to-pr-automation.md#start-from-a-github-label) for configuration and webhook behavior.
 
 ## Tasks
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/api/v1/tasks` | POST | Create a task |
-| `/api/v1/tasks` | GET | List tasks (paginated; `labelSelector` narrows by label with `kubectl -l` syntax, invalid selectors return 400) |
+| `/api/v1/tasks` | GET | List tasks (paginated; `labelSelector` narrows by label with `kubectl -l` syntax, invalid selectors return 400; see [List Tasks](#list-tasks)) |
 | `/api/v1/tasks/:id` | GET | Get task details |
 | `/api/v1/tasks/:id` | DELETE | Cancel/delete task |
 | `/api/v1/tasks/:id/cancel` | POST | Cancel a queued or running task and keep it |
@@ -103,6 +103,29 @@ Tasks.
 
 Task and Session event history, live streams, traces, forks, and approvals have their own
 endpoints, described in [Execution events](execution-events.md).
+
+### List Tasks
+
+**Endpoint:** `GET /api/v1/tasks`
+
+Besides `namespace`, `limit`, `continue` and `labelSelector`, the list accepts these
+optional query parameters. An invalid value returns 400.
+
+| Parameter | Values |
+|-----------|--------|
+| `view` | `full` (default) returns whole Tasks. `summary` returns only the fields a list shows. `counts` returns no items, only totals under `counts`: `total`, `active`, `phases` and `groups` |
+| `sort` | `name` (default) or `newest`, by creation time |
+| `search` | Words that must all match the Task's name or agent, or the start of its type or phase, ignoring case |
+| `phase` | One or more phases, separated by commas |
+| `active` | `true` for Tasks that have not finished, `false` for those that have |
+| `group` | `needsYou`, `inProgress` or `finished`, the groups on the dashboard's Tasks page |
+| `activeWithin` | A duration up to `168h`. Keeps unfinished Tasks and those that finished within it |
+
+Filters combine, and they apply to `counts` too. A `continue` token belongs to the sort
+and namespace it was issued for, so send it with the same parameters. Every Task is
+checked against the caller's access, and `counts` includes only Tasks the caller may read.
+The list comes from the controller's cache, so a Task created a moment ago can be missing
+briefly.
 
 ### Get Task plan
 

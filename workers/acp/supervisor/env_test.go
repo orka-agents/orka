@@ -1211,7 +1211,7 @@ func testProviderProjectionRequest(
 		}
 		if _, ok := canonicalProviderNativeToolName(name); !ok {
 			switch name {
-			case "send_message", "check_messages":
+			case "send_message", "check_messages", "wait_for_tasks":
 				descriptor.Source = harnessv2.MCPToolSourceBrokeredBuiltin
 				descriptor.InputSchema = json.RawMessage(`{"type":"object"}`)
 			default:

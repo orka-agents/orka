@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
@@ -22,7 +23,7 @@ func (s *Store) CreateSessionTurn(ctx context.Context, request store.CreateSessi
 	if request.ExpectedSessionVersion < 1 {
 		return nil, store.ValidationErrorf("expected session version must be at least 1")
 	}
-	_, snapshot, err := s.requireControllerEpoch(ctx, fence)
+	ctx, snapshot, err := s.requireMutationBatch(ctx, fence, &s.turnBatches, mutationRecord{runtimeSessionNamePrefix, normalized.Key.SessionUID})
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +37,7 @@ func (s *Store) CreateSessionTurn(ctx context.Context, request store.CreateSessi
 		return nil, getErr
 	}
 
-	sessionObject, err := s.findSessionControlByUID(ctx, normalized.Key.SessionUID)
+	sessionObject, err := s.lookupSessionControlByUID(ctx, normalized.Key.SessionUID, snapshot.batch)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +59,14 @@ func (s *Store) CreateSessionTurn(ctx context.Context, request store.CreateSessi
 	})
 }
 
+func (s *Store) requireTurnFinalization(ctx context.Context, request store.FinalizeSessionTurnRequest) (context.Context, epochSnapshot, error) {
+	projection := strings.TrimSpace(request.Projection.ID)
+	if request.PublicationID != "" || request.NativeSession != nil || projection == "" {
+		return s.requireControllerEpoch(ctx, request.Fence)
+	}
+	return s.requireMutationBatch(ctx, request.Fence, &s.turnBatches, mutationRecord{runtimeSessionNamePrefix, request.Key.SessionUID}, mutationRecord{"outbox", projection})
+}
+
 func (s *Store) FinalizeSessionTurn(ctx context.Context, request store.FinalizeSessionTurnRequest) (*store.SessionTurn, error) {
 	if s.sessionTurns == nil {
 		return nil, ErrSessionTurnStoreNotConfigured
@@ -69,16 +78,20 @@ func (s *Store) FinalizeSessionTurn(ctx context.Context, request store.FinalizeS
 	if err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
+	ctx, snapshot, err := s.requireTurnFinalization(ctx, normalized)
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	normalized.Fence = fence
 
 	turn, err := s.sessionTurns.GetSessionTurn(ctx, turnID)
 	if err != nil {
 		return nil, err
+	}
+	if turn == nil || turn.ID != turnID || turn.Key != normalized.Key {
+		return nil, store.ConflictErrorf("session turn %q does not match the requested Session identity", turnID)
 	}
 	if turn.State == store.SessionTurnFinalized {
 		if !sessionTurnRequestMatchesFinalized(*turn, normalized) {
@@ -90,7 +103,7 @@ func (s *Store) FinalizeSessionTurn(ctx context.Context, request store.FinalizeS
 		return nil, store.ConflictErrorf("session turn %q is version %d, expected %d", turn.ID, turn.Version, normalized.ExpectedTurnVersion)
 	}
 
-	sessionObject, err := s.findSessionControlByUID(ctx, normalized.Key.SessionUID)
+	sessionObject, err := s.lookupSessionControlByUID(ctx, normalized.Key.SessionUID, snapshot.batch)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +147,9 @@ func (s *Store) FinalizeSessionTurn(ctx context.Context, request store.FinalizeS
 	if err != nil {
 		return nil, err
 	}
+	if turn == nil || turn.ID != turnID || turn.Key != normalized.Key || turn.PublicationID != normalized.PublicationID || turn.ProjectionID != strings.TrimSpace(normalized.Projection.ID) {
+		return nil, store.ConflictErrorf("session turn %q commit returned a different Session, publication or projection", turnID)
+	}
 	return s.completePersistedSessionTurnFinalization(ctx, *turn, fence, snapshot, &plan)
 }
 
@@ -158,11 +174,12 @@ func (s *Store) ResumeSessionTurnFinalization(ctx context.Context, request store
 	if err := store.ValidateCanonicalDigest("session turn finalization digest", request.FinalizationDigest); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 
 	turn, err := s.sessionTurns.GetSessionTurn(ctx, turnID)
 	if err != nil {
@@ -188,20 +205,16 @@ func (s *Store) completePersistedSessionTurnFinalization(
 	if err != nil {
 		return nil, fmt.Errorf("load finalized SessionTurn projection: %w", err)
 	}
-	if projection.AggregateKind != sessionTurnAggregateKind || projection.AggregateID != turn.ID ||
+	if projection == nil || projection.ID != turn.ProjectionID || projection.AggregateKind != sessionTurnAggregateKind || projection.AggregateID != turn.ID ||
 		projection.ProjectionKind != turn.ProjectionKind || projection.PayloadDigest != turn.ProjectionDigest ||
 		!projection.InitialAvailableAt.Equal(turn.ProjectionAvailableAt) {
-		return nil, store.ConflictErrorf("outbox projection %q does not match persisted session turn %q", projection.ID, turn.ID)
+		return nil, store.ConflictErrorf("outbox projection %q does not match persisted session turn %q", turn.ProjectionID, turn.ID)
 	}
-	sessionObject, err := s.findSessionControlByUID(ctx, turn.Key.SessionUID)
+	sessionObject, attempt, err := s.loadCommittedTurnBindings(ctx, turn, snapshot.batch)
 	if err != nil {
 		return nil, err
 	}
 	control := sessionControlFromObject(sessionObject)
-	attempt, err := s.loadSessionTurnPromptAttempt(ctx, turn)
-	if err != nil {
-		return nil, err
-	}
 	expectedLeaseRequestDigest, err := store.SessionMutationLeaseRequestDigest(
 		turn.Key.SessionUID, turn.Key.LeaseGeneration, turn.Key.TaskUID, turn.Key.Attempt, turn.Key.PromptID, attempt.RequestDigest,
 	)
@@ -268,6 +281,37 @@ func (s *Store) completePersistedSessionTurnFinalization(
 		return nil, err
 	}
 	return &turn, nil
+}
+
+func (s *Store) loadCommittedTurnBindings(ctx context.Context, turn store.SessionTurn, batch *epochMutationBatch) (*corev1alpha1.RuntimeSessionControl, *store.PromptAttempt, error) {
+	if batch == nil || batch.sessions.done == nil {
+		object, err := s.findSessionControlByUID(ctx, turn.Key.SessionUID)
+		if err != nil {
+			return nil, nil, err
+		}
+		attempt, err := s.loadSessionTurnPromptAttempt(ctx, turn)
+		return object, attempt, err
+	}
+	var attempt *store.PromptAttempt
+	var promptErr error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		attempt, promptErr = s.loadSessionTurnPromptAttempt(ctx, turn)
+	})
+	object, err := s.readCommittedSession(ctx, turn.Key.SessionUID, &batch.afterCommit)
+	wg.Wait()
+	if err != nil {
+		return nil, nil, err
+	}
+	return object, attempt, promptErr
+}
+
+func (s *Store) readCommittedSession(ctx context.Context, sessionUID string, inventory *sessionInventory) (*corev1alpha1.RuntimeSessionControl, error) {
+	read, err := inventory.next(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.readSessionControlByUID(ctx, sessionUID, read)
 }
 
 func (s *Store) activatePersistedSessionTurnProjection(
@@ -491,8 +535,20 @@ func (s *Store) releaseFinalizedSessionLease(ctx context.Context, object *corev1
 }
 
 func (s *Store) findSessionControlByUID(ctx context.Context, sessionUID string) (*corev1alpha1.RuntimeSessionControl, error) {
-	list := &corev1alpha1.RuntimeSessionControlList{}
-	if err := s.readClient().List(ctx, list, s.namespacedListOptions()...); err != nil {
+	return s.lookupSessionControlByUID(ctx, sessionUID, nil)
+}
+
+func (s *Store) lookupSessionControlByUID(ctx context.Context, sessionUID string, batch *epochMutationBatch) (*corev1alpha1.RuntimeSessionControl, error) {
+	var read *mutationRead[*corev1alpha1.RuntimeSessionControlList]
+	if batch != nil {
+		read = &batch.sessions
+	}
+	return s.readSessionControlByUID(ctx, sessionUID, read)
+}
+
+func (s *Store) readSessionControlByUID(ctx context.Context, sessionUID string, read *mutationRead[*corev1alpha1.RuntimeSessionControlList]) (*corev1alpha1.RuntimeSessionControl, error) {
+	list, err := read.load(ctx, s, &corev1alpha1.RuntimeSessionControlList{})
+	if err != nil {
 		return nil, mapKubernetesError("list runtime session controls", err)
 	}
 	var match *corev1alpha1.RuntimeSessionControl
@@ -594,9 +650,12 @@ func validatePromptAttemptForCrossStoreFinalization(attempt store.PromptAttempt,
 		case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
 			store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryCredentialBlocked, store.PromptDeliveryConflict:
 			return nil
-		default:
-			return store.ConflictErrorf("prompt attempt delivery state %s requires a matching publication receipt", attempt.DeliveryState)
+		case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+			store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, store.PromptDeliveryVerifiedExact,
+			store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryCancelledBeforePublish,
+			store.PromptDeliveryPublicationOutcomeUnknown:
 		}
+		return store.ConflictErrorf("prompt attempt delivery state %s requires a matching publication receipt", attempt.DeliveryState)
 	}
 	return nil
 }
@@ -615,9 +674,10 @@ func promptDeliveryStateForPublicationKube(state store.PublicationState) (store.
 		return store.PromptDeliveryCredentialBlocked, nil
 	case store.PublicationOutcomeUnknown:
 		return store.PromptDeliveryPublicationOutcomeUnknown, nil
-	default:
-		return "", store.ValidationErrorf("publication state %s cannot finalize a session turn", state)
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying:
 	}
+	return "", store.ValidationErrorf("publication state %s cannot finalize a session turn", state)
 }
 
 func finalizationPublicationBaselineKube(publication store.Publication) (*store.VerifiedBranchBaseline, bool, error) {
@@ -634,9 +694,11 @@ func finalizationPublicationBaselineKube(publication store.Publication) (*store.
 		return &store.VerifiedBranchBaseline{RepositoryID: publication.TargetRepositoryID, Ref: publication.TargetRef, SHA: publication.VerificationReceipt.ObservedRemote.SHA}, false, nil
 	case store.PublicationOutcomeUnknown, store.PublicationDeliveryConflict:
 		return nil, true, nil
-	default:
-		return nil, false, nil
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying, store.PublicationCancelledBeforePublish,
+		store.PublicationCredentialBlocked, store.PublicationPreparationFailed:
 	}
+	return nil, false, nil
 }
 
 func publicationReceiptKube(publication store.Publication) store.PublicationReceipt {

@@ -227,6 +227,7 @@ func TestUsageAPIRejectsOutOfRangeTotals(t *testing.T) {
 	require.NoError(t, f.store.RecordUsage(t.Context(), store.UsageObservation{Namespace: "default", TaskUID: "task", ID: "extra",
 		CounterID: "extra", Scope: store.UsageScopeCall, Source: store.UsageSourceProvider, InputTokens: new(int64(1)), OutputTokens: new(int64(0)),
 		Complete: true, Status: store.UsageStatusCompleted, ObservedAt: time.Now().UTC().Add(-time.Minute)}))
+	expireUsageReports(f.server.handlers)
 	for _, route := range []struct{ pattern, path string }{
 		{"GET /api/v1/usage", "/api/v1/usage?from=2000-01-01"},
 		{"GET /api/v1/usage/work/:id", "/api/v1/usage/work/" + work},

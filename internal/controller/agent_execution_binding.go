@@ -15,6 +15,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
@@ -91,6 +92,7 @@ type agentExecutionSnapshotBody struct {
 	ExecutionWorkspace *agentExecutionSnapshotWorkspaceBinding `json:"executionWorkspace,omitempty"`
 	Connections        []agentExecutionSnapshotConnection      `json:"connections,omitempty"`
 	GatewayGrant       *gatewayruntime.TaskGrant               `json:"gatewayGrant,omitempty"`
+	Teammate           *agentExecutionSnapshotTeammate         `json:"teammate,omitempty"`
 }
 
 type agentExecutionSnapshotConnection struct {
@@ -239,6 +241,13 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	if task == nil || task.UID == "" || task.Generation < 1 {
 		return nil, errors.New("task UID and positive spec generation are required for execution binding")
 	}
+	teammate, err := acpTeammateTaskIdentity(task)
+	if err != nil {
+		return nil, err
+	}
+	if teammate != nil && strings.TrimSpace(workspaceSessionUID) != "" {
+		return nil, errACPTeammateUnsupported
+	}
 	if agent != nil && agent.Spec.Runtime != nil && agent.Spec.Runtime.RuntimeRef != nil &&
 		strings.TrimSpace(agent.Spec.Runtime.RuntimeRef.Name) != "" {
 		if strings.TrimSpace(workspaceSessionUID) != "" || taskRequestsExecutionWorkspace(task) {
@@ -248,7 +257,6 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	}
 	agent = withEffectiveBuiltInContract(agent, r.Mode)
 
-	var err error
 	task, err = r.projectACPReplyPolicy(ctx, task, agent, false)
 	if err != nil {
 		return nil, err
@@ -338,6 +346,13 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	if err != nil {
 		return nil, err
 	}
+	if teammate != nil {
+		plan.Teammate = teammate.runtimeTeammate()
+		plan, err = acpRuntimePlanWithImage(plan, plan.Image)
+		if err != nil {
+			return nil, permanentACPAgentConfiguration(err)
+		}
+	}
 	var mcpConfiguration harnessv2.MCPPolicyConfiguration
 	if r.MCPRegistry != nil {
 		mcpConfiguration, err = buildRuntimeSessionMCPConfigurationWithRegistry(
@@ -426,6 +441,10 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	}
 
 	body.GatewayGrant, err = r.freezeGatewayTaskGrant(ctx, task, agent, mcpConfiguration)
+	if err != nil {
+		return nil, err
+	}
+	body.Teammate, err = r.freezeACPTeammateTurn(ctx, task, agent, body)
 	if err != nil {
 		return nil, err
 	}
@@ -590,6 +609,10 @@ func (r *TaskReconciler) resolveExternalAgentExecutionCandidate(
 		}
 	}
 	body.GatewayGrant, err = r.freezeGatewayTaskGrant(ctx, task, agent, mcpConfiguration)
+	if err != nil {
+		return nil, err
+	}
+	body.Teammate, err = r.freezeACPTeammateTurn(ctx, task, agent, body)
 	if err != nil {
 		return nil, err
 	}
@@ -920,6 +943,9 @@ func validateAgentExecutionSnapshot(
 	if err := validateFrozenNativePermissions(binding.Backend, body.RuntimeOverride, mcpConfiguration.NativePermissions); err != nil {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
 	}
+	if err := validateFrozenACPTeammate(body); err != nil {
+		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
+	}
 	if binding.Backend == corev1alpha1.AgentExecutionBackendExternalEndpoint {
 		if err := validateExternalAgentExecutionSnapshot(binding, body); err != nil {
 			return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
@@ -948,13 +974,13 @@ func validateAgentExecutionSnapshot(
 	if !ACPRuntimeImageAvailable(body.RuntimeImage) {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, errors.New("frozen runtime image is not digest pinned")
 	}
-	poolIdentityDigest, err := acpDomainDigest("runtime-pool-identity", map[string]string{
-		acpRuntimePoolIdentityProfileDigestKey: body.ProfileDigest, acpRuntimePoolIdentityRuntimeImageKey: body.RuntimeImage,
-	})
+	wantPlan, err := acpRuntimePlanWithImage(ACPRuntimePlan{
+		Profile: body.RuntimeProfile, Digest: profileDigest, Teammate: body.Teammate.runtimeTeammate(),
+	}, body.RuntimeImage)
 	if err != nil {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
 	}
-	wantPoolName := acpRuntimePoolName(body.RuntimeType, harnessv2.ProfileDigest(poolIdentityDigest))
+	wantPoolName := wantPlan.PoolName
 	workspaceBinding, err := verifiedSnapshotWorkspaceBinding(binding, body)
 	if err != nil {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
@@ -973,7 +999,7 @@ func validateAgentExecutionSnapshot(
 	}
 	return ACPRuntimePlan{
 		PoolName: body.PoolName, Image: body.RuntimeImage, Profile: body.RuntimeProfile, Digest: profileDigest,
-		Workspace: workspaceBinding,
+		Workspace: workspaceBinding, Teammate: body.Teammate.runtimeTeammate(),
 	}, configuration, mcpConfiguration, nil
 }
 
@@ -1310,18 +1336,13 @@ func (r *TaskReconciler) loadVerifiedBoundExecutionWithReadyRequirement(
 			persisted.Backend != corev1alpha1.AgentExecutionBackendExternalEndpoint) {
 		return nil, fmt.Errorf("binding route %s/%s is not dispatchable by the ACP executor", persisted.ContractVersion, persisted.Backend)
 	}
-	snapshot, err := r.AgentExecutionSnapshots.GetAgentExecutionSnapshot(ctx, store.AgentExecutionSnapshotKey{
-		TaskUID: string(persisted.Task.UID), Digest: persisted.Snapshot.Digest,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("load immutable execution snapshot: %w", err)
-	}
-	body, err := decodeAgentExecutionSnapshot(snapshot.Body)
+	validated, err := r.loadValidatedAgentExecutionSnapshot(ctx, persisted)
 	if err != nil {
 		return nil, err
 	}
-	plan, configuration, mcpConfiguration, err := validateAgentExecutionSnapshot(persisted, snapshot, body)
-	if err != nil {
+	snapshot, body, plan := validated.snapshot, validated.body, validated.plan
+	configuration, mcpConfiguration := validated.configuration, validated.mcpConfiguration
+	if err := requireFrozenACPTeammateTurn(current, body.Teammate); err != nil {
 		return nil, err
 	}
 	var externalRuntime *corev1alpha1.AgentRuntime
@@ -1391,8 +1412,136 @@ func (r *TaskReconciler) verifyBoundExecution(
 	task *corev1alpha1.Task,
 	binding *corev1alpha1.AgentExecutionBinding,
 ) error {
-	_, err := r.loadVerifiedBoundExecution(ctx, task, binding)
+	verified, err := r.loadVerifiedBoundExecution(ctx, task, binding)
+	if err == nil {
+		handOnValidatedAgentExecutionSnapshot(ctx, verified)
+	}
 	return err
+}
+
+type validatedAgentExecutionSnapshotKey struct {
+	taskUID        types.UID
+	bindingDigest  string
+	snapshotDigest string
+}
+
+type validatedAgentExecutionSnapshot struct {
+	key              validatedAgentExecutionSnapshotKey
+	snapshot         *store.AgentExecutionSnapshot
+	body             agentExecutionSnapshotBody
+	plan             ACPRuntimePlan
+	configuration    harnessv2.AgentSessionConfiguration
+	mcpConfiguration harnessv2.MCPPolicyConfiguration
+}
+
+type validatedAgentExecutionSnapshotPass struct {
+	mu       sync.Mutex
+	handed   *validatedAgentExecutionSnapshot
+	verified *verifiedAgentExecution
+}
+
+type validatedAgentExecutionSnapshotPassKey struct{}
+
+func withValidatedAgentExecutionSnapshotPass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, validatedAgentExecutionSnapshotPassKey{}, &validatedAgentExecutionSnapshotPass{})
+}
+
+func validatedAgentExecutionSnapshotPassFrom(ctx context.Context) *validatedAgentExecutionSnapshotPass {
+	pass, _ := ctx.Value(validatedAgentExecutionSnapshotPassKey{}).(*validatedAgentExecutionSnapshotPass)
+	return pass
+}
+
+func validatedAgentExecutionSnapshotKeyFor(binding *corev1alpha1.AgentExecutionBinding) validatedAgentExecutionSnapshotKey {
+	return validatedAgentExecutionSnapshotKey{
+		taskUID: binding.Task.UID, bindingDigest: binding.BindingDigest, snapshotDigest: binding.Snapshot.Digest,
+	}
+}
+
+func handOnValidatedAgentExecutionSnapshot(ctx context.Context, verified *verifiedAgentExecution) {
+	pass := validatedAgentExecutionSnapshotPassFrom(ctx)
+	if pass == nil || verified == nil || verified.binding == nil || verified.snapshot == nil {
+		return
+	}
+	pass.mu.Lock()
+	defer pass.mu.Unlock()
+	pass.handed = &validatedAgentExecutionSnapshot{
+		key: validatedAgentExecutionSnapshotKeyFor(verified.binding), snapshot: verified.snapshot, body: verified.body,
+		plan: verified.plan, configuration: verified.configuration, mcpConfiguration: verified.mcpConfiguration,
+	}
+	pass.verified = verified
+}
+
+func (r *TaskReconciler) boundExecutionForQueuePass(ctx context.Context, task *corev1alpha1.Task) (*verifiedAgentExecution, error) {
+	binding := task.Status.AgentExecutionBinding
+	if task.Status.Execution != nil && !taskExecutionStateTerminal(task.Status.Execution.State) {
+		if verified := takeVerifiedAgentExecution(ctx, task.UID, binding); verified != nil {
+			return verified, nil
+		}
+	}
+	return r.loadVerifiedBoundExecution(ctx, task, binding)
+}
+
+func takeVerifiedAgentExecution(
+	ctx context.Context,
+	taskUID types.UID,
+	binding *corev1alpha1.AgentExecutionBinding,
+) *verifiedAgentExecution {
+	pass := validatedAgentExecutionSnapshotPassFrom(ctx)
+	if pass == nil {
+		return nil
+	}
+	pass.mu.Lock()
+	defer pass.mu.Unlock()
+	verified := pass.verified
+	pass.verified = nil
+	if verified == nil || binding == nil || binding.Task.UID != taskUID ||
+		validatedAgentExecutionSnapshotKeyFor(verified.binding) != validatedAgentExecutionSnapshotKeyFor(binding) {
+		return nil
+	}
+	pass.handed = nil
+	return verified
+}
+
+func takeValidatedAgentExecutionSnapshot(ctx context.Context, key validatedAgentExecutionSnapshotKey) *validatedAgentExecutionSnapshot {
+	pass := validatedAgentExecutionSnapshotPassFrom(ctx)
+	if pass == nil {
+		return nil
+	}
+	pass.mu.Lock()
+	defer pass.mu.Unlock()
+	handed := pass.handed
+	pass.handed, pass.verified = nil, nil
+	if handed == nil || handed.key != key {
+		return nil
+	}
+	return handed
+}
+
+func (r *TaskReconciler) loadValidatedAgentExecutionSnapshot(
+	ctx context.Context,
+	persisted *corev1alpha1.AgentExecutionBinding,
+) (*validatedAgentExecutionSnapshot, error) {
+	key := validatedAgentExecutionSnapshotKeyFor(persisted)
+	if handed := takeValidatedAgentExecutionSnapshot(ctx, key); handed != nil {
+		return handed, nil
+	}
+	snapshot, err := r.AgentExecutionSnapshots.GetAgentExecutionSnapshot(ctx, store.AgentExecutionSnapshotKey{
+		TaskUID: string(persisted.Task.UID), Digest: persisted.Snapshot.Digest,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load immutable execution snapshot: %w", err)
+	}
+	body, err := decodeAgentExecutionSnapshot(snapshot.Body)
+	if err != nil {
+		return nil, err
+	}
+	plan, configuration, mcpConfiguration, err := validateAgentExecutionSnapshot(persisted, snapshot, body)
+	if err != nil {
+		return nil, err
+	}
+	return &validatedAgentExecutionSnapshot{
+		key: key, snapshot: snapshot, body: body, plan: plan, configuration: configuration, mcpConfiguration: mcpConfiguration,
+	}, nil
 }
 
 func (r *TaskReconciler) handleAgentExecutionBindingVerificationFailure(
@@ -1405,6 +1554,12 @@ func (r *TaskReconciler) handleAgentExecutionBindingVerificationFailure(
 		return r.failACPPlanningTask(
 			ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), err.Error(),
 		)
+	}
+	if execution := task.Status.Execution; execution == nil || execution.State == corev1alpha1.TaskExecutionStateQueued ||
+		execution.State == corev1alpha1.TaskExecutionStateReserved {
+		if result, settleErr, handled := r.settleACPTeammateAdmissionError(ctx, task, err); handled {
+			return result, settleErr
+		}
 	}
 	logf.FromContext(ctx).Error(err, logMessage)
 	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
@@ -1435,6 +1590,23 @@ func taskAdvancedPastBindingPass(decided, fresh *corev1alpha1.Task) bool {
 	return fresh.Status.Phase != decided.Status.Phase ||
 		fresh.DeletionTimestamp.IsZero() != decided.DeletionTimestamp.IsZero() ||
 		(decided.Status.Execution == nil && fresh.Status.Execution != nil)
+}
+
+func (r *TaskReconciler) handleAgentExecutionCandidateFailure(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	err error,
+) (ctrl.Result, error) {
+	if result, settleErr, settled := r.settleACPTeammateAdmissionError(ctx, task, err); settled {
+		return result, settleErr
+	}
+	if isPermanentACPAgentConfigurationError(err) {
+		return r.failACPPlanningTask(
+			ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), err.Error(),
+		)
+	}
+	logf.FromContext(ctx).Error(err, "agent execution candidate resolution failed")
+	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 }
 
 func (r *TaskReconciler) ensureAgentExecutionBinding(
@@ -1482,15 +1654,13 @@ func (r *TaskReconciler) ensureAgentExecutionBinding(
 	}
 
 	candidate, err := r.resolveAgentExecutionCandidate(ctx, task, agent)
+	if errors.Is(err, errSessionOwnedByGateway) {
+		result, failErr := r.failACPPlanningTask(ctx, task, gatewaySessionReason, gatewaySessionMessage)
+		return result, failErr, true
+	}
 	if err != nil {
-		if isPermanentACPAgentConfigurationError(err) {
-			result, failErr := r.failACPPlanningTask(
-				ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), err.Error(),
-			)
-			return result, failErr, true
-		}
-		log.Error(err, "agent execution candidate resolution failed")
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil, true
+		result, handleErr := r.handleAgentExecutionCandidateFailure(ctx, task, err)
+		return result, handleErr, true
 	}
 	if err := r.persistAgentExecutionSnapshot(ctx, task, candidate); err != nil {
 		log.Error(err, "immutable execution snapshot persistence failed")
@@ -1498,6 +1668,10 @@ func (r *TaskReconciler) ensureAgentExecutionBinding(
 	}
 	if candidate.workspaceSessionUID != "" {
 		sessionUID, sessionErr := r.ensureACPWorkspaceSessionUID(ctx, task, candidate.workspaceSessionUID)
+		if errors.Is(sessionErr, errSessionOwnedByGateway) {
+			result, failErr := r.failACPPlanningTask(ctx, task, gatewaySessionReason, gatewaySessionMessage)
+			return result, failErr, true
+		}
 		if sessionErr != nil {
 			log.Error(sessionErr, "execution-workspace Session identity establishment failed")
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil, true

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/recover"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -240,6 +241,98 @@ func TestSSETaskEventsCancellationExitsCleanly(t *testing.T) {
 	})
 	app.Get("/api/v1/tasks/:id/stream", h.StreamTaskEvents)
 	_ = doStreamRequest(t, app, "/api/v1/tasks/task-cancel/stream?namespace=default")
+}
+
+type taskEventReadsStore struct {
+	store.ExecutionEventStore
+	latest       int64
+	listErr      error
+	latestErr    error
+	latestPanics bool
+}
+
+func (s taskEventReadsStore) ListExecutionEvents(ctx context.Context, filter store.ExecutionEventFilter) ([]store.ExecutionEvent, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	return s.ExecutionEventStore.ListExecutionEvents(ctx, filter)
+}
+
+func (s taskEventReadsStore) GetLatestExecutionEventSeq(context.Context, string, string, string) (int64, error) {
+	if s.latestPanics {
+		panic("latest sequence read panicked")
+	}
+	return s.latest, s.latestErr
+}
+
+func TestListTaskEventsLatestSeqPanicStaysOnItsRequest(t *testing.T) {
+	t.Parallel()
+	reads := taskEventReadsStore{ExecutionEventStore: storetest.NewFakeExecutionEventStore(), latestPanics: true}
+	h, app := setupTaskEventHandlers(t, reads, testTask("default", "task-1"))
+	app.Use(recover.New())
+	app.Get("/api/v1/tasks/:id/events", h.ListTaskEvents)
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/tasks/task-1/events?namespace=default", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+}
+
+func TestListTaskEventsLatestSeqCoversEveryListedEvent(t *testing.T) {
+	t.Parallel()
+	eventStore := storetest.NewFakeExecutionEventStore()
+	for range 3 {
+		appendTestTaskEvent(t, eventStore, "task-1", events.ExecutionEventTypeToolCallCompleted)
+	}
+	h, app := setupTaskEventHandlers(t, taskEventReadsStore{ExecutionEventStore: eventStore, latest: 1}, testTask("default", "task-1"))
+	app.Get("/api/v1/tasks/:id/events", h.ListTaskEvents)
+
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/tasks/task-1/events?namespace=default", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	var listed ListExecutionEventsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&listed); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(listed.Events) != 3 || listed.LatestSeq != 3 {
+		t.Fatalf("events=%d latest=%d, want 3 events and a latest sequence that is not behind them", len(listed.Events), listed.LatestSeq)
+	}
+}
+
+func TestListTaskEventsReportsTheListFailureBeforeTheLatestSeqFailure(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		reads taskEventReadsStore
+		want  string
+	}{
+		{name: "both fail", reads: taskEventReadsStore{listErr: errors.New("list down"), latestErr: errors.New("latest down")},
+			want: "failed to list execution events: list down"},
+		{name: "latest fails", reads: taskEventReadsStore{latestErr: errors.New("latest down")},
+			want: "failed to get latest execution event sequence: latest down"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.reads.ExecutionEventStore = storetest.NewFakeExecutionEventStore()
+			h, app := setupTaskEventHandlers(t, tt.reads, testTask("default", "task-1"))
+			app.Get("/api/v1/tasks/:id/events", h.ListTaskEvents)
+			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/tasks/task-1/events?namespace=default", nil))
+			if err != nil {
+				t.Fatalf("app.Test: %v", err)
+			}
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read body: %v", err)
+			}
+			if resp.StatusCode != http.StatusInternalServerError || !strings.Contains(string(body), tt.want) {
+				t.Fatalf("status=%d body=%q, want 500 with %q", resp.StatusCode, body, tt.want)
+			}
+		})
+	}
 }
 
 func setupTaskEventHandlers(t *testing.T, eventStore store.ExecutionEventStore, objs ...runtime.Object) (*Handlers, *fiber.App) {

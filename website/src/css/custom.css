@@ -791,10 +791,12 @@ html[data-theme='dark'] .footer--dark {
 
 .orka-hero__mascot {
   position: relative;
-  width: 74%;
+  width: 70%;
   height: auto;
-  animation: orka-float 7s ease-in-out infinite;
-  filter: drop-shadow(0 24px 30px rgb(0 0 0 / 0.12));
+  aspect-ratio: 1;
+  object-fit: cover;
+  object-position: 48% center;
+  border-radius: 50%;
 }
 
 /* ---------- Live Task band ---------- */
@@ -880,7 +882,6 @@ html[data-theme='dark'] .orka-band {
 /* Pause only the hero's repeating motion, so entrance reveals can finish. */
 .orka-hero[data-paused] .orka-orbit,
 .orka-hero[data-paused] .orka-sonar__ping,
-.orka-hero[data-paused] .orka-hero__mascot,
 .orka-hero[data-paused] .orka-live-dot::after {
   animation-play-state: paused !important;
 }
@@ -1405,11 +1406,6 @@ html[data-theme='dark'] .orka-band {
 
 @keyframes orka-spin {
   to { transform: rotate(360deg); }
-}
-
-@keyframes orka-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-10px); }
 }
 
 @keyframes orka-breathe {

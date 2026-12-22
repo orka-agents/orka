@@ -117,9 +117,11 @@ func IsTerminalPromptExecutionState(state PromptExecutionState) bool {
 	switch state {
 	case PromptExecutionSucceeded, PromptExecutionFailed, PromptExecutionCancelled, PromptExecutionOutcomeUnknown:
 		return true
-	default:
-		return false
+	case PromptExecutionQueued, PromptExecutionReserved, PromptExecutionSessionStarting,
+		PromptExecutionPlanned, PromptExecutionSubmitting, PromptExecutionSubmittedUnknown,
+		PromptExecutionAccepted, PromptExecutionRunning, PromptExecutionSettling:
 	}
+	return false
 }
 
 func ValidatePromptExecutionTransition(from, to PromptExecutionState) error {
@@ -199,9 +201,10 @@ func IsTerminalPromptDeliveryState(state PromptDeliveryState) bool {
 		PromptDeliveryReadOnlyWorkspaceModified, PromptDeliveryConflict,
 		PromptDeliveryCredentialBlocked, PromptDeliveryPublicationOutcomeUnknown:
 		return true
-	default:
-		return false
+	case PromptDeliveryValidating, PromptDeliveryPreparing, PromptDeliveryPrepared,
+		PromptDeliveryPublishing, PromptDeliveryVerifying:
 	}
+	return false
 }
 
 func ValidatePromptDeliveryTransition(from, to PromptDeliveryState) error {
@@ -227,13 +230,20 @@ const (
 	PromptCredentialCommitSign  PromptCredentialRole = "CommitSign"
 )
 
+type PromptCredentialBindingScheme string
+
+const PromptCredentialBindingSchemeV1 PromptCredentialBindingScheme = "v1"
+
 type PromptCredentialBinding struct {
-	Role            PromptCredentialRole `json:"role"`
-	Namespace       string               `json:"namespace"`
-	SecretName      string               `json:"secretName"`
-	SecretKey       string               `json:"secretKey"`
-	SecretUID       string               `json:"secretUid"`
-	ResourceVersion string               `json:"resourceVersion"`
+	Role                PromptCredentialRole          `json:"role"`
+	Namespace           string                        `json:"namespace"`
+	SecretName          string                        `json:"secretName"`
+	SecretKey           string                        `json:"secretKey"`
+	SecretUID           string                        `json:"secretUid"`
+	ResourceVersion     string                        `json:"resourceVersion"`
+	Scheme              PromptCredentialBindingScheme `json:"scheme,omitempty"`
+	MaterialFingerprint string                        `json:"materialFingerprint,omitempty"`
+	Authority           string                        `json:"authority,omitempty"`
 }
 
 func (b PromptCredentialBinding) Validate() error {
@@ -251,10 +261,41 @@ func (b PromptCredentialBinding) Validate() error {
 			return err
 		}
 	}
+	switch b.Scheme {
+	case "":
+		if b.MaterialFingerprint != "" || b.Authority != "" {
+			return ValidationErrorf("unversioned prompt credential bindings cannot record a fingerprint or authority")
+		}
+	case PromptCredentialBindingSchemeV1:
+	default:
+		return ValidationErrorf("unsupported prompt credential binding scheme %q", b.Scheme)
+	}
+	if b.MaterialFingerprint != "" && !validPromptCredentialFingerprint(b.MaterialFingerprint) {
+		return ValidationErrorf("prompt credential fingerprint must be hmac-sha256:<64 lowercase hex>")
+	}
+	if b.Authority != "" {
+		if err := ValidateCanonicalDigest("prompt credential authority", b.Authority); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
+func validPromptCredentialFingerprint(value string) bool {
+	encoded, ok := strings.CutPrefix(value, "hmac-sha256:")
+	if !ok || len(encoded) != sha256.Size*2 {
+		return false
+	}
+	for _, character := range encoded {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 type PromptAttempt struct {
+	OwnerTaskName          string                    `json:"-"`
 	ID                     string                    `json:"id"`
 	Key                    PromptAttemptKey          `json:"key"`
 	SessionUID             string                    `json:"sessionUid,omitempty"`
@@ -669,6 +710,15 @@ const (
 	ExternalEffectFailed         ExternalEffectState = "Failed"
 	ExternalEffectOutcomeUnknown ExternalEffectState = "OutcomeUnknown"
 )
+
+func (s ExternalEffectState) IsTerminal() bool {
+	switch s {
+	case ExternalEffectSucceeded, ExternalEffectFailed, ExternalEffectOutcomeUnknown:
+		return true
+	case ExternalEffectPending, ExternalEffectInFlight:
+	}
+	return false
+}
 
 type ExternalEffectIdentity struct {
 	Kind        string `json:"kind"`

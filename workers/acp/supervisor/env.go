@@ -198,6 +198,10 @@ func LoadConfigFromEnv() (Config, error) {
 		}
 		foundryRecovery = true
 	}
+	providerHostedTools, err := providerHostedToolsFromEnv(providerKind, profileDigest)
+	if err != nil {
+		return Config{}, err
+	}
 	limits := defaultProtocolLimits()
 	limits.MaxNativeSessionBytes = nativeSessionMaxBytes
 	if err := applyCapacityFromEnv(&limits); err != nil {
@@ -316,8 +320,10 @@ func LoadConfigFromEnv() (Config, error) {
 		AdapterDigests: profile.AdapterDigests, Limits: limits, SupportsDrain: true, SupportsPublicationFinalization: true,
 		SupportsAgentSessionConfiguration: !isExternalACPProvider(providerKind),
 		SupportsNativeSessions:            providerKind == providerKindCodex,
+		SupportsWorkspaceMerge:            true,
 		SupportsFoundryRecovery:           foundryRecovery,
 		SupportsOperatorAccess:            operatorAccessSupported(providerKind, os.Geteuid()),
+		ProviderHostedTools:               providerHostedTools,
 		Provider:                          providerCaps,
 		WorkspaceGovernance:               harnessv2.StrictWorkspaceGovernanceCapabilities(),
 	}
@@ -351,6 +357,7 @@ func LoadConfigFromEnv() (Config, error) {
 		Skills:                        harnessv2.CloneRuntimeSkills(skills),
 	}
 	cfg.ProviderProxy.ModelOutputLimit = modelOutputLimit
+	cfg.ProviderProxy.DenyProviderHostedTools = !providerHostedTools.IsZero()
 	if providerKind == providerKindFoundry {
 		cfg.CancelGrace = foundryCleanupTimeout
 	}
@@ -465,7 +472,7 @@ func providerNativePolicyLists(policy providerNativePolicy) ([]string, []string)
 
 func codexSessionProjection(
 	request harnessv2.CreateRuntimeSessionRequest,
-	_ acp.SessionPaths,
+	paths acp.SessionPaths,
 	proxy ProviderProxyBinding,
 	model string,
 ) (ProviderSessionProjection, error) {
@@ -510,7 +517,50 @@ func codexSessionProjection(
 		projection.Environment["INITIAL_AGENT_MODE"] = codexAgentModeOrkaExternalAsk
 		projection.RequiredModeID = codexAgentModeOrkaExternalAsk
 	}
+	if brokeredWaitAllowed(request) {
+		if err := appendCodexMCPToolTimeout(paths, brokeredWaitCallTimeout(request)); err != nil {
+			return ProviderSessionProjection{}, err
+		}
+		projection.Environment[codexDisableMCPConfigFilteringEnv] = supervisorTelemetryTrueValue
+	}
 	return projection, nil
+}
+
+func brokeredWaitAllowed(request harnessv2.CreateRuntimeSessionRequest) bool {
+	descriptor, ok := request.MCPConfiguration.ToolPolicy.Descriptor(brokeredWaitToolName)
+	return ok && descriptor.Source.Brokered()
+}
+
+func brokeredWaitCallTimeout(request harnessv2.CreateRuntimeSessionRequest) time.Duration {
+	if !brokeredWaitAllowed(request) {
+		return 0
+	}
+	if len(request.MCPConfiguration.ApprovalPolicy.RequiredTools) > 0 {
+		return harnessv2.MCPApprovalCallTimeout
+	}
+	return harnessv2.MCPBrokeredWaitClientTimeout
+}
+
+func appendCodexMCPToolTimeout(paths acp.SessionPaths, timeout time.Duration) error {
+	if strings.TrimSpace(paths.Home) == "" {
+		return fmt.Errorf("codex session home is required")
+	}
+	file, err := os.OpenFile(filepath.Join(paths.Home, ".codex", "config.toml"), os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("open codex session configuration: %w", err)
+	}
+	if _, err := file.WriteString(codexMCPToolTimeoutTOML(timeout)); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("write codex MCP tool timeout: %w", err)
+	}
+	return file.Close()
+}
+
+func codexMCPToolTimeoutTOML(timeout time.Duration) string {
+	return fmt.Sprintf(
+		"[mcp_servers.%s]\nurl = %q\ntool_timeout_sec = %d\n",
+		supervisorMCPServerName, codexMCPPlaceholderURL, int(timeout/time.Second),
+	)
 }
 
 func codexBaseConfig(model, baseURL string) map[string]any {
@@ -522,7 +572,13 @@ func codexBaseConfig(model, baseURL string) map[string]any {
 	}
 }
 
-const codexProviderID = "orka"
+const (
+	codexProviderID                   = "orka"
+	codexDisableMCPConfigFilteringEnv = "DISABLE_MCP_CONFIG_FILTERING"
+	codexMCPPlaceholderURL            = "http://127.0.0.1:1/"
+	brokeredWaitToolName              = "wait_for_tasks"
+	claudeMCPToolTimeoutEnv           = "MCP_TOOL_TIMEOUT"
+)
 
 func codexProviderDefinition(baseURL string) map[string]any {
 	return map[string]any{
@@ -758,14 +814,18 @@ func providerProfile(
 			ProjectSession: func(request harnessv2.CreateRuntimeSessionRequest, paths acp.SessionPaths, proxy ProviderProxyBinding) (ProviderSessionProjection, error) {
 				return claudeSessionProjection(request, paths, proxy, model)
 			},
-			EnvironmentForSession: func(_ harnessv2.CreateRuntimeSessionRequest, paths acp.SessionPaths, proxy ProviderProxyBinding) (map[string]string, error) {
-				return map[string]string{
+			EnvironmentForSession: func(request harnessv2.CreateRuntimeSessionRequest, paths acp.SessionPaths, proxy ProviderProxyBinding) (map[string]string, error) {
+				environment := map[string]string{
 					"CLAUDE_CONFIG_DIR": filepath.Join(paths.Home, ".claude"), "CLAUDE_CODE_EXECUTABLE": "/opt/claude/bin/claude",
 					noBrowserEnv: "1", "DISABLE_UPDATES": "1", "DISABLE_AUTOUPDATER": "1", "DISABLE_INSTALLATION_CHECKS": "1",
 					"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
 					"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
 					"ANTHROPIC_BASE_URL": proxy.BaseURL, "ANTHROPIC_API_KEY": proxy.Credential, "ANTHROPIC_MODEL": model,
-				}, nil
+				}
+				if timeout := brokeredWaitCallTimeout(request); timeout > 0 {
+					environment[claudeMCPToolTimeoutEnv] = strconv.FormatInt(timeout.Milliseconds(), 10)
+				}
+				return environment, nil
 			},
 		}, nil
 	case providerKindCopilot:
@@ -1096,7 +1156,7 @@ func openCodeSessionConfig(
 	if request.AgentConfiguration != nil && request.AgentConfiguration.SystemPrompt != "" {
 		instructions = append(instructions, filepath.Join(paths.Home, ".orka", "agent-instructions.md"))
 	}
-	return json.Marshal(map[string]any{
+	config := map[string]any{
 		"agent":             map[string]any{"title": map[string]bool{"disable": true}},
 		"$schema":           "https://opencode.ai/config.json",
 		"autoupdate":        false,
@@ -1132,7 +1192,11 @@ func openCodeSessionConfig(
 				},
 			},
 		},
-	})
+	}
+	if timeout := brokeredWaitCallTimeout(request); timeout > 0 {
+		config["experimental"] = map[string]any{"mcp_timeout": timeout.Milliseconds()}
+	}
+	return json.Marshal(config)
 }
 
 func openCodeBrokeredPermissions(policy harnessv2.MCPToolPolicy) (map[string]bool, error) {

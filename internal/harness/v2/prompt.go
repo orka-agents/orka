@@ -348,6 +348,9 @@ func (r PromptAdmissionResponse) Validate() error {
 			return fmt.Errorf("settled prompt admission requires settlement metadata")
 		}
 		return r.Settlement.Validate()
+	case RequestClassificationDuplicate, RequestClassificationDigestConflict,
+		RequestClassificationStaleFence, RequestClassificationExpired:
+		fallthrough
 	default:
 		return fmt.Errorf("unsupported prompt admission classification %q", r.Classification.Class)
 	}

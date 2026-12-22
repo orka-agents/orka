@@ -28,16 +28,20 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/redact"
+	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/workerenv"
 )
 
 const (
-	RunValidationToolName           = "run_validation"
-	RepositoryValidationTimeout     = 45 * time.Minute
-	RepositoryValidationWaitTimeout = 30 * time.Second
+	RunValidationToolName            = "run_validation"
+	RepositoryValidationTimeout      = 45 * time.Minute
+	RepositoryValidationWaitTimeout  = harnessv2.MCPBrokeredWaitTimeout
+	RepositoryValidationReportMargin = 5 * time.Minute
 
+	runValidationWindowErrorType        = "validation_window_too_short"
 	repositoryValidationPurpose         = "repository-validation"
 	repositoryValidationCreatedBy       = "repository-monitor"
 	repositoryValidationMaxImage        = 2048
@@ -71,7 +75,7 @@ func NewRunValidationTool(k8sClient client.Client) *RunValidationTool {
 func (t *RunValidationTool) Name() string { return RunValidationToolName }
 
 func (t *RunValidationTool) Description() string {
-	return fmt.Sprintf("Run one offline repository validation command in the configured image against this exact pull request head. Validation runs in a separate container with the checkout at /workspace, starting in the configured checkout directory. Use paths relative to that starting directory; absolute paths from the reviewer runtime do not exist here. The checkout is mounted read-only and the command has no network access. Call wait_for_tasks with the returned child task name and timeout %q. If completed is false, repeat wait_for_tasks for that same child until it is terminal before reporting the review result. Keep the original validation command; a pending child needs another wait, not another run_validation call.", RepositoryValidationWaitTimeout.String())
+	return fmt.Sprintf("Run one offline repository validation command in the configured image against this exact pull request head. Validation runs in a separate container with the checkout at /workspace, starting in the configured checkout directory. Use paths relative to that starting directory; absolute paths from the reviewer runtime do not exist here. The checkout is mounted read-only and the command has no network access. Call wait_for_tasks once with the returned child task name and timeout %q; it returns as soon as the child is terminal, so do not poll in short intervals. If completed is false, repeat wait_for_tasks for that same child until it is terminal before reporting the review result. Keep the original validation command; a pending child needs another wait, not another run_validation call.", RepositoryValidationWaitTimeout.String())
 }
 
 func (t *RunValidationTool) Parameters() json.RawMessage {
@@ -129,6 +133,16 @@ func (t *RunValidationTool) Execute(ctx context.Context, raw json.RawMessage) (s
 	if err := validateChildTaskAgainstParentTransaction(ctx, t.k8sClient, parent, validationTask, ""); err != nil {
 		return ChatToolErrorResult("validation_not_authorized", err.Error(), "The validation task must remain within the parent task transaction policy")
 	}
+	if remaining, fits := repositoryValidationFitsReviewWindow(parent, validationTask.Spec.Timeout.Duration, time.Now()); !fits {
+		existing := &corev1alpha1.Task{}
+		getErr := t.k8sClient.Get(ctx, types.NamespacedName{Namespace: validationTask.Namespace, Name: validationTask.Name}, existing)
+		if getErr != nil && !apierrors.IsNotFound(getErr) {
+			return classifyChatK8sErr(getErr)
+		}
+		if getErr != nil {
+			return ChatToolErrorResult(runValidationWindowErrorType, repositoryValidationWindowMessage(parent, remaining, validationTask.Spec.Timeout.Duration), "Do not retry; report validation as unavailable")
+		}
+	}
 	bindingEvent, err := RepositoryValidationCommandBindingEvent(parent, monitor, validationTask, image, headSHA, command)
 	if err != nil {
 		return ChatToolErrorResult(internalErrorType, "repository validation command binding is invalid", "Report validation as unavailable")
@@ -172,6 +186,9 @@ func (t *RunValidationTool) validateParent(ctx context.Context, toolCtx *ToolCon
 	if parent == nil || string(parent.UID) != toolCtx.TaskUID || parent.Namespace != toolCtx.Namespace {
 		return nil, "", "", fmt.Errorf("authenticated review task identity does not match the current Task")
 	}
+	if err := refuseBudgetedTask(RunValidationToolName, parent); err != nil {
+		return nil, "", "", err
+	}
 	if parent.Spec.Type != corev1alpha1.TaskTypeAgent || parent.Annotations[labels.AnnotationAgentReadOnly] != trueStr || parent.Labels[labels.LabelCreatedBy] != repositoryValidationCreatedBy {
 		return nil, "", "", fmt.Errorf("task is not a read-only repository monitor review")
 	}
@@ -195,6 +212,9 @@ func (t *RunValidationTool) validateParent(ctx context.Context, toolCtx *ToolCon
 	}
 	if !ValidRepositoryValidationImage(image) {
 		return nil, "", "", fmt.Errorf("repository validation image must be digest-pinned")
+	}
+	if _, _, err := repositoryValidationSettingsFromParent(parent); err != nil {
+		return nil, "", "", fmt.Errorf("review task validation settings are invalid: %w", err)
 	}
 	headSHA := strings.TrimSpace(parent.Annotations[labels.AnnotationMonitorHeadSHA])
 	workspace := parent.Spec.Workspace
@@ -230,6 +250,11 @@ func buildRepositoryValidationTask(parent *corev1alpha1.Task, monitor *corev1alp
 	workspace.RejectSecretLikeContent = false
 
 	timeout := metav1.Duration{Duration: RepositoryValidationTimeout}
+	var resources corev1.ResourceRequirements
+	if settings, frozen, err := repositoryValidationSettingsFromParent(parent); err == nil && frozen {
+		timeout = metav1.Duration{Duration: settings.Timeout}
+		resources = settings.Resources
+	}
 	annotations := map[string]string{
 		labels.AnnotationParentTaskName:            parent.Name,
 		labels.AnnotationParentTaskUID:             string(parent.UID),
@@ -268,6 +293,7 @@ func buildRepositoryValidationTask(parent *corev1alpha1.Task, monitor *corev1alp
 			Command:   []string{"/bin/sh", "-c"},
 			Args:      []string{repositoryValidationTaskPlaceholder},
 			Timeout:   &timeout,
+			Resources: resources,
 			Workspace: workspace,
 		},
 	}
@@ -277,6 +303,37 @@ func buildRepositoryValidationTask(parent *corev1alpha1.Task, monitor *corev1alp
 	}
 	inheritTaskProvenance(validationTask, parent)
 	return validationTask
+}
+
+func repositoryValidationFitsReviewWindow(parent *corev1alpha1.Task, validationTimeout time.Duration, now time.Time) (time.Duration, bool) {
+	if parent.Spec.Timeout == nil || parent.Spec.Timeout.Duration <= 0 {
+		return 0, true
+	}
+	if parent.CreationTimestamp.IsZero() {
+		return 0, false
+	}
+	deadline := taskwait.ClampToChainDeadline(parent, parent.CreationTimestamp.Add(parent.Spec.Timeout.Duration))
+	remaining := deadline.Sub(now)
+	return remaining, remaining >= validationTimeout+RepositoryValidationReportMargin
+}
+
+func repositoryValidationWindowMessage(parent *corev1alpha1.Task, remaining, validationTimeout time.Duration) string {
+	if parent.CreationTimestamp.IsZero() {
+		return "the creation time of this review is unknown, so the time left for validation cannot be established"
+	}
+	return fmt.Sprintf("this review has %s left, but validation needs up to %s plus %s to report the result", remaining.Round(time.Second), validationTimeout, RepositoryValidationReportMargin)
+}
+
+func repositoryValidationSettingsFromParent(parent *corev1alpha1.Task) (RepositoryValidationSettings, bool, error) {
+	encoded, ok := parent.Annotations[labels.AnnotationRepositoryValidationSettings]
+	if !ok {
+		return RepositoryValidationSettings{}, false, nil
+	}
+	settings, err := DecodeRepositoryValidationSettings(encoded)
+	if err != nil {
+		return RepositoryValidationSettings{}, false, err
+	}
+	return settings, true, nil
 }
 
 func buildRepositoryValidationCommandSecret(parent, validationTask *corev1alpha1.Task, command string) *corev1.Secret {
@@ -363,6 +420,9 @@ func repositoryValidationTaskMatches(existing, expected *corev1alpha1.Task) bool
 
 func RepositoryValidationTaskSpecMatches(parent *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, validationTask *corev1alpha1.Task, image, headSHA string) bool {
 	if parent == nil || monitor == nil || validationTask == nil || parent.Spec.Workspace == nil {
+		return false
+	}
+	if _, _, err := repositoryValidationSettingsFromParent(parent); err != nil {
 		return false
 	}
 	expected := buildRepositoryValidationTask(parent, monitor, image, headSHA)

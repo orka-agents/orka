@@ -60,6 +60,7 @@ func (r *RuntimePoolReconciler) runtimePoolEnvironment(pool *corev1alpha1.Runtim
 		{Name: "ORKA_NATIVE_SESSION_MAX_BYTES", Value: strconv.Itoa(nativeSessionMaxBytes)},
 	}
 	env = append(env, runtimePoolCapacityEnvironment(pool)...)
+	env = append(env, runtimePoolHostedToolsEnvironment(pool)...)
 	if r.PermissionTimeout > 0 {
 		env = append(env, corev1.EnvVar{Name: "ORKA_ACP_PERMISSION_TIMEOUT", Value: r.PermissionTimeout.String()})
 	}

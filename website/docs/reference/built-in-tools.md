@@ -49,7 +49,7 @@ endpoints also offer the first five to clients.
 | Tool | Description | Parameters |
 |------|-------------|------------|
 | `web_search` | Search the web using a configured search API or DuckDuckGo. A failed search returns a tool error, never placeholder results | `query` (required), `limit` (default 5) |
-| `code_exec` | Execute code in a sandboxed environment | `language` (python/javascript/bash), `code`, `timeout` (default 30s, clamped to 60s) |
+| `code_exec` | Execute code in a sandboxed environment (by default a separate Kubernetes Job); see [`code_exec` settings](configuration.md#code-exec) | `language` (python/javascript/bash), `code`, `timeout` (default 30s, clamped to 60s) |
 | `file_read` | Read files from the workspace | `path`, `offset`, `limit` (max 1MB) |
 | `web_fetch` | Fetch and extract URL content | `url` (required), `max_chars` (default 50000), `raw` |
 | `file_write` | Write or append files in workspace paths | `path` (required), `content` (required), `mode` (`write`/`append`), `create_dirs` |
@@ -82,8 +82,8 @@ durable memory directly. See [Memory](../concepts/memory.md).
 | Tool | Description | Parameters |
 |------|-------------|------------|
 | `recall_memory` | Recall durable namespace-scoped memories | `query`, `tags`, `task_name`, `agent_name`, `source`, `limit`, `include_disabled` |
-| `remember` | Submit a durable memory proposal for review | `content` (required); `title`, `description`, `tags`, `agent_name` |
-| `propose_memory` | Submit a memory-adjacent governance proposal | `title` (required); `type`, `skill_name`, `description`, `content`, `patch`, `agent_name` |
+| `remember` | Submit a durable memory proposal for review | `content` (required); `title`, `description`, `tags` |
+| `propose_memory` | Submit a memory-adjacent governance proposal | `title` (required); `type`, `skill_name`, `description`, `content`, `patch` |
 | `search_transcript` | Search prior session transcripts | `query` (required); `session_name`, `exclude_session_name`, `roles`, `limit`, `max_snippet_length` |
 
 ## Coordination tools
@@ -161,6 +161,14 @@ Polls the named children every five seconds until each is `Succeeded`, `Failed`,
 `Cancelled`, or until `timeout` passes, then returns their results. Results are read from
 the controller, and any `diff` field is stripped so it does not flood the coordinator's context.
 
+On a coding-agent runtime, the wait returns as soon as every named child is terminal. On the
+Codex, Claude, OpenCode, and AgentKit runtimes `timeout` defaults to, and is capped at, ten
+minutes (a longer value is clamped); Orka raises each of those runtimes' own MCP tool-call
+timeout to eleven minutes whenever the agent may call `wait_for_tasks`. Other runtimes keep a
+30-second cap because their tool-call timeout is not raised. Prefer one long wait over repeated
+short polls: each poll is a full model turn that re-sends the whole conversation. If `completed`
+is `false`, call again for the same children.
+
 ```json
 {
   "completed": true,
@@ -206,6 +214,12 @@ credentials from that Task's workspace: tools that write to GitHub (`create_pull
 `post_review_comment`, `comment_on_issue`, `merge_pull_request`, `auto_merge_pull_request`)
 use its `forgeCredentialRef` and never fall back to
 another credential, and read tools use its `readCredentialRef`.
+
+The write tools publish the agent's Markdown as written, including remote images and links,
+which GitHub renders when someone views the page. Grant them, or a write-class GitHub
+connection, only to agents you trust to publish arbitrary Markdown. Orka's own review and
+status publishing from RepositoryMonitor and RepositoryScan renders images, raw HTML tags,
+links, and URLs in agent text as plain text.
 
 ### `create_pull_request`
 

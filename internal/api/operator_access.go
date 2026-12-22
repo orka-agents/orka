@@ -260,9 +260,9 @@ func operatorScopeFor(operation operatoraccess.Operation) string {
 		return operatoraccess.ScopeExec
 	case operatoraccess.OperationCopyIn:
 		return operatoraccess.ScopeFilesWrite
-	default:
-		return operatoraccess.ScopeFilesRead
+	case operatoraccess.OperationCopyOut:
 	}
+	return operatoraccess.ScopeFilesRead
 }
 
 func authorizeOperatorCaller(ui *UserInfo, operation operatoraccess.Operation, namespace string) error {

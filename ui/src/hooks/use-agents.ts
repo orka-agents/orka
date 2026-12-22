@@ -65,7 +65,7 @@ export function useCreateAgent() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post<Agent>('/agents', body),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['agents'] }) },
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['agents'] }) },
   })
 }
 
@@ -73,7 +73,7 @@ export function useDeleteAgent() {
   const queryClient = useQueryClient()
   const namespace = useUIStore((s) => s.namespace)
   return useMutation({
-    mutationFn: (name: string) => api.delete<void>(`/agents/${name}`, { namespace }),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['agents'] }) },
+    mutationFn: (name: string) => api.delete(`/agents/${name}`, { namespace }),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['agents'] }) },
   })
 }

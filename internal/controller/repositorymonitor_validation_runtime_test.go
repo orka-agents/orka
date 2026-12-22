@@ -24,7 +24,9 @@ import (
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -86,6 +88,61 @@ func TestRepositoryMonitorValidationJobIsReadOnlyAndNetworkGated(t *testing.T) {
 		t.Fatalf("Build() error = %v", err)
 	}
 
+	assertRepositoryMonitorValidationJobConfinement(t, job, task)
+}
+
+func TestRepositoryMonitorValidationJobUsesConfiguredMemory(t *testing.T) {
+	t.Parallel()
+	buildJob := func(resources *corev1alpha1.RepositoryMonitorValidationResources) *batchv1.Job {
+		t.Helper()
+		task := repositoryMonitorValidationRuntimeTask()
+		task.Annotations[labels.AnnotationTransactionTokenSecret] = "injected-token-secret"
+		applyRepositoryMonitorValidationSettings(t, &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{}}}, task,
+			corev1alpha1.RepositoryMonitorValidationSpec{Image: task.Spec.Image, Resources: resources})
+		job, err := setupJobBuilder().Build(context.Background(), task, nil, nil)
+		if err != nil {
+			t.Fatalf("Build() error = %v", err)
+		}
+		assertRepositoryMonitorValidationJobConfinement(t, job, task)
+		return job
+	}
+
+	defaultPod := buildJob(nil).Spec.Template.Spec
+	overriddenPod := buildJob(&corev1alpha1.RepositoryMonitorValidationResources{
+		Requests: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("1Gi"))},
+		Limits:   &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("4Gi"))},
+	}).Spec.Template.Spec
+	defaultResources := defaultPod.Containers[0].Resources.DeepCopy()
+	overriddenResources := overriddenPod.Containers[0].Resources.DeepCopy()
+	for _, check := range []struct {
+		name string
+		list corev1.ResourceList
+		want string
+	}{
+		{name: "default request", list: defaultResources.Requests, want: "512Mi"},
+		{name: "default limit", list: defaultResources.Limits, want: "2Gi"},
+		{name: "overridden request", list: overriddenResources.Requests, want: "1Gi"},
+		{name: "overridden limit", list: overriddenResources.Limits, want: "4Gi"},
+	} {
+		got := check.list[corev1.ResourceMemory]
+		if got.Cmp(resource.MustParse(check.want)) != 0 {
+			t.Errorf("%s memory = %s, want %s", check.name, got.String(), check.want)
+		}
+		delete(check.list, corev1.ResourceMemory)
+	}
+	if !apiequality.Semantic.DeepEqual(defaultResources, overriddenResources) {
+		t.Errorf("validation container resources besides memory changed: default = %v, overridden = %v", defaultResources, overriddenResources)
+	}
+	for index, initContainer := range defaultPod.InitContainers {
+		got := overriddenPod.InitContainers[index].Resources
+		if !apiequality.Semantic.DeepEqual(initContainer.Resources, got) {
+			t.Errorf("init container %q resources changed: default = %v, overridden = %v", initContainer.Name, initContainer.Resources, got)
+		}
+	}
+}
+
+func assertRepositoryMonitorValidationJobConfinement(t *testing.T, job *batchv1.Job, task *corev1alpha1.Task) {
+	t.Helper()
 	assertRepositoryMonitorValidationWorkspaceMount(t, job)
 	gate := assertRepositoryMonitorValidationInitContainers(t, job)
 	assertRepositoryMonitorValidationVolumes(t, job, task)

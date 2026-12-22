@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/orka-agents/orka/internal/store"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
@@ -153,6 +154,9 @@ func (o *operations) run(ctx context.Context, call writeCall, attempt func(conte
 			}
 		}
 	}()
+	if err := store.CallerDeadlineError(ctx); err != nil {
+		return err
+	}
 	if _, ok := storagev1.WriteEnvelopeFrom(ctx); ok {
 		return attempt(ctx)
 	}
@@ -212,6 +216,12 @@ func (o *operations) drive(
 	unknown := false
 	var last error
 	for retry := 0; ; retry++ {
+		if err := store.CallerDeadlineError(ctx); err != nil {
+			if unknown {
+				return o.resolve(ctx, call, envelope, attempt, err)
+			}
+			return err
+		}
 		capped, err := attemptWithin(ctx, capAt, envelope, attempt)
 		switch {
 		case err == nil:
@@ -312,7 +322,10 @@ func attemptWithin(
 func (o *operations) resolve(
 	ctx context.Context, call writeCall, envelope storagev1.WriteEnvelope, attempt func(context.Context) error, cause error,
 ) error {
-	resolveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.resolveTimeout)
+	if !store.StrictCallerDeadline(ctx) {
+		ctx = context.WithoutCancel(ctx)
+	}
+	resolveCtx, cancel := context.WithTimeout(ctx, o.resolveTimeout)
 	defer cancel()
 	request := storagev1.ResolveOperationRequest{
 		DatasetID:     envelope.DatasetID,
@@ -325,7 +338,11 @@ func (o *operations) resolve(
 	if resolver == nil {
 		return fmt.Errorf("%w: operation %s: no resolver for %s (after %v)", storagev1.ErrOutcomeUnknown, envelope.OperationID, call.contract, cause)
 	}
-	outcome, err := resolver.ResolveOperation(resolveCtx, request)
+	var outcome storagev1.OperationOutcome
+	err := store.CallerDeadlineError(resolveCtx)
+	if err == nil {
+		outcome, err = resolver.ResolveOperation(resolveCtx, request)
+	}
 	switch {
 	case err == nil && outcome.State == storagev1.OperationCommitted:
 		return o.replay(resolveCtx, envelope, attempt)
@@ -347,6 +364,9 @@ func (o *operations) resolve(
 func (o *operations) replay(ctx context.Context, envelope storagev1.WriteEnvelope, attempt func(context.Context) error) error {
 	var err error
 	for retry := 0; ; retry++ {
+		if err = store.CallerDeadlineError(ctx); err != nil {
+			break
+		}
 		err = attempt(storagev1.WithWriteEnvelope(ctx, envelope))
 		if err == nil {
 			return nil

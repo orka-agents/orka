@@ -55,6 +55,10 @@ func TestControllerWebhooksAreReleaseLocalAndModeScoped(t *testing.T) {
 			service.Port == nil || *service.Port != 443 {
 			t.Errorf("%s service = %#v, want test-orka-webhook:443 in orka-test", webhook.Name, service)
 		}
+		if strings.HasPrefix(webhook.Name, teammateIdentityWebhookPrefix) {
+			requireReleaseCallerCondition(t, webhook, staticChartTestNamespace)
+			continue
+		}
 		selector := webhook.NamespaceSelector
 		if strings.HasPrefix(webhook.Name, "namespace-mode.") {
 			selector = webhook.ObjectSelector
@@ -335,6 +339,12 @@ func TestControllerWebhooksDoNotOverlapSameModeReleasesInDifferentNamespaces(t *
 		}
 		selectorsByNamespace[namespace] = make(map[string]map[string]string, len(configuration.Webhooks))
 		for _, webhook := range configuration.Webhooks {
+			if strings.HasPrefix(webhook.Name, teammateIdentityWebhookPrefix) {
+				selectorsByNamespace[namespace][webhook.Name] = map[string]string{
+					"caller": requireReleaseCallerCondition(t, webhook, namespace),
+				}
+				continue
+			}
 			selector := webhook.NamespaceSelector
 			if strings.HasPrefix(webhook.Name, "namespace-mode.") {
 				selector = webhook.ObjectSelector

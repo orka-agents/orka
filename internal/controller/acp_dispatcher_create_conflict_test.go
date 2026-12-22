@@ -172,11 +172,12 @@ func TestReconcileRuntimeSessionCreateDigestConflict(t *testing.T) {
 }
 
 type taskScopedCreateConflictFixture struct {
-	kubeClient client.Client
-	task       *corev1alpha1.Task
-	attemptID  string
-	dispatcher *ACPDispatcher
-	stop       func()
+	kubeClient   client.Client
+	task         *corev1alpha1.Task
+	attemptID    string
+	dispatcher   *ACPDispatcher
+	controlStore *sealedControlTestStore
+	stop         func()
 }
 
 func newTaskScopedCreateConflictFixture(
@@ -252,6 +253,16 @@ func newTaskScopedCreateConflictFixtureForAgent(
 	image := "docker.io/example/acp@sha256:" + strings.Repeat("a", 64)
 	images := ACPRuntimeImages{Codex: image, Claude: image}
 	plan := frozenACPDispatcherPlanForTest(t, task, agent, images)
+	var privatePlan TeammateRuntimePoolPlan
+	if ref, ok := acpTeammateTurnReference(task); ok {
+		plan.Teammate = ACPRuntimeTeammate{Name: ref.TeammateName, UID: ref.TeammateUID}
+		dedicated, err := PlanTeammateRuntimePool(plan, ref.TeammateUID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		privatePlan = dedicated
+		plan = dedicated.ACPRuntimePlan
+	}
 	task.Labels[acpRuntimeTaskPoolLabel] = plan.PoolName
 	task.Status.Execution.RuntimePoolName = plan.PoolName
 	var kubeClient client.Client
@@ -278,21 +289,36 @@ func newTaskScopedCreateConflictFixtureForAgent(
 			},
 		},
 	}
+	if plan.Teammate.dedicated() {
+		pool.Labels = map[string]string{acpRuntimePoolLabel: scheduledRunLabelValue}
+		pool.Spec.TrustDomain.Namespace = pool.Namespace
+		pool.Spec.TrustDomain.Identity = privatePlan.TrustIdentity
+		pool.OwnerReferences = acpRuntimePoolOwnerReferences(plan)
+	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "orka-runtimes", Name: "pool-auth-e1", Labels: map[string]string{
 			runtimePoolAuthLabel: "true", runtimePoolUIDLabel: string(pool.UID),
 		}},
 		Data: map[string][]byte{runtimePoolControllerTokenKey: []byte(strings.Repeat("t", 32)), runtimePoolCapabilitySecretKey: []byte(strings.Repeat("s", 32))},
 	}
-	kubeClient = fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task, pool, secret, agent, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "default-namespace-uid"}}).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), name+".db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient = fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task, pool, secret, agent, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "default-namespace-uid"}}).Build()
+	if owner := metav1.GetControllerOf(task); owner != nil && owner.Kind == teammateKind {
+		tm := &corev1alpha1.Teammate{ObjectMeta: metav1.ObjectMeta{Namespace: task.Namespace, Name: owner.Name, UID: owner.UID}}
+		tm.Spec.AgentRef.Name = agent.Name
+		tm.Spec.ServiceAccountName = "test-reader"
+		tm.Spec.Owner = corev1alpha1.TeammateOwner{Issuer: "issuer", Subject: "owner"}
+		if err := kubeClient.Create(ctx, tm); err != nil {
+			t.Fatal(err)
+		}
+	}
 	epochs := NewControllerEpochManager(controlStore, "controller-"+name)
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -302,7 +328,7 @@ func newTaskScopedCreateConflictFixtureForAgent(
 		cancelEpoch()
 		t.Fatal(err)
 	}
-	task = prepareBoundACPDispatcherTaskForTest(t, ctx, kubeClient, scheme, controlStore, task, agent, images)
+	task = prepareBoundACPDispatcherTaskWithStoresForTest(t, ctx, kubeClient, scheme, controlStore, controlStore, task, agent, images, epochs)
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
 	attemptID, err := key.CanonicalID()
 	if err != nil {
@@ -318,11 +344,11 @@ func newTaskScopedCreateConflictFixtureForAgent(
 		t.Fatal(err)
 	}
 	dispatcher := &ACPDispatcher{
-		Client: kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: controlStore, Epochs: epochs,
-		Snapshots: controlStore,
+		Client: kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: controlStore.sealedTestStore, Epochs: epochs,
+		Snapshots: controlStore, ACPRuntimeImages: images, EventStore: controlStore,
 	}
 	return &taskScopedCreateConflictFixture{
-		kubeClient: kubeClient, task: task, attemptID: attemptID, dispatcher: dispatcher,
+		kubeClient: kubeClient, task: task, attemptID: attemptID, dispatcher: dispatcher, controlStore: controlStore,
 		stop: func() {
 			cancelEpoch()
 			if err := <-epochDone; err != nil {

@@ -328,6 +328,7 @@ type RuntimePoolReconciler struct {
 	PermissionTimeout             time.Duration
 	ProviderProxy                 RuntimePoolProviderProxyConfig
 	AllowProviderTokenInSandbox   bool
+	ClusterDNS                    bool
 	ControllerEpoch               int64
 	Epochs                        *ControllerEpochManager
 	EnablePDB                     bool
@@ -336,8 +337,10 @@ type RuntimePoolReconciler struct {
 	AllowedImages                 ACPRuntimeImages
 	CleanupOnly                   bool
 	WorkspaceCleanupOnly          bool
+	TeammateRuntimePools          bool
 	E2EPromptWriteAmbiguityMarker string
 	ToolboxPolicy                 ACPToolboxPolicy
+	Scheduling                    RuntimePoolScheduling
 	ClusterCapabilities           k8scaps.Capabilities
 
 	WorkspaceCredentialSeeder func(ctx context.Context, endpoint, nonce string, capabilitySecret []byte, request harnessv2.CredentialBootstrapRequest) (alreadyComplete bool, err error)
@@ -405,7 +408,8 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	cfg, err := r.runtimePoolConfig(pool)
-	if err != nil && acpRuntimePoolImageRequiresHistoricalRecovery(pool, r.AllowedImages) {
+	if err != nil && (acpRuntimePoolImageRequiresHistoricalRecovery(pool, r.AllowedImages) ||
+		teammateRuntimePoolImageSuperseded(pool, r.AllowedImages)) {
 		if historicalConfig, historicalErr := r.runtimePoolConfigForDrain(pool); historicalErr == nil {
 			authorized, authorizationErr := r.historicalRuntimePoolImageAuthorized(ctx, pool, historicalConfig)
 			if authorizationErr != nil {
@@ -429,6 +433,10 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return r.finishRuntimePoolStatus(ctx, pool, status, runtimePoolRequeue)
 	}
 
+	if result, handled, err := r.closeDisabledTeammateRuntimePool(ctx, pool, cfg); err != nil || handled {
+		return result, err
+	}
+
 	logger.Info("Reconciling RuntimePool", "runtimePool", pool.Name, "runtimeNamespace", cfg.namespace, "desiredReplicas", pool.Spec.DesiredReplicas)
 
 	if err := r.ensureRuntimePoolNamespace(ctx, cfg); err != nil {
@@ -439,11 +447,37 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
 	}
+	cfg.deferClusterDNSEgress = true
 	if err := r.ensureRuntimePoolAncillaryResources(ctx, pool, cfg); err != nil {
 		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
 	}
 	if err := r.runtimePoolToolboxAdmission(pool, cfg); err != nil {
 		return r.finishRuntimePoolToolboxFailure(ctx, pool, cfg, err)
+	}
+	if !r.ClusterDNS {
+		hostAliases, err := r.runtimePoolHostAliases(ctx, cfg)
+		if err != nil {
+			if !runtimePoolServiceAddressUnavailable(err) {
+				return ctrl.Result{}, err
+			}
+			deployed, ok, deployedErr := r.deployedRuntimePoolHostAliases(ctx, pool, cfg)
+			if deployedErr != nil {
+				return ctrl.Result{}, deployedErr
+			}
+			if ok {
+				hostAliases = deployed
+			} else {
+				retiring, retireErr := r.runtimePoolDeploymentUsesClusterDNS(ctx, cfg)
+				if retireErr != nil {
+					return ctrl.Result{}, retireErr
+				}
+				if !retiring {
+					return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, fmt.Errorf("runtime Service addresses are unavailable: %w", err))
+				}
+				cfg.hostAliasesErr = fmt.Errorf("runtime Service addresses are unavailable: %w", err)
+			}
+		}
+		cfg.hostAliases = hostAliases
 	}
 
 	selector := map[string]string{runtimePoolKeyLabel: cfg.labels[runtimePoolKeyLabel]}
@@ -461,6 +495,17 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	if r.ClusterDNS && (existingDeployment == nil || runtimePoolUsesClusterDNS(existingDeployment.Spec.Template.Spec)) {
+		isolated, err := r.runtimePoolHasLiveDNSIsolatedPods(ctx, cfg)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !isolated {
+			if err := r.ensureRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
+				return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
+			}
+		}
+	}
 	if existingDeployment != nil && runtimePoolDeploymentNeedsRollout(existingDeployment, desiredTemplate) {
 		return r.reconcileRuntimePoolRollout(ctx, pool, cfg, existingDeployment, pods, desiredTemplate)
 	}
@@ -468,6 +513,18 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	targetReplicas := pool.Spec.DesiredReplicas
 	if targetReplicas == 0 && existingDeployment != nil && ptr.Deref(existingDeployment.Spec.Replicas, 0) > 0 {
 		targetReplicas = 1
+	}
+	if cfg.hostAliasesErr != nil {
+		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, cfg.hostAliasesErr)
+	}
+	if !r.ClusterDNS {
+		cleared, err := r.clearRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg, runtimePoolPodsAtTemplateRevision(pods, desiredTemplate))
+		if err != nil {
+			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
+		}
+		if !cleared {
+			return r.finishRuntimePoolDNSWait(ctx, pool, pods, runtimePoolClusterDNSRemovalMessage)
+		}
 	}
 	deployment, err := r.ensureRuntimePoolDeployment(ctx, pool, cfg, desiredTemplate, targetReplicas, existingDeployment == nil)
 	if err != nil {
@@ -509,6 +566,9 @@ type runtimePoolConfig struct {
 	protocol              corev1alpha1.RuntimePoolProtocolVersion
 	profile               harnessv2.RuntimeProfile
 	providerProxy         runtimePoolProviderProxyConfig
+	hostAliases           []corev1.HostAlias
+	hostAliasesErr        error
+	deferClusterDNSEgress bool
 }
 
 type runtimePoolBootstrapInstanceBinding struct {
@@ -746,6 +806,10 @@ func historicalRuntimePoolTemplateMatches(
 		template.Spec.Containers[0].Image != pool.Spec.Runtime.Image {
 		return false
 	}
+	environment := runtimePoolLiteralEnvironment(template.Spec.Containers[0].Env)
+	if environment[runtimePoolHostedToolsDeniedDigestEnv] != runtimePoolHostedToolsDeniedDigest(pool) {
+		return false
+	}
 	deployedPool, deployedConfig, err := runtimePoolValidationTargetFromTemplate(pool, template)
 	if err != nil {
 		return false
@@ -779,6 +843,9 @@ func (r *RuntimePoolReconciler) runtimePoolConfigWithImageAdmission(
 		return runtimePoolConfig{}, err
 	}
 	if err := validateRuntimePoolExecutionWorkspace(pool); err != nil {
+		return runtimePoolConfig{}, err
+	}
+	if err := validateTeammateRuntimePool(pool, profile); err != nil {
 		return runtimePoolConfig{}, err
 	}
 	namespace, err := r.runtimePoolNamespace(pool)
@@ -1039,6 +1106,9 @@ func (r *RuntimePoolReconciler) reconcileRuntimePoolServingWithPostProbeFence(
 		return r.finishRuntimePoolStatus(ctx, pool, status, runtimePoolRequeue)
 	}
 	active, err := validateRuntimePoolProbeForRollout(pool, cfg, &readyPods[0], probe, r.now())
+	if err == nil {
+		err = requireTeammateRuntimePoolCapabilities(pool, probe.Capabilities)
+	}
 	if err != nil {
 		if !runtimePoolActiveInstanceMatchesPod(status.ActiveInstance, &readyPods[0]) {
 			status.ActiveInstance = nil
@@ -1329,8 +1399,36 @@ func (r *RuntimePoolReconciler) reconcileStoppedRuntimePoolRollout(
 		return r.finishRuntimePoolStatus(ctx, pool, status, time.Second)
 	}
 
-	if _, err := r.ensureRuntimePoolDeployment(ctx, pool, cfg, desiredTemplate, pool.Spec.DesiredReplicas, true); err != nil {
+	if !r.ClusterDNS {
+		cleared, err := r.clearRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg, true)
+		if err != nil {
+			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
+		}
+		if !cleared {
+			return r.finishRuntimePoolDNSWait(ctx, pool, pods, runtimePoolClusterDNSRemovalMessage)
+		}
+	}
+	if r.ClusterDNS {
+		isolated, err := r.runtimePoolHasLiveDNSIsolatedPods(ctx, cfg)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if isolated {
+			return r.finishRuntimePoolDNSWait(ctx, pool, pods, runtimePoolClusterDNSGrantMessage)
+		}
+		if err := r.ensureRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
+			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
+		}
+	}
+	stagedReplicas := pool.Spec.DesiredReplicas
+	if cfg.hostAliasesErr != nil {
+		stagedReplicas = 0
+	}
+	if _, err := r.ensureRuntimePoolDeployment(ctx, pool, cfg, desiredTemplate, stagedReplicas, true); err != nil {
 		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
+	}
+	if cfg.hostAliasesErr != nil {
+		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, cfg.hostAliasesErr)
 	}
 	status.ActiveInstance = nil
 	if pool.Spec.DesiredReplicas == 0 {
@@ -2478,6 +2576,12 @@ func (r *RuntimePoolReconciler) runtimePoolPodTemplate(
 	}
 	_ = applyRuntimePoolToolboxTemplate(&template, cfg.profile.Toolboxes, r.ToolboxPolicy)
 	_ = applyRuntimePoolSkillTemplate(&template, cfg.profile.Skills, cfg.maxResidentSessions, len(cfg.profile.Toolboxes) > 0, r.ToolboxPolicy)
+	if pool.Spec.ExecutionWorkspace == nil {
+		applyRuntimePoolScheduling(&template.Spec, r.Scheduling)
+	}
+	if !r.ClusterDNS {
+		applyRuntimePoolDNSIsolation(&template.Spec, cfg.hostAliases)
+	}
 	template.Annotations[runtimePoolTemplateRevisionAnnotation] = runtimePoolPodTemplateRevision(template)
 	return template
 }
@@ -2657,7 +2761,7 @@ func controllerNamespaceForRuntimePool(namespace string) string {
 func (r *RuntimePoolReconciler) runtimePoolNetworkPolicies(cfg runtimePoolConfig) []networkingv1.NetworkPolicy {
 	selector := metav1.LabelSelector{MatchLabels: map[string]string{runtimePoolKeyLabel: cfg.labels[runtimePoolKeyLabel]}}
 	controllerNamespace := controllerNamespaceForRuntimePool(r.ControllerNamespace)
-	policies := make([]networkingv1.NetworkPolicy, 0, 6)
+	policies := make([]networkingv1.NetworkPolicy, 0, 5)
 	policies = append(policies, []networkingv1.NetworkPolicy{
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: runtimePoolChildName(cfg.baseName, "deny-all"), Namespace: cfg.namespace},
@@ -2674,23 +2778,6 @@ func (r *RuntimePoolReconciler) runtimePoolNetworkPolicies(cfg runtimePoolConfig
 						PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{runtimePoolNetworkRoleLabel: controllerNameValue}},
 					}},
 					Ports: []networkingv1.NetworkPolicyPort{{Protocol: new(corev1.ProtocolTCP), Port: new(intstr.FromInt32(runtimePoolPort))}},
-				}},
-			},
-		},
-		{
-			ObjectMeta: metav1.ObjectMeta{Name: runtimePoolChildName(cfg.baseName, "dns-egress"), Namespace: cfg.namespace},
-			Spec: networkingv1.NetworkPolicySpec{
-				PodSelector: selector,
-				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
-				Egress: []networkingv1.NetworkPolicyEgressRule{{
-					To: []networkingv1.NetworkPolicyPeer{{
-						NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{corev1.LabelMetadataName: metav1.NamespaceSystem}},
-						PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"k8s-app": "kube-dns"}},
-					}},
-					Ports: []networkingv1.NetworkPolicyPort{
-						{Protocol: new(corev1.ProtocolUDP), Port: new(intstr.FromInt32(53))},
-						{Protocol: new(corev1.ProtocolTCP), Port: new(intstr.FromInt32(53))},
-					},
 				}},
 			},
 		},
@@ -2723,25 +2810,38 @@ func (r *RuntimePoolReconciler) runtimePoolNetworkPolicies(cfg runtimePoolConfig
 			},
 		},
 	)
+	if r.ClusterDNS {
+		policies = append(policies, runtimePoolClusterDNSEgressPolicy(cfg))
+	}
 	return policies
 }
 
 func (r *RuntimePoolReconciler) ensureRuntimePoolNetworkPolicies(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig) error {
-	policies := r.runtimePoolNetworkPolicies(cfg)
-	for i := range policies {
-		policy := &networkingv1.NetworkPolicy{ObjectMeta: policies[i].ObjectMeta}
-		desired := policies[i].Spec
-		_, err := controllerutil.CreateOrUpdate(ctx, r.Client, policy, func() error {
-			policy.Labels = mergeStringMap(policy.Labels, cfg.labels)
-			if err := r.setRuntimePoolControllerReference(pool, policy); err != nil {
-				return err
-			}
-			policy.Spec = desired
-			return nil
-		})
-		if err != nil {
-			return fmt.Errorf("reconcile RuntimePool NetworkPolicy %q: %w", policy.Name, err)
+	clusterDNSName := runtimePoolChildName(cfg.baseName, runtimePoolClusterDNSPolicyName)
+	for _, policy := range r.runtimePoolNetworkPolicies(cfg) {
+		if cfg.deferClusterDNSEgress && policy.Name == clusterDNSName {
+			continue
 		}
+		if err := r.applyRuntimePoolNetworkPolicy(ctx, pool, cfg, policy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *RuntimePoolReconciler) applyRuntimePoolNetworkPolicy(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig, expected networkingv1.NetworkPolicy) error {
+	policy := &networkingv1.NetworkPolicy{ObjectMeta: expected.ObjectMeta}
+	desired := expected.Spec
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, policy, func() error {
+		policy.Labels = mergeStringMap(policy.Labels, cfg.labels)
+		if err := r.setRuntimePoolControllerReference(pool, policy); err != nil {
+			return err
+		}
+		policy.Spec = desired
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("reconcile RuntimePool NetworkPolicy %q: %w", policy.Name, err)
 	}
 	return nil
 }
@@ -3574,7 +3674,7 @@ func (r *RuntimePoolReconciler) deleteRuntimePoolChildren(ctx context.Context, c
 		&policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: runtimePoolChildName(cfg.baseName, "pdb")}},
 	)
 	for _, suffix := range []string{
-		"deny-all", "control-in", "dns-egress", "provider-proxy-egress", "controller-egress",
+		"deny-all", "control-in", runtimePoolClusterDNSPolicyName, "provider-proxy-egress", "controller-egress",
 		"control-plane-egress", "artifact-api-egress",
 	} {
 		objects = append(objects, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: runtimePoolChildName(cfg.baseName, suffix)}})
@@ -3648,7 +3748,7 @@ func (r *RuntimePoolReconciler) effectiveControllerEpoch(pool *corev1alpha1.Runt
 	return 1
 }
 
-func (r *RuntimePoolReconciler) supervisorClient() RuntimePoolSupervisorClient {
+func (r *RuntimePoolReconciler) supervisorClient(enumerateHostedTools bool) RuntimePoolSupervisorClient {
 	if r.SupervisorClient != nil {
 		return r.SupervisorClient
 	}
@@ -3658,7 +3758,7 @@ func (r *RuntimePoolReconciler) supervisorClient() RuntimePoolSupervisorClient {
 	}
 	isolatedClient := *httpClient
 	isolatedClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	return &runtimePoolHTTPSupervisorClient{client: &isolatedClient, now: r.now}
+	return &runtimePoolHTTPSupervisorClient{client: &isolatedClient, now: r.now, enumerateHostedTools: enumerateHostedTools}
 }
 
 func (r *RuntimePoolReconciler) supervisorClientForPool(pool *corev1alpha1.RuntimePool) RuntimePoolSupervisorClient {
@@ -3667,7 +3767,7 @@ func (r *RuntimePoolReconciler) supervisorClientForPool(pool *corev1alpha1.Runti
 		return unavailableSupervisorClient{err: err}
 	}
 	if routed == nil || r.SupervisorClient != nil {
-		return r.supervisorClient()
+		return r.supervisorClient(runtimePoolDedicatedToTeammate(pool))
 	}
 	return &runtimePoolHTTPSupervisorClient{client: routed, now: r.now}
 }
@@ -3850,13 +3950,18 @@ func mergeStringMap(destination, source map[string]string) map[string]string {
 }
 
 type runtimePoolHTTPSupervisorClient struct {
-	client *http.Client
-	now    func() time.Time
+	client               *http.Client
+	now                  func() time.Time
+	enumerateHostedTools bool
 }
 
 func (c *runtimePoolHTTPSupervisorClient) Probe(ctx context.Context, endpoint, bearerToken string, capabilitySecret []byte) (RuntimePoolProbeResult, error) {
 	var result RuntimePoolProbeResult
-	if err := c.getJSON(ctx, endpoint+harnessv2.CapabilitiesPath, "", "", &result.Capabilities); err != nil {
+	var optIns []string
+	if c.enumerateHostedTools {
+		optIns = append(optIns, harnessv2.ProviderHostedToolsHeader)
+	}
+	if err := c.getJSON(ctx, endpoint+harnessv2.CapabilitiesPath, "", "", &result.Capabilities, optIns...); err != nil {
 		return result, fmt.Errorf("get capabilities: %w", err)
 	}
 	now := time.Now().UTC()
@@ -3934,10 +4039,13 @@ func (c *runtimePoolHTTPSupervisorClient) RequestDrain(
 	return drain.Validate()
 }
 
-func (c *runtimePoolHTTPSupervisorClient) getJSON(ctx context.Context, endpoint, bearerToken, capability string, target any) error {
+func (c *runtimePoolHTTPSupervisorClient) getJSON(ctx context.Context, endpoint, bearerToken, capability string, target any, optIns ...string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
+	}
+	for _, header := range optIns {
+		req.Header.Set(header, "1")
 	}
 	if bearerToken != "" {
 		req.Header.Set("Authorization", "Bearer "+bearerToken)
@@ -3997,7 +4105,7 @@ func (r *RuntimePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return builder.Watches(&appsv1.Deployment{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
-		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
+		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(r.runtimePoolRequestsForService)).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
 		Watches(&networkingv1.NetworkPolicy{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
 		Watches(&policyv1.PodDisruptionBudget{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).

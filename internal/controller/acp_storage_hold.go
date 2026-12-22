@@ -11,7 +11,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -142,6 +141,11 @@ func (d *ACPDispatcher) releaseSettledTaskStorageHold(ctx context.Context, lates
 		if err != nil || !found {
 			return false, err
 		}
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling, store.PromptExecutionFailed, store.PromptExecutionCancelled:
+		fallthrough
 	default:
 		return false, nil
 	}
@@ -186,7 +190,7 @@ func (d *ACPDispatcher) setTaskStorageRecordCondition(
 	}
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
 	changed := false
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	err := recoveryRetryOnConflict(ctx, func() error {
 		return d.withTaskStorageRecordAuthority(ctx, observed.fence, func(ctx context.Context) error {
 			latest := &corev1alpha1.Task{}
 			if err := d.Client.Get(ctx, key, latest); err != nil {
@@ -205,6 +209,9 @@ func (d *ACPDispatcher) setTaskStorageRecordCondition(
 				task.Status.Conditions = latest.Status.Conditions
 				changed = false
 				return nil
+			}
+			if err := store.CallerDeadlineError(ctx); err != nil {
+				return err
 			}
 			if err := d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 				return err
@@ -392,9 +399,13 @@ func resultLossSettlesWithoutOtherRecords(state store.PromptDeliveryState) bool 
 	switch state {
 	case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange:
 		return true
-	default:
-		return false
+	case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+		store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, store.PromptDeliveryVerifiedExact,
+		store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryCancelledBeforePublish,
+		store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryConflict,
+		store.PromptDeliveryCredentialBlocked, store.PromptDeliveryPublicationOutcomeUnknown:
 	}
+	return false
 }
 
 func taskBehindRecoveryEpoch(task *corev1alpha1.Task, fence store.ControllerEpochFence) bool {

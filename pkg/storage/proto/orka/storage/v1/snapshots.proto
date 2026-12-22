@@ -1,0 +1,130 @@
+syntax = "proto3";
+
+package orka.storage.v1;
+
+import "google/protobuf/timestamp.proto";
+import "orka/storage/v1/options.proto";
+
+option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
+
+// ExecutionSnapshots serves sealed agent execution snapshots and their
+// retention view. A snapshot's ciphertext crosses as a blob: the create
+// uploads it, the read downloads it and the listing streams each listed
+// snapshot's ciphertext with it. The retention view lists metadata the
+// contract does not bound in length, so it streams the list.
+service ExecutionSnapshots {
+  option (go_interface) = "SealedAgentExecutionSnapshotStore";
+  option (go_interface) = "AgentExecutionSnapshotLifecycleStore";
+
+  rpc CreateSealedAgentExecutionSnapshot(stream CreateSealedAgentExecutionSnapshotRequest) returns (CreateSealedAgentExecutionSnapshotResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 10;
+  }
+  rpc GetSealedAgentExecutionSnapshot(GetSealedAgentExecutionSnapshotRequest) returns (stream GetSealedAgentExecutionSnapshotResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 10;
+  }
+  rpc ListSealedAgentExecutionSnapshots(ListSealedAgentExecutionSnapshotsRequest) returns (stream ListSealedAgentExecutionSnapshotsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 10;
+  }
+  rpc DeleteAgentExecutionSnapshots(DeleteAgentExecutionSnapshotsRequest) returns (DeleteAgentExecutionSnapshotsResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 10;
+  }
+  rpc ListAgentExecutionSnapshotMetadataBefore(ListAgentExecutionSnapshotMetadataBeforeRequest) returns (stream ListAgentExecutionSnapshotMetadataBeforeResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 10;
+  }
+  rpc CountAgentExecutionSnapshotReferences(CountAgentExecutionSnapshotReferencesRequest) returns (CountAgentExecutionSnapshotReferencesResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 10;
+  }
+  rpc DeleteAgentExecutionSnapshot(DeleteAgentExecutionSnapshotRequest) returns (DeleteAgentExecutionSnapshotResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 10;
+  }
+}
+
+message AgentExecutionSnapshotKey {
+  string task_uid = 1;
+  string digest = 2;
+}
+
+// SealedAgentExecutionSnapshot is an execution snapshot as the storage
+// client sealed it. The provider stores the nonce and ciphertext as opaque
+// bytes.
+message SealedAgentExecutionSnapshot {
+  AgentExecutionSnapshotKey key = 1;
+  int32 schema_version = 2;
+  bytes nonce = 3;
+  bytes ciphertext = 4 [(blob) = true];
+  google.protobuf.Timestamp created_at = 5;
+}
+
+message SealedAgentExecutionSnapshotPage {
+  repeated SealedAgentExecutionSnapshot snapshots = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message CreateSealedAgentExecutionSnapshotRequest {
+  SealedAgentExecutionSnapshot snapshot = 1;
+}
+
+message CreateSealedAgentExecutionSnapshotResponse {}
+
+message GetSealedAgentExecutionSnapshotRequest {
+  AgentExecutionSnapshotKey key = 1;
+}
+
+message GetSealedAgentExecutionSnapshotResponse {
+  SealedAgentExecutionSnapshot snapshot = 1;
+}
+
+message ListSealedAgentExecutionSnapshotsRequest {
+  string cursor = 1;
+  int64 limit = 2;
+}
+
+message ListSealedAgentExecutionSnapshotsResponse {
+  SealedAgentExecutionSnapshotPage page = 1;
+}
+
+message DeleteAgentExecutionSnapshotsRequest {
+  string task_uid = 1;
+}
+
+message DeleteAgentExecutionSnapshotsResponse {}
+
+message AgentExecutionSnapshotMetadata {
+  AgentExecutionSnapshotKey key = 1;
+  int32 schema_version = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message AgentExecutionSnapshotReferenceCounts {
+  int64 prompt_attempts = 1;
+  int64 session_turns = 2;
+}
+
+message ListAgentExecutionSnapshotMetadataBeforeRequest {
+  google.protobuf.Timestamp cutoff = 1;
+}
+
+message ListAgentExecutionSnapshotMetadataBeforeResponse {
+  repeated AgentExecutionSnapshotMetadata metadata = 1 [(list) = true];
+}
+
+message CountAgentExecutionSnapshotReferencesRequest {
+  AgentExecutionSnapshotKey key = 1;
+}
+
+message CountAgentExecutionSnapshotReferencesResponse {
+  AgentExecutionSnapshotReferenceCounts counts = 1;
+}
+
+message DeleteAgentExecutionSnapshotRequest {
+  AgentExecutionSnapshotKey key = 1;
+}
+
+message DeleteAgentExecutionSnapshotResponse {}
