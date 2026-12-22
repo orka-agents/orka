@@ -216,13 +216,8 @@ func TestRepositoryMonitorAskRecoveredTaskOfARevokedAuthorIsNotAnswered(t *testi
 	failing.fail = false
 	env.github.setAuthorAccess(askTestAuthorAccess{code: http.StatusNotFound})
 	env.reconcile(t)
-	if action := env.action(t, "cmd-ask-recovered"); action.Status != repositoryMonitorWorkActionStatusRunning || action.TaskName != tasks[0].Name {
-		t.Fatalf("action = %#v, want the existing Task adopted", action)
-	}
-	env.finishTask(t, tasks[0].Name, corev1alpha1.TaskPhaseSucceeded, `{"answer":"an answer"}`)
-	env.reconcile(t)
-	if got := len(env.tasks(t)); got != 1 {
-		t.Fatalf("tasks = %d, want no second Task", got)
+	if got := len(env.tasks(t)); got != 0 {
+		t.Fatalf("tasks = %d, want revoked task removed before adoption", got)
 	}
 	requireAskRefusedForAuthor(t, env, "cmd-ask-recovered")
 }

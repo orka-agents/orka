@@ -453,3 +453,24 @@ func TestRepositoryMonitorGatedAskRechecksBeforeAdoption(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryMonitorGatedAskChecksRenderedBodyAndResearcher(t *testing.T) {
+	t.Run("template text", func(t *testing.T) {
+		env := newGatedAskTestEnv(t)
+		env.updatePolicy(t, func(secret *corev1.Secret) { secret.Data[replypolicy.DeniedTermsKey] = []byte("Orka's answer") })
+		env.answer(t, env.start(t), "The file is ready.")
+		env.requireWithheld(t)
+	})
+	for _, mismatch := range []string{"name", "namespace"} {
+		t.Run(mismatch, func(t *testing.T) {
+			env := newGatedAskTestEnv(t)
+			env.answer(t, env.start(t), "The file is ready.")
+			if mismatch == "name" {
+				env.monitor.Spec.Agents.Researcher.Name = "other"
+			} else {
+				env.monitor.Spec.Agents.Researcher.Namespace = "other"
+			}
+			env.requireWithheld(t)
+		})
+	}
+}

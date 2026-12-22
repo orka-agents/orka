@@ -83,6 +83,10 @@ func (r *RepositoryMonitorReconciler) loadRepositoryMonitorAskReplyPolicy(ctx co
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorGatedAskAgent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task) (*corev1alpha1.Agent, string, error) {
+	configured, actual := monitor.Spec.Agents.Researcher, task.Spec.AgentRef
+	if configured == nil || actual == nil || configured.Name != actual.Name || effectiveAskAgentNamespace(configured, monitor.Namespace) != effectiveAskAgentNamespace(actual, task.Namespace) {
+		return nil, "ask Task no longer matches the configured researcher", nil
+	}
 	agent, reason, message, err := r.resolveRepositoryMonitorAgent(ctx, monitor, "researcher", task.Spec.AgentRef)
 	if err != nil {
 		return nil, "", err
@@ -94,6 +98,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorGatedAskAgent(ctx context
 		return nil, unproven, nil
 	}
 	return agent, "", nil
+}
+
+func effectiveAskAgentNamespace(ref *corev1alpha1.AgentReference, namespace string) string {
+	if ref.Namespace != "" {
+		return ref.Namespace
+	}
+	return namespace
 }
 
 func repositoryMonitorAskAgentConfigured(agent *corev1alpha1.Agent) bool {

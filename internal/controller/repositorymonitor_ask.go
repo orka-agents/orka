@@ -384,6 +384,17 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorAskTask(ctx context.
 	return true, nil
 }
 
+func (r *RepositoryMonitorReconciler) authorizeRecoveredAsk(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, task *corev1alpha1.Task, owner, repository string) error {
+	if err := r.checkRepositoryMonitorAskReplyPolicy(ctx, monitor, task); err != nil {
+		return err
+	}
+	token, err := r.repositoryMonitorGitHubToken(ctx, monitor)
+	if err != nil {
+		return err
+	}
+	return r.authorizeRepositoryMonitorAskAuthor(ctx, monitor, command, owner, repository, token)
+}
+
 func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorAskTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository string) (*corev1alpha1.Task, error) {
 	var existing corev1alpha1.Task
 	name := repositoryMonitorAskTaskName(monitor, command)
@@ -401,7 +412,7 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorAskTask(ctx contex
 		if existing.Status.Phase.IsTerminal() {
 			return &existing, nil
 		}
-		err := r.checkRepositoryMonitorAskReplyPolicy(ctx, monitor, &existing)
+		err := r.authorizeRecoveredAsk(ctx, monitor, command, &existing, owner, repository)
 		if err == nil {
 			return &existing, nil
 		}
@@ -749,9 +760,10 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 		}
 		return false, err
 	}
+	body := renderRepositoryMonitorAskReply(r.commentArt(), command, owner, repository, action.TargetSHA, answer, truncated)
 	allowed, err := r.repositoryMonitorAskReplyAllowed(ctx, repositoryMonitorAskReply{
 		monitor: monitor, command: command, action: action, task: &task,
-		owner: owner, repository: repository, token: readToken, raw: rawAnswer, posted: answer,
+		owner: owner, repository: repository, token: readToken, raw: rawAnswer, posted: body,
 	})
 	if err != nil {
 		return false, err
@@ -769,7 +781,6 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 		}
 		return false, err
 	}
-	body := renderRepositoryMonitorAskReply(r.commentArt(), command, owner, repository, action.TargetSHA, answer, truncated)
 	mutation = &store.GitHubMutationRecord{
 		Status: repositoryMonitorAutomergeStateStarted,
 		ID:     repositoryMonitorAskReplyMutationID(command), CommandEventID: command.ID, Operation: repositoryMonitorAskReplyOperation,
