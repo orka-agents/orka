@@ -108,6 +108,22 @@ network or gateway-response isolation. Review those paths independently before
 putting credentials beside untrusted workers. It does not change Kustomize
 worker roles or remove permissions granted outside this chart.
 
+## Teammates
+
+Teammates are off by default. Configure `controller.oidc` with an issuer, an
+audience and the allowed owner subjects. In `controller.extraEnv`, set
+`ORKA_TEAMMATE_OWNERS` to the enrolled `issuer#subject` pairs and set
+`ORKA_OIDC_PERSONAL_SIGN_IN_CLAIM` and `ORKA_OIDC_PERSONAL_SIGN_IN_VALUE` to a
+claim and value the issuer supplies only for personal sign-ins. Set
+`ORKA_TEAMMATES_ENABLED` to the string `"true"` once enrollment, storage and
+the dedicated runtime are ready.
+
+The chart installs the Teammate admission guards whether or not the feature is
+on. They trust an `orka.ai/teammate-only` mark only when it was made at creation.
+Before the first upgrade to a chart with these guards, replace every Agent and
+ServiceAccount in the release namespace that already carries the mark. The chart
+does not check for them.
+
 ## CRDs and Helm lifecycle
 
 - The chart packages core and shared workspace CRDs under `crds/`. Provider

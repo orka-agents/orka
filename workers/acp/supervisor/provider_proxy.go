@@ -79,6 +79,8 @@ type ProviderProxyConfig struct {
 	MaxResponseBytes      int64
 	ResponseHeaderTimeout time.Duration
 	ModelOutputLimit      int64
+
+	DenyProviderHostedTools bool
 }
 
 type ProviderProxyBinding struct {
@@ -111,6 +113,8 @@ type providerProxy struct {
 	listener         net.Listener
 	server           *http.Server
 	requestSlots     chan struct{}
+
+	denyProviderHostedTools bool
 
 	mu        sync.RWMutex
 	sessions  map[string]*providerProxySession
@@ -285,6 +289,8 @@ func newProviderProxy(cfg ProviderProxyConfig) (*providerProxy, error) {
 		listener:     listener,
 		sessions:     make(map[string]*providerProxySession),
 		requestSlots: make(chan struct{}, defaultProviderProxyGlobalRequests),
+
+		denyProviderHostedTools: normalized.DenyProviderHostedTools,
 	}
 	proxy.server = &http.Server{
 		Handler:           http.HandlerFunc(proxy.serveHTTP),
@@ -1131,7 +1137,7 @@ func (p *providerProxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	requestClass, err := validateProviderRequest(p.providerKind, p.model, suffix, r.Method, body)
+	requestClass, err := p.validateRequest(suffix, r.Method, body)
 	if err != nil {
 		logPath := "<disallowed-path>"
 		if allowed, _, _ := providerRequestRoute(p.providerKind, suffix, r.Method); allowed {

@@ -567,7 +567,13 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(harnessv2.WorkspaceMergeHeader) != "1" {
 		capabilities.SupportsWorkspaceMerge = false
 	}
-	w.Header().Set("Vary", harnessv2.NativeSessionLimitsHeader+", "+OperatorAccessCapabilityHeader+", "+harnessv2.WorkspaceMergeHeader)
+	if values := r.Header.Values(harnessv2.ProviderHostedToolsHeader); len(values) != 1 || values[0] != "1" {
+		capabilities.ProviderHostedTools = harnessv2.ProviderHostedTools{}
+	}
+	w.Header().Set("Vary", strings.Join([]string{
+		harnessv2.NativeSessionLimitsHeader, OperatorAccessCapabilityHeader,
+		harnessv2.WorkspaceMergeHeader, harnessv2.ProviderHostedToolsHeader,
+	}, ", "))
 	writeJSON(w, http.StatusOK, capabilities)
 }
 
@@ -829,6 +835,10 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if request.MCPConfiguration.NativePermissions == harnessv2.NativePermissionsAsk && !s.cfg.Capabilities.Provider.SupportsNativePermissionAsk {
 		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "provider cannot launch a session that asks before each native tool", nil, false)
+		return
+	}
+	if err := s.validateProviderHostedToolPolicy(request.MCPConfiguration.ToolPolicy); err != nil {
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, err.Error(), nil, false)
 		return
 	}
 	expected := s.expectedFence(request.Metadata.Fence.RuntimeSessionUID, request.Metadata.Fence.RuntimeSessionGeneration)

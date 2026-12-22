@@ -119,6 +119,7 @@ type TaskProvenanceConfig struct {
 	TrustedUsernames           []string
 	TrustedServiceAccountNames []string
 	WorkerServiceAccountNames  []string
+	TeammateTurns              TeammateTurnReader
 }
 
 func NewTaskProvenanceConfig(
@@ -189,6 +190,9 @@ func (v *TaskProvenanceValidator) Handle(ctx context.Context, req ctrladmission.
 			!isTrustedControllerProvenanceUser(v.config, req.UserInfo) {
 			return ctrladmission.Denied("only the Orka controller may remove the " + labels.ContinuationLinkFinalizer + " finalizer")
 		}
+	}
+	if response, refused := v.refuseTeammateTask(ctx, req, task, oldTask); refused {
+		return response
 	}
 	if isTrustedControllerProvenanceUser(v.config, req.UserInfo) {
 		return ctrladmission.Allowed("trusted Task provenance writer")

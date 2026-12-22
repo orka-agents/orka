@@ -84,7 +84,7 @@ func stubbedMethods(provider any) (map[string]bool, error) {
 		return stubs, nil
 	}
 	for _, name := range partial.UnimplementedMethods() {
-		if _, known := storagev1.LookupMethod(name); !known {
+		if _, known := storagev1.LookupMethod(name); !known && !isTeammateMethod(name) {
 			return nil, fmt.Errorf("storage provider reports %q as unimplemented, which is not a contract method", name)
 		}
 		stubs[name] = true

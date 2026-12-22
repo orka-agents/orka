@@ -208,6 +208,7 @@ type CapabilitiesResponse struct {
 	SupportsNativeSessions            bool                            `json:"supportsNativeSessions,omitempty"`
 	SupportsFoundryRecovery           bool                            `json:"supportsFoundryRecovery,omitempty"`
 	SupportsOperatorAccess            bool                            `json:"supportsOperatorAccess,omitempty"`
+	ProviderHostedTools               ProviderHostedTools             `json:"providerHostedTools,omitzero"`
 }
 
 func (r CapabilitiesResponse) Validate() error {
@@ -244,6 +245,9 @@ func (r CapabilitiesResponse) Validate() error {
 		return err
 	}
 	if err := r.Provider.Validate(); err != nil {
+		return err
+	}
+	if err := r.ProviderHostedTools.Validate(); err != nil {
 		return err
 	}
 	return r.WorkspaceGovernance.Validate()

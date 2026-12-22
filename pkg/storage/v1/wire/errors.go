@@ -43,6 +43,8 @@ const (
 	ReasonConnectorCustodyTombstoned   = "CONNECTOR_CUSTODY_TOMBSTONED"
 	ReasonConnectorConsentSuperseded   = "CONNECTOR_CONSENT_SUPERSEDED"
 	ReasonConnectorRetiredLimit        = "CONNECTOR_RETIRED_LIMIT"
+	ReasonTeammateInputTooLarge        = "TEAMMATE_INPUT_TOO_LARGE"
+	ReasonTeammateCursorExpired        = "TEAMMATE_CURSOR_EXPIRED"
 	ReasonTooLarge                     = "TOO_LARGE"
 	ReasonUnavailable                  = "UNAVAILABLE"
 	ReasonOutcomeUnknown               = "OUTCOME_UNKNOWN"
@@ -89,6 +91,8 @@ var sentinelReasons = []sentinelReason{
 	{ReasonConnectorCustodyTombstoned, codes.FailedPrecondition, storagev1.ErrConnectorCustodyTombstoned},
 	{ReasonConnectorConsentSuperseded, codes.FailedPrecondition, storagev1.ErrConnectorConsentSuperseded},
 	{ReasonConnectorRetiredLimit, codes.ResourceExhausted, storagev1.ErrConnectorRetiredLimit},
+	{ReasonTeammateInputTooLarge, codes.ResourceExhausted, storagev1.ErrTeammateInputTooLarge},
+	{ReasonTeammateCursorExpired, codes.OutOfRange, storagev1.ErrTeammateCursorExpired},
 	{ReasonNotFound, codes.NotFound, storagev1.ErrNotFound},
 	{ReasonNotReady, codes.Unavailable, storagev1.ErrNotReady},
 	{ReasonCapacity, codes.ResourceExhausted, storagev1.ErrCapacity},

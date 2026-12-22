@@ -482,6 +482,9 @@ func (d *ACPDispatcher) ensureRestoredTaskTerminalProjection(
 		Execution: execution,
 		Delivery:  delivery,
 	}
+	if err := d.settleACPTeammateTurn(ctx, task, sourceUID, attempt.ID, fence, payload); err != nil {
+		return err
+	}
 	return enqueueDurableTaskTerminalProjectionForUID(ctx, d.Store, fence, task, sourceUID, payload)
 }
 
@@ -891,6 +894,11 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		} else if recovered {
 			return nil
 		}
+		if resumed, err := d.resumeStagedTeammateSettlement(ctx, task, attempt, fence); err != nil {
+			return err
+		} else if resumed {
+			return nil
+		}
 		const reason = "RuntimeLost"
 		message := "controller leadership changed after the prompt request-write boundary; outcome is unknown and was not replayed"
 		if requested := d.requestedCancellationMessage(ctx, task); requested != "" {
@@ -1260,6 +1268,9 @@ func (d *ACPDispatcher) recoverJournaledPromptTerminal(
 		fallthrough
 	default:
 		return false, nil
+	}
+	if err := d.requireTeammateWorkspaceValidation(ctx, task, attempt.ID, fence); err != nil {
+		return true, err
 	}
 	if err := d.transitionAttempt(
 		ctx, attempt.ID, fence, store.PromptExecutionSettling, store.PromptExecutionSucceeded,

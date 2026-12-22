@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -41,6 +42,7 @@ type ClientConfig struct {
 	Dataset        string
 	ServerRevision int
 	Families       []string
+	Capabilities   []string
 	Bulk           grpc.ClientConnInterface
 	MaxBlobBytes   int64
 	Limits         storagev1.ProviderLimits
@@ -56,6 +58,8 @@ type Client struct {
 	declared       map[string]bool
 	maxBlobBytes   int64
 	limits         storagev1.ProviderLimits
+	teammates      grpc.ClientConnInterface
+	teammateInbox  bool
 }
 
 type DialConfig struct {
@@ -110,6 +114,7 @@ func NewClient(conn grpc.ClientConnInterface, config ClientConfig) *Client {
 	return &Client{
 		stubs: newClientStubs(conn), bulk: newClientStubs(bulk), conn: direct, bulkConn: bulkDirect,
 		dataset: config.Dataset, serverRevision: revision, declared: declared, maxBlobBytes: maxBlob, limits: config.Limits,
+		teammates: conn, teammateInbox: slices.Contains(config.Capabilities, storagev1.TeammateInboxCapability),
 	}
 }
 

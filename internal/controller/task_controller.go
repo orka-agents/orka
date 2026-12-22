@@ -112,7 +112,8 @@ const (
 )
 
 type TaskReconciler struct {
-	Publisher *publisherservice.Client
+	TeammateTurns *ACPTeammateTurns
+	Publisher     *publisherservice.Client
 
 	MonitorStore store.RepositoryMonitorStore
 	client.Client

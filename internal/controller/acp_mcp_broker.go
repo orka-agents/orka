@@ -50,6 +50,7 @@ type ACPMCPAuthenticatedTask struct {
 	SessionName  string
 	Deadline     time.Time
 	ProviderKind string `json:"-"`
+	TeammateTurn bool   `json:"-"`
 }
 
 type acpMCPAuthenticatedTaskContextKey struct{}
@@ -811,6 +812,9 @@ type ACPMCPBrokerDependencies struct {
 	SubstrateMCPRouter      *workerexecutor.SubstrateMCPRouter
 	Connections             outboundaccess.ConnectionCredentialSource
 	ValidationRefusals      tools.RepositoryValidationBindingStore
+	TeammateInbox           TeammateBrokerInbox
+	TeammateMonitors        TeammateBrokerMonitorReader
+	TeammateAccess          TeammateBrokerAccessReviewer
 
 	EnforceTransactionCredentialAuth bool
 	TransactionCredentialReadScopes  []string
@@ -854,6 +858,16 @@ func NewProductionACPMCPBroker(dependencies ACPMCPBrokerDependencies) (*ACPMCPBr
 		ApprovalEvents: dependencies.ExecutionEvents, ApprovalSecrets: dependencies.KubeClient,
 		ValidationRefusals: dependencies.ValidationRefusals, ValidationReader: dependencies.Reader,
 	}
+	if dependencies.TeammateInbox != nil {
+		access := dependencies.TeammateAccess
+		if access == nil {
+			access = KubernetesTeammateBrokerAccessReviewer{Client: dependencies.KubeClient}
+		}
+		broker.Teammates = &TeammateBroker{
+			Reader: dependencies.Reader, Inbox: dependencies.TeammateInbox,
+			Monitors: dependencies.TeammateMonitors, Access: access,
+		}
+	}
 	if err := broker.Validate(); err != nil {
 		return nil, err
 	}
@@ -873,6 +887,7 @@ type ACPMCPBroker struct {
 	ApprovalPollInterval time.Duration
 	ValidationRefusals   tools.RepositoryValidationBindingStore
 	ValidationReader     client.Reader
+	Teammates            *TeammateBroker
 }
 
 func (b *ACPMCPBroker) Validate() error {
@@ -979,6 +994,10 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 	approvalRequired := request.Authorization.ApprovalPolicy.Requires(request.Call.ToolName)
 	promptCtx, stopPrompt := b.watchPromptAuthority(promptCtx, request, approvalRequired)
 	defer stopPrompt()
+	if requiresTeammateBroker(request, credentials) {
+		b.serveTeammateCall(promptCtx, outcome, request, descriptor, credentials)
+		return
+	}
 	if approvalRequired {
 		b.serveApprovedCall(w, promptCtx, request, descriptor, credentials)
 		return
@@ -1342,6 +1361,7 @@ func (r KubernetesACPMCPBrokerCredentialResolver) ResolveACPMCPBrokerCredentials
 	credentials.Task = ACPMCPAuthenticatedTask{
 		Name: task.Name, Namespace: task.Namespace, UID: string(task.UID),
 		ParentTaskID: labels.ParentTaskName(task.Labels, task.Annotations),
+		TeammateTurn: claimsTeammateBrokerTurn(task),
 	}
 	if task.Spec.SessionRef != nil {
 		credentials.Task.SessionName = task.Spec.SessionRef.Name

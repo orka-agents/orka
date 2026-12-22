@@ -67,6 +67,7 @@ type ServerConfig struct {
 type Server struct {
 	state         storagev1.StateProvider
 	artifacts     storagev1.ArtifactProvider
+	teammates     storagev1.TeammateInboxStore
 	dataset       datasetProvider
 	info          ServerInfo
 	authenticator Authenticator
@@ -95,6 +96,11 @@ func NewServer(config ServerConfig) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	teammates := servedTeammateInbox(config.State)
+	if teammates != nil {
+		families = append(families, TeammateInboxFamily)
+		slices.Sort(families)
+	}
 	info := config.Info
 	info.ProtocolRevision = ProtocolRevision
 	info.LibraryVersion = libraryVersion()
@@ -116,7 +122,7 @@ func NewServer(config ServerConfig) (*Server, error) {
 			maxBlob, storagev1.MaxArtifactBytes)
 	}
 	s := &Server{
-		state: config.State, artifacts: config.Artifacts, info: info, authenticator: config.Authenticator,
+		state: config.State, artifacts: config.Artifacts, teammates: teammates, info: info, authenticator: config.Authenticator,
 		logger: logger, observer: config.Observer, maxDuration: map[storagev1.CallClass]time.Duration{},
 		admission: map[storagev1.CallClass]chan struct{}{}, maxBlobBytes: maxBlob,
 		sameProvider: sameProvider(config.State, config.Artifacts), maxAge: config.DescriptionMaxAge,
@@ -155,6 +161,9 @@ func (s *Server) ServerOptions() []grpc.ServerOption {
 
 func (s *Server) Register(registrar grpc.ServiceRegistrar) {
 	s.registerServices(registrar)
+	if s.teammates != nil {
+		registrar.RegisterService(teammateServiceDesc(), s)
+	}
 }
 
 func (s *Server) Refresh(ctx context.Context) error {
@@ -178,8 +187,9 @@ func sameProvider(state storagev1.StateProvider, artifacts storagev1.ArtifactPro
 }
 
 type description struct {
-	dataset string
-	at      time.Time
+	dataset   string
+	at        time.Time
+	teammates bool
 }
 
 func (s *Server) freshDescriptionOf(dataset string) bool {
@@ -213,7 +223,7 @@ func (s *Server) describeNumbered(ctx context.Context) (storagev1.ProviderInfo, 
 		return storagev1.ProviderInfo{}, seq, err
 	}
 	if info.DatasetID == "" {
-		s.publish(ctx, seq, "", 0, "the storage provider reports no dataset ID", started)
+		s.publish(ctx, seq, "", 0, "the storage provider reports no dataset ID", started, false)
 		return storagev1.ProviderInfo{}, seq, errors.New("the storage provider reports no dataset ID")
 	}
 	reported := info.Contracts
@@ -224,7 +234,7 @@ func (s *Server) describeNumbered(ctx context.Context) (storagev1.ProviderInfo, 
 			return storagev1.ProviderInfo{}, seq, err
 		}
 		if artifacts.DatasetID != info.DatasetID {
-			s.publish(ctx, seq, "", 0, "the state and artifacts providers serve different datasets", started)
+			s.publish(ctx, seq, "", 0, "the state and artifacts providers serve different datasets", started, false)
 			return storagev1.ProviderInfo{}, seq, fmt.Errorf("the state provider serves dataset %q and the artifacts provider %q",
 				info.DatasetID, artifacts.DatasetID)
 		}
@@ -248,7 +258,14 @@ func (s *Server) describeNumbered(ctx context.Context) (storagev1.ProviderInfo, 
 	} else {
 		info.Limits.MaxArtifactBytes = min(max(info.Limits.MaxArtifactBytes, storagev1.MaxArtifactBytes), s.maxBlobBytes)
 	}
-	s.publish(ctx, seq, info.DatasetID, info.Limits.MaxArtifactBytes, "", started)
+	advertised := slices.Contains(info.Capabilities, storagev1.TeammateInboxCapability)
+	if advertised && s.teammates == nil {
+		advertised = false
+		info.Capabilities = slices.DeleteFunc(slices.Clone(info.Capabilities), func(capability string) bool {
+			return capability == storagev1.TeammateInboxCapability
+		})
+	}
+	s.publish(ctx, seq, info.DatasetID, info.Limits.MaxArtifactBytes, "", started, advertised)
 	return info, seq, nil
 }
 
@@ -275,7 +292,8 @@ func (s *Server) failedSince(seq uint64) bool {
 	return s.failed > seq
 }
 
-func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string, started time.Time) {
+func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string, started time.Time,
+	teammates bool) {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
 	if dataset == "" {
@@ -298,7 +316,7 @@ func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifa
 	if previous := s.datasetID.Swap(&dataset); previous != nil && *previous != dataset {
 		s.logger.WarnContext(ctx, "storage provider now serves another dataset", "previous", *previous, "dataset", dataset)
 	}
-	s.described.Store(&description{dataset: dataset, at: started})
+	s.described.Store(&description{dataset: dataset, at: started, teammates: teammates})
 }
 
 type datasetProvider struct {

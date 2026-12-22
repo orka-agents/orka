@@ -554,6 +554,7 @@ verify-static-mode-crds: ## Refuse workload deployment until the platform-owned 
 		skills.core.orka.ai \
 		substrateactorpools.core.orka.ai \
 		tasks.core.orka.ai \
+		teammates.core.orka.ai \
 		tools.core.orka.ai; do \
 		"$(KUBECTL)" get crd "$$crd" >/dev/null || { echo "missing shared CRD: $$crd; apply the platform-owned static-mode CRD wave before workloads" >&2; exit 1; }; \
 		"$(KUBECTL)" wait --for=condition=Established --timeout=60s "crd/$$crd" >/dev/null || { echo "shared CRD is not Established: $$crd" >&2; exit 1; }; \

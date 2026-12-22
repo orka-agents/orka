@@ -594,7 +594,7 @@ func (h *Handlers) permitAttentionTasks(c fiber.Ctx, action string, tasks []*cor
 }
 
 func (h *Handlers) attentionTaskPermitted(c fiber.Ctx, action string, task *corev1alpha1.Task) (bool, error) {
-	if ahpTaskHidden(GetUserInfo(c), task) {
+	if ui := GetUserInfo(c); ahpTaskHidden(ui, task) || h.teammateTaskHidden(c.Context(), ui, task) {
 		return false, nil
 	}
 	if !h.contextTokenAuthorization.Enabled() {

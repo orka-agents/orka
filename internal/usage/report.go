@@ -327,7 +327,7 @@ func measuredTasks(data store.UsageData, asOf time.Time) map[string]Task {
 			}
 		}
 		task.PhaseHistory = nil
-		task.Requester, task.AHPTurn = nil, false
+		task.Requester, task.AHPTurn, task.TeammateTurn = nil, false, false
 		if !task.StartedAt.After(asOf) {
 			tasks[taskKey(task.Namespace, task.TaskUID)] = Task{UsageTask: task, Measurements: []Measurement{}}
 		}

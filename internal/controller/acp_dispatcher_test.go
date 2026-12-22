@@ -313,6 +313,9 @@ func prepareBoundACPDispatcherTaskWithStoresForTest(
 	if len(epochs) > 0 {
 		binder.ControllerEpochManager = epochs[0]
 	}
+	if acpTeammateEvidence(task) {
+		binder.TeammateTurns = acpTeammateTestTurns(newFakeACPTeammateStore(task.Name, task.UID))
+	}
 	if taskRequestsExecutionWorkspace(task) {
 		installTestACPWorkspaceClass(t, binder)
 	}
@@ -4068,12 +4071,17 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 		}
 		writeDispatcherJSON(w, response)
 	})
-	mux.HandleFunc("GET "+harnessv2.CapabilitiesPath, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET "+harnessv2.CapabilitiesPath, func(w http.ResponseWriter, req *http.Request) {
+		var hosted harnessv2.ProviderHostedTools
+		if req.Header.Get(harnessv2.ProviderHostedToolsHeader) == "1" {
+			hosted = harnessv2.EnumeratedProviderHostedTools()
+		}
 		if options.onCapabilities != nil {
 			options.onCapabilities()
 		}
 		writeDispatcherJSON(w, harnessv2.CapabilitiesResponse{
-			Protocol: harnessv2.ProtocolVersion, Transport: "http+ndjson", ACPVersion: harnessv2.ACPProfileV1,
+			ProviderHostedTools: hosted,
+			Protocol:            harnessv2.ProtocolVersion, Transport: "http+ndjson", ACPVersion: harnessv2.ACPProfileV1,
 			RuntimeProfileDigest: digest, ProfileDigestSchemaVersion: harnessv2.ProfileDigestSchemaVersion,
 			AdapterDigests: profile.AdapterDigests, Limits: limits,
 			Provider: harnessv2.ProviderCapabilities{

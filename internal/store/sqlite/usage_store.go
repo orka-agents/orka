@@ -193,6 +193,7 @@ func mergeUsageTaskSnapshot(task *store.UsageTask, existing store.UsageTask) err
 	if existing.Requester != nil {
 		task.Requester = existing.Requester
 	}
+	task.TeammateTurn = task.TeammateTurn || existing.TeammateTurn
 	task.AHPTurn = task.AHPTurn || existing.AHPTurn
 	task.StartedAt = existing.StartedAt
 	if task.WorkID == "" {

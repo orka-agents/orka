@@ -89,8 +89,14 @@ func (h *Handlers) ListTaskEvents(c fiber.Ctx) error {
 		return err
 	}
 
+	response := NewListExecutionEventsResponse(namespace, events.ExecutionEventStreamTypeTask, taskName, query.afterSeq, latestSeq, listed)
+	if teammateTurnTask(task) {
+		for i := range listed {
+			response.Events[i] = teammateTurnEventResponse(listed[i])
+		}
+	}
 	success = true
-	return c.JSON(NewListExecutionEventsResponse(namespace, events.ExecutionEventStreamTypeTask, taskName, query.afterSeq, latestSeq, listed))
+	return c.JSON(response)
 }
 
 //nolint:gocyclo // Replay, reconnect, heartbeat, terminal, and post-terminal completion are one stream state machine.
@@ -131,6 +137,14 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 	namespace = strings.Clone(namespace)
 	taskName = strings.Clone(taskName)
 	liveEvents := h.liveEvents
+	writeEvent := writeExecutionEventSSEFrame
+	stillOwned := func() bool { return true }
+	if teammateTurnTask(task) {
+		live = false
+		writeEvent = writeTeammateTurnEventSSEFrame
+		requestCtx, caller := context.WithoutCancel(c.Context()), teammateStreamCaller(GetUserInfo(c))
+		stillOwned = func() bool { return h.teammateTurnOwned(requestCtx, caller, task) }
+	}
 
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
@@ -188,7 +202,7 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				log.Error(err, "failed to get task for event stream", "namespace", namespace, "task", taskName)
 				return false, false
 			}
-			return current, true
+			return current && stillOwned(), true
 		}
 		writeAvailable := func() bool {
 			listed, err := streamStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
@@ -237,7 +251,7 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				return completeDeleted()
 			}
 			for _, event := range listed {
-				if !writeExecutionEventSSEFrame(w, event) {
+				if !writeEvent(w, event) {
 					metrics.RecordExecutionEventStreamError("task", "write")
 					return false
 				}
@@ -249,7 +263,7 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				shouldWriteDiscoveredTerminal := len(query.eventTypes) == 0 && discovered.Seq > lastSeq
 				pendingTerminal = discovered
 				if shouldWriteDiscoveredTerminal {
-					if !writeExecutionEventSSEFrame(w, *discovered) {
+					if !writeEvent(w, *discovered) {
 						metrics.RecordExecutionEventStreamError("task", "write")
 						return false
 					}
@@ -676,12 +690,16 @@ func terminalExecutionEventForCompletion(
 }
 
 func writeExecutionEventSSEFrame(w *bufio.Writer, event store.ExecutionEvent) bool {
-	data, err := json.Marshal(NewExecutionEventResponse(event))
+	return writeExecutionEventResponseSSEFrame(w, NewExecutionEventResponse(event))
+}
+
+func writeExecutionEventResponseSSEFrame(w *bufio.Writer, response ExecutionEventResponse) bool {
+	data, err := json.Marshal(response)
 	if err != nil {
-		log.Error(err, "failed to marshal execution event for SSE", "eventID", event.ID)
+		log.Error(err, "failed to marshal execution event for SSE", "eventID", response.ID)
 		return true
 	}
-	if _, err := fmt.Fprintf(w, "id: %d\nevent: execution_event\ndata: %s\n\n", event.Seq, data); err != nil {
+	if _, err := fmt.Fprintf(w, "id: %d\nevent: execution_event\ndata: %s\n\n", response.Seq, data); err != nil {
 		return false
 	}
 	return true

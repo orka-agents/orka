@@ -31,7 +31,7 @@ func TestAdmittedCallsAnswerForTheDatasetTheyWereCheckedAgainst(t *testing.T) {
 	_, release, served, err := server.admit(ctx, &methodDeleteArtifacts)
 	require.NoError(t, err)
 	defer release()
-	server.publish(ctx, server.describeSeq.Add(1), "", 0, "the providers disagree", time.Now())
+	server.publish(ctx, server.describeSeq.Add(1), "", 0, "the providers disagree", time.Now(), false)
 	require.Empty(t, server.DatasetID())
 	require.Equal(t, []string{"dataset-a"}, server.responseHeader(served).Get(HeaderDataset))
 	require.Empty(t, server.responseHeader("").Get(HeaderDataset), "a refused call names the live dataset")
@@ -66,13 +66,13 @@ func TestAFailureThatFinishesAfterANewerSuccessStillRefusesOlderReads(t *testing
 	}{
 		{name: "a describe that fails", fail: func(_ context.Context, server *Server, seq uint64) { server.expire(seq) }},
 		{name: "providers that disagree", fail: func(ctx context.Context, server *Server, seq uint64) {
-			server.publish(ctx, seq, "", 0, "the providers disagree", time.Now())
+			server.publish(ctx, seq, "", 0, "the providers disagree", time.Now(), false)
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server, err := NewServer(ServerConfig{Artifacts: describeOnly{dataset: "dataset-a"}, DescriptionMaxAge: time.Hour})
 			require.NoError(t, err)
-			server.publish(t.Context(), 3, "dataset-a", 0, "", time.Now())
+			server.publish(t.Context(), 3, "dataset-a", 0, "", time.Now(), false)
 			tt.fail(t.Context(), server, 2)
 
 			require.True(t, server.failedSince(1), "a read whose description started before the failed one is refused")

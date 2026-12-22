@@ -53,7 +53,7 @@ func TestNativeSessionCapabilitiesNegotiatedForStrictOlderClients(t *testing.T) 
 			response := httptest.NewRecorder()
 			server.Handler().ServeHTTP(response, request)
 			require.Equal(t, http.StatusOK, response.Code)
-			require.Equal(t, harnessv2.NativeSessionLimitsHeader+", "+OperatorAccessCapabilityHeader+", "+harnessv2.WorkspaceMergeHeader, response.Header().Get("Vary"))
+			require.Equal(t, harnessv2.NativeSessionLimitsHeader+", "+OperatorAccessCapabilityHeader+", "+harnessv2.WorkspaceMergeHeader+", "+harnessv2.ProviderHostedToolsHeader, response.Header().Get("Vary"))
 			var old legacyNativeCapabilities
 			decoder := json.NewDecoder(bytes.NewReader(response.Body.Bytes()))
 			decoder.DisallowUnknownFields()

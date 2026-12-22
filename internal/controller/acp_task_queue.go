@@ -120,6 +120,11 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if attempt != nil && !queuedPromptAttemptMatchesTask(attempt, task) {
 		return ctrl.Result{}, fmt.Errorf("%w: ACP PromptAttempt does not match the queued Task", store.ErrConflict)
 	}
+	if bound.body.Teammate != nil {
+		if result, err, handled := r.admitQueuedACPTeammateTurn(ctx, task, bound, attempt); handled {
+			return result, err
+		}
+	}
 	plan := bound.plan
 	var delivery acpRuntimeDeliverySelection
 	if !externalDispatch {
@@ -660,19 +665,19 @@ func acpRuntimeDeliveryPlanForSelectedPool(
 			return ACPRuntimePlan{}, errors.New("selected workspace RuntimePool identity or image does not match the immutable execution snapshot")
 		}
 	} else {
-		identity, err := acpDomainDigest("runtime-pool-identity", map[string]string{
-			acpRuntimePoolIdentityProfileDigestKey: string(plan.Digest),
-			acpRuntimePoolIdentityRuntimeImageKey:  strings.TrimSpace(pool.Spec.Runtime.Image),
-		})
+		selected, err := acpRuntimePlanWithImage(plan, pool.Spec.Runtime.Image)
 		if err != nil {
 			return ACPRuntimePlan{}, err
 		}
-		if pool.Name != acpRuntimePoolName(plan.Profile.ProviderKind, harnessv2.ProfileDigest(identity)) {
+		if pool.Name != selected.PoolName {
 			return ACPRuntimePlan{}, errors.New("selected ACP RuntimePool name does not match its immutable image and profile")
 		}
 	}
 	plan.PoolName = pool.Name
 	plan.Image = strings.TrimSpace(pool.Spec.Runtime.Image)
+	if err := requireACPRuntimePoolTrustDomain(pool, plan); err != nil {
+		return ACPRuntimePlan{}, fmt.Errorf("validate selected ACP RuntimePool trust domain: %w", err)
+	}
 	return plan, nil
 }
 
@@ -1044,7 +1049,7 @@ func (r *TaskReconciler) projectDurableACPPlanningFailure(
 	}
 	reason := corev1alpha1.TaskExecutionReason(attempt.TerminalReason)
 	if reason != acpInvalidRuntimeProfileReason &&
-		reason != corev1alpha1.TaskExecutionReason("InvalidWorkspace") {
+		reason != corev1alpha1.TaskExecutionReason("InvalidWorkspace") && !acpTeammateRefusalReason(reason) {
 		return false, ctrl.Result{}, nil
 	}
 	message := strings.TrimSpace(attempt.OutcomeMarker)
@@ -1562,10 +1567,15 @@ func (r *TaskReconciler) ensureACPRuntimePoolDemand(
 	if plan.Workspace != nil && (plan.Workspace.Class == nil || plan.Workspace.Class.ControllerName == "") {
 		return nil, false, store.ValidationErrorf("new workspace RuntimePools require an external provider class; legacy bindings are cleanup-only")
 	}
+	trustIdentity, err := acpRuntimePoolTrustIdentity(namespace, plan)
+	if err != nil {
+		return nil, false, store.ValidationErrorf("plan RuntimePool %s trust domain: %v", plan.PoolName, err)
+	}
+	poolReader := r.acpRuntimePoolReader(plan)
 	pool := &corev1alpha1.RuntimePool{}
 	key := types.NamespacedName{Namespace: namespace, Name: plan.PoolName}
 	poolPreexisting := true
-	err := r.Get(ctx, key, pool)
+	err = poolReader.Get(ctx, key, pool)
 	if apierrors.IsNotFound(err) {
 
 		if !allowCreate {
@@ -1634,11 +1644,12 @@ func (r *TaskReconciler) ensureACPRuntimePoolDemand(
 		pool = &corev1alpha1.RuntimePool{
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace: namespace, Name: plan.PoolName,
-				Annotations: annotations,
-				Labels:      poolLabels,
+				Annotations:     annotations,
+				Labels:          poolLabels,
+				OwnerReferences: acpRuntimePoolOwnerReferences(plan),
 			},
 			Spec: corev1alpha1.RuntimePoolSpec{
-				TrustDomain:             corev1alpha1.RuntimePoolTrustDomain{Namespace: namespace, Identity: "namespace:" + namespace},
+				TrustDomain:             corev1alpha1.RuntimePoolTrustDomain{Namespace: namespace, Identity: trustIdentity},
 				RuntimeNamespace:        poolRuntimeNamespace,
 				Runtime:                 corev1alpha1.RuntimePoolRuntimeSpec{Image: plan.Image, Profile: RuntimePoolProfileFromPlan(plan)},
 				ExecutionWorkspace:      executionWorkspace,
@@ -1652,7 +1663,7 @@ func (r *TaskReconciler) ensureACPRuntimePoolDemand(
 			if !apierrors.IsAlreadyExists(createErr) {
 				return nil, false, fmt.Errorf("create RuntimePool: %w", createErr)
 			}
-			if getErr := r.Get(ctx, key, pool); getErr != nil {
+			if getErr := poolReader.Get(ctx, key, pool); getErr != nil {
 				return nil, false, getErr
 			}
 			err = nil
@@ -1675,6 +1686,9 @@ func (r *TaskReconciler) ensureACPRuntimePoolDemand(
 			"the already-bound RuntimePool %s was replaced with a different object; create a new Task for the upgraded runtime",
 			plan.PoolName,
 		)
+	}
+	if err := requireACPRuntimePoolTrustDomain(pool, plan); err != nil {
+		return nil, false, store.ValidationErrorf("RuntimePool %s cannot serve the queued Task: %v", pool.Name, err)
 	}
 	if !acpRuntimePoolWorkspaceMatchesPlan(pool, plan) {
 		if plan.Workspace != nil && plan.Workspace.ReusePolicy == corev1alpha1.WorkspaceReusePolicySession {

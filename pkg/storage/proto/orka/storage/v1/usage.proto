@@ -97,6 +97,7 @@ message UsageTask {
   UsageGatewayOwner gateway_owner = 17;
   UsageRequester requester = 18;
   bool ahp_turn = 19;
+  bool teammate_turn = 20;
 }
 
 message UsageRequester {

@@ -26,6 +26,11 @@ func (d *ACPDispatcher) recoverAbandonedWorkspaceValidation(ctx context.Context,
 	if err != nil {
 		return err
 	}
+	if runtimePoolDedicatedToTeammate(pool) || acpTeammateEvidence(task) {
+		if err := d.requireRecoveredValidationPool(ctx, task, taskUID, pool); err != nil {
+			return err
+		}
+	}
 	runtimeClient, runtimeFence, err := d.runtimePoolRetainedCleanupClient(ctx, task, taskUID, pool, owner, false)
 	if err != nil {
 		return err
@@ -163,9 +168,27 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 	return requireAgentRuntimeRecoveryFence(ctx, d.Store, fence)
 }
 
-func (d *ACPDispatcher) recoveredValidationWorkspace(ctx context.Context, task *corev1alpha1.Task, taskUID types.UID) (harnessv2.WorkspaceBaseline, harnessv2.WorkspaceSpec, error) {
-	fail := func(err error) (harnessv2.WorkspaceBaseline, harnessv2.WorkspaceSpec, error) {
-		return harnessv2.WorkspaceBaseline{}, harnessv2.WorkspaceSpec{}, err
+func (d *ACPDispatcher) requireRecoveredValidationPool(ctx context.Context, task *corev1alpha1.Task, taskUID types.UID, pool *corev1alpha1.RuntimePool) error {
+	if pool == nil {
+		return fmt.Errorf("%w: abandoned validation requires its original RuntimePool", store.ErrConflict)
+	}
+	_, plan, err := d.recoveredValidationSnapshot(ctx, task, taskUID)
+	if err != nil {
+		return err
+	}
+	selected, err := acpRuntimePlanWithImage(plan, pool.Spec.Runtime.Image)
+	if err != nil {
+		return fmt.Errorf("%w: abandoned validation RuntimePool plan: %w", store.ErrConflict, err)
+	}
+	if err := requireACPRuntimePoolTrustDomain(pool, selected); err != nil {
+		return fmt.Errorf("%w: abandoned validation RuntimePool trust domain: %w", store.ErrConflict, err)
+	}
+	return nil
+}
+
+func (d *ACPDispatcher) recoveredValidationSnapshot(ctx context.Context, task *corev1alpha1.Task, taskUID types.UID) (agentExecutionSnapshotBody, ACPRuntimePlan, error) {
+	fail := func(err error) (agentExecutionSnapshotBody, ACPRuntimePlan, error) {
+		return agentExecutionSnapshotBody{}, ACPRuntimePlan{}, err
 	}
 	if task == nil || task.Status.Execution == nil || d.Snapshots == nil {
 		return fail(fmt.Errorf("%w: workspace recovery requires an immutable execution snapshot", store.ErrConflict))
@@ -186,12 +209,23 @@ func (d *ACPDispatcher) recoveredValidationWorkspace(ctx context.Context, task *
 	if err != nil {
 		return fail(err)
 	}
-	_, _, _, err = validateAgentExecutionSnapshot(binding, snapshot, body)
+	plan, _, _, err := validateAgentExecutionSnapshot(binding, snapshot, body)
 	if err != nil {
 		return fail(err)
 	}
 	if body.ExecutionWorkspace != nil || body.PoolName != task.Status.Execution.RuntimePoolName || body.ProfileDigest != binding.RuntimeProfileDigest {
 		return fail(fmt.Errorf("%w: workspace recovery does not match the original managed pool", store.ErrConflict))
+	}
+	return body, plan, nil
+}
+
+func (d *ACPDispatcher) recoveredValidationWorkspace(ctx context.Context, task *corev1alpha1.Task, taskUID types.UID) (harnessv2.WorkspaceBaseline, harnessv2.WorkspaceSpec, error) {
+	fail := func(err error) (harnessv2.WorkspaceBaseline, harnessv2.WorkspaceSpec, error) {
+		return harnessv2.WorkspaceBaseline{}, harnessv2.WorkspaceSpec{}, err
+	}
+	body, _, err := d.recoveredValidationSnapshot(ctx, task, taskUID)
+	if err != nil {
+		return fail(err)
 	}
 	frozen := task.DeepCopy()
 	frozen.Spec.Workspace = body.Workspace.DeepCopy()
@@ -224,7 +258,7 @@ func (d *ACPDispatcher) recoveredValidationWorkspace(ctx context.Context, task *
 	if err := workspace.Validate(); err != nil {
 		return fail(err)
 	}
-	digest, err = acpRuntimeWorkspaceBindingDigest(sourceRef, workspace)
+	digest, err := acpRuntimeWorkspaceBindingDigest(sourceRef, workspace)
 	if err != nil {
 		return fail(fmt.Errorf("%w: recovered baseline differs from the frozen runtime workspace", store.ErrConflict))
 	}

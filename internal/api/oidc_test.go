@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -60,6 +61,7 @@ type testOIDCTokenOptions struct {
 	Groups     []string
 	Roles      []string
 	RealmRoles []string
+	Claims     map[string]any
 }
 
 func newTestOIDCProvider(t *testing.T) *testOIDCProvider {
@@ -181,6 +183,7 @@ func (p *testOIDCProvider) issueToken(t *testing.T, opts testOIDCTokenOptions) s
 	if opts.RealmRoles != nil {
 		claims["realm_access"] = map[string]any{"roles": opts.RealmRoles}
 	}
+	maps.Copy(claims, opts.Claims)
 
 	headerPart := mustBase64JSON(t, header)
 	claimsPart := mustBase64JSON(t, claims)

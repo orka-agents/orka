@@ -90,6 +90,7 @@ func newRootCmd() *cobra.Command {
 	cmd.AddCommand(newAgentRuntimeCmd())
 	cmd.AddCommand(newSubstrateCmd())
 	cmd.AddCommand(newGatewayCmd())
+	cmd.AddCommand(newTeammateCmd())
 
 	return cmd
 }

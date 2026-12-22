@@ -92,6 +92,7 @@ type mcpServer struct {
 	replayHeaders   []string
 	resultWait      time.Duration
 	createdTaskWait time.Duration
+	teammates       bool
 }
 
 type mcpRequest struct {
@@ -523,7 +524,7 @@ func (m *mcpServer) dispatch(call *mcpCall) (any, error) {
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{mcpFieldTools: mcpToolDefinitions()}, nil
+		return map[string]any{mcpFieldTools: m.toolDefinitions()}, nil
 	case mcpMethodToolsCall:
 		return m.callTool(call)
 	case "tasks/get":

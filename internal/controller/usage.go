@@ -33,6 +33,7 @@ type usageTaskRetentionKey struct {
 	requesterIssuer  string
 	requesterSubject string
 	ahpTurn          bool
+	teammateTurn     bool
 	deleting         bool
 }
 
@@ -49,6 +50,7 @@ func usageTaskRetentionKeyFor(task *corev1alpha1.Task, snapshot store.UsageTask)
 		startedAt:       snapshot.StartedAt.UTC().UnixNano(),
 		phaseObservedAt: snapshot.PhaseObservedAt.UTC().UnixNano(),
 		ahpTurn:         snapshot.AHPTurn,
+		teammateTurn:    snapshot.TeammateTurn,
 		deleting:        !task.DeletionTimestamp.IsZero(),
 	}
 	if snapshot.GatewayOwner != nil {
@@ -128,6 +130,7 @@ func usageTaskSnapshot(task *corev1alpha1.Task) store.UsageTask {
 		result.GatewayOwner = &store.UsageGatewayOwner{Namespace: owner.GatewayNamespace, NamespaceUID: owner.NamespaceUID,
 			Name: owner.GatewayName, UID: owner.GatewayUID}
 	}
+	result.TeammateTurn = acpTeammateEvidence(task)
 	result.AHPTurn = task.Labels[labels.LabelAHPTurn] == labels.LabelAHPTurnValue
 	ahpSession := strings.HasPrefix(strings.TrimSpace(result.SessionName), labels.AHPNamePrefix)
 	if requester := task.Spec.RequestedBy; requester != nil && (result.AHPTurn || ahpSession) {

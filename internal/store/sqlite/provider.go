@@ -47,6 +47,7 @@ func (s *Store) Describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 	}
 	return storagev1.ProviderInfo{
 		ContractVersion: storagev1.ContractVersion,
+		Capabilities:    []string{storagev1.TeammateInboxCapability},
 		Contracts:       []string{storagev1.StateContract, storagev1.ArtifactsContract},
 		DatasetID:       record.id,
 		DatasetOrigin:   storagev1.DatasetOrigin(record.origin),

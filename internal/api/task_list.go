@@ -367,7 +367,7 @@ func (h *Handlers) cachedTaskSnapshot(c fiber.Ctx, opts *client.ListOptions) ([]
 	for i := range taskList.Items {
 		tasks[i] = &taskList.Items[i]
 	}
-	return tasks, nil
+	return h.withoutHiddenTeammateTurns(c, tasks), nil
 }
 
 func (h *Handlers) listTasksFromReader(
@@ -386,7 +386,7 @@ func (h *Handlers) listTasksFromReader(
 		for i := range taskList.Items {
 			tasks[i] = &taskList.Items[i]
 		}
-		readable, err := access.readable(query.selectMatching(tasks))
+		readable, err := access.readable(query.selectMatching(h.withoutHiddenTeammateTurns(c, tasks)))
 		if err != nil {
 			return nil, "", err
 		}
@@ -599,13 +599,13 @@ func renderTaskList(view string, tasks []*corev1alpha1.Task) any {
 	if view == taskListViewSummary {
 		items := make([]taskSummary, len(tasks))
 		for i, task := range tasks {
-			items[i] = summarizeTask(task)
+			items[i] = summarizeTask(visibleTaskView(task))
 		}
 		return items
 	}
 	items := make([]corev1alpha1.Task, len(tasks))
 	for i, task := range tasks {
-		items[i] = *task
+		items[i] = *visibleTaskView(task)
 		items[i].ManagedFields = nil
 	}
 	return items

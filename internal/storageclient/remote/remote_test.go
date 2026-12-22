@@ -175,7 +175,7 @@ func TestOpenFailureReasons(t *testing.T) {
 		{name: "protocol revision below what a partial wire requires", reason: storageconfig.ReasonAdapterIncompatible,
 			mention: "ControllerEpochAdvancer", options: atRevision(3, true)},
 		{name: "older protocol revision without a family every controller needs", reason: storageconfig.ReasonAdapterIncompatible,
-			mention: "GatewayEventStore", options: atRevision(wire.ProtocolRevision-1, true)},
+			mention: "GatewayEventStore", options: atRevision(12, true)},
 		{name: "no declared families", reason: storageconfig.ReasonAdapterIncompatible, mention: "declares no contract families",
 			options: func(t *testing.T) remote.Options {
 				store := remotetest.OpenSQLite(t)

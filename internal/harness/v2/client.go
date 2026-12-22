@@ -178,13 +178,28 @@ func (c *Client) Health(ctx context.Context) (*HealthResponse, error) {
 }
 
 func (c *Client) Capabilities(ctx context.Context) (*CapabilitiesResponse, error) {
+	return c.negotiateCapabilities(ctx, false)
+}
+
+func (c *Client) CapabilitiesWithProviderHostedTools(ctx context.Context) (*CapabilitiesResponse, error) {
+	return c.negotiateCapabilities(ctx, true)
+}
+
+func (c *Client) negotiateCapabilities(ctx context.Context, providerHostedTools bool) (*CapabilitiesResponse, error) {
 	const operation = "capabilities"
+	optIns := []string{NativeSessionLimitsHeader, WorkspaceMergeHeader}
+	if providerHostedTools {
+		optIns = append(optIns, ProviderHostedToolsHeader)
+	}
 	var response CapabilitiesResponse
-	if err := c.getJSON(ctx, operation, CapabilitiesPath, false, &response); err != nil {
+	if err := c.getJSON(ctx, operation, CapabilitiesPath, false, &response, optIns...); err != nil {
 		return nil, err
 	}
 	if err := response.Validate(); err != nil {
 		return nil, c.protocolError(operation, 0, err)
+	}
+	if !providerHostedTools && !response.ProviderHostedTools.IsZero() {
+		return nil, c.protocolError(operation, 0, fmt.Errorf("runtime returned providerHostedTools without an opt-in request"))
 	}
 	c.limitsMu.Lock()
 	c.limits = response.Limits
@@ -369,11 +384,11 @@ func mutate[Resp any](
 	return &response, nil
 }
 
-func (c *Client) getJSON(ctx context.Context, operation, relative string, authenticated bool, out any) error {
-	return c.getJSONWithCapability(ctx, operation, relative, authenticated, "", out)
+func (c *Client) getJSON(ctx context.Context, operation, relative string, authenticated bool, out any, optIns ...string) error {
+	return c.getJSONWithCapability(ctx, operation, relative, authenticated, "", out, optIns...)
 }
 
-func (c *Client) getJSONWithCapability(ctx context.Context, operation, relative string, authenticated bool, capability string, out any) error {
+func (c *Client) getJSONWithCapability(ctx context.Context, operation, relative string, authenticated bool, capability string, out any, optIns ...string) error {
 	if c == nil {
 		return clientError(operation, ClientErrorConfiguration, "client is nil", ErrClientConfiguration)
 	}
@@ -388,9 +403,8 @@ func (c *Client) getJSONWithCapability(ctx context.Context, operation, relative 
 		return c.validationError(operation, err)
 	}
 	setCommonHeaders(req, "application/json")
-	if operation == "capabilities" {
-		req.Header.Set(NativeSessionLimitsHeader, "1")
-		req.Header.Set(WorkspaceMergeHeader, "1")
+	for _, header := range optIns {
+		req.Header.Set(header, "1")
 	}
 	if authenticated {
 		req.Header.Set("Authorization", "Bearer "+c.controllerBearer)

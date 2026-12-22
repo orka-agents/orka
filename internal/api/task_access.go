@@ -67,6 +67,9 @@ func (a taskAccess) loadAuthorized(c fiber.Ctx, action, namespace, taskName stri
 	if err != nil {
 		return nil, err
 	}
+	if err := a.h.authorizeTeammateTurn(c.Context(), GetUserInfo(c), action, task); err != nil {
+		return nil, err
+	}
 	if err := a.h.authorizeContextTokenLoadedTask(c, action, task); err != nil {
 		return nil, err
 	}
@@ -100,6 +103,9 @@ func (a taskAccess) loadReadableForContextToken(c fiber.Ctx, action, namespace, 
 	}
 	task, err := a.load(c, namespace, taskName)
 	if err != nil {
+		return nil, err
+	}
+	if err := a.h.authorizeTeammateTurn(c.Context(), ui, action, task); err != nil {
 		return nil, err
 	}
 	if contextTokenCaller {
