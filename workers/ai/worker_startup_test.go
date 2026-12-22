@@ -18,14 +18,14 @@ import (
 )
 
 func TestRunStoresTheConsolidationReportAsTheTaskResult(t *testing.T) {
-	stored := ""
+	stored := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/begin"):
 			_, _ = io.WriteString(w, `{"status":"skipped","report":{"status":"skipped","skippedReason":"too few Sessions"}}`)
 		case strings.HasPrefix(r.URL.Path, "/internal/v1/results/"):
 			body, _ := io.ReadAll(r.Body)
-			stored = string(body)
+			stored <- string(body)
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -37,7 +37,12 @@ func TestRunStoresTheConsolidationReportAsTheTaskResult(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	t.Setenv(workerenv.MemoryConsolidationMode, "DryRun")
 	require.NoError(t, run(""))
-	require.Contains(t, stored, "too few Sessions")
+	select {
+	case body := <-stored:
+		require.Contains(t, body, "too few Sessions")
+	default:
+		t.Fatal("no Task result was stored")
+	}
 }
 
 func preserveConnectorState(t *testing.T) {
@@ -59,6 +64,7 @@ func TestLoadWorkerToolsMarksOnlyConnectorBackedTools(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.True(t, isConnectorBackedTool(loaded["gh_search"]))
+	require.NotNil(t, loaded["plain"])
 	require.False(t, isConnectorBackedTool(loaded["plain"]))
 	require.True(t, connectorBackedToolNames["gh_search"], "the controller must make this call")
 	require.False(t, connectorBackedToolNames["plain"])

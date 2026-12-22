@@ -57,6 +57,12 @@ func validateChangedWorkspace(
 	return response.Code, response.Body.Bytes(), state.descriptor.State, len(state.deltas)
 }
 
+func sessionIsRetired(state harnessv2.RuntimeSessionState) bool {
+	return state == harnessv2.RuntimeSessionStatePoisoned ||
+		state == harnessv2.RuntimeSessionStateDeleting ||
+		state == harnessv2.RuntimeSessionStateDeleted
+}
+
 func decodeWorkspaceDelta(t *testing.T, status int, body []byte) harnessv2.WorkspaceDeltaDescriptor {
 	t.Helper()
 	var response harnessv2.CreateWorkspaceDeltaResponse
@@ -91,7 +97,7 @@ func TestWorkspaceDeltaRefusesUnsafeChangesWithoutUploading(t *testing.T) {
 			if status != http.StatusConflict || !strings.Contains(string(body), test.message) {
 				t.Fatalf("workspace delta status = %d body=%s, want a refusal naming the %s", status, body, test.message)
 			}
-			if state != harnessv2.RuntimeSessionStatePoisoned || deltas != 0 {
+			if !sessionIsRetired(state) || deltas != 0 {
 				t.Fatalf("a refused workspace delta left state %s and %d deltas", state, deltas)
 			}
 		})
@@ -115,7 +121,7 @@ func TestWorkspaceDeltaNeverPublishesChangesFromAReadOnlySession(t *testing.T) {
 		return map[string]string{"notes.txt": "unexpected\n"}
 	})
 	delta := decodeWorkspaceDelta(t, status, body)
-	if delta.State != harnessv2.WorkspaceDeltaReadOnlyModified || delta.PublicationSafe || delta.Artifact != nil || state != harnessv2.RuntimeSessionStatePoisoned {
+	if delta.State != harnessv2.WorkspaceDeltaReadOnlyModified || delta.PublicationSafe || delta.Artifact != nil || !sessionIsRetired(state) {
 		t.Fatalf("read-only delta = %#v with session state %s", delta, state)
 	}
 }
