@@ -58,6 +58,7 @@ const (
 	teammateMaxTimeZoneLength    = 64
 	teammateMaxMonitors          = 32
 	teammateMaxTools             = 64
+	teammateMaxEvents            = 8
 )
 
 var (
@@ -210,10 +211,51 @@ type TeammateChannels struct {
 	Delegates *TeammateReserved `json:"delegates,omitempty"`
 }
 
-// TeammateWake configures scheduled wakes and bounds turns.
+// TeammateEventSubscription approves one ServiceAccount to wake a Teammate with
+// one type of event. The event is a private signal and carries no content.
+type TeammateEventSubscription struct {
+	// Name identifies the subscription. It is the only part of the event that
+	// the Teammate sees.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// Source is the exact event source to accept, as a lowercase DNS subdomain.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Source string `json:"source"`
+
+	// Type is the exact event type to accept, as a lowercase DNS subdomain.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Type string `json:"type"`
+
+	// ServiceAccountName names the ServiceAccount in the Teammate's namespace
+	// that may send the event. It also needs permission to create
+	// teammates/events for this Teammate, and it must differ from
+	// spec.serviceAccountName.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	ServiceAccountName string `json:"serviceAccountName"`
+
+	// ActiveUntil is when the subscription stops accepting events. A past time
+	// disables it.
+	// +kubebuilder:validation:Required
+	ActiveUntil metav1.Time `json:"activeUntil"`
+}
+
+// TeammateWake configures scheduled and event wakes and bounds turns.
 type TeammateWake struct {
 	// Schedule is a five-field cron expression for scheduled wakes. When
-	// omitted, only messages wake the Teammate.
+	// omitted, only messages and subscribed events wake the Teammate.
 	// +kubebuilder:validation:MaxLength=128
 	// +kubebuilder:validation:Pattern=`^[0-9A-Za-z*/,?-]+( +[0-9A-Za-z*/,?-]+){4}$`
 	// +optional
@@ -227,16 +269,25 @@ type TeammateWake struct {
 	// +optional
 	TimeZone string `json:"timeZone,omitempty"`
 
-	// MaxTurnsPerHour limits scheduled wakes and handover turns in an hour.
-	// Defaults to 6, which is also the most allowed.
+	// Events lists the events that may wake the Teammate. When omitted, no
+	// event wakes it.
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:XValidation:rule="self.all(a, self.exists_one(b, b.serviceAccountName == a.serviceAccountName && b.source == a.source && b.type == a.type))",message="events must not repeat a serviceAccountName, source and type"
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Events []TeammateEventSubscription `json:"events,omitempty"`
+
+	// MaxTurnsPerHour limits scheduled wakes, event wakes and handover turns in
+	// an hour. Defaults to 6, which is also the most allowed.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=6
 	// +kubebuilder:default=6
 	// +optional
 	MaxTurnsPerHour *int32 `json:"maxTurnsPerHour,omitempty"`
 
-	// MaxTurnsPerDay limits scheduled wakes and handover turns in a day.
-	// Defaults to 48, which is also the most allowed.
+	// MaxTurnsPerDay limits scheduled wakes, event wakes and handover turns in
+	// a day. Defaults to 48, which is also the most allowed.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=48
 	// +kubebuilder:default=48
@@ -281,6 +332,7 @@ type TeammateContinuity struct {
 // +kubebuilder:validation:XValidation:rule="self.owner == oldSelf.owner",message="owner is immutable; create a new Teammate for a different owner"
 // +kubebuilder:validation:XValidation:rule="self.agentRef == oldSelf.agentRef",message="agentRef is immutable"
 // +kubebuilder:validation:XValidation:rule="self.serviceAccountName == oldSelf.serviceAccountName",message="serviceAccountName is immutable"
+// +kubebuilder:validation:XValidation:rule="!has(self.wake) || !has(self.wake.events) || self.wake.events.all(e, e.serviceAccountName != self.serviceAccountName)",message="wake.events must not name the Teammate's own serviceAccountName"
 // +kubebuilder:validation:XValidation:rule="!has(self.autonomy)",message="autonomy is reserved and must not be set"
 // +kubebuilder:validation:XValidation:rule="!has(self.accountableFor)",message="accountableFor is reserved and must not be set"
 // +kubebuilder:validation:XValidation:rule="!has(self.identity)",message="identity is reserved and must not be set"
@@ -321,7 +373,7 @@ type TeammateSpec struct {
 	// +optional
 	Channels TeammateChannels `json:"channels,omitempty"`
 
-	// Wake configures scheduled wakes and turn limits.
+	// Wake configures scheduled wakes, event wakes and turn limits.
 	// +kubebuilder:default={}
 	// +optional
 	Wake TeammateWake `json:"wake,omitempty"`
@@ -481,6 +533,7 @@ func ValidateTeammate(teammate *Teammate) field.ErrorList {
 	errs = append(errs, validateTeammatePurview(path.Child("purview"), spec.Purview)...)
 	errs = append(errs, validateTeammateRange(path.Child("channels", "maxMessagesPerSenderPerHour"), spec.Channels.MaxMessagesPerSenderPerHour, 1, 1000)...)
 	errs = append(errs, validateTeammateWake(path.Child("wake"), spec.Wake)...)
+	errs = append(errs, validateTeammateEvents(path.Child("wake", "events"), spec.Wake.Events, spec.ServiceAccountName)...)
 	continuity := path.Child("continuity")
 	errs = append(errs, validateTeammateRange(continuity.Child("rotateAtMessages"), spec.Continuity.RotateAtMessages, 2, 1000)...)
 	errs = append(errs, validateTeammateDuration(continuity.Child("maxAge"), spec.Continuity.MaxAge, time.Hour, 8760*time.Hour)...)
@@ -555,6 +608,48 @@ func validateTeammateWake(path *field.Path, wake TeammateWake) field.ErrorList {
 	errs = append(errs, validateTeammateRange(path.Child("maxTurnsPerHour"), wake.MaxTurnsPerHour, 1, 6)...)
 	errs = append(errs, validateTeammateRange(path.Child("maxTurnsPerDay"), wake.MaxTurnsPerDay, 1, 48)...)
 	return append(errs, validateTeammateDuration(path.Child("turnTimeout"), wake.TurnTimeout, time.Nanosecond, time.Hour)...)
+}
+
+func validateTeammateEvents(path *field.Path, events []TeammateEventSubscription, dedicatedServiceAccount string) field.ErrorList {
+	if len(events) > teammateMaxEvents {
+		return field.ErrorList{field.TooMany(path, len(events), teammateMaxEvents)}
+	}
+	var errs field.ErrorList
+	names := make(map[string]struct{}, len(events))
+	senders := make(map[[3]string]struct{}, len(events))
+	for i, event := range events {
+		eventPath := path.Index(i)
+		errs = append(errs, validateTeammateEvent(eventPath, event)...)
+		if event.ServiceAccountName != "" && event.ServiceAccountName == dedicatedServiceAccount {
+			errs = append(errs, field.Invalid(eventPath.Child("serviceAccountName"), event.ServiceAccountName, "must differ from spec.serviceAccountName"))
+		}
+		if _, duplicate := names[event.Name]; duplicate {
+			errs = append(errs, field.Duplicate(eventPath.Child("name"), event.Name))
+		}
+		names[event.Name] = struct{}{}
+		sender := [3]string{event.ServiceAccountName, event.Source, event.Type}
+		if _, duplicate := senders[sender]; duplicate {
+			errs = append(errs, field.Duplicate(eventPath, strings.Join(sender[:], ", ")))
+		}
+		senders[sender] = struct{}{}
+	}
+	return errs
+}
+
+func validateTeammateEvent(path *field.Path, event TeammateEventSubscription) field.ErrorList {
+	var errs field.ErrorList
+	if event.Name == "" {
+		errs = append(errs, field.Required(path.Child("name"), ""))
+	} else if problems := validation.IsDNS1035Label(event.Name); len(problems) > 0 {
+		errs = append(errs, field.Invalid(path.Child("name"), event.Name, strings.Join(problems, "; ")))
+	}
+	errs = append(errs, validateTeammateObjectName(path.Child("source"), event.Source)...)
+	errs = append(errs, validateTeammateObjectName(path.Child("type"), event.Type)...)
+	errs = append(errs, validateTeammateObjectName(path.Child("serviceAccountName"), event.ServiceAccountName)...)
+	if event.ActiveUntil.IsZero() {
+		errs = append(errs, field.Required(path.Child("activeUntil"), ""))
+	}
+	return errs
 }
 
 func validateTeammateSchedule(path *field.Path, schedule string) field.ErrorList {

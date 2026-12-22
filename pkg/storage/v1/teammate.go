@@ -6,7 +6,12 @@ import (
 	"time"
 )
 
-const TeammateInboxCapability = "teammateInbox.v1"
+const (
+	TeammateInboxCapability  = "teammateInbox.v1"
+	TeammateEventsCapability = "teammateEvents.v1"
+)
+
+const TeammateInputKindEvent = "event"
 
 var ErrTeammateInputTooLarge = errors.New("teammate message exceeds framed limit")
 var ErrTeammateCursorExpired = errors.New("teammate cursor expired")
@@ -33,8 +38,9 @@ type TeammateClaim struct {
 
 type TeammateInput struct {
 	TeammateScope
-	Kind, Key, Text string
-	ScheduledAt     time.Time
+	Kind, Key, Text  string
+	ScheduledAt      time.Time
+	EventActiveUntil time.Time
 }
 
 type TeammateReceipt struct {

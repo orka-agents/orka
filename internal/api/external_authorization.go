@@ -181,6 +181,7 @@ var externalAPIPolicies = map[string]apiRoutePolicy{
 	"POST /api/v1/teammates/:name/resume":    coreAPIPolicy("update", "teammates", "name"),
 	"GET /api/v1/teammates/:name/messages":   {identityOnly: true},
 	"POST /api/v1/teammates/:name/messages":  {identityOnly: true},
+	"POST /api/v1/teammates/:name/events":    coreAPIPolicy("create", "teammates/events", "name"),
 	"POST /api/v1/skills":                    coreAPIPolicy("create", "skills", "").inNamespace(apiCreateNamespace),
 	"GET /api/v1/skills":                     coreAPIPolicy("list", "skills", ""),
 	"GET /api/v1/skills/:name":               coreAPIPolicy("get", "skills", "name"),

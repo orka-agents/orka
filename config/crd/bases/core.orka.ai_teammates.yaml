@@ -286,13 +286,79 @@ spec:
                 type: boolean
               wake:
                 default: {}
-                description: Wake configures scheduled wakes and turn limits.
+                description: Wake configures scheduled wakes, event wakes and turn
+                  limits.
                 properties:
+                  events:
+                    description: |-
+                      Events lists the events that may wake the Teammate. When omitted, no
+                      event wakes it.
+                    items:
+                      description: |-
+                        TeammateEventSubscription approves one ServiceAccount to wake a Teammate with
+                        one type of event. The event is a private signal and carries no content.
+                      properties:
+                        activeUntil:
+                          description: |-
+                            ActiveUntil is when the subscription stops accepting events. A past time
+                            disables it.
+                          format: date-time
+                          type: string
+                        name:
+                          description: |-
+                            Name identifies the subscription. It is the only part of the event that
+                            the Teammate sees.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        serviceAccountName:
+                          description: |-
+                            ServiceAccountName names the ServiceAccount in the Teammate's namespace
+                            that may send the event. It also needs permission to create
+                            teammates/events for this Teammate, and it must differ from
+                            spec.serviceAccountName.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                        source:
+                          description: Source is the exact event source to accept,
+                            as a lowercase DNS subdomain.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                        type:
+                          description: Type is the exact event type to accept, as
+                            a lowercase DNS subdomain.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                      required:
+                      - activeUntil
+                      - name
+                      - serviceAccountName
+                      - source
+                      - type
+                      type: object
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                    x-kubernetes-validations:
+                    - message: events must not repeat a serviceAccountName, source
+                        and type
+                      rule: self.all(a, self.exists_one(b, b.serviceAccountName ==
+                        a.serviceAccountName && b.source == a.source && b.type ==
+                        a.type))
                   maxTurnsPerDay:
                     default: 48
                     description: |-
-                      MaxTurnsPerDay limits scheduled wakes and handover turns in a day.
-                      Defaults to 48, which is also the most allowed.
+                      MaxTurnsPerDay limits scheduled wakes, event wakes and handover turns in
+                      a day. Defaults to 48, which is also the most allowed.
                     format: int32
                     maximum: 48
                     minimum: 1
@@ -300,8 +366,8 @@ spec:
                   maxTurnsPerHour:
                     default: 6
                     description: |-
-                      MaxTurnsPerHour limits scheduled wakes and handover turns in an hour.
-                      Defaults to 6, which is also the most allowed.
+                      MaxTurnsPerHour limits scheduled wakes, event wakes and handover turns in
+                      an hour. Defaults to 6, which is also the most allowed.
                     format: int32
                     maximum: 6
                     minimum: 1
@@ -309,7 +375,7 @@ spec:
                   schedule:
                     description: |-
                       Schedule is a five-field cron expression for scheduled wakes. When
-                      omitted, only messages wake the Teammate.
+                      omitted, only messages and subscribed events wake the Teammate.
                     maxLength: 128
                     pattern: ^[0-9A-Za-z*/,?-]+( +[0-9A-Za-z*/,?-]+){4}$
                     type: string
@@ -345,6 +411,9 @@ spec:
               rule: self.agentRef == oldSelf.agentRef
             - message: serviceAccountName is immutable
               rule: self.serviceAccountName == oldSelf.serviceAccountName
+            - message: wake.events must not name the Teammate's own serviceAccountName
+              rule: '!has(self.wake) || !has(self.wake.events) || self.wake.events.all(e,
+                e.serviceAccountName != self.serviceAccountName)'
             - message: autonomy is reserved and must not be set
               rule: '!has(self.autonomy)'
             - message: accountableFor is reserved and must not be set

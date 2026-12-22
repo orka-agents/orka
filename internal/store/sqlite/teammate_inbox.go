@@ -62,22 +62,24 @@ func teammateFramedBytes(text string) int {
 }
 
 type teammateAdmission struct {
-	kind          string
-	channel       string
-	senderIssuer  string
-	senderSubject string
-	senderMethod  string
-	keyDigest     string
-	requestDigest string
-	text          string
-	scheduledAt   int64
+	kind             string
+	messageKind      string
+	channel          string
+	senderIssuer     string
+	senderSubject    string
+	senderMethod     string
+	keyDigest        string
+	requestDigest    string
+	text             string
+	scheduledAt      int64
+	eventActiveUntil time.Time
 }
 
 func normalizeTeammateInput(input storagev1.TeammateInput) (teammateAdmission, error) {
 	if !utf8.ValidString(input.Text) {
 		return teammateAdmission{}, store.ValidationErrorf("teammate message must be valid UTF-8")
 	}
-	admission := teammateAdmission{kind: input.Kind, text: input.Text}
+	admission := teammateAdmission{kind: input.Kind, messageKind: input.Kind, text: input.Text}
 	key, request := input.Key, input.Text
 	switch input.Kind {
 	case teammateKindMessage:
@@ -100,6 +102,13 @@ func normalizeTeammateInput(input storagev1.TeammateInput) (teammateAdmission, e
 		admission.scheduledAt = input.ScheduledAt.UnixNano()
 		key = input.ScheduledAt.UTC().Format(time.RFC3339Nano)
 		request = key
+	case teammateKindEvent:
+		admission.eventActiveUntil = input.EventActiveUntil
+		if err := validateTeammateEvent(input); err != nil {
+			return teammateAdmission{}, err
+		}
+		admission.kind = teammateKindWake
+		admission.channel, admission.senderMethod = teammateChannelEvent, teammateSenderController
 	default:
 		return teammateAdmission{}, store.ValidationErrorf("unknown teammate input kind")
 	}
@@ -156,7 +165,12 @@ func (t teammateTx) admit(
 	if teammateFramedBytes(admission.text) > teammateWindowBytes {
 		return storagev1.TeammateReceipt{}, false, storagev1.ErrTeammateInputTooLarge
 	}
-	if admission.kind == teammateKindWake {
+	switch admission.messageKind {
+	case teammateKindEvent:
+		if err := t.admitEvent(ctx, claim, admission.eventActiveUntil); err != nil {
+			return storagev1.TeammateReceipt{}, false, err
+		}
+	case teammateKindWake:
 		skipped, err := t.admitWakeInstant(ctx, claim, admission)
 		if err != nil {
 			return storagev1.TeammateReceipt{}, false, err
@@ -164,7 +178,7 @@ func (t teammateTx) admit(
 		if skipped != "" {
 			return storagev1.TeammateReceipt{State: skipped}, false, t.recordReceipt(ctx, admission, "", skipped, false)
 		}
-	} else {
+	default:
 		accepted, err := t.acceptedSince(ctx, teammateKindMessage, time.Hour)
 		if err != nil {
 			return storagev1.TeammateReceipt{}, false, err
@@ -207,7 +221,7 @@ func (t teammateTx) enqueue(
 	}
 	entry := teammateEntry{id: uuid.NewString(), kind: admission.kind, state: teammateEntryQueued, epoch: conversation.epoch}
 	entry.inputID, entry.inputOrder, err = t.appendMessage(ctx, &conversation, entry.id, teammateMessageRecord{
-		kind: admission.kind, role: teammateRoleUser, channel: admission.channel, body: admission.text,
+		kind: admission.messageKind, role: teammateRoleUser, channel: admission.channel, body: admission.text,
 		senderIssuer: admission.senderIssuer, senderSubject: admission.senderSubject, senderMethod: admission.senderMethod,
 	})
 	if err != nil {
@@ -288,6 +302,10 @@ func (t teammateTx) admitWakeInstant(ctx context.Context, claim teammateClaimRec
 	if admission.scheduledAt <= previous {
 		return teammateSkippedMissed, nil
 	}
+	return t.wakePressure(ctx, claim)
+}
+
+func (t teammateTx) wakePressure(ctx context.Context, claim teammateClaimRecord) (string, error) {
 	var waiting bool
 	if err := t.queryRow(ctx, `SELECT EXISTS(SELECT 1 FROM teammate_entries
 		WHERE namespace = ?1 AND teammate_uid = ?2 AND kind = ?3 AND state = ?4)`,
