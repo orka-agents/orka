@@ -113,6 +113,30 @@ func TestHandlerQueryUsesRank(t *testing.T) {
 	}
 }
 
+func TestHandlerCitesTermsAcrossPassageBoundaries(t *testing.T) {
+	for name, term := range map[string]string{
+		"long":              strings.Repeat("z", 800),
+		"maximum":           strings.Repeat("z", readMaxQueryBytes),
+		"multibyte":         strings.Repeat("é", readMaxQueryBytes/2),
+		"nested identifier": "a_" + strings.Repeat("z", 800),
+	} {
+		t.Run(name, func(t *testing.T) {
+			padding := strings.Repeat(".", 800)
+			docs := []Document{{Path: "docs/a.md", Text: padding + term + padding}}
+			got := postRead(newTestReadHandler(t, docs), `{"query":"`+term+`"}`)
+			var response queryResponse
+			if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &response) != nil {
+				t.Fatalf("invalid search response, status %d", got.Code)
+			}
+			checkPassages(t, docs, response.Passages)
+			if !slices.Equal(response.Sources, []string{docs[0].Path}) ||
+				len(response.Passages) != 1 || !strings.Contains(response.Passages[0].Text, term) {
+				t.Fatalf("lost %d-byte term, got %d passages and sources %v", len(term), len(response.Passages), response.Sources)
+			}
+		})
+	}
+}
+
 func TestHandlerIsolatesCatalogFromRank(t *testing.T) {
 	h := newTestReadHandler(t, handlerTestDocuments())
 	h.rank = func(_ string, docs []Document) []Passage {

@@ -96,7 +96,8 @@ func indexDocument(doc Document, terms map[string]int) []window {
 	for _, h := range findHits(name, terms) {
 		nameCounts[h.term]++
 	}
-	hits, spans := findHits(doc.Text, terms), splitWindows(doc.Text)
+	hits := findHits(doc.Text, terms)
+	spans := coverSplitHits(splitWindows(doc.Text), hits)
 	windows := make([]window, 0, len(spans))
 	for _, s := range spans {
 		for len(hits) > 0 && hits[0].end <= s.start {
@@ -113,6 +114,28 @@ func indexDocument(doc Document, terms map[string]int) []window {
 		}
 		passage := Passage{Path: doc.Path, Start: s.start, End: s.end, Text: doc.Text[s.start:s.end]}
 		windows = append(windows, window{Passage: passage, counts: counts, length: len(name) + len(passage.Text)})
+	}
+	return windows
+}
+
+func coverSplitHits(windows []span, hits []hit) []span {
+	original := len(windows)
+	next := 0
+	for _, h := range hits {
+		for next < original && windows[next].end < h.end {
+			next++
+		}
+		covered := next < original && windows[next].start <= h.start
+		if covered || h.end-h.start > maxPassageBytes {
+			continue
+		}
+		for len(windows) > original && windows[len(windows)-1].start >= h.start {
+			windows = windows[:len(windows)-1]
+		}
+		windows = append(windows, h.span)
+	}
+	if len(windows) > original {
+		slices.SortFunc(windows, func(a, b span) int { return cmp.Compare(a.start, b.start) })
 	}
 	return windows
 }
