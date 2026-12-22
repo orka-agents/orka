@@ -158,7 +158,7 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			Message:        "verification command succeeded",
 		}
 	}
-	if len(harnesses) == 0 && *input.ExitCode != 1 {
+	if len(harnesses) == 0 {
 		return classifyOpaqueNonZeroExit(input)
 	}
 	return classifyNonZeroVerificationExit(harness, *input.ExitCode)
@@ -196,6 +196,9 @@ func classifyOpaqueNonZeroExit(input VerificationExitInput) VerificationExitAsse
 	}
 	if proof != nil {
 		return *proof
+	}
+	if *input.ExitCode == 1 {
+		return classifyNonZeroVerificationExit("", 1)
 	}
 	return VerificationExitAssessment{
 		Classification: VerificationFailureClassUnknownNonZero,
@@ -723,6 +726,7 @@ type plainGoTestScanState struct {
 
 func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
 	var s plainGoTestScanState
+	crashPending := false
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "{") {
@@ -731,8 +735,14 @@ func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
 		if isGoTestRunnerTimeoutLine(line) {
 			s.sawTimeout = true
 		}
-		if isGoTestCrashLine(line) {
+		switch {
+		case isGoTestCrashLine(line) && !strings.Contains(line, "[recovered"):
+			crashPending = true
+		case crashPending && strings.Contains(line, "[recovered"):
+			crashPending = false
+		case crashPending && strings.HasPrefix(line, "goroutine "):
 			s.sawCrash = true
+			crashPending = false
 		}
 		if !succeeded && looksLikeMissingDependencies(trimmed) {
 			s.sawMissingDeps = true
@@ -776,6 +786,7 @@ func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
 			s.sawExecutedPkg = true
 		}
 	}
+	s.sawCrash = s.sawCrash || crashPending
 	return s
 }
 
@@ -810,7 +821,7 @@ func classifyPlainGoTestOutput(input VerificationExitInput) (VerificationExitAss
 		}, true
 	}
 	if !input.Succeeded {
-		if s.sawTestFailure && input.ExitCode != nil {
+		if s.sawTestFailure && !s.sawCrash && input.ExitCode != nil {
 			return VerificationExitAssessment{
 				Classification:      VerificationFailureClassAssertionFailed,
 				ValidAssertionProof: *input.ExitCode == 1,

@@ -27,6 +27,9 @@ func TestClassifyOpaqueCommandUsesRecognizedTestEvidence(t *testing.T) {
 		"failing pytest and passing go test":          {2, "ok  \texample.com/a\t0.1s\n1 failed in 0.10s\n" + makeTail, VerificationFailureClassAssertionFailed, true},
 		"failing go test beside an error log line":    {2, "error: expected by the test\n" + goFail + makeTail, VerificationFailureClassAssertionFailed, true},
 		"make with a missing module":                  {2, "x.go:3:8: no required module provides package example.com/y\n" + makeTail, VerificationFailureClassMissingDeps, false},
+		"exit 1 with a compile error":                 {1, "FAIL\texample.com/x [build failed]\n", VerificationFailureClassBuildFailed, false},
+		"exit 1 with a pytest fixture error":          {1, "1 error in 0.10s\n", VerificationFailureClassSetupFailed, false},
+		"exit 1 with an unrecognized message":         {1, "the check failed\n", VerificationFailureClassAssertionFailed, true},
 		"opaque exit 1 stays accepted":                {1, "", VerificationFailureClassAssertionFailed, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -49,6 +52,32 @@ func TestClassifyGoTestCrashExplainsHowToProveIt(t *testing.T) {
 			got := ClassifyVerificationExit(VerificationExitInput{Harness: PoCHarnessGoTest, Command: "go test ./...", ExitCode: &one, Stdout: stdout})
 			if got.Classification != VerificationFailureClassSetupFailed || got.ValidAssertionProof || !strings.Contains(got.Message, "subprocess") {
 				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestClassifyPlainGoPanics(t *testing.T) {
+	one := 1
+	trace := "\ngoroutine 7 [running]:\nFAIL\tx\t0.005s\nFAIL\n"
+	for name, tc := range map[string]struct {
+		stdout string
+		proof  bool
+	}{
+		"panic in the test":                {"--- FAIL: TestB (0.00s)\npanic: runtime error: index out of range [3] with length 0 [recovered, repanicked]\n" + trace, true},
+		"multi-line panic in the test":     {"--- FAIL: TestB (0.00s)\npanic: one\n\ttwo [recovered, repanicked]\n" + trace, true},
+		"failure, then a background panic": {"--- FAIL: TestA (0.00s)\n    x_test.go:4: assertion\npanic: bg\n" + trace, false},
+		"failure, then a fatal error":      {"--- FAIL: TestA (0.00s)\nfatal error: stack overflow\n\nruntime stack:\n" + trace, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, input := range []VerificationExitInput{
+				{Harness: PoCHarnessGoTest, Command: "go test .", ExitCode: &one, Stdout: tc.stdout},
+				{Command: "./verify.sh", ExitCode: &one, Stdout: tc.stdout},
+			} {
+				got := ClassifyVerificationExit(input)
+				if got.ValidAssertionProof != tc.proof || (!tc.proof && got.Classification != VerificationFailureClassSetupFailed) {
+					t.Fatalf("%s: got %+v, want proof %v", input.Command, got, tc.proof)
+				}
 			}
 		})
 	}
