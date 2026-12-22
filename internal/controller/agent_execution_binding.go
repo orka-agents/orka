@@ -229,7 +229,7 @@ func (r *TaskReconciler) resolveAgentExecutionCandidate(
 	return r.resolveAgentExecutionCandidateWithWorkspaceSessionUID(ctx, task, agent, "")
 }
 
-//nolint:gocyclo // Keep workspace routing and its mutually exclusive admission paths together.
+//nolint:gocyclo // Every authority frozen into the snapshot is resolved and checked in order before the binding is built.
 func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	ctx context.Context,
 	task *corev1alpha1.Task,
@@ -299,74 +299,16 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 			return nil, permanentACPAgentConfiguration(err)
 		}
 	}
-	if len(agentToolboxes(agent)) > 0 && (strings.TrimSpace(workspaceSessionUID) != "" || taskRequestsExecutionWorkspace(task)) {
-		return nil, permanentACPAgentConfiguration(errors.New(
-			"runtime.toolboxes are not supported with Task.spec.execution.workspace; execution workspaces cannot mount toolboxes yet",
-		))
-	}
-	if len(agentSkills(agent)) > 0 && (strings.TrimSpace(workspaceSessionUID) != "" || taskRequestsExecutionWorkspace(task)) {
-		return nil, permanentACPAgentConfiguration(errors.New(acpSkillsExecutionWorkspaceError))
-	}
-	if reason := r.ACPToolboxPolicy.agentToolboxPlanRejection(task, agent, false); reason != "" {
-		return nil, permanentACPAgentConfiguration(errors.New(reason))
-	}
-	if reason := r.ACPToolboxPolicy.agentSkillPlanRejection(task, agent, false); reason != "" {
-		return nil, permanentACPAgentConfiguration(errors.New(reason))
+	if err := r.validateExecutionCandidateMounts(task, agent, workspaceSessionUID); err != nil {
+		return nil, err
 	}
 	plan, err := PlanACPRuntimeWithConfiguration(task, agent, r.ACPRuntimeImages, configuration)
 	if err != nil {
 		return nil, permanentACPAgentConfiguration(err)
 	}
-	workspaceSessionUID = strings.TrimSpace(workspaceSessionUID)
-	if workspaceSessionUID == "" && taskRequestsWorkspaceClass(task) &&
-		task.Spec.Execution.Workspace.ReusePolicy == corev1alpha1.WorkspaceReusePolicySession {
-		plannedUID, sessionErr := r.planACPWorkspaceSessionUID(ctx, task)
-		if sessionErr != nil {
-			wrapped := fmt.Errorf("plan immutable execution-workspace Session identity: %w", sessionErr)
-			if permanentACPWorkspaceSessionPlanningError(sessionErr) {
-				return nil, permanentACPAgentConfiguration(wrapped)
-			}
-			return nil, wrapped
-		}
-		workspaceSessionUID = plannedUID
-	}
-	var resolvedClass *acpResolvedWorkspaceClass
-	if workspaceSessionUID == "" {
-		resolvedClass, err = r.resolveACPWorkspaceClass(ctx, task)
-	} else {
-		resolvedClass, err = r.resolveACPWorkspaceClassWithSessionUID(ctx, task, workspaceSessionUID)
-	}
+	workspaceBinding, workspaceSessionUID, err := r.resolveExecutionCandidateWorkspace(ctx, task, workspaceSessionUID)
 	if err != nil {
-		return nil, classifyACPWorkspaceClassResolutionError(err)
-	}
-	workspaceBinding, err := validateACPWorkspaceBindingRequestWithClass(task, resolvedClass)
-	if err != nil {
-		return nil, permanentACPAgentConfiguration(err)
-	}
-	if workspaceBinding != nil && workspaceBinding.ReusePolicy == corev1alpha1.WorkspaceReusePolicySession {
-		if workspaceSessionUID == "" {
-			plannedUID, sessionErr := r.planACPWorkspaceSessionUID(ctx, task)
-			if sessionErr != nil {
-				wrapped := fmt.Errorf("plan immutable execution-workspace Session identity: %w", sessionErr)
-				if permanentACPWorkspaceSessionPlanningError(sessionErr) {
-					return nil, permanentACPAgentConfiguration(wrapped)
-				}
-				return nil, wrapped
-			}
-			workspaceSessionUID = plannedUID
-		}
-		if taskRequestsWorkspaceClass(task) {
-			resolvedClass, err = r.resolveACPWorkspaceClassWithSessionUID(ctx, task, workspaceSessionUID)
-			if err != nil {
-				return nil, classifyACPWorkspaceClassResolutionError(err)
-			}
-		}
-		workspaceBinding, err = resolveACPWorkspaceBindingWithClass(
-			task, workspaceSessionUID, resolvedClass,
-		)
-		if err != nil {
-			return nil, permanentACPAgentConfiguration(err)
-		}
+		return nil, err
 	}
 	plan, err = applyACPWorkspaceBindingToPlan(plan, workspaceBinding)
 	if err != nil {
@@ -380,20 +322,10 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 			return nil, permanentACPAgentConfiguration(err)
 		}
 	}
-	var mcpConfiguration harnessv2.MCPPolicyConfiguration
-	if r.MCPRegistry != nil {
-		mcpConfiguration, err = buildRuntimeSessionMCPConfigurationWithRegistry(
-			ctx, reader, task, agent, plan.Profile, r.MCPRegistry,
-		)
-	} else {
-		mcpConfiguration, err = buildRuntimeSessionMCPConfiguration(
-			ctx, reader, task, agent, plan.Profile,
-		)
-	}
+	mcpConfiguration, err := r.resolveExecutionCandidateMCPConfiguration(ctx, reader, task, agent, plan.Profile)
 	if err != nil {
-		return nil, fmt.Errorf("resolve frozen ACP MCP configuration: %w", err)
+		return nil, err
 	}
-	mcpConfiguration.NativePermissions = taskNativePermissions(task.Spec.AgentRuntime)
 	frozenConnections, frozenClassification, frozenTools, err := freezeRequesterConnectionsClassified(ctx, reader, r.MCPRegistry, task, mcpConfiguration)
 	if err != nil {
 		return nil, fmt.Errorf("freeze requester connections: %w", err)
@@ -407,6 +339,164 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 		return nil, fmt.Errorf("resolve task namespace identity: %w", err)
 	}
 
+	body := baseExecutionCandidateSnapshotBody(task, agent, configuration, plan, workspaceBinding)
+	body.MCPConfiguration = &mcpConfiguration
+	body.Connections = frozenConnections
+	body.Room = room != ""
+	if _, err := frozenACPRoomIdentity(body); err != nil {
+		return nil, permanentACPAgentConfiguration(err)
+	}
+
+	body.GatewayGrant, err = r.freezeGatewayTaskGrant(ctx, task, agent, mcpConfiguration)
+	if err != nil {
+		return nil, err
+	}
+	body.Teammate, err = r.freezeACPTeammateTurn(ctx, task, agent, body)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := canonicalAgentExecutionSnapshotBody(body)
+	if err != nil {
+		return nil, err
+	}
+	snapshotDigest := store.CanonicalAgentExecutionSnapshotDigest(encoded)
+	identity, err := r.agentExecutionIdentity(ctx, task, agent)
+	if err != nil {
+		return nil, err
+	}
+	if identity != nil {
+		identity.ActsForRequester = classificationActsForRequester(frozenClassification)
+	}
+
+	binding, err := executionCandidateBinding(task, agent, namespace.UID, snapshotDigest, string(plan.Digest), identity)
+	if err != nil {
+		return nil, err
+	}
+
+	return &agentExecutionCandidate{
+		binding: binding, snapshotBody: encoded, workspaceSessionUID: workspaceSessionUID,
+		model: configuration.Model, reasoningEffort: configuration.ReasoningEffort,
+	}, nil
+}
+
+func (r *TaskReconciler) validateExecutionCandidateMounts(
+	task *corev1alpha1.Task,
+	agent *corev1alpha1.Agent,
+	workspaceSessionUID string,
+) error {
+	if len(agentToolboxes(agent)) > 0 && (strings.TrimSpace(workspaceSessionUID) != "" || taskRequestsExecutionWorkspace(task)) {
+		return permanentACPAgentConfiguration(errors.New(
+			"runtime.toolboxes are not supported with Task.spec.execution.workspace; execution workspaces cannot mount toolboxes yet",
+		))
+	}
+	if len(agentSkills(agent)) > 0 && (strings.TrimSpace(workspaceSessionUID) != "" || taskRequestsExecutionWorkspace(task)) {
+		return permanentACPAgentConfiguration(errors.New(acpSkillsExecutionWorkspaceError))
+	}
+	if reason := r.ACPToolboxPolicy.agentToolboxPlanRejection(task, agent, false); reason != "" {
+		return permanentACPAgentConfiguration(errors.New(reason))
+	}
+	if reason := r.ACPToolboxPolicy.agentSkillPlanRejection(task, agent, false); reason != "" {
+		return permanentACPAgentConfiguration(errors.New(reason))
+	}
+	return nil
+}
+
+func (r *TaskReconciler) resolveExecutionCandidateWorkspace(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	workspaceSessionUID string,
+) (*ACPRuntimeWorkspaceBinding, string, error) {
+	workspaceSessionUID = strings.TrimSpace(workspaceSessionUID)
+	if workspaceSessionUID == "" && taskRequestsWorkspaceClass(task) &&
+		task.Spec.Execution.Workspace.ReusePolicy == corev1alpha1.WorkspaceReusePolicySession {
+		plannedUID, sessionErr := r.planExecutionCandidateSessionUID(ctx, task)
+		if sessionErr != nil {
+			return nil, "", sessionErr
+		}
+		workspaceSessionUID = plannedUID
+	}
+	var resolvedClass *acpResolvedWorkspaceClass
+	var err error
+	if workspaceSessionUID == "" {
+		resolvedClass, err = r.resolveACPWorkspaceClass(ctx, task)
+	} else {
+		resolvedClass, err = r.resolveACPWorkspaceClassWithSessionUID(ctx, task, workspaceSessionUID)
+	}
+	if err != nil {
+		return nil, "", classifyACPWorkspaceClassResolutionError(err)
+	}
+	workspaceBinding, err := validateACPWorkspaceBindingRequestWithClass(task, resolvedClass)
+	if err != nil {
+		return nil, "", permanentACPAgentConfiguration(err)
+	}
+	if workspaceBinding != nil && workspaceBinding.ReusePolicy == corev1alpha1.WorkspaceReusePolicySession {
+		if workspaceSessionUID == "" {
+			plannedUID, sessionErr := r.planExecutionCandidateSessionUID(ctx, task)
+			if sessionErr != nil {
+				return nil, "", sessionErr
+			}
+			workspaceSessionUID = plannedUID
+		}
+		if taskRequestsWorkspaceClass(task) {
+			resolvedClass, err = r.resolveACPWorkspaceClassWithSessionUID(ctx, task, workspaceSessionUID)
+			if err != nil {
+				return nil, "", classifyACPWorkspaceClassResolutionError(err)
+			}
+		}
+		workspaceBinding, err = resolveACPWorkspaceBindingWithClass(
+			task, workspaceSessionUID, resolvedClass,
+		)
+		if err != nil {
+			return nil, "", permanentACPAgentConfiguration(err)
+		}
+	}
+	return workspaceBinding, workspaceSessionUID, nil
+}
+
+func (r *TaskReconciler) planExecutionCandidateSessionUID(ctx context.Context, task *corev1alpha1.Task) (string, error) {
+	plannedUID, sessionErr := r.planACPWorkspaceSessionUID(ctx, task)
+	if sessionErr != nil {
+		wrapped := fmt.Errorf("plan immutable execution-workspace Session identity: %w", sessionErr)
+		if permanentACPWorkspaceSessionPlanningError(sessionErr) {
+			return "", permanentACPAgentConfiguration(wrapped)
+		}
+		return "", wrapped
+	}
+	return plannedUID, nil
+}
+
+func (r *TaskReconciler) resolveExecutionCandidateMCPConfiguration(
+	ctx context.Context,
+	reader client.Reader,
+	task *corev1alpha1.Task,
+	agent *corev1alpha1.Agent,
+	profile harnessv2.RuntimeProfile,
+) (harnessv2.MCPPolicyConfiguration, error) {
+	var mcpConfiguration harnessv2.MCPPolicyConfiguration
+	var err error
+	if r.MCPRegistry != nil {
+		mcpConfiguration, err = buildRuntimeSessionMCPConfigurationWithRegistry(
+			ctx, reader, task, agent, profile, r.MCPRegistry,
+		)
+	} else {
+		mcpConfiguration, err = buildRuntimeSessionMCPConfiguration(
+			ctx, reader, task, agent, profile,
+		)
+	}
+	if err != nil {
+		return harnessv2.MCPPolicyConfiguration{}, fmt.Errorf("resolve frozen ACP MCP configuration: %w", err)
+	}
+	mcpConfiguration.NativePermissions = taskNativePermissions(task.Spec.AgentRuntime)
+	return mcpConfiguration, nil
+}
+
+func baseExecutionCandidateSnapshotBody(
+	task *corev1alpha1.Task,
+	agent *corev1alpha1.Agent,
+	configuration harnessv2.AgentSessionConfiguration,
+	plan ACPRuntimePlan,
+	workspaceBinding *ACPRuntimeWorkspaceBinding,
+) agentExecutionSnapshotBody {
 	body := agentExecutionSnapshotBody{
 		SchemaVersion:   store.AgentExecutionSnapshotSchemaVersion,
 		ContractVersion: string(corev1alpha1.AgentRuntimeContractHarnessV2),
@@ -429,18 +519,15 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 
 			ToolOutputTokenLimit: configuration.ToolOutputTokenLimit,
 		},
-		RuntimeImage:     plan.Image,
-		RuntimeProfile:   plan.Profile,
-		ProfileDigest:    string(plan.Digest),
-		PoolName:         plan.PoolName,
-		MCPConfiguration: &mcpConfiguration,
-		Prompt:           task.Spec.Prompt,
-		RetryPolicy:      task.Spec.RetryPolicy.DeepCopy(),
-		SessionRef:       task.Spec.SessionRef.DeepCopy(),
-		Workspace:        task.Spec.Workspace.DeepCopy(),
-		RuntimeOverride:  task.Spec.AgentRuntime.DeepCopy(),
-		Connections:      frozenConnections,
-		Room:             room != "",
+		RuntimeImage:    plan.Image,
+		RuntimeProfile:  plan.Profile,
+		ProfileDigest:   string(plan.Digest),
+		PoolName:        plan.PoolName,
+		Prompt:          task.Spec.Prompt,
+		RetryPolicy:     task.Spec.RetryPolicy.DeepCopy(),
+		SessionRef:      task.Spec.SessionRef.DeepCopy(),
+		Workspace:       task.Spec.Workspace.DeepCopy(),
+		RuntimeOverride: task.Spec.AgentRuntime.DeepCopy(),
 	}
 	if task.Spec.Timeout != nil {
 		body.Timeout = task.Spec.Timeout.Duration.String()
@@ -467,37 +554,23 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 			AllowBash:           agent.Spec.Runtime.DefaultAllowBash,
 		}
 	}
-	if _, err := frozenACPRoomIdentity(body); err != nil {
-		return nil, permanentACPAgentConfiguration(err)
-	}
+	return body
+}
 
-	body.GatewayGrant, err = r.freezeGatewayTaskGrant(ctx, task, agent, mcpConfiguration)
-	if err != nil {
-		return nil, err
-	}
-	body.Teammate, err = r.freezeACPTeammateTurn(ctx, task, agent, body)
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := canonicalAgentExecutionSnapshotBody(body)
-	if err != nil {
-		return nil, err
-	}
-	snapshotDigest := store.CanonicalAgentExecutionSnapshotDigest(encoded)
-	identity, err := r.agentExecutionIdentity(ctx, task, agent)
-	if err != nil {
-		return nil, err
-	}
-	if identity != nil {
-		identity.ActsForRequester = classificationActsForRequester(frozenClassification)
-	}
-
+func executionCandidateBinding(
+	task *corev1alpha1.Task,
+	agent *corev1alpha1.Agent,
+	namespaceUID types.UID,
+	snapshotDigest string,
+	runtimeProfileDigest string,
+	identity *corev1alpha1.AgentExecutionIdentityRef,
+) (corev1alpha1.AgentExecutionBinding, error) {
 	binding := corev1alpha1.AgentExecutionBinding{
 		SchemaVersion:   1,
 		ContractVersion: corev1alpha1.AgentRuntimeContractHarnessV2,
 		Backend:         corev1alpha1.AgentExecutionBackendRuntimePool,
 		Task: corev1alpha1.AgentExecutionBindingTaskRef{
-			NamespaceUID:        namespace.UID,
+			NamespaceUID:        namespaceUID,
 			UID:                 task.UID,
 			BoundSpecGeneration: task.Generation,
 		},
@@ -514,21 +587,18 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 			SchemaVersion: store.AgentExecutionSnapshotSchemaVersion,
 		},
 		RuntimeType:                       agent.Spec.Runtime.Type,
-		RuntimeProfileDigest:              string(plan.Digest),
+		RuntimeProfileDigest:              runtimeProfileDigest,
 		RuntimeProfileDigestSchemaVersion: 1,
 	}
 
 	digest, err := canonicalAgentExecutionBindingDigest(binding)
 	if err != nil {
-		return nil, err
+		return corev1alpha1.AgentExecutionBinding{}, err
 	}
 	binding.BindingDigest = digest
 	binding.BoundAt = metav1.Now()
 
-	return &agentExecutionCandidate{
-		binding: binding, snapshotBody: encoded, workspaceSessionUID: workspaceSessionUID,
-		model: configuration.Model, reasoningEffort: configuration.ReasoningEffort,
-	}, nil
+	return binding, nil
 }
 
 func resolveExternalBindingTargets(

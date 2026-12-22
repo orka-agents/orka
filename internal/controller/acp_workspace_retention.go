@@ -112,48 +112,26 @@ func (r *ACPWorkspaceRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		return ctrl.Result{}, err
 	}
 
-	lifetimeRequeue := acpWorkspaceRetentionRequeue
-	if lifetime := workspace.Spec.Lifecycle.MaxLifetime; lifetime != nil && lifetime.Duration > 0 {
-		deadline := workspace.CreationTimestamp.Add(lifetime.Duration)
-		if !now.Before(deadline) {
-			return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "MaxLifetimeExpired",
-				"class maxLifetime elapsed; the workspace is forced into terminal cleanup", false)
-		}
-		if requeue := deadline.Sub(now) + time.Second; requeue < lifetimeRequeue {
-			lifetimeRequeue = requeue
-		}
-	}
-	if !fallbackDeadline.IsZero() {
-		if !now.Before(fallbackDeadline) {
-			return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "FallbackRetentionExpired",
-				"the persisted fallback retention deadline elapsed; forcing terminal cleanup", false)
-		}
-		if requeue := fallbackDeadline.Sub(now) + time.Second; requeue < lifetimeRequeue {
-			lifetimeRequeue = requeue
-		}
-	}
-	releaseQuota := func(result ctrl.Result) (ctrl.Result, error) {
-		if err := releaseObsoleteACPSuspendQuotaLease(ctx, r.Client, r.quotaReader(), workspace); err != nil {
-			return ctrl.Result{}, err
-		}
-		return result, nil
+	lifetimeRequeue, expired, err := r.enforceWorkspaceRetentionLifetime(ctx, workspace, fallbackDeadline, now)
+	if expired {
+		return ctrl.Result{}, err
 	}
 	if workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredQuarantined {
 		return r.reconcileQuarantinedWorkspaceRetention(ctx, workspace, now, lifetimeRequeue)
 	}
 
 	if workspace.Spec.Attachment != nil || workspace.Status.AttachedEpoch > 0 {
-		return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
+		return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
 	}
 	if refreshed, err := refreshACPWorkspaceDetachInstantAfterEpochRelease(ctx, r.Client, workspace, now); err != nil {
 		if errors.Is(err, errACPWorkspaceRevocationStampInvalid) {
 			r.recordRetention(workspace, "RetentionRevocationStampInvalid",
 				"the revocation-started-at annotation is invalid; idle retention is held and only maxLifetime applies")
-			return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
+			return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
 		}
 		return ctrl.Result{}, err
 	} else if refreshed {
-		return releaseQuota(ctrl.Result{RequeueAfter: time.Second})
+		return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: time.Second})
 	}
 	if deadline, open := acpWorkspaceWarmWindowOpen(workspace); open {
 		tainted, taintErr := acpWorkspaceOperatorTainted(ctx, uncachedReader(r.APIReader, r.Client), workspace)
@@ -161,7 +139,7 @@ func (r *ACPWorkspaceRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			return ctrl.Result{}, taintErr
 		}
 		if !tainted && now.Before(deadline) {
-			return releaseQuota(ctrl.Result{RequeueAfter: min(deadline.Sub(now)+time.Second, lifetimeRequeue)})
+			return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: min(deadline.Sub(now)+time.Second, lifetimeRequeue)})
 		}
 	}
 	if result, handled, err := r.reconcileWarmDetachWindow(ctx, workspace, now, lifetimeRequeue); err != nil {
@@ -180,7 +158,7 @@ func (r *ACPWorkspaceRetentionReconciler) Reconcile(ctx context.Context, req ctr
 					return ctrl.Result{}, err
 				}
 			}
-			return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
+			return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
 		}
 	}
 	if result, handled, err := r.retryPendingWarmSuspend(ctx, workspace, now); err != nil {
@@ -190,21 +168,10 @@ func (r *ACPWorkspaceRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	}
 	idle := workspace.Spec.Lifecycle.IdleTimeout
 	if idle == nil || idle.Duration <= 0 {
-		return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
+		return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
 	}
 	if _, present := workspace.Annotations[acpWorkspaceLastDetachedAnnotation]; !present && workspace.Spec.AttachmentEpoch > 0 {
-		base := workspace.DeepCopy()
-		if workspace.Annotations == nil {
-			workspace.Annotations = map[string]string{}
-		}
-		workspace.Annotations[acpWorkspaceLastDetachedAnnotation] = now.Format(time.RFC3339Nano)
-		if err := r.Patch(ctx, workspace, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
-				return ctrl.Result{RequeueAfter: time.Second}, nil
-			}
-			return ctrl.Result{}, err
-		}
-		return releaseQuota(ctrl.Result{RequeueAfter: time.Second})
+		return r.stampMissingWorkspaceRetentionDetach(ctx, workspace, now)
 	}
 	demandOutstanding, err := r.pendingWorkspaceDemandOutstanding(ctx, workspace, demandCutoff)
 	if err != nil {
@@ -216,102 +183,186 @@ func (r *ACPWorkspaceRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		}
 	}
 	if workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredReady && demandOutstanding {
-		return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
+		return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
 	}
-	idleStart := workspace.CreationTimestamp.Time
-	if value, present := workspace.Annotations[acpWorkspaceLastDetachedAnnotation]; present {
-		raw := strings.TrimSpace(value)
-		parsed, parseErr := time.Parse(time.RFC3339Nano, raw)
-		if parseErr != nil {
-			r.recordRetention(workspace, "RetentionIdleStampInvalid",
-				"the last-detached-at annotation is not RFC3339Nano; idle retention is held and only maxLifetime applies")
-			return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
-		}
-		idleStart = parsed
+	idleStart, valid := workspaceRetentionIdleStart(workspace)
+	if !valid {
+		r.recordRetention(workspace, "RetentionIdleStampInvalid",
+			"the last-detached-at annotation is not RFC3339Nano; idle retention is held and only maxLifetime applies")
+		return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
 	}
 	deadline := idleStart.Add(idle.Duration)
 	if now.Before(deadline) {
 		requeue := min(deadline.Sub(now)+time.Second, lifetimeRequeue)
-		return releaseQuota(ctrl.Result{RequeueAfter: requeue})
+		return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: requeue})
 	}
 
 	switch workspace.Spec.DesiredState {
 	case workspacev1alpha1.ExecutionWorkspaceDesiredSuspended:
 		if demandOutstanding {
-			return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
+			return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
 		}
 		return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "IdleRetentionExpired",
 			"class idleTimeout elapsed for the suspended workspace; retention is exhausted", true)
 	case workspacev1alpha1.ExecutionWorkspaceDesiredReady:
-		if recordedAction, present := workspace.Annotations[acpWorkspaceDetachActionAnnotation]; present &&
-			recordedAction != string(workspacev1alpha1.WorkspaceOnDetachSuspend) &&
-			recordedAction != string(workspacev1alpha1.WorkspaceOnDetachDelete) {
-			r.recordRetention(workspace, "UnknownIdleAction",
-				"class idleTimeout elapsed, but the recorded Task detach action is not executable by this controller; failing closed")
-			return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
-		}
-		idleAction := string(workspace.Spec.Lifecycle.DefaultOnDetach)
-		if idleAction != string(workspacev1alpha1.WorkspaceOnDetachSuspend) &&
-			idleAction != string(workspacev1alpha1.WorkspaceOnDetachDelete) {
-			r.recordRetention(workspace, "UnknownIdleAction",
-				"class idleTimeout elapsed, but the frozen class default is not executable by this controller; failing closed")
-			return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
-		}
-		if workspace.Status.State == workspacev1alpha1.ExecutionWorkspaceStateFailed {
-			return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "FailedWorkspaceIdleExpired",
-				"class idleTimeout elapsed for the terminally failed workspace; applying the Delete disposition", true)
-		}
-		if durableMarker, present := workspace.Annotations[acpWorkspaceDurableAnnotation]; idleAction == string(workspacev1alpha1.WorkspaceOnDetachSuspend) && present && durableMarker != booleanTrueValue {
-			r.recordRetention(workspace, "InvalidDurableCapability",
-				"class idleTimeout elapsed, but the durable-workspace marker is invalid; failing closed")
-			return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
-		}
-		operatorTainted := false
-		if idleAction == string(workspacev1alpha1.WorkspaceOnDetachSuspend) {
-			tainted, err := acpWorkspaceOperatorTainted(ctx, r.quotaReader(), workspace)
-			if err != nil {
-				return ctrl.Result{}, err
-			}
-			operatorTainted = tainted
-		}
-		if operatorTainted {
-			return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "OperatorTaintedIdleExpired",
-				"class idleTimeout elapsed for a workspace tainted by operator access; applying the Delete disposition instead of Suspend", true)
-		}
-		if idleAction == string(workspacev1alpha1.WorkspaceOnDetachSuspend) &&
-			runtimePoolWorkspaceSuspendableAnnotationPresent(workspace) &&
-			strings.TrimSpace(workspace.Annotations[acpWorkspaceDurableSessionCommittedAnnotation]) == "" {
-			return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "UncommittedWorkspaceIdleExpired",
-				"class idleTimeout elapsed before a durable RuntimeSession checkpoint was committed; deleting the empty workspace incarnation", true)
-		}
-		if idleAction == string(workspacev1alpha1.WorkspaceOnDetachSuspend) &&
-			runtimePoolWorkspaceSuspendableAnnotationPresent(workspace) {
-			_, resumeUnfulfilled := workspace.Annotations[acpWorkspaceResumeRequestedAnnotation]
-			preserveLastDetached := resumeUnfulfilled &&
-				workspace.Annotations[acpWorkspaceResumedLineageAnnotation] == booleanTrueValue
-			err := suspendACPWorkspaceWithinQuota(
-				ctx, r.Client, r.quotaReader(), workspace, now, preserveLastDetached, "", 0,
-			)
-			switch {
-			case errors.Is(err, errACPSuspendQuotaExhausted):
-				r.recordRetention(workspace, "SuspendQuotaExhausted",
-					"class idleTimeout elapsed and the retention cap is exhausted; the class Suspend action remains pending")
-				return ctrl.Result{RequeueAfter: lifetimeRequeue}, nil
-			case errors.Is(err, errACPSuspendQuotaBusy), apierrors.IsConflict(err), apierrors.IsNotFound(err):
-				return ctrl.Result{RequeueAfter: time.Second}, nil
-			case err != nil:
-				return ctrl.Result{}, err
-			}
-			r.recordRetention(workspace, "IdleSuspended", "class idleTimeout elapsed; applying the class default Suspend action")
-			metrics.RecordACPWorkspaceRetentionAction("suspend", "idle_timeout")
-			return ctrl.Result{}, nil
-		}
-		return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "IdleExpired",
-			"class idleTimeout elapsed for the unattached workspace; applying the class Delete disposition", true)
+		return r.retireIdleReadyWorkspaceRetention(ctx, workspace, now, lifetimeRequeue)
 	case workspacev1alpha1.ExecutionWorkspaceDesiredDeleted,
 		workspacev1alpha1.ExecutionWorkspaceDesiredQuarantined:
 	}
-	return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
+	return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
+}
+
+func (r *ACPWorkspaceRetentionReconciler) enforceWorkspaceRetentionLifetime(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	fallbackDeadline, now time.Time,
+) (requeueAfter time.Duration, expired bool, err error) {
+	lifetimeRequeue := acpWorkspaceRetentionRequeue
+	if lifetime := workspace.Spec.Lifecycle.MaxLifetime; lifetime != nil && lifetime.Duration > 0 {
+		deadline := workspace.CreationTimestamp.Add(lifetime.Duration)
+		if !now.Before(deadline) {
+			return 0, true, r.expireWorkspace(ctx, workspace, "MaxLifetimeExpired",
+				"class maxLifetime elapsed; the workspace is forced into terminal cleanup", false)
+		}
+		if requeue := deadline.Sub(now) + time.Second; requeue < lifetimeRequeue {
+			lifetimeRequeue = requeue
+		}
+	}
+	if !fallbackDeadline.IsZero() {
+		if !now.Before(fallbackDeadline) {
+			return 0, true, r.expireWorkspace(ctx, workspace, "FallbackRetentionExpired",
+				"the persisted fallback retention deadline elapsed; forcing terminal cleanup", false)
+		}
+		if requeue := fallbackDeadline.Sub(now) + time.Second; requeue < lifetimeRequeue {
+			lifetimeRequeue = requeue
+		}
+	}
+	return lifetimeRequeue, false, nil
+}
+
+func (r *ACPWorkspaceRetentionReconciler) releaseWorkspaceRetentionQuota(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	result ctrl.Result,
+) (ctrl.Result, error) {
+	if err := releaseObsoleteACPSuspendQuotaLease(ctx, r.Client, r.quotaReader(), workspace); err != nil {
+		return ctrl.Result{}, err
+	}
+	return result, nil
+}
+
+func (r *ACPWorkspaceRetentionReconciler) stampMissingWorkspaceRetentionDetach(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	now time.Time,
+) (ctrl.Result, error) {
+	base := workspace.DeepCopy()
+	if workspace.Annotations == nil {
+		workspace.Annotations = map[string]string{}
+	}
+	workspace.Annotations[acpWorkspaceLastDetachedAnnotation] = now.Format(time.RFC3339Nano)
+	if err := r.Patch(ctx, workspace, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: time.Second})
+}
+
+func workspaceRetentionIdleStart(workspace *workspacev1alpha1.ExecutionWorkspace) (time.Time, bool) {
+	idleStart := workspace.CreationTimestamp.Time
+	if value, present := workspace.Annotations[acpWorkspaceLastDetachedAnnotation]; present {
+		raw := strings.TrimSpace(value)
+		parsed, parseErr := time.Parse(time.RFC3339Nano, raw)
+		if parseErr != nil {
+			return time.Time{}, false
+		}
+		idleStart = parsed
+	}
+	return idleStart, true
+}
+
+func (r *ACPWorkspaceRetentionReconciler) retireIdleReadyWorkspaceRetention(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	now time.Time,
+	lifetimeRequeue time.Duration,
+) (ctrl.Result, error) {
+	if recordedAction, present := workspace.Annotations[acpWorkspaceDetachActionAnnotation]; present &&
+		recordedAction != string(workspacev1alpha1.WorkspaceOnDetachSuspend) &&
+		recordedAction != string(workspacev1alpha1.WorkspaceOnDetachDelete) {
+		r.recordRetention(workspace, "UnknownIdleAction",
+			"class idleTimeout elapsed, but the recorded Task detach action is not executable by this controller; failing closed")
+		return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
+	}
+	idleAction := string(workspace.Spec.Lifecycle.DefaultOnDetach)
+	if idleAction != string(workspacev1alpha1.WorkspaceOnDetachSuspend) &&
+		idleAction != string(workspacev1alpha1.WorkspaceOnDetachDelete) {
+		r.recordRetention(workspace, "UnknownIdleAction",
+			"class idleTimeout elapsed, but the frozen class default is not executable by this controller; failing closed")
+		return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
+	}
+	if workspace.Status.State == workspacev1alpha1.ExecutionWorkspaceStateFailed {
+		return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "FailedWorkspaceIdleExpired",
+			"class idleTimeout elapsed for the terminally failed workspace; applying the Delete disposition", true)
+	}
+	if durableMarker, present := workspace.Annotations[acpWorkspaceDurableAnnotation]; idleAction == string(workspacev1alpha1.WorkspaceOnDetachSuspend) && present && durableMarker != booleanTrueValue {
+		r.recordRetention(workspace, "InvalidDurableCapability",
+			"class idleTimeout elapsed, but the durable-workspace marker is invalid; failing closed")
+		return r.releaseWorkspaceRetentionQuota(ctx, workspace, ctrl.Result{RequeueAfter: lifetimeRequeue})
+	}
+	operatorTainted := false
+	if idleAction == string(workspacev1alpha1.WorkspaceOnDetachSuspend) {
+		tainted, err := acpWorkspaceOperatorTainted(ctx, r.quotaReader(), workspace)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		operatorTainted = tainted
+	}
+	if operatorTainted {
+		return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "OperatorTaintedIdleExpired",
+			"class idleTimeout elapsed for a workspace tainted by operator access; applying the Delete disposition instead of Suspend", true)
+	}
+	if idleAction == string(workspacev1alpha1.WorkspaceOnDetachSuspend) &&
+		runtimePoolWorkspaceSuspendableAnnotationPresent(workspace) &&
+		strings.TrimSpace(workspace.Annotations[acpWorkspaceDurableSessionCommittedAnnotation]) == "" {
+		return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "UncommittedWorkspaceIdleExpired",
+			"class idleTimeout elapsed before a durable RuntimeSession checkpoint was committed; deleting the empty workspace incarnation", true)
+	}
+	if idleAction == string(workspacev1alpha1.WorkspaceOnDetachSuspend) &&
+		runtimePoolWorkspaceSuspendableAnnotationPresent(workspace) {
+		return r.suspendIdleWorkspaceRetention(ctx, workspace, now, lifetimeRequeue)
+	}
+	return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "IdleExpired",
+		"class idleTimeout elapsed for the unattached workspace; applying the class Delete disposition", true)
+}
+
+func (r *ACPWorkspaceRetentionReconciler) suspendIdleWorkspaceRetention(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	now time.Time,
+	lifetimeRequeue time.Duration,
+) (ctrl.Result, error) {
+	_, resumeUnfulfilled := workspace.Annotations[acpWorkspaceResumeRequestedAnnotation]
+	preserveLastDetached := resumeUnfulfilled &&
+		workspace.Annotations[acpWorkspaceResumedLineageAnnotation] == booleanTrueValue
+	err := suspendACPWorkspaceWithinQuota(
+		ctx, r.Client, r.quotaReader(), workspace, now, preserveLastDetached, "", 0,
+	)
+	switch {
+	case errors.Is(err, errACPSuspendQuotaExhausted):
+		r.recordRetention(workspace, "SuspendQuotaExhausted",
+			"class idleTimeout elapsed and the retention cap is exhausted; the class Suspend action remains pending")
+		return ctrl.Result{RequeueAfter: lifetimeRequeue}, nil
+	case errors.Is(err, errACPSuspendQuotaBusy), apierrors.IsConflict(err), apierrors.IsNotFound(err):
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	case err != nil:
+		return ctrl.Result{}, err
+	}
+	r.recordRetention(workspace, "IdleSuspended", "class idleTimeout elapsed; applying the class default Suspend action")
+	metrics.RecordACPWorkspaceRetentionAction("suspend", "idle_timeout")
+	return ctrl.Result{}, nil
 }
 
 func (r *ACPWorkspaceRetentionReconciler) reconcileQuarantinedWorkspaceRetention(
