@@ -648,3 +648,17 @@ func TestTeammateTurnUsageIsOwnerOnly(t *testing.T) {
 		require.Len(t, report.Works, 1, "ordinary work stays visible")
 	}
 }
+
+func TestTeammateStreamCallerKeepsTheVerifiedIdentity(t *testing.T) {
+	t.Parallel()
+	require.Nil(t, teammateStreamCaller(nil))
+	for _, personal := range []bool{true, false} {
+		request := &UserInfo{AuthType: AuthTypeOIDC, Issuer: testTeammateIssuer, Subject: testTeammateSubject}
+		request.personalSignIn = personal
+		want := *request
+		caller := teammateStreamCaller(request)
+		require.Equal(t, &want, caller)
+		*request = UserInfo{}
+		require.Equal(t, &want, caller)
+	}
+}

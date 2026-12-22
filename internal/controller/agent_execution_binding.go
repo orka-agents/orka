@@ -1592,6 +1592,23 @@ func taskAdvancedPastBindingPass(decided, fresh *corev1alpha1.Task) bool {
 		(decided.Status.Execution == nil && fresh.Status.Execution != nil)
 }
 
+func (r *TaskReconciler) handleAgentExecutionCandidateFailure(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	err error,
+) (ctrl.Result, error) {
+	if result, settleErr, settled := r.settleACPTeammateAdmissionError(ctx, task, err); settled {
+		return result, settleErr
+	}
+	if isPermanentACPAgentConfigurationError(err) {
+		return r.failACPPlanningTask(
+			ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), err.Error(),
+		)
+	}
+	logf.FromContext(ctx).Error(err, "agent execution candidate resolution failed")
+	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+}
+
 func (r *TaskReconciler) ensureAgentExecutionBinding(
 	ctx context.Context,
 	task *corev1alpha1.Task,
@@ -1642,17 +1659,8 @@ func (r *TaskReconciler) ensureAgentExecutionBinding(
 		return result, failErr, true
 	}
 	if err != nil {
-		if result, settleErr, settled := r.settleACPTeammateAdmissionError(ctx, task, err); settled {
-			return result, settleErr, true
-		}
-		if isPermanentACPAgentConfigurationError(err) {
-			result, failErr := r.failACPPlanningTask(
-				ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), err.Error(),
-			)
-			return result, failErr, true
-		}
-		log.Error(err, "agent execution candidate resolution failed")
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil, true
+		result, handleErr := r.handleAgentExecutionCandidateFailure(ctx, task, err)
+		return result, handleErr, true
 	}
 	if err := r.persistAgentExecutionSnapshot(ctx, task, candidate); err != nil {
 		log.Error(err, "immutable execution snapshot persistence failed")

@@ -65,8 +65,8 @@ func mcpTeammateToolDefinitions() []mcpToolDefinition {
 			Name: mcpToolListTeammateMessages, Title: "Read a Teammate conversation",
 			Description: "Read the private conversation with a Teammate you own, oldest message first. Pass next as after to " +
 				"continue. Lower limit if a page is too large. Credential-like values are redacted.",
-			InputSchema: objectSchema([]string{"name", "uid"}, map[string]any{
-				"name": mcpTeammateNameProperty, "namespace": mcpNamespaceProperty, "uid": mcpTeammateUIDProperty,
+			InputSchema: objectSchema([]string{"name", taskUIDQueryParam}, map[string]any{
+				"name": mcpTeammateNameProperty, "namespace": mcpNamespaceProperty, taskUIDQueryParam: mcpTeammateUIDProperty,
 				"after": map[string]any{
 					"type": "string", "maxLength": teammateCursorLimit,
 					"description": "Message id to read after. Omit to start at the oldest retained message.",
@@ -81,8 +81,8 @@ func mcpTeammateToolDefinitions() []mcpToolDefinition {
 			Name: mcpToolSendTeammateMessage, Title: "Send a message to a Teammate",
 			Description: "Send a message to a Teammate you own. Returns a receipt; read the reply with list_teammate_messages. " +
 				"Retry with the same uid, text, and idempotencyKey to recover the original receipt.",
-			InputSchema: objectSchema([]string{"name", "uid", "text", "idempotencyKey"}, map[string]any{
-				"name": mcpTeammateNameProperty, "namespace": mcpNamespaceProperty, "uid": mcpTeammateUIDProperty,
+			InputSchema: objectSchema([]string{"name", taskUIDQueryParam, "text", "idempotencyKey"}, map[string]any{
+				"name": mcpTeammateNameProperty, "namespace": mcpNamespaceProperty, taskUIDQueryParam: mcpTeammateUIDProperty,
 				"text": map[string]any{"type": "string", "minLength": 1, "maxLength": teammateMessageTextLimit, "description": "Message text."},
 				"idempotencyKey": map[string]any{
 					"type": "string", "minLength": 1, "maxLength": teammateIdempotencyKeyLimit,
