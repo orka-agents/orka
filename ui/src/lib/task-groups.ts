@@ -6,8 +6,6 @@ import { podWaitingMessage } from '@/components/tasks/task-state'
 export type TaskGroup = 'needsYou' | 'inProgress' | 'finished'
 export type TaskStatusFilter = 'all' | TaskGroup
 
-export const finishedRevealLimit = 10
-
 export function taskGroup(task: Task): TaskGroup {
   if (isTaskAwaitingApproval(task) || task.status?.phase === 'Failed' || podWaitingMessage(task) !== undefined) return 'needsYou'
   return isTaskTerminal(task.status?.phase) ? 'finished' : 'inProgress'

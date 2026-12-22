@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { serveTasks, type TaskListRequestLog } from '@/test/mocks/task-list'
+import { taskGroup } from '@/lib/task-groups'
 import type { Task } from '@/schemas/task'
 
 const navigateMock = vi.hoisted(() => vi.fn())
@@ -256,7 +257,7 @@ describe('TaskList paging and access', () => {
     })) as Task[]
   }
 
-  it('loads a bounded preview of each group with exact totals, however many tasks exist', async () => {
+  it('loads one full page of every task, newest first, without group previews', async () => {
     const requests: TaskListRequestLog = []
     server.use(serveTasks([...numbered(1500, 'Succeeded'), ...numbered(40, 'Running', 'run'), ...numbered(30, 'Failed', 'bad')], requests))
     render(<TaskList />)
@@ -264,19 +265,19 @@ describe('TaskList paging and access', () => {
     expect(screen.getByRole('radio', { name: 'All 1,570' })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Needs you 30' })).toBeInTheDocument()
     expect(screen.getByText('1,570 tasks')).toBeInTheDocument()
-    expect(dataRows()).toHaveLength(25 + 25 + 10)
-    expect(requests.map((params) => `${params.get('group')}:${params.get('view')}:${params.get('limit')}`).sort()).toEqual([
-      'finished:summary:10', 'inProgress:summary:25', 'needsYou:full:25', 'null:counts:null',
+    expect(dataRows()).toHaveLength(taskListPageSize)
+    expect(requests.map((params) => `${params.get('group')}:${params.get('view')}:${params.get('sort')}:${params.get('limit')}`).sort()).toEqual([
+      'null:counts:null:null', `null:full:newest:${taskListPageSize}`,
     ])
-    expect(screen.queryByRole('navigation', { name: 'Task pages' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^See all/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Older' })).toBeEnabled()
   })
 
-  it('pages through a group newest first and starts again when the filter changes', async () => {
+  it('pages through All and starts again when the search or filter changes', async () => {
     const user = userEvent.setup()
     const requests: TaskListRequestLog = []
     server.use(serveTasks(numbered(120, 'Succeeded'), requests))
     render(<TaskList />)
-    await user.click(await screen.findByRole('button', { name: 'See all 120 finished tasks' }))
     await screen.findByText('task-070')
     expect(dataRows()).toHaveLength(taskListPageSize)
     await user.click(screen.getByRole('button', { name: 'Older' }))
@@ -291,6 +292,14 @@ describe('TaskList paging and access', () => {
     await user.click(screen.getByRole('button', { name: 'Newer' }))
     await screen.findByText('task-069')
 
+    await user.click(screen.getByRole('radio', { name: 'Finished 120' }))
+    await screen.findByText('task-119')
+    expect(screen.getByText('Page 1')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'All 120' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Older' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Older' }))
+    await screen.findByText('Page 2')
     await user.type(screen.getByLabelText('Filter tasks'), 'task-11')
     await screen.findByText('10 of 120 tasks')
     await screen.findByText('task-119')
@@ -338,7 +347,7 @@ describe('TaskList paging and access', () => {
     render(<TaskList />)
     await screen.findByText('zzz-newest')
     const names = dataRows().map((row) => row.querySelector('a')?.textContent)
-    expect(names).toEqual(['mmm-middle', 'zzz-newest', 'aaa-oldest'])
+    expect(names).toEqual(['zzz-newest', 'mmm-middle', 'aaa-oldest'])
     expect(screen.queryByRole('columnheader', { name: 'Namespace' })).not.toBeInTheDocument()
     expect(screen.getAllByRole('columnheader', { name: 'Type' })[0]).toBeInTheDocument()
     expect(screen.getAllByRole('columnheader', { name: 'Actions' })[0]).toBeInTheDocument()
@@ -372,14 +381,14 @@ describe('TaskList paging and access', () => {
     expect(screen.queryByText(/No tasks found/)).not.toBeInTheDocument()
   })
 
-  describe('status filter and groups', () => {
+  describe('status filter', () => {
     const items = [
       { metadata: { name: 'broke', namespace: 'default', uid: '1', creationTimestamp: '2026-03-01T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Failed', message: 'Container exited with code 1' } },
       { metadata: { name: 'busy', namespace: 'default', uid: '2', creationTimestamp: '2026-03-02T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Running', message: 'working hard' } },
       { metadata: { name: 'done', namespace: 'default', uid: '3', creationTimestamp: '2026-03-03T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Succeeded', message: 'all good' } },
     ]
 
-    it('offers Run again only on failed rows in Needs you and creates a copy', async () => {
+    it('offers Run again only on failed rows and creates a copy', async () => {
       const user = userEvent.setup()
       let created: Record<string, unknown> | undefined
       const failed = {
@@ -478,19 +487,46 @@ describe('TaskList paging and access', () => {
       expect(screen.getByRole('button', { name: 'Run again broke' })).toBeEnabled()
     })
 
-    it('splits All into sections with counts and shows the reason only under Needs you', async () => {
-      server.use(serveTasks(items as Task[]))
+    it('lists All in one table by creation time, with each row as under its own filter', async () => {
+      const user = userEvent.setup()
+      server.use(serveTasks([
+        { ...items[0], spec: { type: 'container', image: 'busybox' } },
+        { ...items[1], metadata: { ...items[1].metadata, creationTimestamp: '2026-03-03T00:00:00Z' } },
+        { ...items[2], metadata: { ...items[2].metadata, creationTimestamp: '2026-03-02T00:00:00Z' } },
+      ] as Task[]))
       render(<TaskList />)
       await screen.findByText('broke')
-      expect(screen.getByRole('heading', { name: 'Needs you' })).toBeInTheDocument()
-      expect(screen.getByRole('heading', { name: 'In progress' })).toBeInTheDocument()
-      expect(screen.getByRole('heading', { name: 'Finished' })).toBeInTheDocument()
-      expect(screen.getAllByRole('table')).toHaveLength(3)
-      expect(screen.getByText('Container exited with code 1')).toBeInTheDocument()
+      expect(screen.getAllByRole('table')).toHaveLength(1)
+      expect(screen.queryByRole('heading', { name: 'Needs you' })).not.toBeInTheDocument()
+      expect(dataRows().map((row) => row.querySelector('a')?.textContent)).toEqual(['busy', 'done', 'broke'])
+      const [, done, broke] = dataRows()
+      expect(broke).toHaveTextContent('Container exited with code 1')
+      expect(broke).toContainElement(screen.getByRole('button', { name: 'Run again broke' }))
+      expect(done).not.toHaveTextContent('all good')
+      expect(screen.getAllByRole('button', { name: /^Run again/ })).toHaveLength(1)
       expect(screen.queryByText('working hard')).not.toBeInTheDocument()
-      expect(screen.queryByText('all good')).not.toBeInTheDocument()
-      expect(screen.getByRole('radio', { name: 'All 3' })).toBeInTheDocument()
-      expect(screen.getByRole('radio', { name: 'Needs you 1' })).toBeInTheDocument()
+
+      const allRow = broke.textContent
+      await user.click(screen.getByRole('radio', { name: 'Needs you 1' }))
+      await waitFor(() => expect(dataRows()).toHaveLength(1))
+      expect(dataRows()[0].textContent).toBe(allRow)
+    })
+
+    it('shows the reason on every Needs you row the server returns, even when this clock says its approval expired', async () => {
+      const user = userEvent.setup()
+      const parked = {
+        ...items[2],
+        status: {
+          phase: 'Succeeded',
+          message: 'waiting for approval of deploy',
+          wait: { kind: 'Approval', state: 'Waiting', references: ['approval-1'], deadline: new Date(Date.now() - 60_000).toISOString() },
+        },
+      }
+      expect(taskGroup(parked as Task)).toBe('finished')
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: [parked], metadata: {}, counts: { total: 1, phases: {}, groups: { needsYou: 1, inProgress: 0, finished: 0 } } })))
+      render(<TaskList />)
+      await user.click(await screen.findByRole('radio', { name: 'Needs you 1' }))
+      expect(await screen.findByText('waiting for approval of deploy')).toBeInTheDocument()
     })
 
     it('shows one table without a header for a chosen option and combines with the text filter', async () => {
@@ -512,26 +548,8 @@ describe('TaskList paging and access', () => {
       server.use(serveTasks([items[2]] as Task[]))
       render(<TaskList />)
       await screen.findByText('done')
-      expect(screen.queryByRole('heading', { name: 'Needs you' })).not.toBeInTheDocument()
       await user.click(screen.getByRole('radio', { name: 'Needs you 0' }))
       expect(await screen.findByText('No tasks are in "Needs you".')).toBeInTheDocument()
-    })
-
-    it('caps Finished at the newest ten until the whole group is opened', async () => {
-      const user = userEvent.setup()
-      const many = Array.from({ length: 12 }, (_, i) => ({
-        metadata: { name: `old-${String(i).padStart(2, '0')}`, namespace: 'default', uid: `u${i}`, creationTimestamp: new Date(Date.parse('2026-01-01T00:00:00Z') + i * 60_000).toISOString() },
-        spec: { type: 'container' },
-        status: { phase: 'Succeeded' },
-      }))
-      server.use(serveTasks(many as Task[]))
-      render(<TaskList />)
-      await screen.findByText('old-11')
-      expect(dataRows()).toHaveLength(10)
-      expect(screen.queryByText('old-00')).not.toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: 'See all 12 finished tasks' }))
-      await waitFor(() => expect(dataRows()).toHaveLength(12))
-      expect(screen.getByText('old-00')).toBeInTheDocument()
     })
   })
 })
