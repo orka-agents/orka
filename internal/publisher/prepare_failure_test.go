@@ -3,6 +3,7 @@ package publisher
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -27,6 +28,10 @@ func assertNothingPrepared(t *testing.T, p *Publisher) {
 
 func TestPrepareFailureLeavesNothingBehindAndCanBeRetried(t *testing.T) {
 	fixture := newRepositoryFixture(t, false)
+	failingBinary, err := exec.LookPath("false")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name    string
 		fail    func(*Publisher)
@@ -35,7 +40,7 @@ func TestPrepareFailureLeavesNothingBehindAndCanBeRetried(t *testing.T) {
 		{name: "source objects fail fsck", corrupt: true, fail: func(p *Publisher) {
 			p.commandRecord = func(args []string) {
 				if slices.Contains(args, "fsck") {
-					p.gitBinary = "/usr/bin/false"
+					p.gitBinary = failingBinary
 				}
 			}
 		}},
