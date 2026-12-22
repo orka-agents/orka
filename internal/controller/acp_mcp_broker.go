@@ -72,6 +72,7 @@ type ACPMCPBrokerCredentials struct {
 	ExpectedMCPConfiguration *harnessv2.MCPPolicyConfiguration
 	ControllerFence          store.ControllerEpochFence
 	Task                     ACPMCPAuthenticatedTask
+	TaskPhase                corev1alpha1.TaskPhase
 }
 
 type ACPMCPBrokerCredentialResolver interface {
@@ -1002,6 +1003,10 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 		b.serveApprovedCall(w, promptCtx, request, descriptor, credentials)
 		return
 	}
+	if err := b.awaitReplyTaskRunning(promptCtx, request, descriptor, credentials); err != nil {
+		refuseReplyWait(outcome, err)
+		return
+	}
 	call := func(ctx context.Context) (json.RawMessage, error) {
 		ctx = withACPMCPAuthenticatedTask(ctx, credentials.Task)
 		result, executeErr := b.Executor.ExecuteACPMCPTool(ctx, request, descriptor)
@@ -1363,6 +1368,7 @@ func (r KubernetesACPMCPBrokerCredentialResolver) ResolveACPMCPBrokerCredentials
 		ParentTaskID: labels.ParentTaskName(task.Labels, task.Annotations),
 		TeammateTurn: claimsTeammateBrokerTurn(task),
 	}
+	credentials.TaskPhase = task.Status.Phase
 	if task.Spec.SessionRef != nil {
 		credentials.Task.SessionName = task.Spec.SessionRef.Name
 	}
