@@ -550,7 +550,8 @@ describe('TaskList paging and access', () => {
         spec: { type: 'container', image: 'busybox' },
         status: { ...items[0].status, completionTime: new Date(Date.now() - 25 * 3_600_000).toISOString() },
       }
-      server.use(serveTasks([old] as Task[]))
+      const requests: TaskListRequestLog = []
+      server.use(serveTasks([old] as Task[], requests))
       render(<TaskList />)
       await screen.findByText('broke')
       expect(screen.getByRole('radio', { name: 'Needs you 0' })).toBeInTheDocument()
@@ -561,6 +562,7 @@ describe('TaskList paging and access', () => {
       expect(await screen.findByRole('button', { name: 'Run again broke' })).toBeInTheDocument()
       expect(screen.getByText('Container exited with code 1')).toBeInTheDocument()
       expect(screen.getByText('Failed')).toBeInTheDocument()
+      expect(requests.filter((params) => params.get('group') === 'finished').map((params) => params.get('view'))).toEqual(['full'])
     })
 
     it('says so when a chosen group is empty', async () => {

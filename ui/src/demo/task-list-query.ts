@@ -93,7 +93,8 @@ export function queryTaskList(all: Task[], params: URLSearchParams): TaskListQue
     return { status: 200, body: { items: [], metadata: {}, counts: countTasks(tasks) } }
   }
 
-  const sorted = [...tasks].sort(sort === 'newest' ? (a, b) => createdAt(b) - createdAt(a) || compareNames(a, b) : compareNames)
+  const order = sort === 'newest' ? (a: Task, b: Task) => createdAt(b) - createdAt(a) || compareNames(a, b) : compareNames
+  const sorted = [...tasks].sort(order)
   const rawLimit = params.get('limit')
   if (rawLimit === '0') return cursor ? { status: 400, message: 'continue cannot be used with limit=0' } : { status: 200, body: { items: sorted, metadata: {} } }
   const limit = Number(rawLimit ?? defaultLimit)
@@ -103,7 +104,8 @@ export function queryTaskList(all: Task[], params: URLSearchParams): TaskListQue
     const expected = `${cursorPrefix}${sort}.`
     if (!cursor.startsWith(expected)) return { status: 400, message: 'invalid continue token for tasks; restart the list from the first page' }
     const after = cursor.slice(expected.length)
-    start = sorted.findIndex((task) => (task.metadata.uid || task.metadata.name) === after) + 1
+    const last = all.find((task) => (task.metadata.uid || task.metadata.name) === after)
+    start = last ? sorted.filter((task) => order(task, last) <= 0).length : 0
   }
   const items = sorted.slice(start, start + Math.min(limit, maxLimit))
   const last = items[items.length - 1]

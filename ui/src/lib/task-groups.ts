@@ -9,8 +9,12 @@ export type TaskStatusFilter = 'all' | TaskGroup
 const failedNeedsYouMs = 24 * 60 * 60 * 1000
 
 function taskEndedAt(task: Task): number {
-  if (task.status?.completionTime) return Date.parse(task.status.completionTime)
-  const times = [task.metadata.creationTimestamp, ...(task.status?.conditions ?? []).map((c) => c.lastTransitionTime)]
+  const { completionTime, conditions = [], execution } = task.status ?? {}
+  const outcomeUnknown = execution?.state === 'OutcomeUnknown' || execution?.outcome === 'OutcomeUnknown'
+  const times = [
+    ...(completionTime ? [completionTime] : [task.metadata.creationTimestamp, ...conditions.map((c) => c.lastTransitionTime)]),
+    ...(outcomeUnknown ? [execution.lastTransitionTime] : []),
+  ]
   return Math.max(0, ...times.map((time) => Date.parse(time ?? '')).filter((time) => !Number.isNaN(time)))
 }
 

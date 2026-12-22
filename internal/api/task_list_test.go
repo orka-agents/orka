@@ -716,6 +716,12 @@ func TestListTasksMovesOldFailuresToFinished(t *testing.T) {
 		listTestTask("long-running", created(200*time.Hour), failed, ended(time.Hour)),
 		listTestTask("new-condition", created(80*time.Hour), failed, transitioned(time.Hour)),
 		listTestTask("old-condition", created(70*time.Hour), failed, transitioned(30*time.Hour)),
+		listTestTask("outcome-unknown", created(100*time.Hour), failed, ended(48*time.Hour), func(task *corev1alpha1.Task) {
+			changed := ago(10 * time.Minute)
+			task.Status.Execution = &corev1alpha1.TaskExecutionStatus{
+				State: corev1alpha1.TaskExecutionStateOutcomeUnknown, LastTransitionTime: &changed,
+			}
+		}),
 		listTestTask("parked", created(100*time.Hour), failed, ended(48*time.Hour), func(task *corev1alpha1.Task) {
 			task.Status.Wait = &corev1alpha1.TaskWaitStatus{
 				Kind: corev1alpha1.TaskWaitKindApproval, State: corev1alpha1.TaskWaitStateWaiting,
@@ -727,7 +733,7 @@ func TestListTasksMovesOldFailuresToFinished(t *testing.T) {
 		}),
 	)
 
-	needsYou := []string{"approval", "failed-23h", "long-running", "new-condition", "parked", "pod"}
+	needsYou := []string{"approval", "failed-23h", "long-running", "new-condition", "outcome-unknown", "parked", "pod"}
 	finished := []string{"failed-25h", "old-condition"}
 	require.Equal(t, needsYou, env.get(t, "group=needsYou").names)
 	require.Equal(t, finished, env.get(t, "group=finished").names)
@@ -744,11 +750,11 @@ func TestListTasksMovesOldFailuresToFinished(t *testing.T) {
 	require.Equal(t, cursorFailedSince(first.next), cursorFailedSince(second.next))
 
 	issuedEarlier := encodeTaskListCursor(taskListSortName, "default", time.Now().Add(-30*time.Hour), listTestTask("failed-23h"))
-	require.Equal(t, []string{"failed-25h", "long-running", "new-condition", "parked", "pod"},
+	require.Equal(t, []string{"failed-25h", "long-running", "new-condition", "outcome-unknown", "parked", "pod"},
 		env.get(t, "group=needsYou&limit=10&continue="+issuedEarlier).names)
 	require.Equal(t, []string{"old-condition"}, env.get(t, "group=finished&limit=10&continue="+issuedEarlier).names)
 
 	withoutCutoff := taskListCursorPrefix + base64.RawURLEncoding.EncodeToString([]byte(`{"s":"name","ns":"default","n":"default","k":"failed-23h"}`))
-	require.Equal(t, []string{"long-running", "new-condition", "parked", "pod"},
+	require.Equal(t, []string{"long-running", "new-condition", "outcome-unknown", "parked", "pod"},
 		env.get(t, "group=needsYou&limit=10&continue="+withoutCutoff).names)
 }
