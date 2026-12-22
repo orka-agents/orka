@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -141,11 +142,29 @@ func (e *gatedAskTestEnv) withheldEvents(t *testing.T) []store.MonitorEvent {
 	return events
 }
 
-func (e *gatedAskTestEnv) requireNothingSent(t *testing.T) {
+func (e *gatedAskTestEnv) requireNoReplies(t *testing.T) {
 	t.Helper()
 	if replies := e.github.replyBodies(); len(replies) != 0 {
 		t.Fatalf("replies = %d, want none", len(replies))
 	}
+}
+
+func (e *gatedAskTestEnv) decision(t *testing.T) (*store.GitHubMutationRecord, repositoryMonitorAskReplyProvenance) {
+	t.Helper()
+	mutation, err := e.store.GetGitHubMutationRecord(context.Background(), e.monitor.Namespace, repositoryMonitorAskReplyMutationID(&store.CommandEvent{ID: gatedAskID}))
+	if err != nil {
+		t.Fatalf("GetGitHubMutationRecord() error = %v", err)
+	}
+	var provenance repositoryMonitorAskReplyProvenance
+	if err := json.Unmarshal([]byte(mutation.ProvenanceJSON), &provenance); err != nil {
+		t.Fatalf("decode provenance: %v", err)
+	}
+	return mutation, provenance
+}
+
+func (e *gatedAskTestEnv) requireNothingSent(t *testing.T) {
+	t.Helper()
+	e.requireNoReplies(t)
 	mutationID := repositoryMonitorAskReplyMutationID(&store.CommandEvent{ID: gatedAskID})
 	if _, err := e.store.GetGitHubMutationRecord(context.Background(), e.monitor.Namespace, mutationID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("GetGitHubMutationRecord() error = %v, want no started mutation", err)
@@ -157,13 +176,20 @@ func (e *gatedAskTestEnv) requireWithheld(t *testing.T) {
 	if e.reconcile(t) {
 		t.Fatal("a withheld reply must finish the ask and free its slot")
 	}
-	e.requireNothingSent(t)
-	action, command := e.action(t, gatedAskID), e.command(t, gatedAskID)
-	if action.Status != repositoryMonitorWorkActionStatusBlocked || action.BlockedReason != repositoryMonitorAskReplyWithheldReason {
-		t.Fatalf("action status = %q reason = %q, want blocked with the fixed reason", action.Status, action.BlockedReason)
+	e.requireNoReplies(t)
+	mutation, provenance := e.decision(t)
+	if mutation.Status != repositoryMonitorAutomergeStateBlocked || mutation.RequestDigest != "" || mutation.Error != "" {
+		t.Fatalf("mutation status = %q request digest = %q error = %q, want blocked without a request or reason", mutation.Status, mutation.RequestDigest, mutation.Error)
 	}
-	if command.Status != repositoryMonitorCommandProcessed || command.Error != repositoryMonitorAskReplyWithheldReason {
-		t.Fatalf("command status = %q error = %q, want processed with the fixed reason", command.Status, command.Error)
+	if provenance.Result != repositoryMonitorAskReplyResultDenied || len(provenance.Rules) == 0 {
+		t.Fatalf("provenance result = %q rules = %q, want a denial that names its rules", provenance.Result, provenance.Rules)
+	}
+	action, command := e.action(t, gatedAskID), e.command(t, gatedAskID)
+	if action.Status != repositoryMonitorWorkActionStatusBlocked || action.BlockedReason != "" || action.Error != "" {
+		t.Fatalf("action status = %q reason = %q, want blocked without a reason", action.Status, action.BlockedReason)
+	}
+	if command.Status != repositoryMonitorCommandProcessed || command.Error != "" {
+		t.Fatalf("command status = %q error = %q, want processed without a reason", command.Status, command.Error)
 	}
 	if events := e.withheldEvents(t); len(events) != 1 {
 		t.Fatalf("withheld events = %d, want one", len(events))
@@ -172,19 +198,32 @@ func (e *gatedAskTestEnv) requireWithheld(t *testing.T) {
 
 func TestRepositoryMonitorGatedAskWithholdsDisallowedAnswers(t *testing.T) {
 	credential := "api_key=" + strings.Repeat("a1B2", 8)
-	for name, tc := range map[string]struct{ answer, disallowed string }{
-		"credential":                   {answer: "Set " + credential, disallowed: credential},
-		"credential the sanitizer cut": {answer: "Fixed. <!-- " + credential + " -->", disallowed: credential},
-		"identifier":                   {answer: "Ask EMP-123456.", disallowed: "EMP-123456"},
-		"denied term":                  {answer: "Part of project nightfall.", disallowed: "nightfall"},
-		"term joined by the sanitizer": {answer: "Part of Project Night<!-- x -->fall.", disallowed: "Night"},
+	for name, tc := range map[string]struct {
+		answer, disallowed string
+		rule               replypolicy.Rule
+	}{
+		"credential":                      {answer: "Set " + credential, disallowed: credential, rule: replypolicy.RuleCredential},
+		"credential the sanitizer cut":    {answer: "Fixed. <!-- " + credential + " -->", disallowed: credential, rule: replypolicy.RuleCredential},
+		"nothing left after sanitization": {answer: "<!-- " + credential + " -->", disallowed: credential, rule: replypolicy.RuleCredential},
+		"identifier":                      {answer: "Ask EMP-123456.", disallowed: "EMP-123456", rule: replypolicy.RulePersonalIdentifier},
+		"denied term":                     {answer: "Part of project nightfall.", disallowed: "nightfall", rule: replypolicy.RuleDeniedTerm},
+		"term joined by the sanitizer":    {answer: "Part of Project Night<!-- x -->fall.", disallowed: "Night", rule: replypolicy.RuleDeniedTerm},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newGatedAskTestEnv(t)
 			env.answer(t, env.start(t), tc.answer)
 			env.requireWithheld(t)
+			mutation, provenance := env.decision(t)
+			if !slices.Contains(provenance.Rules, tc.rule) {
+				t.Fatalf("provenance rules = %q, want %q", provenance.Rules, tc.rule)
+			}
+			for _, private := range []string{tc.disallowed, tc.answer, "Nightfall", gatedAskPolicySecret} {
+				if strings.Contains(mutation.ProvenanceJSON, private) {
+					t.Fatalf("provenance contains %q", private)
+				}
+			}
 			event := env.withheldEvents(t)[0]
-			record, err := json.Marshal([]any{event, env.action(t, gatedAskID), env.command(t, gatedAskID)})
+			record, err := json.Marshal([]any{event, mutation, env.action(t, gatedAskID), env.command(t, gatedAskID)})
 			if err != nil {
 				t.Fatalf("encode records: %v", err)
 			}
@@ -363,7 +402,10 @@ func TestRepositoryMonitorGatedAskSendsNothingWhileItsEventCannotBeStored(t *tes
 	if !env.reconcile(t) {
 		t.Fatal("an ask whose withheld event was not stored must stay pending")
 	}
-	env.requireNothingSent(t)
+	env.requireNoReplies(t)
+	if mutation, _ := env.decision(t); mutation.Status != repositoryMonitorAutomergeStateBlocked {
+		t.Fatalf("mutation status = %q, want the denial stored before its event", mutation.Status)
+	}
 	if action := env.action(t, gatedAskID); action.Status != repositoryMonitorWorkActionStatusRunning {
 		t.Fatalf("action status = %q, want still running", action.Status)
 	}

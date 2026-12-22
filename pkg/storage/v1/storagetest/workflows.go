@@ -1019,6 +1019,32 @@ func runRepositoryMonitors(t *testing.T, newProvider StateFactory) {
 		require.Len(t, everywhere, 2)
 	})
 
+	t.Run("GitHub mutation provenance is set only at creation", func(t *testing.T) {
+		p, ctx := newProvider(t), t.Context()
+		for id, provenance := range map[string]string{"pinned": `{"version":1}`, "plain": ""} {
+			mutation := func(status, provenance string) *storagev1.GitHubMutationRecord {
+				return &storagev1.GitHubMutationRecord{ID: id, MonitorNamespace: workflowNamespace, MonitorName: workflowMonitor,
+					Operation: "comment", Status: status, ProvenanceJSON: provenance}
+			}
+			require.NoError(t, p.CreateGitHubMutationRecord(ctx, mutation("pending", provenance)))
+			for status, attempted := range map[string]string{"omitted": "", "changed": `{"version":2}`} {
+				update := mutation(status, attempted)
+				require.NoError(t, p.UpdateGitHubMutationRecord(ctx, update))
+				require.Equal(t, provenance, update.ProvenanceJSON, "an update writes the stored provenance back")
+				got, err := p.GetGitHubMutationRecord(ctx, workflowNamespace, id)
+				require.NoError(t, err)
+				require.Equal(t, status, got.Status)
+				require.Equal(t, provenance, got.ProvenanceJSON)
+			}
+		}
+		listed, _, err := p.ListGitHubMutationRecords(ctx, storagev1.GitHubMutationRecordFilter{Namespace: workflowNamespace})
+		require.NoError(t, err)
+		require.Len(t, listed, 2)
+		for _, record := range listed {
+			require.Equal(t, record.ID == "pinned", record.ProvenanceJSON != "", record.ID)
+		}
+	})
+
 	t.Run("monitor events page newest first", func(t *testing.T) {
 		p, ctx := newProvider(t), t.Context()
 		for i := range 5 {

@@ -7,7 +7,7 @@ import (
 
 const (
 	ContractVersion   = "orka.storage.v1"
-	ContractRevision  = 21
+	ContractRevision  = 22
 	StateContract     = "state.v1"
 	ArtifactsContract = "artifacts.v1"
 )

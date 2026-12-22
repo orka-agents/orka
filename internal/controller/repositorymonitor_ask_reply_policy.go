@@ -19,7 +19,6 @@ import (
 
 const (
 	repositoryMonitorEventAskReplyWithheld   = "ask_reply_withheld"
-	repositoryMonitorAskReplyWithheldReason  = "reply withheld by the ask reply policy"
 	repositoryMonitorAskPolicyUnusableReason = "spec.policy.askReplyPolicySecretRef does not name a usable reply policy Secret"
 	repositoryMonitorAskPolicyRuntimeReason  = "spec.agents.researcher must use the built-in claude or opencode runtime when an ask reply policy is set"
 	repositoryMonitorAskPolicyToolsReason    = "spec.agents.researcher must limit asks to read-only file tools when an ask reply policy is set"
@@ -50,7 +49,7 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorAskReplyPolicy(ctx c
 	if !repositoryMonitorAskReplyGated(monitor) {
 		return nil
 	}
-	policy, err := r.loadRepositoryMonitorAskReplyPolicy(ctx, monitor)
+	policy, _, err := r.loadRepositoryMonitorAskReplyPolicy(ctx, monitor)
 	if apierrors.IsNotFound(err) || errors.Is(err, replypolicy.ErrInvalid) {
 		return &errRepositoryMonitorAskTarget{reason: repositoryMonitorAskPolicyUnusableReason}
 	}
@@ -70,16 +69,21 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorAskReplyPolicy(ctx c
 	}
 }
 
-func (r *RepositoryMonitorReconciler) loadRepositoryMonitorAskReplyPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (*replypolicy.Policy, error) {
+func (r *RepositoryMonitorReconciler) loadRepositoryMonitorAskReplyPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (*replypolicy.Policy, string, error) {
 	name := localObjectReferenceName(monitor.Spec.Policy.AskReplyPolicySecretRef)
 	if name == "" {
-		return nil, replypolicy.ErrInvalid
+		return nil, "", replypolicy.ErrInvalid
 	}
 	var secret corev1.Secret
 	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &secret); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return replypolicy.Parse(secret.Data)
+	digest, err := repositoryMonitorAskReplyPolicyDigest(&secret)
+	if err != nil {
+		return nil, "", err
+	}
+	policy, err := replypolicy.Parse(secret.Data)
+	return policy, digest, err
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorGatedAskAgent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task) (*corev1alpha1.Agent, string, error) {
@@ -146,40 +150,44 @@ func repositoryMonitorAskRanOnAgent(task *corev1alpha1.Task, agent *corev1alpha1
 	return err == nil && digest == binding.BindingDigest
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorAskReplyAllowed(ctx context.Context, reply repositoryMonitorAskReply) (bool, error) {
-	monitor, command := reply.monitor, reply.command
-	_, pinned := reply.task.Annotations[repositoryMonitorAnnotationAskReplyPolicy]
-	if !pinned && !repositoryMonitorAskReplyGated(monitor) {
-		return true, nil
-	}
-	eventID := store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, command.Kind, command.Number, "", repositoryMonitorEventAskReplyWithheld, command.ID)
-	withheld, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: eventID, Limit: 1})
-	if err != nil || len(withheld) > 0 {
-		return false, err
-	}
-	decision := r.evaluateRepositoryMonitorAskReply(ctx, reply)
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	if decision.Allowed {
-		return true, nil
-	}
-	return false, r.createMonitorEventWithID(ctx, eventID, monitor, "", command.Kind, command.Number, reply.action.TargetSHA, repositoryMonitorEventAskReplyWithheld,
-		fmt.Sprintf("Ask reply on %s #%d was withheld", command.Kind, command.Number),
-		map[string]any{
-			commandEventIDField:                       command.ID,
-			store.RepositoryMonitorEventDecisionField: store.RepositoryMonitorDecisionBlocked,
-		})
+func repositoryMonitorAskReplyPolicyRequired(monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task) bool {
+	_, pinned := task.Annotations[repositoryMonitorAnnotationAskReplyPolicy]
+	return pinned || repositoryMonitorAskReplyGated(monitor)
 }
 
-func (r *RepositoryMonitorReconciler) evaluateRepositoryMonitorAskReply(ctx context.Context, reply repositoryMonitorAskReply) replypolicy.Decision {
+func (r *RepositoryMonitorReconciler) decideRepositoryMonitorAskReply(ctx context.Context, reply repositoryMonitorAskReply) (repositoryMonitorAskReplyDecision, error) {
+	monitor := reply.monitor
+	if !repositoryMonitorAskReplyPolicyRequired(monitor, reply.task) {
+		return repositoryMonitorAskReplyDecision{allowed: true}, nil
+	}
+	withheld, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: repositoryMonitorAskReplyWithheldEventID(monitor, reply.command), Limit: 1,
+	})
+	if err != nil {
+		return repositoryMonitorAskReplyDecision{}, err
+	}
+	evaluation := r.evaluateRepositoryMonitorAskReply(ctx, reply)
+	if err := ctx.Err(); err != nil {
+		return repositoryMonitorAskReplyDecision{}, err
+	}
+	if len(withheld) > 0 && evaluation.decision.Allowed {
+		evaluation.decision = replypolicy.Decision{Version: evaluation.decision.Version, Rules: []replypolicy.Rule{replypolicy.RuleGateError}}
+	}
+	provenance, err := evaluation.provenanceJSON(reply)
+	if err != nil {
+		return repositoryMonitorAskReplyDecision{}, err
+	}
+	return repositoryMonitorAskReplyDecision{allowed: evaluation.decision.Allowed, provenance: provenance}, nil
+}
+
+func (r *RepositoryMonitorReconciler) evaluateRepositoryMonitorAskReply(ctx context.Context, reply repositoryMonitorAskReply) repositoryMonitorAskReplyEvaluation {
 	input := replypolicy.Input{Raw: reply.raw, Posted: reply.posted, AuthorAssociation: reply.command.AuthorAssociation}
 	if !repositoryMonitorAskReplyGated(reply.monitor) || reply.task.Annotations[repositoryMonitorAnnotationAskReplyPolicy] != repositoryMonitorAskPolicyPin(reply.monitor) {
-		return replypolicy.Evaluate(nil, input)
+		return repositoryMonitorAskReplyEvaluation{input: input, decision: replypolicy.Evaluate(nil, input)}
 	}
-	policy, err := r.loadRepositoryMonitorAskReplyPolicy(ctx, reply.monitor)
+	policy, policyDigest, err := r.loadRepositoryMonitorAskReplyPolicy(ctx, reply.monitor)
 	if err != nil {
-		return replypolicy.Evaluate(nil, input)
+		return repositoryMonitorAskReplyEvaluation{input: input, policyDigest: policyDigest, decision: replypolicy.Evaluate(nil, input)}
 	}
 	if repositoryMonitorAskReplyInScope(reply) {
 		agent, reason, agentErr := r.repositoryMonitorGatedAskAgent(ctx, reply.monitor, reply.task)
@@ -189,7 +197,7 @@ func (r *RepositoryMonitorReconciler) evaluateRepositoryMonitorAskReply(ctx cont
 		}
 	}
 	input.RepositoryVisibility = r.repositoryMonitorAskRepositoryVisibility(ctx, reply.owner, reply.repository, reply.token)
-	return replypolicy.Evaluate(policy, input)
+	return repositoryMonitorAskReplyEvaluation{input: input, policyDigest: policyDigest, decision: replypolicy.Evaluate(policy, input)}
 }
 
 func repositoryMonitorAskReplyInScope(reply repositoryMonitorAskReply) bool {

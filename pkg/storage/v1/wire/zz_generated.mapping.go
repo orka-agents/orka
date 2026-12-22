@@ -2173,6 +2173,7 @@ func toWireGitHubMutationRecord(in storagev1.GitHubMutationRecord) (*storagepb.G
 	if out.CreatedAt, err = timeToWire(in.CreatedAt, "GitHubMutationRecord.CreatedAt"); err != nil {
 		return nil, err
 	}
+	out.ProvenanceJson = in.ProvenanceJSON
 	return out, err
 }
 
@@ -2208,6 +2209,7 @@ func fromWireGitHubMutationRecord(in *storagepb.GitHubMutationRecord, exact bool
 	if out.CreatedAt, err = timeFromWire(in.CreatedAt, "GitHubMutationRecord.CreatedAt"); err != nil {
 		return out, err
 	}
+	out.ProvenanceJSON = in.ProvenanceJson
 	return out, err
 }
 

@@ -32,6 +32,7 @@ const (
 
 	schema178 = "c8e0849352a409bf1da31182bd41896c213073928103d1425b7492168bea0394"
 	schema179 = "04760a4bc5330bec13363a6f5b9f05019cc67982d2ece25fe844c01d0305e42c"
+	schema180 = "36df0bd182ab242d1608f158bea97406f406f3a68d554841c6f171caa33b7404"
 
 	unsupportedConnectorSchema = "c82fb870c7ed92488fbe33daf9f0693ffdee5aebff9f48db6fa115fdf99ce83b"
 )
@@ -84,6 +85,9 @@ var migration177To178 string
 //go:embed migrations/178-to-179.sql
 var migration178To179 string
 
+//go:embed migrations/179-to-180.sql
+var migration179To180 string
+
 type schemaMigration struct {
 	from, to string
 	sql      string
@@ -108,6 +112,7 @@ func schemaMigrations() []schemaMigration {
 		{schema176, schema177, migration176To177, nil},
 		{schema177, schema178, migration177To178, nil},
 		{schema178, schema179, migration178To179, nil},
+		{schema179, schema180, migration179To180, nil},
 	}
 }
 
@@ -130,6 +135,7 @@ func versionUpgrades() []versionUpgrade {
 		{from: 9, to: 10, fromLayout: schema176, sql: migration176To177, toLayout: schema177},
 		{from: 10, to: 11, fromLayout: schema177, sql: migration177To178, toLayout: schema178},
 		{from: 11, to: 12, fromLayout: schema178, sql: migration178To179, toLayout: schema179},
+		{from: 12, to: 13, fromLayout: schema179, sql: migration179To180, toLayout: schema180},
 	}
 }
 
