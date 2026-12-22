@@ -307,15 +307,15 @@ func (r *GatewayBindingReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 				resolved = true
 				copy := gatewayObject.Status.ObservedCapabilities.Capabilities
 				capabilities = &copy
-				runtimeMessage, err := r.validateBindingAgentRuntimeDefaults(ctx, object, agent)
-				if err != nil {
+				if rejection := gatewayruntime.CheckedBindingRejection(gatewayObject, object, agent); rejection != "" {
+					message = rejection
+				} else if runtimeMessage, err := r.validateBindingAgentRuntimeDefaults(ctx, object, agent); err != nil {
 					return ctrl.Result{}, err
-				}
-				if runtimeMessage != "" {
+				} else if runtimeMessage != "" {
 					message = runtimeMessage
 				} else if err := validateBindingCapabilities(object, copy); err != nil {
 					message = err.Error()
-				} else if conflict, err := r.findAmbiguousGatewayBinding(ctx, object, copy); err != nil {
+				} else if conflict, err := r.findAmbiguousGatewayBinding(ctx, object, gatewayObject, copy); err != nil {
 					return ctrl.Result{}, err
 				} else if conflict != "" {
 					message = fmt.Sprintf("equal-priority match overlaps GatewayBinding %q", conflict)
@@ -452,6 +452,7 @@ func (r *GatewayBindingReconciler) bindingsForReference(ctx context.Context, nam
 func (r *GatewayBindingReconciler) findAmbiguousGatewayBinding(
 	ctx context.Context,
 	current *gatewayv1alpha1.GatewayBinding,
+	gatewayObject *gatewayv1alpha1.Gateway,
 	capabilities gatewayv1alpha1.GatewayCapabilities,
 ) (string, error) {
 	list := &gatewayv1alpha1.GatewayBindingList{}
@@ -467,7 +468,7 @@ func (r *GatewayBindingReconciler) findAmbiguousGatewayBinding(
 		if !gatewayBindingsOverlap(current, other) {
 			continue
 		}
-		programmable, err := r.gatewayBindingCanBeProgrammed(ctx, other, capabilities)
+		programmable, err := r.gatewayBindingCanBeProgrammed(ctx, other, gatewayObject, capabilities)
 		if err != nil {
 			return "", err
 		}
@@ -481,6 +482,7 @@ func (r *GatewayBindingReconciler) findAmbiguousGatewayBinding(
 func (r *GatewayBindingReconciler) gatewayBindingCanBeProgrammed(
 	ctx context.Context,
 	binding *gatewayv1alpha1.GatewayBinding,
+	gatewayObject *gatewayv1alpha1.Gateway,
 	capabilities gatewayv1alpha1.GatewayCapabilities,
 ) (bool, error) {
 	if validateGatewayBindingSpec(binding) != nil || validateBindingCapabilities(binding, capabilities) != nil {
@@ -492,6 +494,9 @@ func (r *GatewayBindingReconciler) gatewayBindingCanBeProgrammed(
 			return false, nil
 		}
 		return false, err
+	}
+	if gatewayruntime.CheckedBindingRejection(gatewayObject, binding, agent) != "" {
+		return false, nil
 	}
 	message, err := r.validateBindingAgentRuntimeDefaults(ctx, binding, agent)
 	if err != nil {

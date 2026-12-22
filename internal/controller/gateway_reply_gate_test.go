@@ -175,10 +175,10 @@ func TestGatewayBindingReplyGateRejectsStaleReadyGateway(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			scheme := newGatewayBindingTestScheme(t)
-			gateway := gatewayBindingTestGateway()
+			gateway := checkedReadinessGateway(false)
 			gateway.Spec.ReplyGate = test.replyGate
 			gateway.Status.ObservedCapabilities.Capabilities.VerifiedAudience = test.verified
-			binding := gatewayBindingTestObject("binding", "assistant")
+			binding := checkedReadinessBinding("binding", "assistant")
 			agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "assistant", Namespace: "default"}}
 			fakeClient := fake.NewClientBuilder().WithScheme(scheme).
 				WithStatusSubresource(&gatewayv1alpha1.GatewayBinding{}).
