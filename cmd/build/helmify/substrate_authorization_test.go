@@ -141,6 +141,7 @@ func TestStaticChartGrantsGenericWorkspaceCheckpointAndObservationRBAC(t *testin
 		verbs           []string
 	}{
 		{"workspace.orka.ai", "executionworkspacecheckpoints", []string{"get", "list", "watch", "update", "patch", "use"}},
+		{"", "persistentvolumeclaims", []string{"get", "list", "watch", "use"}},
 		{"workspace.orka.ai", "executionworkspacecheckpoints/status", []string{"get", "update", "patch"}},
 		{"workspace.orka.ai", "executionworkspacecheckpoints/finalizers", []string{"update"}},
 	} {
