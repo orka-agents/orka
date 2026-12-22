@@ -39,7 +39,7 @@ credentials don't change.
   - An **OAuth App** token acts wherever the person can, within broad scopes: `public_repo` for
     every public repository, `repo` for every other one too. Its activity looks like the person's
     own. Requesting `offline_access` makes it expire after eight hours and come with a refresh token
-    ([scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)).
+    ([GitHub docs](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)).
 - Both kinds come from the device flow without a client secret, and a refresh invalidates the old
   pair. So one public App can serve many installations.
 - An earlier draft, [#1535](https://github.com/orka-agents/orka/pull/1535), authorized sessions
@@ -76,11 +76,12 @@ someone configures them.
   still accepts, so it doesn't fail queued Tasks. An installation that signs in through its
   agent-host App keeps doing so, and its people add a reach link with `orka connect`.
 - `orka logout --all` revokes every session the person has.
-- **What a session proves.** Orka issues one only after someone completes GitHub's device flow in
-  a browser, which an installation or Actions token can't do. That, with the issuer and numeric
-  ID, is the personal sign-in evidence [ADR 0091](0091-teammates.md) asks for. An
-  allow-list entry is an exact enrolment. Org or team admission isn't. GitHub doesn't tell machine
-  accounts from people, so the operator vouches for each listed ID.
+- **What a session proves.** Orka issues one only after someone completes GitHub's device flow in a
+  browser, which an installation or Actions token can't do. With the issuer and numeric ID, that is
+  the personal sign-in evidence [ADR 0091](0091-teammates.md) asks for. GitHub doesn't tell machine
+  accounts from people, so it can't give the personal-only guarantee 0091 expects from an issuer.
+  For this issuer, the operator's enrolment stands in: listing a numeric ID vouches that the account
+  is personal. Org or team admission doesn't qualify.
 
 ### 3. A session's own Tasks
 
@@ -92,12 +93,13 @@ say. An error denies. When `controller.githubSignIn.taskAccess.agents` names Age
 each allowed user to a Role for these routes and those Agents. Otherwise the operator writes the
 bindings.
 
-**Ownership isn't the RBAC name.** `github:<id>` only selects RoleBindings, and a cluster
-authenticator could issue the same name. A Task's owner is the issuer `https://github.com`, the
-numeric ID and the authentication source, a new `github-session` value of
-`orka.ai/requested-by-source`. The API stamps all three. Today's sealed requester stamp covers only
-the first two, so these Tasks get a new stamp version that covers the source too. A Kubernetes, OIDC
-or context-token caller with the same name, issuer or subject isn't the owner.
+**Ownership isn't the RBAC name.** `github:<id>` only selects RoleBindings. A Task's owner is the
+issuer `https://github.com`, the numeric ID and the authentication source, a new `github-session`
+value of `orka.ai/requested-by-source`. The API stamps all three. Today's sealed requester stamp
+covers only the first two, so these Tasks get a new stamp version that covers the source too. A
+Kubernetes, OIDC or context-token caller with the same name, issuer or subject isn't the owner. A
+cluster whose authenticator can issue `github:` names must not use these bindings, because they
+would also give that caller the Role's direct Kubernetes access, which Orka can't filter.
 
 **Nothing runs before the stamp is sealed.** If the API can't seal the stamp, it deletes the Task
 and returns an error. If the API stops in between, the controller doesn't dispatch the Task, and
@@ -108,9 +110,10 @@ these Tasks as private to their owner. That covers lists, children, attention, a
 and includes [ADR 0084](0084-namespace-isolation-observers.md)'s observers. Others get 404. Orka
 already does this for agent-host turns (`ahpTaskHidden`), and 0091 needs it for Teammate turns, so
 all three share one check. Here it has no ServiceAccount exemption, though internal worker routes
-keep their own checks. It can't cover direct access: whoever can read Tasks and Pod logs through
-Kubernetes, or Orka's store, can read what these Tasks read. An operator stops someone's Task by
-deleting it through Kubernetes.
+keep their own checks. It can't cover direct access: whoever can read Tasks, Pod logs or
+`ExternalEffect` records through Kubernetes, or Orka's store, sees what they hold. An effect's
+stored answer holds only identifiers, such as GitHub's ID and URL for a comment, never what was
+posted. An operator stops someone's Task by deleting it through Kubernetes.
 
 **Limits.** The API refuses a Task that breaks these rules, and the controller won't dispatch one:
 
@@ -182,13 +185,15 @@ grant, so rotation doesn't fail a queued Task. Anything else fails closed:
 | `credential_link_expired` | GitHub no longer accepts the link, and the person must sign in again |
 | `credential_link_unreachable` | No frozen link can act on the target |
 
-Transient GitHub or storage errors are retried, and never select another link.
+Transient errors while checking a link are retried, and never select another link.
 
-**Refreshing.** A refresh holds a per-Connection Kubernetes Lease, so two processes never redeem the
-same refresh token. If GitHub answers `invalid_grant`, the link ends as `credential_link_expired`.
-The cause may be a revocation, or a crash after GitHub rotated the pair and before Orka stored it.
-Orka can't tell which, so its message says so, and it doesn't guess or try to recover. A `401` also
-triggers one refresh.
+**Refreshing.** A refresh holds a per-Connection Kubernetes Lease. The holder rechecks the Lease
+just before it redeems the refresh token, and stores the new pair with a compare-and-swap on the
+custody row. A Lease isn't a fence, so in rare cases a paused holder overlaps the next one. At worst
+that ends the link, which fails closed. If GitHub answers `bad_refresh_token`, the link ends as
+`credential_link_expired`. The cause may be a revocation, such an overlap, or a crash before Orka
+stored the new pair. Orka can't tell which, and its message says so. A `401` also triggers one
+refresh.
 
 **The publisher gets a ticket, not a token.** For an operation that uses a link, the credential
 broker runs its existing checks, then returns a short-lived signed ticket naming the operation, its
@@ -197,23 +202,28 @@ requests with that ticket to a forwarder in the controller, on a listener the In
 The forwarder:
 
 - repeats the link checks and the rules in section 6;
-- admits only the requests that operation makes. A push must update exactly the ticket's branch
-  from its old commit to its new one;
-- replaces the `Authorization` header, sends only to `github.com` or `api.github.com`, and follows
-  no redirect.
+- admits only the requests that operation makes. For a push it terminates `git-receive-pack`: it
+  parses the ref updates before forwarding anything, and refuses unless there is exactly one, moving
+  the ticket's branch from its old commit to its new one;
+- replaces the `Authorization` header, sends only to `https://github.com` or
+  `https://api.github.com`, and follows no redirect.
 
 A publisher that doesn't declare forwarding is refused.
 
-**A write is never repeated blindly.** The ticket says who is asking. It isn't a receipt. Before
-Orka sends a write, it claims an `ExternalEffect` for it with a conditional write. The claim is
-keyed by the Task, the target and a digest of the payload, not by the call. So two replicas can't
-both send it, and an agent that repeats a call finds the first claim. This is the run-once mode that
-forwarding Tools already use, and needs no new schema. GitHub's answer is the receipt. While Orka
-holds the claim, only a definite refusal such as a `401` or a rate limit lets it send again. After a
-timeout or a crash there is no receipt, and Orka never sends again:
+**A write is never repeated blindly.** The ticket isn't a receipt. Before Orka sends a write, it
+claims an `ExternalEffect` for it with a conditional write. The claim is bound to the Task, the
+target and a digest of the payload, not to the call. So two replicas can't both send it, and an
+agent that repeats a call finds the first claim. This is the run-once mode that forwarding Tools
+already use, and needs no new schema. GitHub's answer is the receipt. While Orka holds the claim,
+only a definite refusal lets it send again. For the tools, that is any `4xx` except `408`, so a rate
+limit counts. For a new pull request, `409`, `422`, `429` and `5xx` don't count, because the
+publisher treats them as possibly applied. Without a receipt, as after a timeout or crash, Orka
+never sends again:
 
-- For a push or a new pull request, it reads GitHub. The branch at the exact new commit, or the pull
-  request with Orka's marker, completes the claim. Anything else ends
+- For a push, the publisher's existing verification reads the branch. The new commit, or a later one
+  that descends from it, completes the claim. Anything else ends `DeliveryConflict` or
+  `PublicationOutcomeUnknown`.
+- For a new pull request, finding the one with Orka's marker completes the claim. Otherwise it ends
   `PublicationOutcomeUnknown`.
 - For a comment, the agent gets `tool_outcome_unknown`, which tells it not to repeat the call.
 
@@ -262,8 +272,9 @@ the target is a separate decision:
 **Posted text.** The agent reads text that others wrote, and it can steer what the agent posts. In
 comments and reviews, Orka always neutralises `@` mentions, references to other repositories, `#N`
 for any other issue or pull request, and lines that start with `/`, which many bots treat as
-commands. A Task can post 20 of them. The count comes from its claims, so a restart doesn't reset
-it, and later ones are refused. Calls made at the same moment can pass it by a few.
+commands. A Task can post 20 of them. Each claims the first free of 20 numbered slots, and creating
+a claim is atomic, so the limit is exact across replicas and restarts. With none free, the post is
+refused.
 
 **Disclosure and audit.** Every comment, review and pull request body ends with a line saying an AI
 agent wrote it through Orka for that person. An operator can add to it, not remove it. Each
@@ -319,7 +330,8 @@ answer. It records no token or text.
   manifests, and existing sign-in, OIDC and context-token configurations start and behave as before.
   A requester stamped by another source is never treated as a GitHub session's.
 - **Rollback.** An older controller doesn't know these rules, so first:
-  1. turn writes off and remove the `github:` bindings;
+  1. turn writes off and remove the `github:` bindings, so no new Task starts, then let requests in
+     flight finish;
   2. delete the reach and badge Connections;
   3. delete every Task with source `github-session`, finished ones too, since an older API would
      show it to others. That also deletes its result and artifacts.
@@ -335,19 +347,18 @@ answer. It records no token or text.
 - **Only a GitHub App token.** Rejected: outside contributors couldn't act upstream, which is the
   main case.
 - **Only a reach token.** Simpler, but nothing on GitHub would set Orka's activity apart. The badge
-  costs one cached lookup, and it ships last.
+  costs one cached lookup.
 - **A person's existing CLI token.** Rejected: Orka can't tell which App issued it, it is usually
   broad and long-lived, and it would route around an org's decision about the reach App.
 - **Give the publisher the token for each operation.** Rejected: a compromised publisher could keep
   a token that reaches every repository the person can write to.
 - **Require a namespace with one person in it, instead of owner-only reads.** Rejected: Orka can't
   check it, and one extra OIDC caller would expose private code.
-- **Push anywhere the person can.** Rejected as the default, because of repository automation. The
-  list makes that choice explicit.
-- **Per-Agent autonomy levels.** An earlier draft let Agents and Tasks set a level for each action.
-  Fixed rules cover every operation that exists today, with no new API.
+- **Push anywhere the person can.** Rejected as the default, because of repository automation.
+- **Per-Agent autonomy levels**, as in an earlier draft. Fixed rules cover every operation that
+  exists today, with no new API.
 - **Installation tokens ([#1233](https://github.com/orka-agents/orka/pull/1233)).** They act as the
-  App. They suit team automation and complement this record.
+  App, which suits team automation.
 
 ## Later
 
@@ -356,8 +367,7 @@ Each needs its own decision:
 - Confirming a change to `readWrite`, or a new sign-in, from a session the person already holds.
 - Tools that force-push, close, label, or reply to and resolve review threads. Thread tools should
   follow the contract proposed in [#1794](https://github.com/orka-agents/orka/pull/1794).
-- The `workflow` scope. Section 6 blocks workflow edits, and GitHub doesn't need the scope for a
-  file that already exists unchanged on another branch of the same repository.
+- The `workflow` scope. While section 6 blocks workflow edits, only a stale fork needs it.
 - Commenting on the issue a Task implements, Sessions, schedules, delegation and commit signing.
 - The same links for OIDC and context-token callers, container Tasks and RepositoryMonitors.
 - GitHub Enterprise Server, and one sign-in for both GitHub and model access.
@@ -379,7 +389,7 @@ In this order:
       GitHub read tools.
 - [ ] **Writes:** comments, pushes and pull requests with section 6's rules. Tests: fail over
       between a successful send and its receipt, two replicas racing on one request, a moved branch,
-      the default branch as a target, the comment limit across a restart, and turning writes off
+      the default branch as a target, racing calls for the last comment slot, and turning writes off
       midway.
 - [ ] **Badge:** the badge provider and the choice of link for each operation.
 - [ ] A recipe for a personal install and for an outside contributor.
