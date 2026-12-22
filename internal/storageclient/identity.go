@@ -52,10 +52,14 @@ func (c *Client) SendMessage(ctx context.Context, msg *store.Message) error {
 		if msg.CreatedAt.IsZero() {
 			return unstamped("SendMessage", "the message's creation time")
 		}
+		if replaceNUL(msg.Content) != msg.Content {
+			return unprotected("SendMessage", "the message's content")
+		}
 		return c.StateProvider.SendMessage(ctx, msg)
 	}
 	ctx, now := c.ops.withIssueTime(ctx)
 	stamped := *msg
+	stamped.Content = replaceNUL(stamped.Content)
 	if stamped.CreatedAt.IsZero() {
 		stamped.CreatedAt = now
 	}
@@ -67,6 +71,10 @@ func (c *Client) SendMessage(ctx context.Context, msg *store.Message) error {
 }
 
 func (c *Client) AppendMessages(ctx context.Context, namespace, name string, messages []store.SessionMessage) error {
+	messages, err := protectSessionMessages(ctx, "AppendMessages", messages)
+	if err != nil {
+		return err
+	}
 	if callerOwnsEnvelope(ctx) {
 		if err := requireStampedSessionMessages("AppendMessages", messages); err != nil {
 			return err
@@ -82,6 +90,10 @@ func (c *Client) AppendMessages(ctx context.Context, namespace, name string, mes
 }
 
 func (c *Client) AppendMessagesWithLock(ctx context.Context, owner store.SessionOwnerWrite, messages []store.SessionMessage) error {
+	messages, err := protectSessionMessages(ctx, "AppendMessagesWithLock", messages)
+	if err != nil {
+		return err
+	}
 	if callerOwnsEnvelope(ctx) {
 		if err := requireStampedSessionMessages("AppendMessagesWithLock", messages); err != nil {
 			return err
@@ -97,6 +109,11 @@ func (c *Client) AppendMessagesWithLock(ctx context.Context, owner store.Session
 }
 
 func (c *Client) CommitSessionTurn(ctx context.Context, request store.CommitSessionTurnRequest) error {
+	messages, err := protectSessionMessages(ctx, "CommitSessionTurn", request.Messages)
+	if err != nil {
+		return err
+	}
+	request.Messages = messages
 	if callerOwnsEnvelope(ctx) {
 		if err := requireStampedSessionMessages("CommitSessionTurn", request.Messages); err != nil {
 			return err
@@ -110,6 +127,46 @@ func (c *Client) CommitSessionTurn(ctx context.Context, request store.CommitSess
 	}
 	request.Messages = identified
 	return c.StateProvider.CommitSessionTurn(ctx, request)
+}
+
+func protectSessionMessages(ctx context.Context, method string, messages []store.SessionMessage) ([]store.SessionMessage, error) {
+	var replaced []store.SessionMessage
+	for i, message := range messages {
+		content := replaceNUL(message.Content)
+		metadata, metadataChanged := replaceNULInValues(message.Metadata)
+		if content == message.Content && !metadataChanged {
+			continue
+		}
+		if callerOwnsEnvelope(ctx) {
+			return nil, unprotected(method, fmt.Sprintf("the text of transcript message %d", i))
+		}
+		if replaced == nil {
+			replaced = append([]store.SessionMessage(nil), messages...)
+		}
+		replaced[i].Content, replaced[i].Metadata = content, metadata
+	}
+	if replaced == nil {
+		return messages, nil
+	}
+	return replaced, nil
+}
+
+func replaceNULInValues(values map[string]string) (map[string]string, bool) {
+	changed := false
+	for _, value := range values {
+		if replaceNUL(value) != value {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		return values, false
+	}
+	replaced := make(map[string]string, len(values))
+	for key, value := range values {
+		replaced[key] = replaceNUL(value)
+	}
+	return replaced, true
 }
 
 func identifySessionMessages(messages []store.SessionMessage, now time.Time) ([]store.SessionMessage, error) {

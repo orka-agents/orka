@@ -22,7 +22,7 @@ export function ChatToolCall({ message }: { message: ChatMessage }) {
         onClick={() => setExpanded(!expanded)}
         aria-expanded={expanded}
         className={cn(
-          'flex w-full items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-left text-xs transition-colors hover:bg-accent',
+          'flex w-full items-center gap-2 rounded-md border border-border bg-well px-3 py-1.5 text-left font-mono text-xs transition-colors hover:bg-accent',
         )}
       >
         <span className={cn('inline-block size-1.5 shrink-0 rounded-full', dotClass)} aria-hidden="true" />
@@ -35,23 +35,23 @@ export function ChatToolCall({ message }: { message: ChatMessage }) {
         />
       </button>
       {expanded && (
-        <div className="mt-1 rounded-md border border-border bg-muted/50 p-2">
+        <div className="mt-1 rounded-md bg-code p-2 text-code-foreground">
           {!isResult && message.toolArgs != null && (
             <div>
-              <span className="text-[10px] font-medium uppercase text-muted-foreground">Args</span>
-              <pre className="mt-0.5 overflow-x-auto whitespace-pre-wrap wrap-anywhere text-xs font-mono text-foreground">
+              <span className="label-mono text-[10px] text-mute">Args</span>
+              <pre className="mt-0.5 overflow-x-auto whitespace-pre-wrap wrap-anywhere text-xs font-mono text-code-foreground">
                 {JSON.stringify(message.toolArgs, null, 2)}
               </pre>
             </div>
           )}
           {isResult && message.toolResult != null && (
             <div>
-              <span className="text-[10px] font-medium uppercase text-muted-foreground">Result</span>
+              <span className="label-mono text-[10px] text-mute">Result</span>
               <pre
                 tabIndex={0}
                 role="region"
                 aria-label={`${message.toolName ?? 'Tool'} result`}
-                className="mt-0.5 max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs font-mono text-foreground"
+                className="mt-0.5 max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs font-mono text-code-foreground"
               >
                 {JSON.stringify(message.toolResult, null, 2)}
               </pre>

@@ -102,6 +102,9 @@ func (r *RepositoryScanReconciler) verifyPatchTaskEvidence(
 	if _, err := repositoryMonitorPathsFromPatch(diff); err != nil {
 		return patchVerificationResult{}, "published commit diff is not a canonical git diff: " + err.Error(), nil
 	}
+	if violations := security.CheckSecurityPatchDiffSafety(diff); len(violations) > 0 {
+		return patchVerificationResult{}, security.FormatPatchSafetyFailure(violations), nil
+	}
 	if !sameStringSet(rootRelativePatchSummaryFiles(summary.ChangedFiles, scan), commitPaths) {
 		return patchVerificationResult{}, "patch result changedFiles do not match the published commit", nil
 	}
@@ -194,6 +197,9 @@ func (r *RepositoryScanReconciler) verifyArtifactDiffMatchesPublishedCommit(
 	if !samePatchHunks(string(diffData), commitDiff) &&
 		!samePatchHunks(string(diffData), repositoryMonitorReviewContextSanitize(commitDiff)) {
 		return "patch diff artifact content does not match the published commit", nil
+	}
+	if violations := security.CheckSecurityPatchDiffSafety(commitDiff); len(violations) > 0 {
+		return security.FormatPatchSafetyFailure(violations), nil
 	}
 	return "", nil
 }

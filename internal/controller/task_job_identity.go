@@ -38,12 +38,7 @@ func taskDataAuthorityEnded(task *corev1alpha1.Task) bool {
 	if !task.DeletionTimestamp.IsZero() || task.Status.ExecutionOutcome != nil {
 		return true
 	}
-	switch task.Status.Phase {
-	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
-		return false
-	default:
-		return true
-	}
+	return !task.Status.Phase.IsActiveOrUnset()
 }
 
 func revokeTaskJobAuthority(ctx context.Context, resultStore store.ResultStore, identity store.TaskJobIdentity) error {

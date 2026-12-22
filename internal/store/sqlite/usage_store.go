@@ -14,7 +14,6 @@ import (
 	"unicode"
 
 	"github.com/orka-agents/orka/internal/store"
-	"github.com/orka-agents/orka/internal/usage"
 )
 
 var _ store.UsageStore = (*Store)(nil)
@@ -194,6 +193,7 @@ func mergeUsageTaskSnapshot(task *store.UsageTask, existing store.UsageTask) err
 	if existing.Requester != nil {
 		task.Requester = existing.Requester
 	}
+	task.TeammateTurn = task.TeammateTurn || existing.TeammateTurn
 	task.AHPTurn = task.AHPTurn || existing.AHPTurn
 	task.StartedAt = existing.StartedAt
 	if task.WorkID == "" {
@@ -393,18 +393,6 @@ func taskCounterObservations(ctx context.Context, db taskDataExecutor, namespace
 		   WHERE namespace = ? AND task_uid = ?)
 		 ORDER BY observed_at, recorded_seq`,
 		namespace, namespace, taskUID)
-}
-
-func sqlControlAttemptTokens(ctx context.Context, db taskDataExecutor, namespace string, key store.SessionTurnKey) (int64, int64, error) {
-	observations, err := taskCounterObservations(ctx, db, namespace, key.TaskUID)
-	if err != nil {
-		return 0, 0, err
-	}
-	input, output, err := usage.TaskTokens(observations, namespace, key.TaskUID, fmt.Sprintf("%d/%s", key.Attempt, key.PromptID), time.Now())
-	if errors.Is(err, usage.ErrTotalsOutOfRange) {
-		return 0, 0, nil
-	}
-	return input, output, err
 }
 
 func loadUsage(ctx context.Context, db taskDataExecutor, filter store.UsageFilter) (store.UsageData, error) {

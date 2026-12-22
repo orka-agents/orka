@@ -97,6 +97,8 @@ func acpMCPApprovalReceiptOutcome(effect *store.ExternalEffect, approvalID strin
 		default:
 			return "", "", nil, errors.New("approval denial receipt is invalid")
 		}
+	case store.ExternalEffectPending, store.ExternalEffectInFlight, store.ExternalEffectOutcomeUnknown:
+		fallthrough
 	default:
 		return "", "", nil, errors.New("approval effect has no terminal receipt")
 	}
@@ -307,9 +309,9 @@ func mcpApprovalEffectNeedsRecovery(effect *store.ExternalEffect, fence store.Co
 		return true
 	case store.ExternalEffectPending:
 		return effect.ControllerEpochName == fence.Name && effect.ControllerEpoch > 0 && effect.ControllerEpoch <= fence.Epoch
-	default:
-		return mcpApprovalEffectOrphaned(effect, fence, now)
+	case store.ExternalEffectInFlight:
 	}
+	return mcpApprovalEffectOrphaned(effect, fence, now)
 }
 
 func mcpApprovalEffectOrphaned(effect *store.ExternalEffect, fence store.ControllerEpochFence, now time.Time) bool {
@@ -331,9 +333,9 @@ func mcpApprovalRecoveredOutcome(effect *store.ExternalEffect, approvalID string
 		return acpApprovalOutcomeUnknown, "The saved action result could not be verified. Do not repeat it automatically.", nil
 	case store.ExternalEffectOutcomeUnknown:
 		return acpApprovalOutcomeUnknown, acpMCPApprovalUnknownReason, nil
-	default:
-		return "", "", nil
+	case store.ExternalEffectPending, store.ExternalEffectInFlight:
 	}
+	return "", "", nil
 }
 
 func (d *ACPDispatcher) reconcileMCPApprovalExecution(

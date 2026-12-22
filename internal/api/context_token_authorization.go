@@ -1751,7 +1751,7 @@ func contextTokenWorkspaceCredentialFailures(token *ContextToken, cfg ContextTok
 	}{
 		{role: credentialRoleSourceRead, ref: workspace.ReadCredentialRef},
 		{role: "target-read", ref: workspace.PublicationReadCredentialRef},
-		{role: "target-write", ref: workspace.PublicationCredentialRef},
+		{role: "target-write", ref: workspace.PublicationWriteCredential()},
 		{role: "forge", ref: workspace.ForgeCredentialRef},
 		{role: "commit-sign", ref: workspace.CommitSigningCredentialRef},
 	}

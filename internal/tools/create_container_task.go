@@ -23,6 +23,8 @@ import (
 	"github.com/orka-agents/orka/internal/tracing"
 )
 
+const delegationBudgetRefusedErrorType = "delegation_budget_refused"
+
 type CreateContainerTaskTool struct {
 	k8sClient client.Client
 }
@@ -132,10 +134,11 @@ func (t *CreateContainerTaskTool) executeCoordination(ctx context.Context, args 
 		return ChatToolErrorResult("invalid_arguments", fmt.Sprintf("failed to parse arguments: %v", err), "Ensure arguments are valid JSON")
 	}
 
-	namespace := chatGetStringArgDefault(a, namespaceField, os.Getenv(envOrkaTaskNamespace))
-	if namespace == "" {
-		namespace = defaultNamespace
+	taskNamespace := os.Getenv(envOrkaTaskNamespace)
+	if taskNamespace == "" {
+		taskNamespace = defaultNamespace
 	}
+	namespace := chatGetStringArgDefault(a, namespaceField, taskNamespace)
 	parentName := os.Getenv(envOrkaTaskName)
 	if parentName == "" {
 		return ChatToolErrorResult(internalErrorType, fmt.Sprintf("%s is required for coordinator container tasks", envOrkaTaskName), "")
@@ -144,6 +147,16 @@ func (t *CreateContainerTaskTool) executeCoordination(ctx context.Context, args 
 	parentTask := &corev1alpha1.Task{}
 	if err := t.k8sClient.Get(ctx, types.NamespacedName{Name: parentName, Namespace: namespace}, parentTask); err != nil {
 		return "", fmt.Errorf("failed to get parent task: %w", err)
+	}
+	callingTask := parentTask
+	if namespace != taskNamespace {
+		callingTask = &corev1alpha1.Task{}
+		if err := t.k8sClient.Get(ctx, types.NamespacedName{Name: parentName, Namespace: taskNamespace}, callingTask); err != nil {
+			return "", fmt.Errorf("failed to get calling task: %w", err)
+		}
+	}
+	if err := refuseBudgetedTask(createContainerTaskToolName, callingTask, parentTask); err != nil {
+		return ChatToolErrorResult(delegationBudgetRefusedErrorType, err.Error(), "Do not retry; finish the work without creating a container task")
 	}
 
 	if r, ok := requireChatObjectArg(a, workspaceField); !ok {
@@ -230,6 +243,15 @@ func (t *CreateContainerTaskTool) executeCoordination(ctx context.Context, args 
 	}
 	sealTaskCreate(ctx, GetToolContext(ctx), task)
 	return ChatToolSuccess(map[string]any{nameField: task.Name, namespaceField: task.Namespace, phaseField: taskPhasePendingString, messageField: taskCreatedMsg(task.Spec.Schedule)})
+}
+
+func refuseBudgetedTask(toolName string, tasks ...*corev1alpha1.Task) error {
+	for _, task := range tasks {
+		if task != nil && task.Spec.DelegationBudget != nil {
+			return fmt.Errorf("%s is unavailable to a Task with spec.delegationBudget, which may create Tasks only through %s", toolName, delegateTaskToolName)
+		}
+	}
+	return nil
 }
 
 func applyContainerPriorTaskWorkspace(ctx context.Context, k8sClient client.Reader, namespace string, task *corev1alpha1.Task) error {

@@ -142,7 +142,7 @@ func TestGatewayTaskPassChildInheritance(t *testing.T) {
 	require.NoError(t, err)
 	r.GatewayService.TaskPassCredentials = map[string]gatewayruntime.TaskPassCredential{rootGrant.GatewayUID: {Endpoint: server.URL, Token: "fixture-controller"}}
 	for _, name := range []string{"lookup", "other", "forbidden"} {
-		require.NoError(t, r.Create(t.Context(), &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: parent.Namespace}, Spec: corev1alpha1.ToolSpec{Description: name, BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead, HTTP: &corev1alpha1.HTTPExecution{URL: server.URL + "/v1/task-tools/" + name, GatewayTaskPass: true}}}))
+		require.NoError(t, createValidatedTool(t, r.Client, &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: parent.Namespace}, Spec: corev1alpha1.ToolSpec{Description: name, BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead, HTTP: &corev1alpha1.HTTPExecution{URL: server.URL + "/v1/task-tools/" + name, GatewayTaskPass: true}}}))
 	}
 	agent.Spec.Runtime.DefaultAllowedTools = []string{"lookup", "other"}
 	bindPassTask(t, r, parent, agent)
@@ -226,7 +226,8 @@ func TestGatewayTaskPassChildInheritance(t *testing.T) {
 		copy := tool.DeepCopy()
 		copy.ObjectMeta = metav1.ObjectMeta{Name: name, Namespace: "pass-child-ns"}
 		copy.Spec.HTTP.URL = server.URL + "/v1/task-tools/" + name
-		require.NoError(t, r.Create(t.Context(), copy))
+		copy.Status = corev1alpha1.ToolStatus{}
+		require.NoError(t, createValidatedTool(t, r.Client, copy))
 	}
 	cross := newGatewayPassChild(t, r, parent, "cross-pass", "pass-child-ns")
 	bindPassTask(t, r, cross, agent)

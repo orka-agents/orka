@@ -3,6 +3,7 @@
 # It should be run by config/default
 resources:
 - bases/core.orka.ai_tasks.yaml
+- bases/core.orka.ai_teammates.yaml
 - bases/core.orka.ai_tools.yaml
 - bases/core.orka.ai_agents.yaml
 - bases/core.orka.ai_agentruntimes.yaml

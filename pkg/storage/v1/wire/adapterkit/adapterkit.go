@@ -44,6 +44,8 @@ var limitedClasses = []storagev1.CallClass{
 	storagev1.CallControl, storagev1.CallInteractive, storagev1.CallBackground, storagev1.CallBulk,
 }
 
+var _ wire.TapAuthenticator = (*credentialStore)(nil)
+
 type Config struct {
 	State          storagev1.StateProvider
 	Artifacts      storagev1.ArtifactProvider
@@ -59,6 +61,7 @@ type Config struct {
 	KeyFile  string
 
 	BearerTokenDir        string
+	ServiceAccountTokens  *ServiceAccountTokens
 	ClientCAFile          string
 	AllowedClientURIs     []string
 	AllowedClientDNSNames []string
@@ -66,6 +69,7 @@ type Config struct {
 	Limits               wire.Limits
 	MaxBlobBytes         int64
 	MaxConcurrentStreams uint32
+	DescriptionMaxAge    time.Duration
 	SettleTimeout        time.Duration
 	ReloadInterval       time.Duration
 	ReadinessInterval    time.Duration
@@ -108,6 +112,9 @@ func (c *Config) applyDefaults() {
 	if c.ShutdownTimeout <= 0 {
 		c.ShutdownTimeout = DefaultShutdownTimeout
 	}
+	if c.ServiceAccountTokens != nil {
+		c.ServiceAccountTokens = c.ServiceAccountTokens.applyDefaults()
+	}
 	if c.Logger == nil {
 		c.Logger = slog.Default()
 	}
@@ -121,8 +128,14 @@ func (c *Config) validate() error {
 	if c.CertFile == "" || c.KeyFile == "" {
 		problems = append(problems, errors.New("a serving certificate and key are required: storage traffic uses TLS"))
 	}
-	if c.BearerTokenDir == "" && c.ClientCAFile == "" {
-		problems = append(problems, errors.New("client authentication is required: set a bearer token directory, a client CA, or both"))
+	if c.BearerTokenDir == "" && c.ClientCAFile == "" && c.ServiceAccountTokens == nil {
+		problems = append(problems, errors.New("client authentication is required: set a bearer token directory, ServiceAccount tokens, a client CA, or a client CA with either kind of token"))
+	}
+	if c.BearerTokenDir != "" && c.ServiceAccountTokens != nil {
+		problems = append(problems, errors.New("a bearer token directory and ServiceAccount tokens both read the authorization header: set only one"))
+	}
+	if c.ServiceAccountTokens != nil {
+		problems = append(problems, c.ServiceAccountTokens.validate()...)
 	}
 	if c.ClientCAFile != "" && len(c.AllowedClientURIs) == 0 && len(c.AllowedClientDNSNames) == 0 {
 		problems = append(problems, errors.New("mTLS authentication requires at least one allowed client URI or DNS name"))
@@ -133,6 +146,14 @@ func (c *Config) validate() error {
 	return errors.Join(problems...)
 }
 
+func (c Config) Validate() error {
+	c.applyDefaults()
+	if err := c.validate(); err != nil {
+		return fmt.Errorf("storage adapter configuration: %w", err)
+	}
+	return nil
+}
+
 func Serve(ctx context.Context, config Config) error {
 	serving := false
 	defer func() {
@@ -140,10 +161,10 @@ func Serve(ctx context.Context, config Config) error {
 			closeListeners(config.Listener, config.ProbeListener)
 		}
 	}()
-	config.applyDefaults()
-	if err := config.validate(); err != nil {
-		return fmt.Errorf("storage adapter configuration: %w", err)
+	if err := config.Validate(); err != nil {
+		return err
 	}
+	config.applyDefaults()
 	logger := config.Logger
 	metrics := newMetrics()
 	creds, err := loadCredentials(&config, metrics)
@@ -151,14 +172,15 @@ func Serve(ctx context.Context, config Config) error {
 		return err
 	}
 	server, err := wire.NewServer(wire.ServerConfig{
-		State:         config.State,
-		Artifacts:     config.Artifacts,
-		Info:          wire.ServerInfo{AdapterName: config.AdapterName, AdapterVersion: config.AdapterVersion},
-		Authenticator: creds,
-		Logger:        logger,
-		Limits:        config.Limits,
-		MaxBlobBytes:  config.MaxBlobBytes,
-		Observer:      metrics,
+		State:             config.State,
+		Artifacts:         config.Artifacts,
+		Info:              wire.ServerInfo{AdapterName: config.AdapterName, AdapterVersion: config.AdapterVersion},
+		Authenticator:     creds,
+		Logger:            logger,
+		Limits:            config.Limits,
+		MaxBlobBytes:      config.MaxBlobBytes,
+		Observer:          metrics,
+		DescriptionMaxAge: config.DescriptionMaxAge,
 	})
 	if err != nil {
 		return err

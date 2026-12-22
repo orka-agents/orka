@@ -96,7 +96,7 @@ func (p *Publisher) verifyOnce(ctx context.Context, request VerifyRequest, prepa
 	if err != nil {
 		return VerificationReceipt{}, err
 	}
-	if err := p.fetchObserved(ctx, box, repositoryPath, request.Target, request.TargetRef, observed.OID); err != nil {
+	if err := p.fetchObserved(ctx, box, repositoryPath, request.Target, request.TargetRef, observed.OID, prepared.Merge); err != nil {
 		return VerificationReceipt{}, err
 	}
 	descendant, err := p.isAncestor(ctx, box, repositoryPath, request.ExpectedCommitOID, observed.OID)

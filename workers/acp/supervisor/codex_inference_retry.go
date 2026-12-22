@@ -31,12 +31,13 @@ func (p *providerProxy) setCodex429Challenge(upstream, child *http.Request, orig
 
 type codexRetryErrorBody struct {
 	io.ReadCloser
-	ctx context.Context
+	ctx     context.Context
+	clipped bool
 }
 
-func (b codexRetryErrorBody) Read(buf []byte) (int, error) {
+func (b *codexRetryErrorBody) Read(buf []byte) (int, error) {
 	n, err := b.ReadCloser.Read(buf)
-	if err != nil && b.ctx.Err() != nil {
+	if err != nil && !errors.Is(err, io.EOF) && b.ctx.Err() != nil {
 		return n, io.EOF
 	}
 	return n, err
@@ -44,8 +45,9 @@ func (b codexRetryErrorBody) Read(buf []byte) (int, error) {
 
 type codexInferenceResponse struct {
 	*http.Response
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx             context.Context
+	cancel          context.CancelFunc
+	clippedSnapshot bool
 }
 
 type codexRetryDispatch struct {
@@ -123,7 +125,9 @@ func (response *codexInferenceResponse) snapshotRejection(deadline time.Time, ma
 	_ = response.Body.Close()
 	response.cancel()
 	complete := err == nil && len(detail) <= providerproxy.Codex429RejectionDetailBytes
-	detail = detail[:min(int64(len(detail)), maxResponseBytes, providerproxy.Codex429RejectionDetailBytes)]
+	retained := min(int64(len(detail)), maxResponseBytes, providerproxy.Codex429RejectionDetailBytes)
+	response.clippedSnapshot = len(detail) > providerproxy.Codex429RejectionDetailBytes || retained < int64(len(detail))
+	detail = detail[:retained]
 	response.Header.Del("Content-Length")
 	response.ContentLength = int64(len(detail))
 	response.Body = io.NopCloser(bytes.NewReader(detail))
@@ -185,7 +189,7 @@ func (s *providerProxySession) retainUnrecoveredCodexRejection(auth providerProx
 	}
 	s.lastCodexRejectionSeq = max(s.lastCodexRejectionSeq, auth.inferenceSeq)
 	if max(s.lastSuccessSeq, s.lastFailureSeq) < auth.inferenceSeq {
-		s.recordInferenceOutcomeLocked(auth.inferenceSeq, http.StatusTooManyRequests, "no confirmed retry result after the rate limit rejection")
+		s.recordInferenceOutcomeLocked(auth.inferenceSeq, http.StatusTooManyRequests, "no confirmed retry result after the rate limit rejection", providerRateLimit{limited: true, status: http.StatusTooManyRequests})
 	}
 }
 
@@ -203,7 +207,8 @@ func (s *providerProxySession) codexCancelFailure(ctx context.Context, promptID 
 		return &providerDrainTimeoutError{}
 	}
 	if s.lastCodexRejectionSeq > 0 && s.lastFailureSeq >= max(s.lastCodexRejectionSeq, s.lastSuccessSeq) {
-		return &providerUpstreamFailureError{Status: s.lastUpstreamStatus, Detail: s.lastUpstreamDetail}
+		failure := s.lastUpstreamFailureLocked()
+		return &failure
 	}
 	return nil
 }

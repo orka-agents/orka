@@ -23,6 +23,7 @@ func TestACPWorkspaceLeaseProtectionReservesControllerLeases(t *testing.T) {
 		"ORKA_NAMESPACE", "orka-system",
 		"CONTROLLER_SA", "orka-controller-manager",
 	))
+	handoff := "controller-epoch-takeover-0123456789abcdef01234567"
 	quotaLease := labels.ACPSuspendQuotaLeaseNamePrefix + "0123456789abcdef01234567"
 	retentionFence := labels.ACPWorkspaceRetentionFenceLeaseNamePrefix + "0123456789abcdef01234567"
 	namespaceLedger := labels.TaskAdmissionNamespaceLedgerNamePrefix + "0123456789abcdef0123"
@@ -38,6 +39,15 @@ func TestACPWorkspaceLeaseProtectionReservesControllerLeases(t *testing.T) {
 		{name: "ordinary Lease", operation: apiserveradmission.Create, username: untrustedUsername, leaseName: "worker-heartbeat", allowed: true},
 		{name: "ordinary generated Lease", operation: apiserveradmission.Create, username: untrustedUsername, generate: "worker-heartbeat-", allowed: true},
 		{name: "ordinary Lease delete", operation: apiserveradmission.Delete, username: untrustedUsername, leaseName: "worker-heartbeat", allowed: true},
+		{name: "forged handoff create", operation: apiserveradmission.Create, username: untrustedUsername, leaseName: handoff},
+		{name: "forged handoff prefix", operation: apiserveradmission.Create, username: untrustedUsername, generate: "controller-epoch-takeover-"},
+		{name: "forged handoff update", operation: apiserveradmission.Update, username: untrustedUsername, leaseName: handoff},
+		{name: "forged handoff delete", operation: apiserveradmission.Delete, username: untrustedUsername, leaseName: handoff},
+		{name: "controller handoff create", operation: apiserveradmission.Create, username: trustedControllerUser, leaseName: handoff, allowed: true},
+		{name: "controller handoff update", operation: apiserveradmission.Update, username: trustedControllerUser, leaseName: handoff, allowed: true},
+		{name: "controller handoff delete", operation: apiserveradmission.Delete, username: trustedControllerUser, leaseName: handoff, allowed: true},
+		{name: "garbage collector handoff update", operation: apiserveradmission.Update, username: genericGarbageCollectorUsername, leaseName: handoff},
+		{name: "namespace cleanup handoff", operation: apiserveradmission.Delete, username: namespaceControllerUsername, leaseName: handoff, allowed: true},
 		{name: "forged quota create", operation: apiserveradmission.Create, username: untrustedUsername, leaseName: quotaLease},
 		{name: "forged quota generateName", operation: apiserveradmission.Create, username: untrustedUsername, generate: labels.ACPSuspendQuotaLeaseNamePrefix},
 		{name: "forged quota update", operation: apiserveradmission.Update, username: untrustedUsername, leaseName: quotaLease},

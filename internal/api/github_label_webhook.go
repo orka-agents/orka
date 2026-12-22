@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -58,6 +57,7 @@ const (
 	githubMonitorTriggerLabelCommand           = "github_label_command"
 	githubCommandEventSourceLabel              = "github_label"
 	githubCommandStatusAccepted                = "accepted"
+	githubCommandStatusRecording               = "recording"
 	githubCommandStatusRejected                = "rejected"
 	githubCommandStatusBlocked                 = "blocked"
 	githubCommandStatusCompleted               = "completed"
@@ -84,6 +84,7 @@ type githubWebhookLabel struct {
 
 type githubWebhookUser struct {
 	Login string `json:"login"`
+	Type  string `json:"type,omitempty"`
 }
 
 type githubWebhookRepository struct {
@@ -126,10 +127,12 @@ type githubWebhookPullRequest struct {
 		Repo githubWebhookRepository `json:"repo"`
 	} `json:"head"`
 	Labels []githubWebhookLabel `json:"labels"`
+	User   githubWebhookUser    `json:"user"`
 }
 
 type githubLabelTarget struct {
 	Kind         string
+	Author       string
 	Number       int
 	Title        string
 	Body         string
@@ -152,6 +155,7 @@ type githubLabelTarget struct {
 type githubRepositoryMonitorEventResult struct {
 	Matched       int
 	Queued        int
+	AsksQueued    int
 	Duplicate     int
 	SkippedActive int
 	RunIDs        []string
@@ -161,11 +165,12 @@ type githubRepositoryMonitorEventResult struct {
 //nolint:gocyclo // GitHub webhook routing is intentionally linear across event families.
 func (h *Handlers) HandleGitHubWebhook(c fiber.Ctx) error {
 	body := append([]byte(nil), c.Body()...)
-	secret := strings.TrimSpace(os.Getenv(githubWebhookSecretEnv))
+	secret, previous := h.githubWebhookKeys()
+	signature := c.Get(githubSignature256Header)
 	if secret == "" {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "GitHub webhook secret is not configured")
 	}
-	if !validGitHubSignature(body, c.Get(githubSignature256Header), secret) {
+	if !validGitHubSignature(body, signature, secret) && (previous == "" || !validGitHubSignature(body, signature, previous)) {
 		return fiber.NewError(fiber.StatusUnauthorized, "invalid GitHub webhook signature")
 	}
 
@@ -175,6 +180,9 @@ func (h *Handlers) HandleGitHubWebhook(c fiber.Ctx) error {
 			apiFieldStatus:  "ok",
 			apiFieldMessage: "GitHub webhook signature verified",
 		})
+	}
+	if event == githubEventIssueComment {
+		return h.handleGitHubIssueCommentWebhook(c, body)
 	}
 	if event == githubEventPullRequestReview || event == githubEventPullRequestReviewComment {
 		var payload githubLabelWebhookPayload
@@ -363,6 +371,9 @@ func repositoryMonitorAcceptsExternalReviewCommentEvent(monitor *corev1alpha1.Re
 	if target.BaseBranch != "" && !strings.EqualFold(target.BaseBranch, effectiveRepositoryMonitorBranch(monitor)) {
 		return false
 	}
+	if !repositoryMonitorWebhookAuthorAdmitted(monitor.Spec, target) {
+		return false
+	}
 	if include := monitor.Spec.Targets.PullRequests.IncludeLabels; len(include) > 0 {
 		scope := slices.Concat(include, monitor.Spec.Repair.IncludeLabels, monitor.Spec.Repair.CIOnlyLabels)
 		if repositoryMonitorWebhookMatchingLabel(scope, target.Labels) == "" {
@@ -526,6 +537,9 @@ func repositoryMonitorAcceptsPullRequestEvent(monitor *corev1alpha1.RepositoryMo
 	if target.BaseBranch != "" && !strings.EqualFold(target.BaseBranch, effectiveRepositoryMonitorBranch(monitor)) {
 		return false
 	}
+	if !repositoryMonitorWebhookAuthorAdmitted(monitor.Spec, target) {
+		return false
+	}
 	if include := monitor.Spec.Targets.PullRequests.IncludeLabels; len(include) > 0 {
 		scope := slices.Concat(include, monitor.Spec.Repair.IncludeLabels, monitor.Spec.Repair.CIOnlyLabels)
 		if repositoryMonitorWebhookMatchingLabel(scope, target.Labels) == "" && repositoryMonitorWebhookMatchingLabel(scope, []string{removedLabel}) == "" {
@@ -550,16 +564,7 @@ func githubRepositoryMonitorExactRunID(monitor *corev1alpha1.RepositoryMonitor, 
 
 func (h *Handlers) createRepositoryMonitorEventRunAudit(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, payload githubLabelWebhookPayload, target githubLabelTarget, delivery, eventType string) error {
 	eventKey := githubWebhookReplayKey([]byte(eventType + "-" + delivery))
-	metadataJSON, err := json.Marshal(map[string]any{
-		apiFieldAction: payload.Action,
-		"delivery":     delivery,
-		"repository":   payload.Repository.FullName,
-		"sender":       payload.Sender.Login,
-	})
-	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to encode monitor event metadata: %v", err))
-	}
-	if err := h.repositoryMonitorStore.CreateMonitorEvent(c.Context(), &store.MonitorEvent{
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
 		ID:               fmt.Sprintf("mevt-%s-%s", run.ID, githubReplayKeySuffix(eventKey)),
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
@@ -568,10 +573,19 @@ func (h *Handlers) createRepositoryMonitorEventRunAudit(c fiber.Ctx, monitor *co
 		ItemNumber:       int64(target.Number),
 		ItemSHA:          target.HeadSHA,
 		EventType:        eventType,
-		Actor:            "github-webhook",
+		Actor:            repositoryMonitorWebhookEventActor,
 		Summary:          fmt.Sprintf("GitHub %s event queued repository monitor run for %s #%d", payload.Action, strings.ReplaceAll(target.Kind, "_", " "), target.Number),
-		MetadataJSON:     string(metadataJSON),
-	}); err != nil {
+		Metadata: map[string]any{
+			apiFieldAction:                      payload.Action,
+			repositoryMonitorEventDeliveryField: delivery,
+			"repository":                        payload.Repository.FullName,
+			repositoryMonitorEventSenderField:   payload.Sender.Login,
+		},
+	})
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to encode monitor event metadata: %v", err))
+	}
+	if err := h.repositoryMonitorStore.CreateMonitorEvent(c.Context(), event); err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to record repository monitor event run audit: %v", err))
 	}
 	return nil
@@ -580,13 +594,14 @@ func (h *Handlers) createRepositoryMonitorEventRunAudit(c fiber.Ctx, monitor *co
 func githubRepositoryMonitorEventResponse(c fiber.Ctx, result githubRepositoryMonitorEventResult) error {
 	status := fiber.StatusAccepted
 	responseStatus := "accepted"
-	if result.Queued > 0 {
+	if result.Queued > 0 || result.AsksQueued > 0 {
 		status = fiber.StatusCreated
 		responseStatus = "created"
 	}
 	return c.Status(status).JSON(fiber.Map{
 		apiFieldStatus:       responseStatus,
 		"monitorRunsQueued":  result.Queued,
+		"asksQueued":         result.AsksQueued,
 		"monitorRunsCached":  result.Duplicate,
 		"monitorRunsSkipped": result.SkippedActive,
 		"matchedMonitors":    result.Matched,
@@ -599,6 +614,7 @@ func mergeGitHubRepositoryMonitorEventResults(a, b githubRepositoryMonitorEventR
 	return githubRepositoryMonitorEventResult{
 		Matched:       a.Matched + b.Matched,
 		Queued:        a.Queued + b.Queued,
+		AsksQueued:    a.AsksQueued + b.AsksQueued,
 		Duplicate:     a.Duplicate + b.Duplicate,
 		SkippedActive: a.SkippedActive + b.SkippedActive,
 		RunIDs:        append(append([]string{}, a.RunIDs...), b.RunIDs...),
@@ -647,6 +663,7 @@ func (p githubLabelWebhookPayload) target() (githubLabelTarget, bool) {
 		}
 		return githubLabelTarget{
 			Kind:       "pull_request",
+			Author:     pr.User.Login,
 			Number:     pr.Number,
 			Title:      pr.Title,
 			Body:       pr.Body,

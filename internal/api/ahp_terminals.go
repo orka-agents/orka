@@ -307,8 +307,8 @@ func (b *ahpBackend) stopShell(ctx context.Context, principal ahphost.Principal,
 }
 
 func (b *ahpBackend) stopSession(ctx context.Context, principal ahphost.Principal, pidFile string) error {
-	pod, ok := b.workspaces.running(ctx, principal)
-	if !ok {
+	pod, err := b.workspaces.runningForCleanup(ctx, principal)
+	if err != nil || pod == nil {
 		return nil
 	}
 	killCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)

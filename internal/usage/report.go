@@ -149,27 +149,38 @@ func Build(data store.UsageData, filter store.UsageFilter) (Report, error) {
 }
 
 func BuildPage(data store.UsageData, filter store.UsageFilter, page Page, otherCategory string) (Report, error) {
-	report, err := build(data, filter, false, otherCategory)
+	report, err := BuildSummaries(data, filter)
 	if err != nil {
 		return Report{}, err
 	}
-	page.Total = len(report.Works)
+	return report.Paged(page, otherCategory), nil
+}
+
+func BuildSummaries(data store.UsageData, filter store.UsageFilter) (Report, error) {
+	return build(data, filter, false, "*")
+}
+
+func (r Report) Paged(page Page, otherCategory string) Report {
+	page.Total = len(r.Works)
 	start, end := page.bounds(page.Total)
-	report.Works = slices.Clone(report.Works[start:end])
-	report.Page = &page
-	for i := range report.Works {
-		report.Works[i].PullRequests = nil
+	r.Works = slices.Clone(r.Works[start:end])
+	r.Page = &page
+	for i := range r.Works {
+		r.Works[i].PullRequests = nil
 	}
-	for i := range report.OtherWork {
-		group := &report.OtherWork[i]
-		if group.Category == otherCategory {
-			otherPage := Page{Limit: page.Limit, Offset: page.Offset, Total: group.TaskCount}
-			start, end := otherPage.bounds(group.TaskCount)
-			group.Tasks = slices.Clone(group.Tasks[start:end])
-			group.Page = &otherPage
+	r.OtherWork = slices.Clone(r.OtherWork)
+	for i := range r.OtherWork {
+		group := &r.OtherWork[i]
+		if group.Category != otherCategory {
+			group.Tasks = nil
+			continue
 		}
+		otherPage := Page{Limit: page.Limit, Offset: page.Offset, Total: group.TaskCount}
+		start, end := otherPage.bounds(group.TaskCount)
+		group.Tasks = slices.Clone(group.Tasks[start:end])
+		group.Page = &otherPage
 	}
-	return report, nil
+	return r
 }
 
 func build(data store.UsageData, filter store.UsageFilter, workDetails bool, otherCategory string) (Report, error) {
@@ -316,7 +327,7 @@ func measuredTasks(data store.UsageData, asOf time.Time) map[string]Task {
 			}
 		}
 		task.PhaseHistory = nil
-		task.Requester, task.AHPTurn = nil, false
+		task.Requester, task.AHPTurn, task.TeammateTurn = nil, false, false
 		if !task.StartedAt.After(asOf) {
 			tasks[taskKey(task.Namespace, task.TaskUID)] = Task{UsageTask: task, Measurements: []Measurement{}}
 		}
@@ -520,6 +531,10 @@ func observedBy(c *counter, observation store.UsageObservation, taskID string) *
 
 func applyObservation(c *counter, observation store.UsageObservation, taskID string) {
 	m := observedBy(c, observation, taskID)
+	if observation.Scope == store.UsageScopeAttempt && observation.Source == store.UsageSourceProvider &&
+		observation.InputTokens != nil && observation.OutputTokens != nil {
+		m.Source = store.UsageSourceProvider
+	}
 	counts := [4]*int64{observation.InputTokens, observation.OutputTokens, observation.CachedInputTokens, observation.CacheWriteInputTokens}
 	targets := [4]**int64{&m.InputTokens, &m.OutputTokens, &m.CachedInputTokens, &m.CacheWriteInputTokens}
 	for i, count := range counts {

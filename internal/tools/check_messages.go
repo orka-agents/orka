@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/workerenv"
 )
 
 const maxCheckMessagesResponseBytes = 6*(store.MaxMessageBatchBytes+
@@ -113,7 +114,7 @@ func (t *CheckMessagesTool) Execute(ctx context.Context, args json.RawMessage) (
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := workerenv.ControllerHTTPClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to check messages: %w", err)

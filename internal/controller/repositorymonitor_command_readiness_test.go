@@ -154,7 +154,7 @@ func newRepositoryMonitorCommandReadinessFixture(t *testing.T) *repositoryMonito
 	require.NoError(t, db.CreateCommandEvent(t.Context(), fixture.command))
 	fixture.runID = repositoryMonitorCommandRunIDFromCommand(fixture.command.ID)
 	const prBody = `{"number":1,"title":"Already reviewed","state":"open","draft":false,"mergeable_state":"clean","base":{"ref":"main","sha":"base1","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"feature","sha":"sha1","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`
-	server := newRepositoryMonitorSinglePullRequestServerWithBody(t, 1, prBody)
+	server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, 1, prBody, repositoryMonitorTestBearerHeader())
 	t.Cleanup(server.Close)
 	original := server.Config.Handler
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -184,6 +184,7 @@ func newRepositoryMonitorCommandReadinessFixture(t *testing.T) *repositoryMonito
 			original.ServeHTTP(w, req)
 		}
 	})
+	server.Start()
 	fixture.reconciler.GitHubAPIBaseURL = server.URL
 	return fixture
 }

@@ -1,11 +1,13 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useMemo, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { SecretNameField } from '@/components/ui/secret-name-field'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { useAgentList } from '@/hooks/use-agents'
 import { useCreateRepositoryMonitor } from '@/hooks/use-monitors'
@@ -42,8 +44,17 @@ function maybeObject<T extends Record<string, unknown>>(value: T) {
   return hasValue ? value : undefined
 }
 
+function FormGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="label-mono text-muted-foreground">{label}</p>
+      {children}
+    </div>
+  )
+}
+
 export function RepositoryMonitorCreateForm() {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const namespace = useUIStore((s) => s.namespace)
   const createMonitor = useCreateRepositoryMonitor()
   const { data: agents, isLoading: agentsLoading } = useAgentList()
@@ -105,7 +116,7 @@ export function RepositoryMonitorCreateForm() {
     return ''
   }
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.SubmitEvent) => {
     event.preventDefault()
 
     const validationError = validate()
@@ -153,7 +164,7 @@ export function RepositoryMonitorCreateForm() {
       const monitorName = monitor.metadata.name || body.name
       setFormError('')
       toast.success('Repository monitor created')
-      navigate({ to: '/monitors/$monitorId', params: { monitorId: monitorName } })
+      void navigate({ to: '/monitors/$monitorId', params: { monitorId: monitorName } })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error'
       setFormError(message)
@@ -162,73 +173,86 @@ export function RepositoryMonitorCreateForm() {
   }
 
   return (
-    <div className="space-y-4">
+    <Page>
+      <div className="mx-auto flex w-full max-w-[720px] min-w-0 flex-col gap-8">
       <PageHeader
-        title="New Repository Monitor"
-        description={`Create GitHub pull request review automation in the ${namespace} namespace.`}
-        action={
-          <Button type="button" variant="outline" onClick={() => navigate({ to: '/monitors' })}>
-            Cancel
-          </Button>
+        breadcrumb={
+          <>
+            <Link to="/monitors" className="font-medium hover:text-foreground">Monitors</Link>
+            <span aria-hidden="true">/</span>
+            <span>New</span>
+          </>
         }
+        title="New repository monitor"
+        description={`Create GitHub pull request review automation in the ${namespace} namespace.`}
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Monitor setup</CardTitle>
-          <CardDescription>
-            Orka stores Secret names only. Add any GitHub token as a Kubernetes Secret before creating the monitor.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form className="space-y-6" onSubmit={handleSubmit} noValidate>
+      <Card className="gap-0 p-5 min-[700px]:p-7">
+          <form className="flex flex-col gap-7" onSubmit={handleSubmit} noValidate>
+            <p className="rounded-md bg-well p-3 text-[13px] text-muted-foreground">
+              Orka stores Secret names only. Add any GitHub token as a Kubernetes Secret before creating the monitor.
+            </p>
+
             {formError ? (
-              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive" role="alert">
                 {formError}
               </div>
             ) : null}
 
+            <FormGroup label="Repository">
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="monitor-name" className="text-sm font-medium">Monitor name</label>
+                <label htmlFor="monitor-name" className="text-[13px] font-semibold">Monitor name</label>
                 <Input
                   id="monitor-name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  placeholder="example-app"
+                  placeholder="e.g. checkout-service"
                   aria-invalid={formError.includes('Monitor name')}
                 />
-                <p className="text-xs text-muted-foreground">Lowercase Kubernetes resource name.</p>
+                <p className="text-[13px] text-muted-foreground">Lowercase Kubernetes resource name.</p>
               </div>
               <div className="space-y-2">
-                <label htmlFor="monitor-branch" className="text-sm font-medium">Branch</label>
+                <label htmlFor="monitor-branch" className="text-[13px] font-semibold">Branch</label>
                 <Input id="monitor-branch" value={branch} onChange={(event) => setBranch(event.target.value)} placeholder="main" />
               </div>
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="monitor-repo-url" className="text-sm font-medium">GitHub repository URL</label>
+              <label htmlFor="monitor-repo-url" className="text-[13px] font-semibold">GitHub repository URL</label>
               <Input
                 id="monitor-repo-url"
                 value={repoURL}
                 onChange={(event) => setRepoURL(event.target.value)}
-                placeholder="https://github.com/org/repo"
+                placeholder="https://github.com/owner/repo"
                 aria-invalid={formError.includes('Repository URL') || formError.includes('GitHub repository URL')}
               />
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 Use a repository root URL only. Pull request, issue, branch, file, query, fragment, HTTP, and token-bearing URLs are rejected.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+                <label htmlFor="monitor-git-secret" className="text-[13px] font-semibold">Git Secret name</label>
+                <SecretNameField
+                  id="monitor-git-secret"
+                  value={gitSecretName}
+                  onChange={setGitSecretName}
+                  placeholder="Optional, for private repos or rate limits"
+                />
+                <p className="text-[13px] text-muted-foreground">Secret must contain token, password, or GITHUB_TOKEN.</p>
+            </div>
+            </FormGroup>
+
+            <FormGroup label="Review">
               <div className="space-y-2">
-                <label htmlFor="monitor-reviewer-agent" className="text-sm font-medium">Reviewer Agent name</label>
+                <label htmlFor="monitor-reviewer-agent" className="text-[13px] font-semibold">Reviewer agent name</label>
                 <Input
                   id="monitor-reviewer-agent"
                   list="monitor-reviewer-agent-options"
                   value={reviewerAgentName}
                   onChange={(event) => setReviewerAgentName(event.target.value)}
-                  placeholder={agentsLoading ? 'Loading agents...' : 'repo-reviewer'}
+                  placeholder={agentsLoading ? 'Loading agents...' : 'e.g. code-reviewer'}
                   aria-invalid={formError.includes('Reviewer Agent')}
                 />
                 <datalist id="monitor-reviewer-agent-options">
@@ -236,60 +260,13 @@ export function RepositoryMonitorCreateForm() {
                     <option key={agent.metadata.name} value={agent.metadata.name} />
                   ))}
                 </datalist>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-[13px] text-muted-foreground">
                   Must be a claude, codex, or opencode runtime Agent in this namespace, without a secretRef: the controller's runtime proxy supplies provider credentials.
                 </p>
               </div>
-              <div className="space-y-2">
-                <label htmlFor="monitor-git-secret" className="text-sm font-medium">Git Secret name</label>
-                <SecretNameField
-                  id="monitor-git-secret"
-                  value={gitSecretName}
-                  onChange={setGitSecretName}
-                  placeholder="Optional, for private repos or rate limits"
-                />
-                <p className="text-xs text-muted-foreground">Secret must contain token, password, or GITHUB_TOKEN.</p>
-              </div>
-            </div>
-
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="monitor-schedule" className="text-sm font-medium">Schedule</label>
-                <Input
-                  id="monitor-schedule"
-                  value={schedule}
-                  onChange={(event) => setSchedule(event.target.value)}
-                  placeholder="*/30 * * * *"
-                  aria-invalid={formError.startsWith('Schedule')}
-                />
-                <p className="text-xs text-muted-foreground">Leave empty for manual runs only.</p>
-              </div>
-              <div className="space-y-2">
-                <label htmlFor="monitor-max-prs" className="text-sm font-medium">Max PRs per run</label>
-                <Input id="monitor-max-prs" type="number" min="1" max="100" value={maxPRsPerRun} onChange={(event) => setMaxPRsPerRun(event.target.value)} />
-              </div>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <label className="flex items-center gap-3 rounded-md border p-3 text-sm">
-                <input type="checkbox" checked={includeDrafts} onChange={(event) => setIncludeDrafts(event.target.checked)} />
-                <span>
-                  <span className="font-medium">Include draft pull requests</span>
-                  <span className="block text-xs text-muted-foreground">Allow draft PRs to be selected for review.</span>
-                </span>
-              </label>
-              <label className="flex items-center gap-3 rounded-md border p-3 text-sm">
-                <input type="checkbox" checked={exactEventEnabled} onChange={(event) => setExactEventEnabled(event.target.checked)} />
-                <span>
-                  <span className="font-medium">Enable exact event runs</span>
-                  <span className="block text-xs text-muted-foreground">Queue exact-head reviews from GitHub pull request webhook events.</span>
-                </span>
-              </label>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <label id="monitor-review-event-label" className="text-sm font-medium">Review event</label>
+                <label id="monitor-review-event-label" className="text-[13px] font-semibold">Review event</label>
                 <Select value={reviewEvent} onValueChange={(value) => setReviewEvent(value as ReviewEvent)}>
                   <SelectTrigger aria-labelledby="monitor-review-event-label">
                     <SelectValue />
@@ -302,33 +279,75 @@ export function RepositoryMonitorCreateForm() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <label htmlFor="monitor-stale-ttl" className="text-sm font-medium">Stale review TTL</label>
+                <label htmlFor="monitor-stale-ttl" className="text-[13px] font-semibold">Stale review TTL</label>
                 <Input id="monitor-stale-ttl" value={staleReviewTTL} onChange={(event) => setStaleReviewTTL(event.target.value)} placeholder="Optional, e.g. 24h" />
+              </div>
+            </div>
+            </FormGroup>
+
+            <FormGroup label="Schedule">
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <label htmlFor="monitor-schedule" className="text-[13px] font-semibold">Schedule</label>
+                <Input
+                  id="monitor-schedule"
+                  value={schedule}
+                  onChange={(event) => setSchedule(event.target.value)}
+                  placeholder="*/15 * * * *"
+                  aria-invalid={formError.startsWith('Schedule')}
+                />
+                <p className="text-[13px] text-muted-foreground">Leave empty for manual runs only.</p>
+              </div>
+              <div className="space-y-2">
+                <label htmlFor="monitor-max-prs" className="text-[13px] font-semibold">Max PRs per run</label>
+                <Input id="monitor-max-prs" type="number" min="1" max="100" value={maxPRsPerRun} onChange={(event) => setMaxPRsPerRun(event.target.value)} />
               </div>
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">
+              <label className="flex items-center gap-3 rounded-md border border-border p-3 text-sm">
+                <input type="checkbox" checked={includeDrafts} onChange={(event) => setIncludeDrafts(event.target.checked)} />
+                <span>
+                  <span className="font-medium">Include draft pull requests</span>
+                  <span className="block text-[13px] text-muted-foreground">Allow draft PRs to be selected for review.</span>
+                </span>
+              </label>
+              <label className="flex items-center gap-3 rounded-md border border-border p-3 text-sm">
+                <input type="checkbox" checked={exactEventEnabled} onChange={(event) => setExactEventEnabled(event.target.checked)} />
+                <span>
+                  <span className="font-medium">Enable exact event runs</span>
+                  <span className="block text-[13px] text-muted-foreground">Queue exact-head reviews from GitHub pull request webhook events.</span>
+                </span>
+              </label>
+            </div>
+
+            </FormGroup>
+
+            <FormGroup label="Labels">
+            <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="monitor-protected-labels" className="text-sm font-medium">Protected labels</label>
+                <label htmlFor="monitor-protected-labels" className="text-[13px] font-semibold">Protected labels</label>
                 <Input id="monitor-protected-labels" value={protectedLabels} onChange={(event) => setProtectedLabels(event.target.value)} placeholder="security-sensitive, customer-data" />
-                <p className="text-xs text-muted-foreground">Comma-separated labels that block automation according to policy.</p>
+                <p className="text-[13px] text-muted-foreground">Comma-separated labels that block automation according to policy.</p>
               </div>
               <div className="space-y-2">
-                <label htmlFor="monitor-pause-labels" className="text-sm font-medium">Pause labels</label>
+                <label htmlFor="monitor-pause-labels" className="text-[13px] font-semibold">Pause labels</label>
                 <Input id="monitor-pause-labels" value={pauseLabels} onChange={(event) => setPauseLabels(event.target.value)} placeholder="orka:pause" />
-                <p className="text-xs text-muted-foreground">Comma-separated labels that pause further automation while present.</p>
+                <p className="text-[13px] text-muted-foreground">Comma-separated labels that pause further automation while present.</p>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2">
+            </FormGroup>
+
+            <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => navigate({ to: '/monitors' })}>Cancel</Button>
               <Button type="submit" disabled={createMonitor.isPending}>
-                {createMonitor.isPending ? 'Creating...' : 'Create Monitor'}
+                {createMonitor.isPending ? 'Creating...' : 'Create monitor'}
               </Button>
             </div>
           </form>
-        </CardContent>
       </Card>
-    </div>
+      </div>
+    </Page>
   )
 }

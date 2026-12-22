@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -94,6 +95,7 @@ func (s *lossyStore) intercept(ctx context.Context, method string, call func(con
 		return storagev1.ErrTaskJobRevoked
 	case stepCleanupChanged:
 		return storagev1.ErrTaskDataCleanupChanged
+	case stepPass, stepLose, stepLoseThenDown, stepLoseThenRun, stepSlow:
 	}
 	if err := call(ctx); err != nil {
 		return err
@@ -107,6 +109,8 @@ func (s *lossyStore) intercept(ctx context.Context, method string, call func(con
 	case stepLoseThenDown:
 		s.setDown(true)
 		return fmt.Errorf("%w: response lost", storagev1.ErrOutcomeUnknown)
+	case stepPass, stepUnknown, stepUnavailable, stepRefuse, stepClockSkew, stepJobRevoked,
+		stepCleanupChanged, stepStall, stepUnavailableThenRun, stepSlow:
 	}
 	return nil
 }
@@ -1017,5 +1021,81 @@ func TestClockSkewAfterAnUnknownOutcomeStaysNotReady(t *testing.T) {
 	}
 	if resolutions := len(f.lossy.seen("ResolveOperation")); resolutions != 1 {
 		t.Fatalf("resolutions = %d, want 1", resolutions)
+	}
+}
+
+type strictOutcomeResolver struct {
+	storagev1.OperationReceiptStore
+	resolve func(context.Context) (storagev1.OperationOutcome, error)
+}
+
+func (r strictOutcomeResolver) ResolveOperation(ctx context.Context, _ storagev1.ResolveOperationRequest) (storagev1.OperationOutcome, error) {
+	return r.resolve(ctx)
+}
+
+func TestStrictEnvelopeResolution(t *testing.T) {
+	for _, mode := range []string{"expired", "blocked", "committed at expiry", "ordinary"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				if mode != "ordinary" {
+					ctx = store.WithStrictCallerDeadline(ctx)
+				}
+				deadline, _ := ctx.Deadline()
+				var resolutions atomic.Int32
+				resolver := strictOutcomeResolver{resolve: func(call context.Context) (storagev1.OperationOutcome, error) {
+					resolutions.Add(1)
+					if store.StrictCallerDeadline(call) {
+						got, _ := call.Deadline()
+						if !got.Equal(deadline) {
+							t.Error("resolution extended deadline")
+						}
+						<-call.Done()
+						if mode == "blocked" {
+							return storagev1.OperationOutcome{}, call.Err()
+						}
+					}
+					return storagev1.OperationOutcome{State: storagev1.OperationCommitted}, nil
+				}}
+				ops := newOperations(map[string]storagev1.OperationReceiptStore{"events": resolver})
+				ops.retryHorizon = time.Nanosecond
+				attempts := 0
+				err := ops.drive(ctx, writeCall{contract: "events", method: "AppendExecutionEvent"}, storagev1.WriteEnvelope{
+					OperationID: "op", DatasetID: "dataset", IssuedAt: time.Now(),
+				}, func(attempt context.Context) error {
+					attempts++
+					if attempts > 1 {
+						return attempt.Err()
+					}
+					if mode == "expired" || mode == "ordinary" {
+						<-attempt.Done()
+					}
+					return storagev1.ErrOutcomeUnknown
+				})
+				if mode == "ordinary" {
+					if err != nil || attempts != 2 {
+						t.Fatalf("default resolution: attempts=%d err=%v", attempts, err)
+					}
+					return
+				}
+				if !errors.Is(err, storagev1.ErrOutcomeUnknown) || attempts != 1 || time.Now().After(deadline) {
+					t.Fatalf("attempts=%d err=%v", attempts, err)
+				}
+				if mode == "expired" && resolutions.Load() != 0 {
+					t.Fatal("started resolution after expiry")
+				}
+				if mode != "committed at expiry" {
+					if !errors.Is(ops.requireSettled("dataset"), storagev1.ErrNotReady) {
+						t.Fatal("unknown outcome lost")
+					}
+					time.Sleep(ops.resolveBackoff * 4)
+					synctest.Wait()
+					if err := ops.requireSettled("dataset"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		})
 	}
 }

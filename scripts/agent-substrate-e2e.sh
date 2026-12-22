@@ -18,6 +18,10 @@ log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 kubectl_ate() { "${TMP_ROOT}/kubectl-ate" --context "kind-${KIND_CLUSTER}" "$@"; }
 cleanup() {
   local rc=$?
+  if [[ -n "${IMAGES_PID:-}" ]]; then
+    kill "${IMAGES_PID}" 2>/dev/null || true
+    wait "${IMAGES_PID}" 2>/dev/null || true
+  fi
   for pid in "${PORT_FORWARD_PIDS[@]}"; do kill "${pid}" 2>/dev/null || true; done
   if (( rc )) && [[ "${CLUSTER_PREPARED:-0}" == 1 ]]; then
     runtime_diagnostics
@@ -113,11 +117,31 @@ publish_worker_image() {
   (cd "${SUBSTRATE_DIR}" && KO_DOCKER_REPO="localhost:${KIND_REGISTRY_PORT}" ko build --platform="linux/$(go env GOARCH)" ./cmd/ateworker-gvisor)
 }
 build_image() {
-  local name="$1" dockerfile="$2" ref
+  local name="$1" dockerfile="$2" ref scope
   ref="localhost:${KIND_REGISTRY_PORT}/orka/${name}:native-conformance"
-  docker build -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
+  if [[ "${E2E_IMAGE_SUITE:-}" == substrate ]]; then
+    local image="ghcr.io/orka-agents/orka/${name}:e2e"
+    if [[ "${name}" == controller ]]; then image="ghcr.io/orka-agents/orka:latest"; fi
+    docker tag "${image}" "${ref}" >&2
+  elif [[ -n "${E2E_BUILDX_CACHE_SRC:-}" || -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
+    case "${name}" in
+      controller) scope="ghcr.io-orka-agents-orka-latest" ;;
+      *) scope="substrate-${name}" ;;
+    esac
+    local cache_args=()
+    if [[ -n "${E2E_BUILDX_CACHE_SRC:-}" && -f "${E2E_BUILDX_CACHE_SRC}/${scope}/index.json" ]]; then
+      cache_args+=(--cache-from "type=local,src=${E2E_BUILDX_CACHE_SRC}/${scope}")
+    fi
+    if [[ -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
+      mkdir -p "${E2E_BUILDX_CACHE_DEST}/${scope}"
+      cache_args+=(--cache-to "type=local,dest=${E2E_BUILDX_CACHE_DEST}/${scope},mode=min,compression=zstd")
+    fi
+    BUILDX_CONFIG="${CACHE_BUILDX_CONFIG}" docker buildx build --load "${cache_args[@]}" -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
+  else
+    docker build -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
+  fi
   docker push "${ref}" >&2
-  docker inspect --format '{{index .RepoDigests 0}}' "${ref}"
+  docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${ref}" | grep -F -m1 "${ref%:*}@"
 }
 NATIVE_ACTOR_CPU_MILLICORES=1000
 NATIVE_ACTOR_MEMORY_BYTES=1073741824
@@ -263,24 +287,48 @@ YAML
 }
 main() {
   for command in docker git go jq kind ko kubectl openssl python3 curl; do command -v "${command}" >/dev/null || { echo "${command} is required" >&2; return 1; }; done
+  trap cleanup EXIT
+  IMAGES_PID=""
+  if [[ "${E2E_IMAGE_SUITE:-}" == substrate ]]; then
+    bash "${ROOT_DIR}/scripts/e2e-fetch-images.sh" "${RUNNER_TEMP}/e2e-images" &
+    IMAGES_PID=$!
+    unset GH_TOKEN
+  fi
   mkdir -p "${TMP_ROOT}/docker-config"
   chmod 700 "${TMP_ROOT}"
+  if [[ -n "${E2E_BUILDX_CACHE_SRC:-}" || -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
+    CACHE_BUILDX_CONFIG="${BUILDX_CONFIG:-${DOCKER_CONFIG:-${HOME}/.docker}/buildx}"
+  fi
   export DOCKER_CONFIG="${TMP_ROOT}/docker-config"
   printf '{"auths":{}}\n' >"${DOCKER_CONFIG}/config.json"
-  trap cleanup EXIT
   substrate_prepare_upstream "${ROOT_DIR}" "${TMP_ROOT}" "${KIND_CLUSTER}"
   CLUSTER_PREPARED=1
-  (cd "${SUBSTRATE_DIR}" && go build -o "${TMP_ROOT}/kubectl-ate" ./cmd/kubectl-ate)
+  (cd "${SUBSTRATE_DIR}" && go build -o "${TMP_ROOT}/kubectl-ate" ./cmd/kubectl-ate) &
+  local kubectl_ate_pid=$!
   local controller mcp client worker registry_ip
-  controller="$(build_image controller Dockerfile)"
-  mcp="$(build_image mcp-e2e-server cmd/orka-mcp-e2e-server/Dockerfile)"
-  client="$(build_image tool-e2e-client cmd/orka-tool-e2e-client/Dockerfile)"
+  publish_worker_image >"${TMP_ROOT}/worker.ref" &
+  local worker_pid=$!
+  if [[ -n "${IMAGES_PID}" ]]; then wait "${IMAGES_PID}"; fi
+  build_image controller Dockerfile >"${TMP_ROOT}/controller.ref" &
+  local controller_pid=$!
+  build_image mcp-e2e-server cmd/orka-mcp-e2e-server/Dockerfile >"${TMP_ROOT}/mcp.ref" &
+  local mcp_pid=$!
+  build_image tool-e2e-client cmd/orka-tool-e2e-client/Dockerfile >"${TMP_ROOT}/client.ref" &
+  local client_pid=$!
+  wait "${kubectl_ate_pid}"
+  wait "${controller_pid}"
+  wait "${mcp_pid}"
+  wait "${client_pid}"
+  wait "${worker_pid}"
+  controller="$(<"${TMP_ROOT}/controller.ref")"
+  mcp="$(<"${TMP_ROOT}/mcp.ref")"
+  client="$(<"${TMP_ROOT}/client.ref")"
+  worker="$(<"${TMP_ROOT}/worker.ref")"
   registry_ip="$(docker inspect -f '{{with index .NetworkSettings.Networks "kind"}}{{.IPAddress}}{{end}}' kind-registry)"
   [[ -n "${registry_ip}" ]] || { echo 'shared registry is not reachable from kind' >&2; return 1; }
   mcp="${mcp/localhost:${KIND_REGISTRY_PORT}/${registry_ip}:5000}"
   openssl rand -hex 32 >"${TMP_ROOT}/bootstrap-token"
   chmod 600 "${TMP_ROOT}/bootstrap-token"
-  worker="$(publish_worker_image)"
   create_native_resources "${worker}" "${mcp}"
   kubectl -n orka-system create secret generic orka-substrate-bootstrap --from-file="token=${TMP_ROOT}/bootstrap-token" --dry-run=client -o yaml | kubectl apply -f -
   deploy_orka "${controller}"

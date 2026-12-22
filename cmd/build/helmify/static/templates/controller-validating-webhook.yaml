@@ -171,6 +171,124 @@ webhooks:
         kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
   {{- end }}
 
+  - name: teammate.{{ .Values.controller.mode }}.orka.ai
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    timeoutSeconds: {{ .Values.webhooks.timeoutSeconds }}
+    clientConfig:
+      service:
+        name: {{ include "orka.controllerWebhookServiceName" . }}
+        namespace: {{ .Release.Namespace }}
+        path: /validate-core-orka-ai-v1alpha1-teammate
+        port: 443
+      {{- with .Values.webhooks.caBundle }}
+      caBundle: {{ . | quote }}
+      {{- end }}
+    rules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [core.orka.ai]
+        apiVersions: [v1alpha1]
+        resources: [teammates, teammates/status]
+        scope: Namespaced
+    namespaceSelector:
+      matchLabels:
+        orka.ai/controller-mode: {{ .Values.controller.mode | quote }}
+        kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+  - name: teammate-dedication.{{ .Values.controller.mode }}.orka.ai
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    timeoutSeconds: {{ .Values.webhooks.timeoutSeconds }}
+    clientConfig:
+      service:
+        name: {{ include "orka.controllerWebhookServiceName" . }}
+        namespace: {{ .Release.Namespace }}
+        path: /validate-core-orka-ai-v1alpha1-teammate-dedication
+        port: 443
+      {{- with .Values.webhooks.caBundle }}
+      caBundle: {{ . | quote }}
+      {{- end }}
+    rules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [core.orka.ai]
+        apiVersions: [v1alpha1]
+        resources: [agents, agents/status]
+        scope: Namespaced
+      - operations: [CREATE, UPDATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [serviceaccounts]
+        scope: Namespaced
+    namespaceSelector:
+      matchLabels:
+        orka.ai/controller-mode: {{ .Values.controller.mode | quote }}
+        kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+    matchConditions:
+      - name: carries-teammate-only-mark
+        expression: >-
+          'orka.ai/teammate-only' in object.metadata.?annotations.orValue({}) ||
+          (request.operation == 'UPDATE' &&
+          'orka.ai/teammate-only' in oldObject.metadata.?annotations.orValue({}))
+  - name: teammate-reference.{{ .Values.controller.mode }}.orka.ai
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    timeoutSeconds: {{ .Values.webhooks.timeoutSeconds }}
+    clientConfig:
+      service:
+        name: {{ include "orka.controllerWebhookServiceName" . }}
+        namespace: {{ .Release.Namespace }}
+        path: /validate-core-orka-ai-v1alpha1-teammate-reference
+        port: 443
+      {{- with .Values.webhooks.caBundle }}
+      caBundle: {{ . | quote }}
+      {{- end }}
+    rules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [core.orka.ai]
+        apiVersions: [v1alpha1]
+        resources: [repositorymonitors, repositoryscans, outboundaccesspolicies]
+        scope: Namespaced
+      - operations: [CREATE, UPDATE]
+        apiGroups: [gateway.orka.ai]
+        apiVersions: [v1alpha1]
+        resources: [gatewaybindings]
+        scope: Namespaced
+    namespaceSelector:
+      matchLabels:
+        orka.ai/controller-mode: {{ .Values.controller.mode | quote }}
+        kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+  - name: teammate-identity.{{ .Values.controller.mode }}.orka.ai
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    timeoutSeconds: {{ .Values.webhooks.timeoutSeconds }}
+    clientConfig:
+      service:
+        name: {{ include "orka.controllerWebhookServiceName" . }}
+        namespace: {{ .Release.Namespace }}
+        path: /validate-core-orka-ai-v1alpha1-teammate-identity
+        port: 443
+      {{- with .Values.webhooks.caBundle }}
+      caBundle: {{ . | quote }}
+      {{- end }}
+    rules:
+      - operations: [CREATE, UPDATE, DELETE]
+        apiGroups: [core.orka.ai, gateway.orka.ai]
+        apiVersions: ["*"]
+        resources: ["*/*"]
+        scope: "*"
+    matchConditions:
+      - name: caller-is-an-untrusted-release-serviceaccount
+        expression: >-
+          request.userInfo.username.startsWith('system:serviceaccount:{{ .Release.Namespace }}:') &&
+          request.userInfo.username != '{{ include "orka.controllerUsername" . }}'
+
   - name: agent-contract.{{ .Values.controller.mode }}.orka.ai
     admissionReviewVersions: [v1]
     sideEffects: None

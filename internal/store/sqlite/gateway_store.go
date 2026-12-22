@@ -20,6 +20,7 @@ import (
 	executionevents "github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
 const (
@@ -43,7 +44,8 @@ const (
 const gatewayEventColumns = `id, namespace, namespace_uid, gateway_uid, gateway_generation, gateway_name, binding_name, binding_uid, binding_generation, agent_name, agent_uid, external_event_id,
 	protocol_version, event_type, state, state_message, account_id, context_id, thread_id, sender_id,
 	sender_display_name, text, reply_target, metadata_json, session_name, task_name, task_uid, task_runtime_allowed_tools_json, delivery_id, provider_message_id, trace_parent, trace_state, transcript_order, attempt_count,
-	claim_owner, claim_until, next_attempt_at, occurred_at, received_at, expires_at, created_at, updated_at, completed_at`
+	claim_owner, claim_until, next_attempt_at, occurred_at, received_at, expires_at, created_at, updated_at, completed_at,
+	explicit_replies_only, room_link_digest`
 
 const gatewayListOrder = ` ORDER BY created_at DESC, id DESC`
 
@@ -116,6 +118,9 @@ func (s *Store) admitGatewayEventWrite(ctx context.Context, admission store.Gate
 		}
 		return existing, false, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, false, err
+	}
+	if err := enforceGatewayRoomSenderLimitsTx(ctx, tx.Tx, &event, appendUserMessage, now); err != nil {
 		return nil, false, err
 	}
 	if appendUserMessage {
@@ -256,8 +261,9 @@ func insertGatewayEventTx(
 		external_event_id, protocol_version,
 		event_type, state, state_message, account_id, context_id, thread_id, sender_id,
 		sender_display_name, text, reply_target, metadata_json, session_name, task_name, task_uid, delivery_id, provider_message_id, trace_parent, trace_state, transcript_order, attempt_count,
-		claim_owner, claim_until, next_attempt_at, occurred_at, received_at, expires_at, created_at, updated_at, completed_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		claim_owner, claim_until, next_attempt_at, occurred_at, received_at, expires_at, created_at, updated_at, completed_at,
+		explicit_replies_only, room_link_digest
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		event.ID, event.Namespace, event.NamespaceUID, event.GatewayUID, event.GatewayGeneration, event.GatewayName, event.BindingName, event.BindingUID,
 		event.BindingGeneration, event.AgentName, event.AgentUID, event.ExternalEventID, event.ProtocolVersion, event.EventType, event.State, event.StateMessage, event.AccountID, event.ContextID,
 		event.ThreadID, event.SenderID, event.SenderDisplayName, event.Text, event.ReplyTarget, metadataJSON,
@@ -265,7 +271,7 @@ func insertGatewayEventTx(
 		event.TranscriptOrder, event.AttemptCount, event.ClaimOwner,
 		nullableTime(event.ClaimUntil),
 		event.NextAttemptAt, nullableTime(event.OccurredAt), event.ReceivedAt, event.ExpiresAt, event.CreatedAt,
-		event.UpdatedAt, nullableTime(event.CompletedAt),
+		event.UpdatedAt, nullableTime(event.CompletedAt), event.ExplicitRepliesOnly, event.RoomLinkDigest,
 	)
 	if err != nil {
 		return false, nil, err
@@ -474,6 +480,35 @@ func (s *Store) getGatewayEventForTaskUnfenced(ctx context.Context, namespace, t
 		return nil, store.ErrNotFound
 	}
 	return event, err
+}
+
+func (s *Store) ListGatewayEventsForTasks(ctx context.Context, keys []store.GatewayTaskKey) ([]store.GatewayEvent, error) {
+	if err := storagev1.ValidateGatewayTaskKeys(keys); err != nil {
+		return nil, err
+	}
+	events := []store.GatewayEvent{}
+	err := s.withTaskDataFence(ctx, func(ctx context.Context) error {
+		seen := make(map[store.GatewayTaskKey]bool, len(keys))
+		for _, key := range keys {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			event, err := s.getGatewayEventForTaskUnfenced(ctx, key.Namespace, key.TaskName, key.TaskUID)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			events = append(events, *event)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return events, nil
 }
 
 func (s *Store) HasGatewayTaskTombstone(ctx context.Context, namespace, taskName, taskUID string) (bool, error) {
@@ -719,8 +754,11 @@ func (s *Store) freezeGatewayEventTaskRuntimeAllowedToolsWrite(
 	allowedTools []string,
 	now time.Time,
 ) (*store.GatewayEvent, error) {
-	if strings.TrimSpace(owner) == "" || allowedTools == nil {
-		return nil, store.ValidationErrorf("claim owner and explicit allowedTools are required")
+	if strings.TrimSpace(owner) == "" {
+		return nil, store.ValidationErrorf("claim owner is required")
+	}
+	if allowedTools == nil {
+		allowedTools = []string{}
 	}
 	encoded, err := json.Marshal(allowedTools)
 	if err != nil {
@@ -1060,6 +1098,9 @@ func expireGatewayEventTx(
 		if owner == "" || event.ClaimOwner != owner {
 			return store.ErrConflict
 		}
+	case store.GatewayEventCompleted, store.GatewayEventRejected, store.GatewayEventDeadLettered,
+		store.GatewayEventExpired:
+		fallthrough
 	default:
 		return store.ErrConflict
 	}
@@ -1143,17 +1184,18 @@ func (s *Store) projectGatewayTerminalWrite(ctx context.Context, projection stor
 		return nil, false, err
 	}
 	if event.State == store.GatewayEventCompleted {
-		delivery, err := getGatewayDeliveryByEventQuery(ctx, tx, event.Namespace, event.ID)
-		if err != nil {
-			return nil, false, err
-		}
-		return delivery, false, nil
+		delivery, err := replayGatewayTerminalTx(ctx, tx.Tx, event, &projection)
+		return delivery, false, err
 	}
 	if event.State != store.GatewayEventTaskCreated {
 		return nil, false, store.ErrConflict
 	}
 
-	messageMetadataJSON, err := marshalStringMap(projection.Message.Metadata)
+	messageMetadata := projection.Message.Metadata
+	if projection.SuppressDelivery {
+		messageMetadata = suppressedGatewayMessageMetadata(messageMetadata)
+	}
+	messageMetadataJSON, err := marshalStringMap(messageMetadata)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1183,14 +1225,24 @@ func (s *Store) projectGatewayTerminalWrite(ctx context.Context, projection stor
 		}
 	}
 
-	delivery, created, err := createGatewayDeliveryTx(ctx, tx.Tx, &projection.Delivery)
-	if err != nil {
-		return nil, false, err
+	var delivery *store.GatewayDelivery
+	var created bool
+	deliveryID := ""
+	if projection.SuppressDelivery {
+		if err := checkSuppressedGatewayMessageTx(ctx, tx.Tx, event, &projection.Message); err != nil {
+			return nil, false, err
+		}
+	} else {
+		delivery, created, err = createGatewayDeliveryTx(ctx, tx.Tx, &projection.Delivery)
+		if err != nil {
+			return nil, false, err
+		}
+		deliveryID = delivery.ID
 	}
 	completedAt := projection.CompletedAt.UTC()
 	if _, err := tx.ExecContext(ctx, `UPDATE gateway_events SET state = ?, state_message = '', delivery_id = ?, completed_at = ?,
 		claim_owner = '', claim_until = NULL, updated_at = ? WHERE namespace = ? AND id = ?`,
-		store.GatewayEventCompleted, delivery.ID, completedAt, completedAt, event.Namespace, event.ID); err != nil {
+		store.GatewayEventCompleted, deliveryID, completedAt, completedAt, event.Namespace, event.ID); err != nil {
 		return nil, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET active_task = '', active_task_uid = '', updated_at = ?
@@ -1252,7 +1304,7 @@ func validateGatewayTerminalProjection(event *store.GatewayEvent, projection *st
 	if projection.Message.SourceRef != "" && projection.Message.SourceRef != event.TaskName {
 		return store.ValidationErrorf("gateway terminal projection message sourceRef does not match admitted event")
 	}
-	return nil
+	return validateGatewayTerminalSuppression(event, projection)
 }
 
 func (s *Store) CreateGatewayDelivery(ctx context.Context, delivery *store.GatewayDelivery) (*store.GatewayDelivery, bool, error) {
@@ -1602,6 +1654,9 @@ func (s *Store) MarkGatewayDeliveryTerminal(ctx context.Context, namespace, id, 
 func (s *Store) markGatewayDeliveryTerminalWrite(ctx context.Context, namespace, id, owner string, state store.GatewayDeliveryState, reason string, now time.Time) error {
 	switch state {
 	case store.GatewayDeliveryFailed, store.GatewayDeliveryDeadLettered, store.GatewayDeliveryExpired:
+	case store.GatewayDeliveryPending, store.GatewayDeliverySending, store.GatewayDeliveryDelivered,
+		store.GatewayDeliveryRetryScheduled:
+		fallthrough
 	default:
 		return store.ValidationErrorf("unsupported terminal delivery state %q", state)
 	}
@@ -1640,9 +1695,22 @@ func (s *Store) retryGatewayDeliveryWrite(ctx context.Context, namespace, id str
 				  AND (later.created_at > delivery.created_at OR (later.created_at = delivery.created_at AND later.id > delivery.id))
 				  AND (later.attempt_count > 0 OR later.manual_retry_count > 0 OR
 				    (later.kind IN ('final', 'error') AND later.state IN ('Delivered', 'Failed', 'DeadLettered', 'Expired')))
+			))
+			AND (kind <> ? OR NOT EXISTS (
+				SELECT 1 FROM gateway_events suppressed
+				JOIN gateway_events successor ON successor.namespace = suppressed.namespace
+				  AND successor.session_name = suppressed.session_name
+				  AND successor.transcript_order > suppressed.transcript_order
+				JOIN gateway_deliveries later ON later.namespace = successor.namespace AND later.event_id = successor.id
+				WHERE suppressed.namespace = delivery.namespace AND suppressed.id = delivery.event_id
+				  AND suppressed.explicit_replies_only = 1 AND suppressed.state = ? AND suppressed.delivery_id = ''
+				  AND suppressed.session_name <> ''
+				  AND (later.attempt_count > 0 OR later.manual_retry_count > 0 OR
+				    (later.kind IN ('final', 'error') AND later.state IN ('Delivered', 'Failed', 'DeadLettered', 'Expired')))
 			))`,
 			store.GatewayDeliveryPending, now.UTC(), expiresAt.UTC(), now.UTC(), namespace, id,
 			store.GatewayDeliveryDeadLettered, store.GatewayDeliveryFailed, gatewayDeliveryKindMessage,
+			gatewayDeliveryKindMessage, store.GatewayEventCompleted,
 		)
 		if err != nil {
 			return err
@@ -1883,6 +1951,9 @@ func listGatewayEventsForMaintenance(
 }
 
 func createGatewayDeliveryTx(ctx context.Context, tx *sql.Tx, delivery *store.GatewayDelivery) (*store.GatewayDelivery, bool, error) {
+	if err := refuseHiddenGatewayDeliveryTx(ctx, tx, delivery); err != nil {
+		return nil, false, err
+	}
 	if existing, err := getGatewayDeliveryQuery(ctx, tx, delivery.Namespace, delivery.ID); err == nil {
 		if !gatewayDeliveriesHaveSameOperation(existing, delivery) {
 			return nil, false, store.ErrDuplicateMismatch
@@ -2050,6 +2121,7 @@ func scanGatewayEvent(row gatewayRowScanner) (*store.GatewayEvent, error) {
 		&event.DeliveryID, &event.ProviderMessageID, &event.TraceParent, &event.TraceState,
 		&event.TranscriptOrder, &event.AttemptCount, &event.ClaimOwner, &claimUntil, &event.NextAttemptAt, &occurredAt,
 		&event.ReceivedAt, &event.ExpiresAt, &event.CreatedAt, &event.UpdatedAt, &completedAt,
+		&event.ExplicitRepliesOnly, &event.RoomLinkDigest,
 	); err != nil {
 		return nil, err
 	}

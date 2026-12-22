@@ -136,7 +136,7 @@ export function useRetryGatewayDelivery() {
       `/gateway-deliveries/${deliveryId}/retry`, {}, { namespace },
     ),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['gateway-deliveries'] })
+      void queryClient.invalidateQueries({ queryKey: ['gateway-deliveries'] })
     },
     onError: (error) => {
       const message = error instanceof Error ? error.message : 'Unknown error'

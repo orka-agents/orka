@@ -387,7 +387,30 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 		verification.Status = patchVerifyStatusFailed
 		return false, verification, "controller patch verification failed on patched commit", nil
 	}
-	return false, verification, "", nil
+	problem, err = r.verifyPatchedPoCExecution(ctx, patchedTask, plan, verification)
+	return false, verification, problem, err
+}
+
+func (r *RepositoryScanReconciler) verifyPatchedPoCExecution(
+	ctx context.Context,
+	patchedTask *corev1alpha1.Task,
+	plan patchVerificationStep,
+	verification *security.PatchControllerVerification,
+) (string, error) {
+	if !plan.fromPoC && plan.expectedBaseExitCode <= 0 {
+		return "", nil
+	}
+	executed, execErr := r.pocTaskWorkerPodExecutedWithExitCode(ctx, patchedTask, 0)
+	if execErr != nil {
+		return "", execErr
+	}
+	if !executed {
+		passed := false
+		verification.Status = patchVerifyStatusFailed
+		verification.PatchedPassed = &passed
+		return "controller patch verification failed: patched task pod did not prove exit code 0 against desired spec", nil
+	}
+	return "", nil
 }
 
 func buildDesiredPatchVerifyTask(

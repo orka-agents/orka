@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Card, CardContent } from '@/components/ui/card'
 import { EventTimeline } from '@/components/events/event-timeline'
 import { ForkDialog } from './fork-dialog'
 import { useTaskEvents } from '@/hooks/use-execution-events'
@@ -112,30 +111,28 @@ export function TaskEventTimeline({ taskId, taskPhase, taskUid }: TaskEventTimel
   const forkAvailable = !notImplemented
 
   return (
-    <Card>
-      <CardContent>
-        <EventTimeline
-          title="Execution timeline"
-          events={events}
-          streamStatus={streamEnabled ? stream.status : 'idle'}
-          lastSeq={lastSeq}
-          isLoading={initial.isLoading}
-          error={loadError}
-          onRetry={() => initial.refetch()}
-          following={following}
-          onToggleFollow={toggleFollow}
-          onFork={forkAvailable ? (event) => setForkEvent(event) : undefined}
-          emptyMessage="No execution events recorded for this task yet."
-        />
-        <ForkDialog
-          taskId={taskId}
-          event={forkEvent}
-          open={forkEvent !== null}
-          onOpenChange={(open) => {
-            if (!open) setForkEvent(null)
-          }}
-        />
-      </CardContent>
-    </Card>
+    <>
+      <EventTimeline
+        title="Execution timeline"
+        events={events}
+        streamStatus={streamEnabled ? stream.status : 'idle'}
+        lastSeq={lastSeq}
+        isLoading={initial.isLoading}
+        error={loadError}
+        onRetry={() => initial.refetch()}
+        following={following}
+        onToggleFollow={toggleFollow}
+        onFork={forkAvailable ? (event) => setForkEvent(event) : undefined}
+        emptyMessage="No execution events recorded for this task yet."
+      />
+      <ForkDialog
+        taskId={taskId}
+        event={forkEvent}
+        open={forkEvent !== null}
+        onOpenChange={(open) => {
+          if (!open) setForkEvent(null)
+        }}
+      />
+    </>
   )
 }

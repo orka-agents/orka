@@ -45,77 +45,77 @@ type parsedDelta struct {
 //nolint:gocyclo // Every branch is a fail-closed validation of one hostile archive condition.
 func parseDeltaArtifact(artifact []byte, expectedDigest string, maxBytes int64) (parsedDelta, error) {
 	if int64(len(artifact)) > maxBytes {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "read workspace delta", fmt.Sprintf("artifact exceeds %d bytes", maxBytes), nil)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactLimit, "read workspace delta", fmt.Sprintf("artifact exceeds %d bytes", maxBytes), nil)
 	}
 	if err := validateDigest("workspace delta digest", expectedDigest); err != nil {
 		return parsedDelta{}, err
 	}
 	if digestBytes(artifact) != expectedDigest {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta", "artifact digest mismatch", nil)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactDigest, "validate workspace delta", "artifact digest mismatch", nil)
 	}
 	reader := tar.NewReader(bytes.NewReader(artifact))
 	entries := make(map[string][]byte)
 	for count := 0; ; count++ {
 		if count > maxDeltaEntries {
-			return parsedDelta{}, operationError(ErrUnsafeDelta, "read workspace delta", "too many tar entries", nil)
+			return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactLimit, "read workspace delta", "too many tar entries", nil)
 		}
 		header, err := reader.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return parsedDelta{}, operationError(ErrUnsafeDelta, "read workspace delta tar", "", err)
+			return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "read workspace delta tar", "", err)
 		}
 		if header.Typeflag != tar.TypeReg {
-			return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta tar", fmt.Sprintf("entry %q is not a regular file", header.Name), nil)
+			return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta tar", fmt.Sprintf("entry %q is not a regular file", header.Name), nil)
 		}
 		if header.Size < 0 || header.Size > maxBytes {
-			return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta tar", fmt.Sprintf("entry %q has invalid size", header.Name), nil)
+			return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta tar", fmt.Sprintf("entry %q has invalid size", header.Name), nil)
 		}
 		if err := validateTarEntryName(header.Name); err != nil {
 			return parsedDelta{}, err
 		}
 		if _, duplicate := entries[header.Name]; duplicate {
-			return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta tar", fmt.Sprintf("duplicate entry %q", header.Name), nil)
+			return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta tar", fmt.Sprintf("duplicate entry %q", header.Name), nil)
 		}
 		data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
 		if err != nil {
-			return parsedDelta{}, operationError(ErrUnsafeDelta, "read workspace delta entry", header.Name, err)
+			return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "read workspace delta entry", header.Name, err)
 		}
 		if int64(len(data)) != header.Size || int64(len(data)) > maxBytes {
-			return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta entry", fmt.Sprintf("entry %q size mismatch", header.Name), nil)
+			return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta entry", fmt.Sprintf("entry %q size mismatch", header.Name), nil)
 		}
 		entries[header.Name] = data
 	}
 	manifestBytes, ok := entries[manifestArchivePath]
 	if !ok {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta", "manifest is missing", nil)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta", "manifest is missing", nil)
 	}
 	deletionBytes, ok := entries[deletionsArchivePath]
 	if !ok {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta", "deletion manifest is missing", nil)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta", "deletion manifest is missing", nil)
 	}
 	symlinkBytes, ok := entries[symlinksArchivePath]
 	if !ok {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta", "symlink manifest is missing", nil)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta", "symlink manifest is missing", nil)
 	}
 	var manifest workspacedelta.Manifest
 	if err := decodeCanonicalJSON(manifestBytes, &manifest); err != nil {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "decode workspace manifest", "", err)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "decode workspace manifest", "", err)
 	}
 	var deletions deletionDocument
 	if err := decodeCanonicalJSON(deletionBytes, &deletions); err != nil {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "decode deletion manifest", "", err)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "decode deletion manifest", "", err)
 	}
 	var symlinks symlinkDocument
 	if err := decodeCanonicalJSON(symlinkBytes, &symlinks); err != nil {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "decode symlink manifest", "", err)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "decode symlink manifest", "", err)
 	}
 	if manifest.Schema != workspacedelta.ManifestSchema || deletions.Schema != workspacedelta.ManifestSchema || symlinks.Schema != workspacedelta.ManifestSchema {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta schema", "unsupported schema", nil)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta schema", "unsupported schema", nil)
 	}
 	if manifest.DeletionsDigest != digestBytes(deletionBytes) || manifest.SymlinksDigest != digestBytes(symlinkBytes) {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta manifests", "nested manifest digest mismatch", nil)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactDigest, "validate workspace delta manifests", "nested manifest digest mismatch", nil)
 	}
 	if err := validateSortedDelta(manifest.Entries, deletions.Deletions, symlinks.Symlinks); err != nil {
 		return parsedDelta{}, err
@@ -130,7 +130,7 @@ func parseDeltaArtifact(artifact []byte, expectedDigest string, maxBytes int64) 
 			continue
 		}
 		if !strings.HasPrefix(name, fileArchivePrefix) {
-			return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace delta tar", fmt.Sprintf("unexpected entry %q", name), nil)
+			return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta tar", fmt.Sprintf("unexpected entry %q", name), nil)
 		}
 		workspacePath := strings.TrimPrefix(name, fileArchivePrefix)
 		if err := validateWorkspacePath(workspacePath); err != nil {
@@ -149,15 +149,15 @@ func (d parsedDelta) withRelativeRoot(relativeRoot string) (parsedDelta, error) 
 		return d, nil
 	}
 	if len(relativeRoot) > maxRelativeRootBytes {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace relative root", "relative root exceeds limit", nil)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionRelativeRoot, "validate workspace relative root", "relative root exceeds limit", nil)
 	}
 	if err := validateWorkspacePath(relativeRoot); err != nil {
-		return parsedDelta{}, operationError(ErrUnsafeDelta, "validate workspace relative root", "relative root is not canonical", err)
+		return parsedDelta{}, rejectDelta(ErrUnsafeDelta, DeltaRejectionRelativeRoot, "validate workspace relative root", "relative root is not canonical", err)
 	}
 	prefix := func(value string) (string, error) {
 		rooted := path.Join(relativeRoot, value)
 		if err := validateWorkspacePath(rooted); err != nil {
-			return "", err
+			return "", rejectDelta(ErrUnsafeDelta, DeltaRejectionRelativeRoot, "validate workspace relative root", "rooted path is not canonical", err)
 		}
 		return rooted, nil
 	}
@@ -215,7 +215,7 @@ func validateTarEntryName(name string) error {
 		return nil
 	}
 	if !strings.HasPrefix(name, fileArchivePrefix) {
-		return operationError(ErrUnsafeDelta, "validate workspace delta path", fmt.Sprintf("unexpected tar path %q", name), nil)
+		return rejectDelta(ErrUnsafeDelta, DeltaRejectionArtifactFormat, "validate workspace delta path", fmt.Sprintf("unexpected tar path %q", name), nil)
 	}
 	return validateWorkspacePath(strings.TrimPrefix(name, fileArchivePrefix))
 }
@@ -223,14 +223,14 @@ func validateTarEntryName(name string) error {
 func validateWorkspacePath(value string) error {
 	if value == "" || value == "." || len(value) > maxDeltaPathBytes || strings.HasPrefix(value, "/") ||
 		strings.Contains(value, "\\") || !utf8.ValidString(value) || hasControl(value) || path.Clean(value) != value {
-		return operationError(ErrUnsafeDelta, "validate workspace path", fmt.Sprintf("%q is not a canonical relative path", value), nil)
+		return rejectDelta(ErrUnsafeDelta, DeltaRejectionPathNotCanonical, "validate workspace path", fmt.Sprintf("%q is not a canonical relative path", value), nil)
 	}
 	for component := range strings.SplitSeq(value, "/") {
 		if component == "" || component == "." || component == ".." {
-			return operationError(ErrUnsafeDelta, "validate workspace path", fmt.Sprintf("%q contains traversal", value), nil)
+			return rejectDelta(ErrUnsafeDelta, DeltaRejectionPathNotCanonical, "validate workspace path", fmt.Sprintf("%q contains traversal", value), nil)
 		}
 		if strings.EqualFold(component, ".git") || strings.EqualFold(component, ".gitmodules") {
-			return operationError(ErrUnsafeDelta, "validate workspace path", fmt.Sprintf("%q contains child-controlled Git metadata", value), nil)
+			return rejectDelta(ErrUnsafeDelta, DeltaRejectionGitMetadataPath, "validate workspace path", fmt.Sprintf("%q contains child-controlled Git metadata", value), nil)
 		}
 	}
 	return nil
@@ -240,7 +240,7 @@ func validateSortedDelta(changes []workspacedelta.Change, deletions []workspaced
 	if !sort.SliceIsSorted(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path }) ||
 		!sort.SliceIsSorted(deletions, func(i, j int) bool { return deletions[i].Path < deletions[j].Path }) ||
 		!sort.SliceIsSorted(symlinks, func(i, j int) bool { return symlinks[i].Path < symlinks[j].Path }) {
-		return operationError(ErrUnsafeDelta, "validate workspace delta order", "manifest arrays must be strictly path-sorted", nil)
+		return rejectDelta(ErrUnsafeDelta, DeltaRejectionManifestOrder, "validate workspace delta order", "manifest arrays must be strictly path-sorted", nil)
 	}
 	for _, group := range [][]string{changePaths(changes), deletionPaths(deletions), symlinkPaths(symlinks)} {
 		for index, current := range group {
@@ -248,7 +248,7 @@ func validateSortedDelta(changes []workspacedelta.Change, deletions []workspaced
 				return err
 			}
 			if index > 0 && group[index-1] == current {
-				return operationError(ErrUnsafeDelta, "validate workspace delta order", fmt.Sprintf("duplicate path %q", current), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionManifestOrder, "validate workspace delta order", fmt.Sprintf("duplicate path %q", current), nil)
 			}
 		}
 	}
@@ -288,35 +288,35 @@ func (d parsedDelta) validateCrossReferences() error {
 		case workspacedelta.EntryFile:
 			data, ok := d.files[change.Path]
 			if !ok || int64(len(data)) != change.Size || digestBytes(data) != change.Digest || change.Target != "" {
-				return operationError(ErrUnsafeDelta, "validate workspace file", fmt.Sprintf("payload metadata mismatch for %q", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionEntryMetadata, "validate workspace file", fmt.Sprintf("payload metadata mismatch for %q", change.Path), nil)
 			}
 			if change.Mode != 0o644 && change.Mode != 0o755 {
-				return operationError(ErrUnsafeDelta, "validate workspace file", fmt.Sprintf("unsupported mode for %q", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionEntryMetadata, "validate workspace file", fmt.Sprintf("unsupported mode for %q", change.Path), nil)
 			}
 		case workspacedelta.EntrySymlink:
 			if _, ok := d.files[change.Path]; ok || change.Target == "" || change.Mode != 0o777 {
-				return operationError(ErrUnsafeDelta, "validate workspace symlink", fmt.Sprintf("invalid symlink payload for %q", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionEntryMetadata, "validate workspace symlink", fmt.Sprintf("invalid symlink payload for %q", change.Path), nil)
 			}
 			if err := validateSymlinkTarget(change.Path, change.Target); err != nil {
 				return err
 			}
 		case workspacedelta.EntryDirectory:
 			if _, ok := d.files[change.Path]; ok || change.Size != 0 || change.Digest != "" || change.Target != "" || change.Mode != 0o755 {
-				return operationError(ErrUnsafeDelta, "validate workspace directory", fmt.Sprintf("invalid directory metadata for %q", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionEntryMetadata, "validate workspace directory", fmt.Sprintf("invalid directory metadata for %q", change.Path), nil)
 			}
 		default:
-			return operationError(ErrUnsafeDelta, "validate workspace entry", fmt.Sprintf("unsupported kind %q", change.Kind), nil)
+			return rejectDelta(ErrUnsafeDelta, DeltaRejectionEntryMetadata, "validate workspace entry", fmt.Sprintf("unsupported kind %q", change.Kind), nil)
 		}
 		switch change.Operation {
 		case workspacedelta.ChangeAdded, workspacedelta.ChangeModified, workspacedelta.ChangeReplaced:
 		default:
-			return operationError(ErrUnsafeDelta, "validate workspace entry", fmt.Sprintf("unsupported operation %q", change.Operation), nil)
+			return rejectDelta(ErrUnsafeDelta, DeltaRejectionEntryMetadata, "validate workspace entry", fmt.Sprintf("unsupported operation %q", change.Operation), nil)
 		}
 	}
 	for filePath := range d.files {
 		change, ok := changes[filePath]
 		if !ok || change.Kind != workspacedelta.EntryFile {
-			return operationError(ErrUnsafeDelta, "validate workspace file", fmt.Sprintf("unreferenced payload %q", filePath), nil)
+			return rejectDelta(ErrUnsafeDelta, DeltaRejectionEntryMetadata, "validate workspace file", fmt.Sprintf("unreferenced payload %q", filePath), nil)
 		}
 	}
 	links := make(map[string]workspacedelta.Symlink, len(d.symlinks))
@@ -327,13 +327,13 @@ func (d parsedDelta) validateCrossReferences() error {
 		links[link.Path] = link
 		change, ok := changes[link.Path]
 		if !ok || change.Kind != workspacedelta.EntrySymlink || change.Target != link.Target || change.Mode != link.Mode {
-			return operationError(ErrUnsafeDelta, "validate workspace symlink", fmt.Sprintf("symlink manifest mismatch for %q", link.Path), nil)
+			return rejectDelta(ErrUnsafeDelta, DeltaRejectionEntryMetadata, "validate workspace symlink", fmt.Sprintf("symlink manifest mismatch for %q", link.Path), nil)
 		}
 	}
 	for _, change := range d.manifest.Entries {
 		_, hasLink := links[change.Path]
 		if (change.Kind == workspacedelta.EntrySymlink) != hasLink {
-			return operationError(ErrUnsafeDelta, "validate workspace symlink", fmt.Sprintf("missing or extra symlink metadata for %q", change.Path), nil)
+			return rejectDelta(ErrUnsafeDelta, DeltaRejectionEntryMetadata, "validate workspace symlink", fmt.Sprintf("missing or extra symlink metadata for %q", change.Path), nil)
 		}
 	}
 	return nil
@@ -341,11 +341,11 @@ func (d parsedDelta) validateCrossReferences() error {
 
 func validateSymlinkTarget(linkPath, target string) error {
 	if target == "" || strings.HasPrefix(target, "/") || strings.Contains(target, "\\") || !utf8.ValidString(target) || hasControl(target) {
-		return operationError(ErrUnsafeDelta, "validate workspace symlink", fmt.Sprintf("unsafe target %q for %q", target, linkPath), nil)
+		return rejectDelta(ErrUnsafeDelta, DeltaRejectionSymlinkTarget, "validate workspace symlink", fmt.Sprintf("unsafe target %q for %q", target, linkPath), nil)
 	}
 	resolved := path.Clean(path.Join(path.Dir(linkPath), target))
 	if resolved == ".." || strings.HasPrefix(resolved, "../") {
-		return operationError(ErrUnsafeDelta, "validate workspace symlink", fmt.Sprintf("target for %q escapes repository", linkPath), nil)
+		return rejectDelta(ErrUnsafeDelta, DeltaRejectionSymlinkTarget, "validate workspace symlink", fmt.Sprintf("target for %q escapes repository", linkPath), nil)
 	}
 	return nil
 }

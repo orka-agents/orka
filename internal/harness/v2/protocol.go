@@ -43,6 +43,7 @@ type ProviderCapabilities struct {
 	SupportsImages                bool     `json:"supportsImages,omitempty"`
 	SupportsAudio                 bool     `json:"supportsAudio,omitempty"`
 	SupportsEmbeddedResources     bool     `json:"supportsEmbeddedResources,omitempty"`
+	SupportsToolOutputTokenLimit  bool     `json:"supportsToolOutputTokenLimit,omitempty"`
 }
 
 func (c ProviderCapabilities) Validate() error {
@@ -188,7 +189,10 @@ func (c WorkspaceGovernanceCapabilities) Validate() error {
 	return nil
 }
 
+const WorkspaceMergeHeader = "X-Orka-Workspace-Merge"
+
 type CapabilitiesResponse struct {
+	SupportsWorkspaceMerge            bool                            `json:"supportsWorkspaceMerge,omitempty"`
 	Protocol                          string                          `json:"protocol"`
 	Transport                         string                          `json:"transport"`
 	ACPVersion                        string                          `json:"acpVersion"`
@@ -204,6 +208,7 @@ type CapabilitiesResponse struct {
 	SupportsNativeSessions            bool                            `json:"supportsNativeSessions,omitempty"`
 	SupportsFoundryRecovery           bool                            `json:"supportsFoundryRecovery,omitempty"`
 	SupportsOperatorAccess            bool                            `json:"supportsOperatorAccess,omitempty"`
+	ProviderHostedTools               ProviderHostedTools             `json:"providerHostedTools,omitzero"`
 }
 
 func (r CapabilitiesResponse) Validate() error {
@@ -240,6 +245,9 @@ func (r CapabilitiesResponse) Validate() error {
 		return err
 	}
 	if err := r.Provider.Validate(); err != nil {
+		return err
+	}
+	if err := r.ProviderHostedTools.Validate(); err != nil {
 		return err
 	}
 	return r.WorkspaceGovernance.Validate()

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -289,6 +290,8 @@ func projectPlanUpdate(
 			if inProgressSummary == "" {
 				inProgressSummary = compactSummary(entry.Content)
 			}
+		case harnessv2.PlanEntryPending:
+			fallthrough
 		default:
 			projection.Pending++
 		}
@@ -494,9 +497,9 @@ func logicalFieldPublicCopies(value string, kind logicalFieldCopyKind) []string 
 	case logicalFieldToolNameCopies:
 		name, _, _ := executionevents.RedactAndTruncateExecutionEventText(strings.TrimSpace(value), 128)
 		return []string{value, name}
-	default:
-		return []string{value}
+	case logicalFieldSingleCopy:
 	}
+	return []string{value}
 }
 
 func redactLogicalFieldsWithPublicCopies(
@@ -644,6 +647,7 @@ var logicalFieldSensitiveMarkers = []string{
 	"xoxb-",
 	"xoxa-",
 	"xoxp-",
+	"xoxo-",
 	"xoxr-",
 	"xoxs-",
 	"eyj",
@@ -657,6 +661,14 @@ var logicalFieldSensitiveMarkers = []string{
 	"&x-amz-signature=",
 	"&x-goog-signature=",
 }
+
+var simplePathFieldRe = regexp.MustCompile(`^[a-zA-Z0-9_./ -]+$`)
+
+var simplePathMarkers = slices.Concat(logicalFieldSensitiveMarkers, []string{
+	"xapp-", "ya29.", "aiza", "sk_", "rk_", "glpat-", "glptt-", "gldt-", "glrt-",
+	"npm_", "hvs.", "hvb.", "hvr.", "dckr_pat_",
+	"/services/", "/workflows/", "/triggers/", "/api/webhooks/", "/webhookb2/",
+})
 
 var logicalFieldPWDAssignmentRe = regexp.MustCompile(`(?i)pwd[a-z0-9_.-]*["']?\s*(?:[:=]|\z)`)
 var logicalFieldTokenAssignmentRe = regexp.MustCompile(`(?i)token[a-z0-9_.-]*["']?\s*(?:[:=]|\z)`)
@@ -729,14 +741,27 @@ func logicalFieldTruncatesAssignment(value, suffix string) bool {
 }
 
 func logicalFieldsMayReconstructSensitiveMarker(fields []logicalFieldBoundaries) bool {
-	return logicalFieldsHaveSensitiveMarker(fields, false) && logicalFieldsHaveSensitiveMarker(fields, true)
+	boundaries := slices.Concat(fields...)
+	return logicalFieldsHaveSensitiveMarker(boundaries, markerReachability) && logicalFieldsHaveSensitiveMarker(boundaries, markerCopySearch)
 }
 
-func logicalFieldsHaveSensitiveMarker(fields []logicalFieldBoundaries, countCopies bool) bool {
-	var boundaries []logicalFieldBoundary
-	for _, field := range fields {
-		boundaries = append(boundaries, field...)
+type logicalFieldMarkerSearch uint8
+
+const (
+	markerReachability logicalFieldMarkerSearch = iota
+	markerCopySearch
+	markerSimplePaths
+)
+
+func (search logicalFieldMarkerSearch) markers() []string {
+	if search == markerSimplePaths {
+		return simplePathMarkers
 	}
+	return logicalFieldSensitiveMarkers
+}
+
+func logicalFieldsHaveSensitiveMarker(boundaries logicalFieldBoundaries, search logicalFieldMarkerSearch) bool {
+	countCopies := search == markerCopySearch
 	prefixes := make([]string, len(boundaries))
 	suffixes := make([]string, len(boundaries))
 	delimiters := make([]int, 0)
@@ -751,13 +776,13 @@ func logicalFieldsHaveSensitiveMarker(fields []logicalFieldBoundaries, countCopi
 		}
 	}
 	seen := make(map[logicalFieldSensitiveMarkerState]struct{})
-	states, sensitive := initialLogicalFieldMarkerStates(suffixes, delimiters, countCopies, seen)
+	states, sensitive := initialLogicalFieldMarkerStates(suffixes, delimiters, search, seen)
 	if sensitive {
 		return true
 	}
 	for cursor := 0; cursor < len(states); cursor++ {
 		state := states[cursor]
-		marker := logicalFieldSensitiveMarkers[state.marker]
+		marker := search.markers()[state.marker]
 		remaining := marker[state.matched:]
 		for index, boundary := range boundaries {
 			next := state
@@ -821,19 +846,20 @@ func logicalFieldAssignmentPossible(state logicalFieldSensitiveMarkerState, deli
 func initialLogicalFieldMarkerStates(
 	suffixes []string,
 	delimiters []int,
-	countCopies bool,
+	search logicalFieldMarkerSearch,
 	seen map[logicalFieldSensitiveMarkerState]struct{},
 ) ([]logicalFieldSensitiveMarkerState, bool) {
 	states := make([]logicalFieldSensitiveMarkerState, 0)
-	for markerIndex, marker := range logicalFieldSensitiveMarkers {
+	countCopies := search == markerCopySearch
+	for markerIndex, marker := range search.markers() {
 		if len(marker) > len(logicalFieldSensitiveMarkerState{}.used) {
 			return nil, true
 		}
 		var assignmentMarker *regexp.Regexp
-		switch marker {
-		case sensitivePasswordWord:
+		switch {
+		case search != markerSimplePaths && marker == sensitivePasswordWord:
 			assignmentMarker = logicalFieldPWDAssignmentRe
-		case sensitiveTokenWord:
+		case search != markerSimplePaths && marker == sensitiveTokenWord:
 			assignmentMarker = logicalFieldTokenAssignmentRe
 		}
 		for index := range suffixes {
@@ -891,22 +917,31 @@ func foldLogicalFieldMarkerText(value string) string {
 	return logicalFieldWhitespaceRunRe.ReplaceAllString(value, " ")
 }
 
+func logicalFieldsNeedExactSearch(boundaries logicalFieldBoundaries) bool {
+	hasPath := false
+	for _, boundary := range boundaries {
+		if !boundary.whole {
+			return true
+		}
+		hasPath = hasPath || strings.Contains(boundary.prefix, "/")
+	}
+	if !hasPath {
+		return logicalFieldsHaveSensitiveMarker(boundaries, markerReachability)
+	}
+	for _, boundary := range boundaries {
+		if !simplePathFieldRe.MatchString(boundary.prefix) {
+			return true
+		}
+	}
+	return logicalFieldsHaveSensitiveMarker(boundaries, markerSimplePaths)
+}
+
 func permutedLogicalFieldSubsetsSensitive(fields []logicalFieldBoundaries) bool {
 	if len(fields) > maxLogicalFieldPermutationFields {
 		return logicalFieldsMayReconstructSensitiveMarker(fields)
 	}
-	boundaries := make([]logicalFieldBoundary, 0, 4*len(fields))
-	needsExactSearch := false
-	for _, field := range fields {
-		boundaries = append(boundaries, field...)
-		for _, boundary := range field {
-			needsExactSearch = needsExactSearch || !boundary.whole || strings.Contains(boundary.prefix, "/")
-		}
-	}
-	if len(boundaries) < 2 {
-		return false
-	}
-	if !needsExactSearch && !logicalFieldsHaveSensitiveMarker(fields, false) {
+	boundaries := slices.Concat(fields...)
+	if len(boundaries) < 2 || !logicalFieldsNeedExactSearch(boundaries) {
 		return false
 	}
 	previousEqualWhole := make([]int, len(boundaries))
@@ -990,6 +1025,25 @@ func logicalFieldSuffix(value string) string {
 	return string(runes[len(runes)-maxLogicalFieldBoundaryRunes:])
 }
 
+func validateMappedUpdate(event harnessv2.Event, mapCtx MapContext) error {
+	if err := mapCtx.validate(); err != nil {
+		return err
+	}
+	if event.Protocol != harnessv2.ProtocolVersion {
+		return fmt.Errorf("unsupported protocol %q", event.Protocol)
+	}
+	if event.Type != harnessv2.EventUpdate || event.Update == nil {
+		return fmt.Errorf("harness v2 update event is required")
+	}
+	if err := event.Identity.Validate(); err != nil {
+		return fmt.Errorf("invalid update identity: %w", err)
+	}
+	if err := event.Update.Validate(); err != nil {
+		return fmt.Errorf("invalid update payload: %w", err)
+	}
+	return nil
+}
+
 type mapUpdateOptions struct {
 	toolContentText                  *string
 	toolContentTruncated             bool
@@ -1010,23 +1064,10 @@ const (
 
 //nolint:gocyclo // Each update kind maps in one explicit switch, easier to audit together.
 func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOptions) (*store.ExecutionEvent, error) {
-	if err := mapCtx.validate(); err != nil {
+	if err := validateMappedUpdate(event, mapCtx); err != nil {
 		return nil, err
 	}
 	mapCtx = mapCtx.normalized()
-	if event.Protocol != harnessv2.ProtocolVersion {
-		return nil, fmt.Errorf("unsupported protocol %q", event.Protocol)
-	}
-	if event.Type != harnessv2.EventUpdate || event.Update == nil {
-		return nil, fmt.Errorf("harness v2 update event is required")
-	}
-	if err := event.Identity.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid update identity: %w", err)
-	}
-	if err := event.Update.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid update payload: %w", err)
-	}
-
 	content := map[string]any{
 		mappedHarnessV2ContentKey:  mappedUpdateIdentity(event),
 		mappedUpdateKindContentKey: event.Update.Kind,
@@ -1065,9 +1106,11 @@ func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOption
 			mapped.Summary = toolCallSummary(metadataFree)
 			content["metadataOmitted"] = "streamed_metadata_pending_completion_redaction"
 		} else {
-			projection, _ := projectToolUpdate(*tool, nil, false, options.toolContentText, options.toolContentTruncated)
+			var projection toolProjection
 			if options.toolProjection != nil {
 				projection = *options.toolProjection
+			} else {
+				projection, _ = projectToolUpdate(*tool, nil, false, options.toolContentText, options.toolContentTruncated)
 			}
 			redactedTool := *tool
 			redactedTool.Title = projection.title
@@ -1100,9 +1143,11 @@ func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOption
 			content["contentOmitted"] = toolContentMultipleBlocksOmittedReason
 		}
 	case harnessv2.UpdatePlan:
-		projection := ProjectPlanUpdate(*event.Update.Plan)
+		var projection PlanProjection
 		if options.planProjection != nil {
 			projection = *options.planProjection
+		} else {
+			projection = ProjectPlanUpdate(*event.Update.Plan)
 		}
 		mapped.Type = executionevents.ExecutionEventTypePlanUpdated
 		mapped.Summary = projection.Summary
@@ -1120,12 +1165,17 @@ func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOption
 			}
 		}
 	case harnessv2.UpdateUsage:
+		if event.Update.Usage.ProviderReported && options.journalKind != mappedTerminalUsageKind {
+			return nil, fmt.Errorf("provider usage requires a terminal event")
+		}
 		mapUsageUpdate(event.Update.Usage, mapCtx, mapped, content)
 	case harnessv2.UpdateDiagnostic:
 		diagnostic := event.Update.Diagnostic
-		projection, _ := projectDiagnosticUpdate(*diagnostic, nil, false)
+		var projection diagnosticProjection
 		if options.diagnosticProjection != nil {
 			projection = *options.diagnosticProjection
+		} else {
+			projection, _ = projectDiagnosticUpdate(*diagnostic, nil, false)
 		}
 		mapped.Type = executionevents.ExecutionEventTypeAgentRuntimeCommandStarted
 		mapped.Severity = executionevents.ExecutionEventSeverityError
@@ -1160,8 +1210,12 @@ func mapUsageUpdate(
 	mapped.Summary = usageSummary(usage)
 	if hasTokenUsage(*usage) || usage.ContextWindowUsed == nil {
 		mapped.Type = executionevents.ExecutionEventTypeModelUsageUpdated
-		content["inputTokens"] = usage.InputTokens
-		content["outputTokens"] = usage.OutputTokens
+		if !usage.MissingInputTokens {
+			content["inputTokens"] = usage.InputTokens
+		}
+		if !usage.MissingOutputTokens {
+			content["outputTokens"] = usage.OutputTokens
+		}
 		if usage.CachedInputTokens != nil {
 			content["cachedInputTokens"] = *usage.CachedInputTokens
 		}
@@ -1171,6 +1225,9 @@ func mapUsageUpdate(
 		content["usageScope"] = usage.Scope
 		content["usageReported"] = usage.Reported
 		content["usageComplete"] = usage.Complete
+		if usage.ProviderReported {
+			content["usageSource"] = store.UsageSourceProvider
+		}
 	} else {
 		mapped.Type = executionevents.ExecutionEventTypeModelContextUpdated
 	}
@@ -1188,11 +1245,20 @@ func mapUsageUpdate(
 
 func usageSummary(usage *harnessv2.UsageUpdate) string {
 	if hasTokenUsage(*usage) || usage.ContextWindowUsed == nil {
-		summary := fmt.Sprintf("Model usage updated: %d input, %d output", usage.InputTokens, usage.OutputTokens)
-		if usage.CachedInputTokens != nil {
-			summary += fmt.Sprintf(", %d cached input", *usage.CachedInputTokens)
+		counts := make([]string, 0, 3)
+		if !usage.MissingInputTokens {
+			counts = append(counts, fmt.Sprintf("%d input", usage.InputTokens))
 		}
-		return summary + " tokens"
+		if !usage.MissingOutputTokens {
+			counts = append(counts, fmt.Sprintf("%d output", usage.OutputTokens))
+		}
+		if usage.CachedInputTokens != nil {
+			counts = append(counts, fmt.Sprintf("%d cached input", *usage.CachedInputTokens))
+		}
+		if len(counts) == 0 {
+			return "Model usage updated"
+		}
+		return "Model usage updated: " + strings.Join(counts, ", ") + " tokens"
 	}
 	return fmt.Sprintf(
 		"Model context updated: %d of %d tokens used",
@@ -1259,6 +1325,14 @@ func mapToolUpdateWithHistory(
 	projection, publishedFields := projectToolUpdate(
 		*event.Update.ToolCall, history, historySaturated, contentText, contentTruncated,
 	)
+	if historySaturated && isTerminalToolUpdate(event) && journalKind != mappedToolStreamClosureKind {
+		for _, kind := range [...]string{"read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"} {
+			if event.Update.ToolCall.Kind == kind {
+				projection.kind = kind
+				break
+			}
+		}
+	}
 	mapped, err := mapUpdate(event, mapCtx, mapUpdateOptions{
 		toolContentText:                  contentText,
 		toolContentTruncated:             contentTruncated,
@@ -1327,29 +1401,44 @@ func mapToolUpdateWithoutMetadata(event harnessv2.Event, mapCtx MapContext) (*st
 	return mapUpdate(event, mapCtx, mapUpdateOptions{omitToolMetadata: true})
 }
 
+func terminalUsage(event harnessv2.Event) (*harnessv2.UsageUpdate, error) {
+	switch {
+	case event.Type == harnessv2.EventCompleted && event.Completed != nil:
+		return &event.Completed.Result.Usage, nil
+	case event.Type == harnessv2.EventFailed && event.Failed != nil:
+		return event.Failed.Usage, event.Failed.Validate()
+	case event.Type == harnessv2.EventCancelled && event.Cancelled != nil:
+		return event.Cancelled.Usage, event.Cancelled.Validate()
+	case event.Type == harnessv2.EventOutcomeUnknown && event.OutcomeUnknown != nil:
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("terminal harness v2 event is required")
+	}
+}
+
 func mapTerminalUsageWithHistory(
 	event harnessv2.Event,
 	mapCtx MapContext,
 	history []logicalFieldBoundaries,
 	historySaturated bool,
 ) (*store.ExecutionEvent, []logicalFieldBoundaries, error) {
-	if event.Type != harnessv2.EventCompleted || event.Completed == nil {
-		return nil, nil, fmt.Errorf("completed harness v2 event is required")
+	usage, err := terminalUsage(event)
+	if err != nil {
+		return nil, nil, err
 	}
-	usage := event.Completed.Result.Usage
-	if !hasUsageTelemetry(usage) {
-		return nil, nil, fmt.Errorf("completed harness v2 usage is required")
+	if usage == nil || !hasUsageTelemetry(*usage) {
+		return nil, nil, fmt.Errorf("terminal harness v2 usage is required")
 	}
 	if err := usage.Validate(); err != nil {
-		return nil, nil, fmt.Errorf("invalid completed usage: %w", err)
+		return nil, nil, fmt.Errorf("invalid terminal usage: %w", err)
 	}
-	if event.Completed.Result.Model != "" {
+	if event.Completed != nil && event.Completed.Result.Model != "" {
 		mapCtx.Model = event.Completed.Result.Model
 	}
-	update := event
-	update.Type = harnessv2.EventUpdate
-	update.Completed = nil
-	update.Update = &harnessv2.UpdateEvent{Kind: harnessv2.UpdateUsage, Usage: &usage}
+	update := harnessv2.Event{
+		Protocol: event.Protocol, Type: harnessv2.EventUpdate, Identity: event.Identity,
+		Update: &harnessv2.UpdateEvent{Kind: harnessv2.UpdateUsage, Usage: usage},
+	}
 	return mapUsageUpdateWithHistory(update, mapCtx, mappedTerminalUsageKind, history, historySaturated)
 }
 
@@ -1475,6 +1564,8 @@ func mapPromptLifecycleWithHistory(
 		mapped.Type = executionevents.ExecutionEventTypeModelRequestFailed
 		mapped.Severity = executionevents.ExecutionEventSeverityError
 		mapped.Summary = compactSummary(fields[0] + ": " + fields[1])
+	case harnessv2.EventUpdate, harnessv2.EventPermissionRequested:
+		fallthrough
 	default:
 		return nil, nil, fmt.Errorf("accepted or terminal harness v2 event is required")
 	}
@@ -1622,6 +1713,8 @@ func mapPromptSettlement(
 		mapped.Type = executionevents.ExecutionEventTypeModelRequestFailed
 		mapped.Severity = executionevents.ExecutionEventSeverityError
 		mapped.Summary = "Model request outcome unknown"
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested:
+		fallthrough
 	default:
 		return nil, nil, fmt.Errorf("unsupported prompt settlement terminal event %q", settlement.TerminalEvent)
 	}
@@ -1728,9 +1821,9 @@ func toolCallEventType(status harnessv2.ToolCallStatus) (string, string) {
 		return executionevents.ExecutionEventTypeToolCallCompleted, executionevents.ExecutionEventSeverityInfo
 	case harnessv2.ToolCallStatusFailed:
 		return executionevents.ExecutionEventTypeToolCallFailed, executionevents.ExecutionEventSeverityError
-	default:
-		return executionevents.ExecutionEventTypeToolCallStarted, executionevents.ExecutionEventSeverityInfo
+	case harnessv2.ToolCallStatusPending, harnessv2.ToolCallStatusInProgress:
 	}
+	return executionevents.ExecutionEventTypeToolCallStarted, executionevents.ExecutionEventSeverityInfo
 }
 
 func toolCallSummary(tool harnessv2.ToolCallUpdate) string {

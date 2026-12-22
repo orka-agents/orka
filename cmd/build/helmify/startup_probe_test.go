@@ -129,3 +129,40 @@ func TestControllerStartupProbeReusedValues(t *testing.T) {
 		})
 	}
 }
+
+func TestSingleNodeProbes(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"deployment", "publisher-deployment", "scm-egress-proxy-deployment"} {
+		t.Run(file, func(t *testing.T) {
+			render := func(args ...string) appsv1.Deployment {
+				t.Helper()
+				text := requireHelmRender(t, append([]string{"--show-only", "templates/" + file + ".yaml"}, args...)...)
+				var d appsv1.Deployment
+				require.NoError(t, yaml.Unmarshal([]byte(text), &d))
+				require.Equal(t, "Deployment", d.Kind)
+				return d
+			}
+			normal := render().Spec.Template.Spec.Containers[0]
+			guest := render("--set", "singleNode.enabled=true").Spec.Template.Spec.Containers[0]
+			require.Equal(t, normal.LivenessProbe, guest.LivenessProbe)
+			require.Equal(t, normal.ReadinessProbe.HTTPGet, guest.ReadinessProbe.HTTPGet)
+			require.Equal(t, int32(1), guest.ReadinessProbe.PeriodSeconds)
+			require.Zero(t, guest.ReadinessProbe.InitialDelaySeconds)
+			if file == "deployment" {
+				require.Equal(t, int32(1), guest.StartupProbe.PeriodSeconds)
+				require.Equal(t, int32(600), guest.StartupProbe.FailureThreshold)
+				settings := "singleNode.enabled=true,controller.startupProbe.failureThreshold=120"
+				slow := render("--set", settings).Spec.Template.Spec.Containers[0]
+				require.Equal(t, int32(10), slow.StartupProbe.PeriodSeconds)
+				require.Equal(t, int32(120), slow.StartupProbe.FailureThreshold)
+			}
+		})
+	}
+}
+
+func TestSingleNodeRejectsNonBoolean(t *testing.T) {
+	t.Parallel()
+	output, err := helmTemplateStaticChart(t, "--set", "singleNode.enabled=mistyped")
+	require.Error(t, err)
+	require.Contains(t, output, "singleNode.enabled must be a boolean")
+}

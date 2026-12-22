@@ -161,6 +161,7 @@ for crd in \
   skills.core.orka.ai \
   substrateactorpools.core.orka.ai \
   tasks.core.orka.ai \
+  teammates.core.orka.ai \
   tools.core.orka.ai; do
   expect_gate_failure "missing shared CRD: ${crd}" FAKE_MISSING_CRD="${crd}"
 done

@@ -117,6 +117,9 @@ const (
 	MaxAgentMaxTurns          int32 = 1000
 	MaxAgentSystemPromptBytes       = 256 << 10
 
+	MinToolOutputTokenLimit int32 = 256
+	MaxToolOutputTokenLimit int32 = 32768
+
 	providerKindCodex     = "codex"
 	providerKindClaude    = "claude"
 	providerKindCopilot   = "copilot"
@@ -135,6 +138,8 @@ type AgentSessionConfiguration struct {
 	MaxTurns        int32  `json:"maxTurns"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	SystemPrompt    string `json:"systemPrompt,omitempty"`
+
+	ToolOutputTokenLimit int32 `json:"toolOutputTokenLimit,omitempty"`
 }
 
 func (c AgentSessionConfiguration) Validate() error {
@@ -153,7 +158,23 @@ func (c AgentSessionConfiguration) Validate() error {
 	if err := validateAgentExecutionControls(c.ProviderKind, c.MaxTurns, c.ReasoningEffort); err != nil {
 		return err
 	}
+	if err := validateToolOutputTokenLimit(c.ProviderKind, c.ToolOutputTokenLimit); err != nil {
+		return err
+	}
 	return validateBoundedString("agent system prompt", c.SystemPrompt, false, MaxAgentSystemPromptBytes)
+}
+
+func validateToolOutputTokenLimit(providerKind string, limit int32) error {
+	if limit == 0 {
+		return nil
+	}
+	if limit < MinToolOutputTokenLimit || limit > MaxToolOutputTokenLimit {
+		return fmt.Errorf("tool output token limit must be in range %d..%d", MinToolOutputTokenLimit, MaxToolOutputTokenLimit)
+	}
+	if providerKind != providerKindCodex {
+		return fmt.Errorf("provider %q does not support a tool output token limit", providerKind)
+	}
+	return nil
 }
 
 func (c AgentSessionConfiguration) ValidateProfile(profile RuntimeProfile) error {
@@ -249,6 +270,7 @@ func (a ArtifactReference) Validate() error {
 }
 
 type WorkspaceBaseline struct {
+	MergeRevision      string             `json:"mergeRevision,omitempty"`
 	RepositoryIdentity string             `json:"repositoryIdentity"`
 	Revision           string             `json:"revision"`
 	TreeDigest         string             `json:"treeDigest"`
@@ -273,7 +295,14 @@ func (b WorkspaceBaseline) Validate() error {
 	return nil
 }
 
+type WorkspaceMerge struct {
+	Revision  string            `json:"revision"`
+	Artifact  ArtifactReference `json:"artifact"`
+	Conflicts []string          `json:"conflicts,omitempty"`
+}
+
 type WorkspaceSpec struct {
+	Merge                            *WorkspaceMerge   `json:"merge,omitempty"`
 	Intent                           WorkspaceIntent   `json:"intent"`
 	Baseline                         WorkspaceBaseline `json:"baseline"`
 	RelativeRoot                     string            `json:"relativeRoot,omitempty"`
@@ -288,6 +317,22 @@ func (w WorkspaceSpec) Validate() error {
 	}
 	if err := w.Baseline.Validate(); err != nil {
 		return err
+	}
+	if (w.Merge == nil) != (w.Baseline.MergeRevision == "") || w.Merge != nil && w.Baseline.MergeRevision != w.Merge.Revision {
+		return fmt.Errorf("workspace merge revision mismatch")
+	}
+	if w.Merge != nil {
+		if w.Intent != WorkspaceIntentWrite || w.Baseline.Artifact == nil || w.ExpectDurableResume || (w.RelativeRoot != "" && w.RelativeRoot != ".") || w.Merge.Revision == w.Baseline.Revision || len(w.Merge.Revision) != len(w.Baseline.Revision) || w.Merge.Revision == "" {
+			return fmt.Errorf("base merge requires a fresh root write workspace with distinct revisions")
+		}
+		if err := w.Merge.Artifact.Validate(); err != nil {
+			return fmt.Errorf("merge artifact: %w", err)
+		}
+		for _, path := range w.Merge.Conflicts {
+			if path == "" || path == "." || validateWorkspaceRelativeRoot(path) != nil {
+				return fmt.Errorf("invalid conflict path")
+			}
+		}
 	}
 	if err := validateBoundedString("expected durable resume prior identity", w.ExpectDurableResumeFrom, false, 1024); err != nil {
 		return err
@@ -357,6 +402,7 @@ type CreateRuntimeSessionRequest struct {
 	AgentConfiguration             *AgentSessionConfiguration `json:"agentConfiguration,omitempty"`
 	MCPConfiguration               MCPPolicyConfiguration     `json:"mcpConfiguration"`
 	Workspace                      WorkspaceSpec              `json:"workspace"`
+	MergeArtifactAuthorization     *ArtifactAuthorization     `json:"mergeArtifactAuthorization,omitempty"`
 	WorkspaceArtifactAuthorization *ArtifactAuthorization     `json:"workspaceArtifactAuthorization,omitempty"`
 	NativeRestore                  *NativeSessionRestore      `json:"nativeRestore,omitempty"`
 	Bootstrap                      *SessionBootstrap          `json:"bootstrap,omitempty"`
@@ -393,6 +439,16 @@ func (r CreateRuntimeSessionRequest) ValidateAt(now time.Time) error {
 	}
 	if err := r.Workspace.Validate(); err != nil {
 		return fmt.Errorf("workspace: %w", err)
+	}
+	if r.Workspace.Merge != nil {
+		if r.MergeArtifactAuthorization == nil {
+			return fmt.Errorf("workspace merge artifact authorization is required")
+		}
+		if err := r.MergeArtifactAuthorization.Validate(); err != nil {
+			return err
+		}
+	} else if r.MergeArtifactAuthorization != nil {
+		return fmt.Errorf("unexpected merge artifact authorization")
 	}
 	if r.Workspace.Baseline.Artifact != nil {
 		if r.WorkspaceArtifactAuthorization == nil {
@@ -505,6 +561,9 @@ func (r CreateRuntimeSessionResponse) ValidateFor(request CreateRuntimeSessionRe
 	}
 	switch r.Classification.Class {
 	case RequestClassificationFresh, RequestClassificationDuplicate:
+	case RequestClassificationAlreadyAccepted, RequestClassificationSettled,
+		RequestClassificationDigestConflict, RequestClassificationStaleFence, RequestClassificationExpired:
+		fallthrough
 	default:
 		return fmt.Errorf("session create response classification %q is invalid", r.Classification.Class)
 	}
@@ -641,6 +700,9 @@ func (r FinalizeRuntimeSessionPublicationResponse) ValidateFor(request FinalizeR
 	}
 	switch r.Classification.Class {
 	case RequestClassificationFresh, RequestClassificationDuplicate:
+	case RequestClassificationAlreadyAccepted, RequestClassificationSettled,
+		RequestClassificationDigestConflict, RequestClassificationStaleFence, RequestClassificationExpired:
+		fallthrough
 	default:
 		return fmt.Errorf("publication finalization response classification %q is invalid", r.Classification.Class)
 	}
@@ -721,6 +783,9 @@ func (r DeleteRuntimeSessionResponse) ValidateFor(request DeleteRuntimeSessionRe
 		if r.Classification.Phase != OperationPhaseDeleted {
 			return fmt.Errorf("duplicate delete response must replay deleted phase, got %q", r.Classification.Phase)
 		}
+	case RequestClassificationAlreadyAccepted, RequestClassificationSettled,
+		RequestClassificationDigestConflict, RequestClassificationStaleFence, RequestClassificationExpired:
+		fallthrough
 	default:
 		return fmt.Errorf("delete response classification %q is invalid", r.Classification.Class)
 	}
