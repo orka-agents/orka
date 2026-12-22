@@ -1071,6 +1071,7 @@ rules:
   - delete
   - get
   - list
+  - use
   - watch
 - apiGroups:
   - ""
