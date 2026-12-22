@@ -117,6 +117,9 @@ class Desk:
             revision TEXT PRIMARY KEY, pages BLOB, previous TEXT)""")
         db.execute("""CREATE TABLE IF NOT EXISTS decisions (
             decision BLOB, signature BLOB, revision TEXT, decided INTEGER)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS provenance (
+            revision TEXT, page TEXT, uid TEXT, owner TEXT, namespace TEXT, teammate TEXT,
+            fingerprint TEXT, PRIMARY KEY(revision,page))""")
         db.execute("""UPDATE queue SET state='expired',proposal=NULL,signature=NULL
                    WHERE state='pending' AND (created <= ? OR policy != ?)""",
                    (now - MAX_AGE, self.version))
@@ -154,6 +157,18 @@ class Desk:
                             (target, item["uid"], item["message"], owner, self.version, self.now))
         return {"id": target, "state": "withdrawn"}
 
+    def block(self, target):
+        check(re.fullmatch(r"[0-9a-f]{64}", target))
+        row = self.db.execute("SELECT state FROM queue WHERE id=?", (target,)).fetchone()
+        if row:
+            check(row[0] != "approve")
+            self.db.execute("""UPDATE queue SET state='blocked',proposal=NULL,signature=NULL
+                               WHERE id=? AND state='pending'""", (target,))
+        else:
+            self.db.execute("""INSERT INTO queue (id,policy,created,state)
+                               VALUES (?,?,?,'blocked')""", (target, self.version, self.now))
+        return {"id": target, "blocked": True}
+
     def submit(self, raw, signature):
         item, owner = self.authorized(raw, signature)
         proposal = digest(raw)
@@ -171,6 +186,22 @@ class Desk:
                          self.now, raw, signature))
         return {"id": proposal, "state": "pending"}
 
+    def source(self, uid):
+        grant = self.policy["grants"][uid]
+        raw = base64.b64decode(self.policy["owners"][grant["owner"]].split()[1], validate=True)
+        fingerprint = base64.b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
+        return {"uid": uid, "owner": grant["owner"], "namespace": grant["namespace"],
+                "teammate": grant["teammate"], "fingerprint": "SHA256:" + fingerprint}
+
+    def sources(self, revision):
+        return {row[0]: dict(zip(("uid", "owner", "namespace", "teammate", "fingerprint"), row[1:]))
+                for row in self.db.execute("""SELECT page,uid,owner,namespace,teammate,fingerprint
+                    FROM provenance WHERE revision=?""", (revision,))}
+
+    def restorable(self, page, source):
+        grant = self.policy["grants"].get(source["uid"]) if source else None
+        return bool(grant) and page in grant["pages"] and self.source(source["uid"]) == source
+
     def inspect(self, action, target, editor):
         check(editor in self.policy["editors"])
         plan = {"audience": self.audience, "action": action, "target": target,
@@ -180,6 +211,9 @@ class Desk:
             check(target == self.head and self.previous is not None)
             pages = {} if self.previous == EMPTY else parse(self.db.execute(
                 "SELECT pages FROM history WHERE revision=?", (self.previous,)).fetchone()[0])
+        elif action == "remove":
+            check(target in pages)
+            del pages[target]
         else:
             check(action in ("approve", "reject"))
             row = self.db.execute("""SELECT created,proposal,signature FROM queue
@@ -193,6 +227,11 @@ class Desk:
                 check(len(pages) <= 16)
         plan["changes"] = {k: {"before": self.pages.get(k), "after": pages.get(k)}
                            for k in self.pages.keys() | pages.keys() if self.pages.get(k) != pages.get(k)}
+        if action == "undo":
+            sources = self.sources(self.previous)
+            restored = [k for k in plan["changes"] if k in pages]
+            check(all(self.restorable(k, sources.get(k)) for k in restored))
+            plan["sources"] = {k: sources[k] for k in restored}
         return plan, pages
 
     def decide(self, raw, signature):
@@ -201,17 +240,25 @@ class Desk:
         plan, pages = self.inspect(action, target, editor)
         check(encode(plan) == raw)
         verify(self.policy["editors"][editor], "orka-wiki-review", raw, signature)
-        if action != "undo":
+        if action in ("approve", "reject"):
             self.db.execute("UPDATE queue SET state=?, proposal=NULL, signature=NULL WHERE id=?",
                             (action, target))
         revision = self.head
         if action != "reject":
             revision = digest(b"orka-wiki-v1\0" + raw)[:40]
             previous = self.head
+            sources = self.sources(self.previous if action == "undo" else self.head)
             if action == "undo":
                 previous = None if self.previous == EMPTY else self.db.execute(
                     "SELECT previous FROM history WHERE revision=?", (self.previous,)).fetchone()[0]
+            elif action == "remove":
+                previous = None
+            else:
+                sources[plan["proposal"]["page"]] = self.source(plan["proposal"]["uid"])
             self.db.execute("INSERT INTO history VALUES (?,?,?)", (revision, encode(pages), previous))
+            self.db.executemany("""INSERT INTO provenance
+                VALUES (:revision,:page,:uid,:owner,:namespace,:teammate,:fingerprint)""",
+                [dict(sources[k], revision=revision, page=k) for k in pages if k in sources])
         receipt = {k: plan[k] for k in ("action", "target", "editor", "head", "policy")}
         receipt["decisionDigest"] = digest(raw)
         self.db.execute("INSERT INTO decisions VALUES (?,?,?,?)",
@@ -227,7 +274,7 @@ class Desk:
 
     def snapshot(self):
         check(self.head != EMPTY)
-        return {"revision": self.head, "documents": [
+        return {"audience": self.audience, "revision": self.head, "documents": [
             {"path": name, "text": text} for name, text in sorted(self.pages.items())]}
 
 
@@ -236,25 +283,35 @@ def main():
     parser.add_argument("database")
     parser.add_argument("policy")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("status", "snapshot"):
+    commands.add_parser("block").add_argument("digest")
+    for name in ("init", "status", "snapshot"):
         commands.add_parser(name)
     for name in ("submit", "withdraw", "decide"):
         sub = commands.add_parser(name)
         sub.add_argument("file")
         sub.add_argument("signature")
     review = commands.add_parser("review")
-    review.add_argument("action", choices=("approve", "reject", "undo"))
+    review.add_argument("action", choices=("approve", "reject", "undo", "remove"))
     review.add_argument("target")
     review.add_argument("editor")
     args = parser.parse_args()
     os.umask(0o077)
-    db = sqlite3.connect(args.database, timeout=5)
+    policy = parse(read(args.policy))
+    validate_policy(policy)
+    path = Path(args.database)
+    if args.command == "init":
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    db = sqlite3.connect(path.absolute().as_uri() + "?mode=rw", timeout=5, uri=True)
     try:
         with db:
-            desk = Desk(db, parse(read(args.policy)), int(time.time()))
+            if args.command != "init":
+                check(db.execute("SELECT audience FROM scope").fetchall() == [(policy["audience"],)])
+            desk = Desk(db, policy, int(time.time()))
             if args.command == "review":
                 output = desk.inspect(args.action, args.target, args.editor)[0]
-            elif args.command == "status":
+            elif args.command == "block":
+                output = desk.block(args.digest)
+            elif args.command in ("init", "status"):
                 output = desk.status()
             elif args.command == "snapshot":
                 output = desk.snapshot()

@@ -45,8 +45,12 @@ approved channel. Set `WIKI` to the absolute location of `wiki.py`.
 ```sh
 umask 077
 desk() { python3 "$WIKI" desk.db policy.json "$@"; }
-desk status
+desk init
 ```
+
+Initialize once. Use `desk status` when reopening. A missing or empty desk
+is an error. Recover the original database and reconcile outstanding decisions
+before resuming. Starting over would lose withdrawals and blocked digests.
 
 Give owners only the current audience revision. It is `empty` until the
 first publication. Later revisions are opaque 40-character snapshot IDs
@@ -112,7 +116,7 @@ away from readers. Only the snapshot contains the published page set.
 To test a second writer, have Bob repeat the flow with the latest revision
 as `base`. Until approval, `snapshot` still returns the earlier text.
 
-## Withdraw or undo
+## Withdraw, undo or remove a page
 
 Before approval, the owner signs the same proposal bytes for withdrawal in
 a separate directory. The operator must receive and apply the withdrawal
@@ -122,6 +126,11 @@ before a decision commits. Confirm the receipt with the owner.
 ssh-keygen -Y sign -f "$OWNER_KEY" -n orka-wiki-withdraw < proposal.json > withdrawal.sig
 desk withdraw proposal.json withdrawal.sig
 ```
+
+If the owner has lost access, the trusted operator can prevent use of the
+exact release with `desk block "$PREVIEW_DIGEST"`, even before it reaches
+the desk. This only denies a release. It cannot approve an edit or remove an
+already published page. Record the digest even if the grant might return.
 
 After approval, an editor can undo the latest publication. Inspect and sign
 the new decision just as for approval. Undo creates a fresh revision even if
@@ -134,13 +143,38 @@ ssh-keygen -Y sign -f "$EDITOR_KEY" -n orka-wiki-review undo.json
 desk decide undo.json undo.json.sig
 ```
 
-Export and replace the served snapshot again. Undo cannot erase old copies,
-backups or facts already supplied to a model.
+Before signing an undo, review the exact changes and the source of any text
+being restored. The desk checks the original owner, signing key, Teammate,
+namespace and page grant against current policy. If attribution is missing
+on an older revision, or authority has changed, submit a fresh proposal.
+
+To take down one page while preserving unrelated work, an editor can sign
+a removal. Stop serving a sensitive page immediately. Review the page name,
+current revision and previous text in the private decision file.
+
+```sh
+desk review remove retry.md erin > remove.json
+ssh-keygen -Y sign -f "$EDITOR_KEY" -n orka-wiki-review remove.json
+desk decide remove.json remove.json.sig
+```
+
+Removal starts a new undo history for the whole audience. Later edits can be
+undone back to the removal, never through it. Restoring that page requires
+a fresh proposal and approval. Changing a grant alone leaves published pages
+in place.
+
+Export and replace the served snapshot again. If there are no pages left,
+keep the reader offline. Neither operation erases old copies, backups, the
+private history or facts already supplied to a model.
 
 ## Give a third Teammate a page
 
 Use the [reader service and proxy setup](README.md) with the approved
-snapshot. Permit only the exact page route on the authenticated proxy.
+snapshot. Pin the expected audience in the reader configuration independently
+of the uploaded file. For the example audience, start the reader with
+`orka-reference -audience guild -bundle approved.json -sha256 "$APPROVED_DIGEST"`.
+It refuses a missing or different audience even if the file digest matches.
+Permit only the exact page route on the authenticated proxy.
 Configure [page-tool.yaml](page-tool.yaml) with that permitted endpoint and
 the proxy's authentication. Verify the Tool is Ready. Grant only that named
 read Tool in the [Agent ceiling and Teammate purview](../../docs/development/teammates.md).
@@ -177,6 +211,6 @@ They need no model quota, production credentials or live tenants.
 
 ```sh
 make ensure-ui-embed
-go test ./cmd/cli ./internal/controller ./internal/retrieval -run 'Test.*(TeammateWiki|Page)'
+go test ./cmd/cli ./internal/api ./internal/controller ./internal/retrieval -run 'Test.*(Teammate.*Wiki|Page)'
 (cd examples/adaptive-retrieval && python3 -B -m unittest test_wiki)
 ```

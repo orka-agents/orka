@@ -134,6 +134,15 @@ class WikiTest(unittest.TestCase):
             return subprocess.run([sys.executable, "-B", wiki.__file__, str(self.root / "desk.db"),
                                    str(policy), *args], capture_output=True)
 
+        self.assertNotEqual(run("status").returncode, 0)
+        database = self.root / "desk.db"
+        self.assertFalse(database.exists())
+        database.touch()
+        self.assertNotEqual(run("status").returncode, 0)
+        self.assertNotEqual(run("init").returncode, 0)
+        database.unlink()
+        self.assertEqual(run("init").returncode, 0)
+        self.assertNotEqual(run("init").returncode, 0)
         signed = self.proposal("uid-a", "m1", "shared text")
         target = wiki.digest(signed[0])
         for _ in range(2):
@@ -168,7 +177,7 @@ class WikiTest(unittest.TestCase):
         self.submit(self.proposal("uid-b", "msg-2", "held draft", base=head, page="beta.md"))
         with self.desk() as desk:
             snapshot, status = desk.snapshot(), wiki.encode(desk.status()).decode()
-        self.assertEqual(snapshot, {"revision": head,
+        self.assertEqual(snapshot, {"audience": "guild", "revision": head,
                                     "documents": [{"path": "alpha.md", "text": "public text"}]})
         for private in ("held draft", "public text", "msg-", "uid-", "mate-", "ns-private", "alice", "bob"):
             self.assertNotIn(private, status)
@@ -234,6 +243,36 @@ class WikiTest(unittest.TestCase):
             self.decide(decision)
         self.assertEqual(self.pending(), [])
 
+    def test_operator_can_block_a_digest_during_revocation(self):
+        signed = self.proposal("uid-a", "m1", "held")
+        target = wiki.digest(signed[0])
+        no_grant = dict(self.policy, grants={})
+        with self.desk(policy=no_grant) as desk:
+            self.assertTrue(desk.block(target)["blocked"])
+        with self.desk() as desk:
+            self.assertEqual(desk.submit(*signed)["state"], "blocked")
+        pending = self.submit(self.proposal("uid-a", "m2", "next"))
+        decision = self.review("approve", pending)
+        with self.desk() as desk:
+            desk.block(pending)
+            desk.block(pending)
+        with self.refused():
+            self.decide(decision)
+        self.assertEqual(self.pending(), [])
+
+    def test_undo_requires_original_attribution(self):
+        first = self.publish("uid-a", "m1", "alpha one")
+        second = self.publish("uid-b", "m1", "alpha two", base=first)
+        decision = self.review("undo", second)
+        source = json.loads(decision[0])["sources"]["alpha.md"]
+        self.assertEqual(source["owner"], "alice")
+        self.assertEqual(source["uid"], "uid-a")
+        with self.desk() as desk:
+            desk.db.execute("DELETE FROM provenance WHERE revision=?", (first,))
+        with self.refused():
+            self.decide(decision)
+        self.assertEqual(self.pages(), {"alpha.md": "alpha two"})
+
     def test_policy_revocation(self):
         head = self.publish("uid-a", "m1", "alpha one")
         undo = self.review("undo", head)
@@ -255,6 +294,98 @@ class WikiTest(unittest.TestCase):
         with self.refused():
             self.decide(approval)
         self.assertEqual(self.pages(), {"alpha.md": "alpha one"})
+
+    def test_remove_preserves_other_pages_and_blocks_undo(self):
+        first = self.publish("uid-a", "m1", "alpha one")
+        second = self.publish("uid-b", "m1", "beta one", base=first, page="beta.md")
+        removal = self.review("remove", "alpha.md")
+        plan = json.loads(removal[0])
+        self.assertEqual((plan["action"], plan["target"], plan["head"]), ("remove", "alpha.md", second))
+        self.assertEqual(plan["changes"], {"alpha.md": {"before": "alpha one", "after": None}})
+        removed = self.decide(removal)
+        self.assertNotIn(removed, (first, second))
+        self.assertEqual(self.pages(), {"beta.md": "beta one"})
+        with self.refused():
+            self.review("undo", removed)
+        third = self.publish("uid-b", "m2", "beta two", base=removed, page="beta.md")
+        restored = self.decide(self.review("undo", third))
+        self.assertEqual(self.pages(), {"beta.md": "beta one"})
+        with self.refused():
+            self.review("undo", restored)
+        self.assertEqual(self.pages(), {"beta.md": "beta one"})
+
+    def test_remove_is_bound_to_head_and_cannot_be_replayed(self):
+        first = self.publish("uid-a", "m1", "alpha one")
+        stale = self.review("remove", "alpha.md")
+        second = self.publish("uid-b", "m1", "beta one", base=first, page="beta.md")
+        with self.refused():
+            self.decide(stale)
+        self.assertEqual(self.pages(), {"alpha.md": "alpha one", "beta.md": "beta one"})
+        removal = self.review("remove", "alpha.md")
+        self.assertEqual(json.loads(removal[0])["head"], second)
+        removed = self.decide(removal)
+        with self.refused():
+            self.decide(removal)
+        self.publish("uid-a", "m2", "alpha one", base=removed)
+        for signed in (stale, removal):
+            with self.refused():
+                self.decide(signed)
+        self.assertEqual(self.pages(), {"alpha.md": "alpha one", "beta.md": "beta one"})
+
+    def test_remove_requires_an_editor_and_an_existing_page(self):
+        head = self.publish("uid-a", "m1", "alpha one")
+        for signer, namespace in (("alice", REVIEW), ("frank", REVIEW), ("erin", PROPOSAL)):
+            forged = self.review("remove", "alpha.md", signer, namespace)
+            with self.refused():
+                self.decide(forged)
+        for target in ("beta.md", "alpha", head):
+            with self.refused():
+                self.review("remove", target)
+        self.assertEqual(self.pages(), {"alpha.md": "alpha one"})
+
+    def test_cli_removes_a_page(self):
+        self.publish("uid-a", "m1", "alpha one")
+        policy, data, signature = (self.root / name for name in ("policy", "data", "signature"))
+        policy.write_bytes(wiki.encode(self.policy))
+        command = [sys.executable, "-B", wiki.__file__, str(self.root / "desk.db"), str(policy)]
+        review = subprocess.run([*command, "review", "remove", "alpha.md", "erin"], capture_output=True)
+        self.assertEqual(review.returncode, 0)
+        data.write_bytes(review.stdout)
+        signature.write_bytes(self.sign("erin", review.stdout, REVIEW))
+        decided = subprocess.run([*command, "decide", str(data), str(signature)], capture_output=True)
+        self.assertEqual(decided.returncode, 0)
+        self.assertEqual(self.pages(), {})
+
+    def test_repeated_undo_walks_back_every_approval(self):
+        first = self.publish("uid-a", "m1", "alpha one")
+        second = self.publish("uid-b", "m1", "beta one", base=first, page="beta.md")
+        head = self.publish("uid-b", "m2", "alpha two", base=second)
+        for expected in ({"alpha.md": "alpha one", "beta.md": "beta one"}, {"alpha.md": "alpha one"}, {}):
+            head = self.decide(self.review("undo", head))
+            self.assertEqual(self.pages(), expected)
+        with self.refused():
+            self.review("undo", head)
+
+    def check_undo_refused_after(self, change):
+        first = self.publish("uid-a", "m1", "from alice")
+        second = self.publish("uid-b", "m1", "from bob", base=first)
+        third = self.publish("uid-b", "m2", "from bob again", base=second)
+        head = self.decide(self.review("undo", third))
+        self.assertEqual(self.pages(), {"alpha.md": "from bob"})
+        change(self.policy)
+        self.assertEqual(self.pages(), {"alpha.md": "from bob"})
+        with self.assertRaises((KeyError, ValueError)):
+            self.decide(self.review("undo", head))
+        self.assertEqual(self.pages(), {"alpha.md": "from bob"})
+
+    def test_undo_does_not_restore_text_after_grant_revocation(self):
+        self.check_undo_refused_after(lambda policy: policy["grants"].pop("uid-a"))
+
+    def test_undo_does_not_restore_text_after_page_restriction(self):
+        self.check_undo_refused_after(lambda policy: policy["grants"]["uid-a"].update(pages=["beta.md"]))
+
+    def test_undo_does_not_restore_text_after_owner_key_rotation(self):
+        self.check_undo_refused_after(lambda policy: policy["owners"].update(alice=self.public["frank"]))
 
 
 if __name__ == "__main__":

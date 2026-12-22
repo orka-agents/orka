@@ -24,8 +24,8 @@ var stopWords = strings.Fields("a an and are as at be by can do does for from ho
 	"this to was what when where which who why with you")
 
 type Document struct {
-	Path string
-	Text string
+	Path string `json:"path"`
+	Text string `json:"text"`
 }
 
 type Passage struct {

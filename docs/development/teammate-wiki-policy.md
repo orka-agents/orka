@@ -94,7 +94,7 @@ Session, memory proposal, Gateway message, shared branch or draft pull request.
 | Proposed | Owner's inbox | Inbox retention or Teammate retirement |
 | Released | Owner's file and signature | Owner deletes both after a decision |
 | In review | Editor's private workspace | Editor deletes rejected copies and keeps only a digest and outcome |
-| Published | Approved history and reader snapshots | A reviewed undo and snapshot replacement. History and copies remain |
+| Published | Approved history and reader snapshots | A reviewed undo or removal and snapshot replacement. History and copies remain |
 
 Retiring a Teammate purges its inbox. It cannot reach exported files or published pages.
 Agree on a deletion period for review copies before the pilot starts.
@@ -105,8 +105,9 @@ Agree on a deletion period for review copies before the pilot starts.
 - **Before publication** the owner withdraws the release by digest. The editor checks
   withdrawals and current key status immediately before accepting. An offline
   signature stays mathematically valid, so checking it alone is not enough.
-- **After publication** the owner or editor requests a revert. Treat leaked private
-  text as an incident. A revert cannot recall what readers or clones already have.
+- **After publication** the owner or editor can request a revert. An editor can also
+  remove a single page and stop undo from crossing that removal. Treat leaked
+  private text as an incident. A revert cannot recall what readers or clones already have.
 - **For an owner, key or editor** remove the mapping and refuse everything pending
   under it. Suspending a Teammate stops its turns. It does not withdraw releases.
 
