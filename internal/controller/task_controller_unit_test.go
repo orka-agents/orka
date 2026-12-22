@@ -7714,7 +7714,7 @@ func TestCompleteExecutedTaskBeginsFinalizingUntilWorkspaceAuthorityIsRevoked(t 
 		},
 	}
 	reconciler := newUnitReconciler(scheme, task)
-	result, err := reconciler.completeExecutedTask(context.Background(), task, corev1alpha1.TaskPhaseSucceeded, "execution complete")
+	result, err := reconciler.completeExecutedTask(context.Background(), task, "execution complete")
 	if err != nil {
 		t.Fatalf("completeExecutedTask() error = %v", err)
 	}

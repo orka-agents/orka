@@ -46,7 +46,7 @@ func TestTaskCompletionRetriesAResultTheStoreHasNotAccepted(t *testing.T) {
 			results := reconciler.ResultStore
 			reconciler.ResultStore = &unacceptedResultStore{ResultStore: results, err: storageErr}
 
-			if _, err := reconciler.completeExecutedTask(ctx, task.DeepCopy(), corev1alpha1.TaskPhaseSucceeded, "completed"); !errors.Is(err, storageErr) {
+			if _, err := reconciler.completeExecutedTask(ctx, task.DeepCopy(), "completed"); !errors.Is(err, storageErr) {
 				t.Fatalf("completion error = %v, want the storage error so the Task is retried", err)
 			}
 			current := &corev1alpha1.Task{}
@@ -58,7 +58,7 @@ func TestTaskCompletionRetriesAResultTheStoreHasNotAccepted(t *testing.T) {
 			}
 
 			reconciler.ResultStore = results
-			if _, err := reconciler.completeExecutedTask(ctx, current, corev1alpha1.TaskPhaseSucceeded, "completed"); err != nil {
+			if _, err := reconciler.completeExecutedTask(ctx, current, "completed"); err != nil {
 				t.Fatalf("completion after the store accepts results: %v", err)
 			}
 			if err := reconciler.Get(ctx, client.ObjectKeyFromObject(task), current); err != nil {

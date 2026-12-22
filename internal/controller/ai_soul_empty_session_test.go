@@ -44,7 +44,7 @@ func TestAINoSoulSessionRevisionSurvivesEmptyTurn(t *testing.T) {
 			if err != nil || !state.Established || state.Digest != "" || state.MessageCount != 0 {
 				t.Fatalf("no-soul revision was not pinned before execution: %+v, %v", state, err)
 			}
-			if _, err := r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseSucceeded, ""); err != nil {
+			if _, err := r.completeExecutedTask(ctx, task, ""); err != nil {
 				t.Fatal(err)
 			}
 			session, err := s.GetSession(ctx, task.Namespace, "session")
