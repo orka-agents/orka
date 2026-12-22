@@ -266,6 +266,36 @@ func TestExternalToolExecutorResourcePermissions(t *testing.T) {
 	}
 }
 
+func TestExternalToolCancelTaskNeverReachesATeammateTurn(t *testing.T) {
+	t.Parallel()
+	clientset, _ := externalToolReviews(t, func(authorizationv1.SubjectAccessReviewSpec) (runtime.Object, error) {
+		return externalToolReview(true), nil
+	})
+	turn := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "turn", Namespace: externalToolNamespace, UID: "turn-uid",
+			Labels: map[string]string{teammateTaskLabel: "teammate"},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
+	}
+	executor, backend, _, _ := newExternalToolExecutor(clientset, turn)
+
+	result := executeExternalTool(t, executor, "cancel_task", `{"name":"turn","namespace":"tool-target","reason":"stop"}`)
+	if result.Success || !strings.Contains(result.Error, "not found") {
+		t.Fatalf("cancel_task on a Teammate turn = %+v, want not found", result)
+	}
+	if backend.writes != 0 {
+		t.Fatalf("cancel_task wrote %d times to a Teammate turn", backend.writes)
+	}
+	stored := &corev1alpha1.Task{}
+	if err := backend.Get(context.Background(), client.ObjectKeyFromObject(turn), stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, requested := stored.Annotations[labels.AnnotationCancelRequested]; requested {
+		t.Fatalf("Teammate turn was marked for cancellation: %v", stored.Annotations)
+	}
+}
+
 func TestExternalToolExecutorCreateAgentPreflightsInitialTask(t *testing.T) {
 	for _, test := range []struct {
 		name, cleanupName               string
