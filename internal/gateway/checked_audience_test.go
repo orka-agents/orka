@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	audienceTestUnconfirmed = "adapter did not confirm checked delivery"
 	audienceTestChanged     = "room audience changed"
 	audienceTestUnavailable = "room audience is unavailable"
 	audienceTestRejected    = "room rejected the message"
@@ -128,28 +129,28 @@ func TestCheckedAudienceIsVerifiedByAdapterOnEveryAttempt(t *testing.T) {
 		{
 			name:       "audience unchanged after rejection",
 			first:      func(a *audienceTestAdapter) { a.rejectNext = true },
-			firstError: audienceTestRejected,
+			firstError: audienceTestUnconfirmed,
 			second:     func(*audienceTestAdapter) {},
 			wantState:  store.GatewayDeliveryDelivered, wantSends: 1, wantChecks: 2,
 		},
 		{
 			name:       "reader joins after rejection",
 			first:      func(a *audienceTestAdapter) { a.rejectNext = true },
-			firstError: audienceTestRejected,
+			firstError: audienceTestUnconfirmed,
 			second:     func(a *audienceTestAdapter) { a.join() },
-			wantState:  store.GatewayDeliveryDeadLettered, wantError: audienceTestChanged, wantChecks: 2,
+			wantState:  store.GatewayDeliveryDeadLettered, wantError: audienceTestUnconfirmed, wantChecks: 2,
 		},
 		{
 			name:       "audience unreadable after rejection",
 			first:      func(a *audienceTestAdapter) { a.rejectNext = true },
-			firstError: audienceTestRejected,
+			firstError: audienceTestUnconfirmed,
 			second:     func(a *audienceTestAdapter) { a.unreadable = true },
-			wantState:  store.GatewayDeliveryRetryScheduled, wantError: audienceTestUnavailable, wantChecks: 2,
+			wantState:  store.GatewayDeliveryRetryScheduled, wantError: audienceTestUnconfirmed, wantChecks: 2,
 		},
 		{
 			name:       "audience readable again",
 			first:      func(a *audienceTestAdapter) { a.unreadable = true },
-			firstError: audienceTestUnavailable,
+			firstError: audienceTestUnconfirmed,
 			second:     func(a *audienceTestAdapter) { a.unreadable = false },
 			wantState:  store.GatewayDeliveryDelivered, wantSends: 1, wantChecks: 2,
 		},
@@ -196,7 +197,7 @@ func TestCheckedAudienceIsVerifiedByAdapterOnOperatorRetry(t *testing.T) {
 			for want := 1; want <= 2; want++ {
 				row := f.attempt(t, id)
 				require.Equal(t, store.GatewayDeliveryDeadLettered, row.State)
-				require.Equal(t, audienceTestChanged, row.LastError)
+				require.Equal(t, audienceTestUnconfirmed, row.LastError)
 				require.Equal(t, want, room.checks)
 				require.Empty(t, room.sends)
 				if want == 1 {
@@ -217,20 +218,20 @@ func TestCheckedAudienceChangeStopsLaterReplies(t *testing.T) {
 	final := f.queue(t, protocol.DeliveryKindFinal)
 	row := f.attempt(t, final)
 	require.Equal(t, store.GatewayDeliveryDeadLettered, row.State)
-	require.Equal(t, audienceTestChanged, row.LastError)
+	require.Equal(t, audienceTestUnconfirmed, row.LastError)
 	require.Equal(t, 2, room.checks)
 	require.Len(t, room.sends, 1)
 	require.Equal(t, interim, room.sends[0].DeliveryID)
 }
 
-func TestCheckedAudienceRecordsRefusalWithoutAdapterMessage(t *testing.T) {
+func TestCheckedAudienceRecordsTerminalErrorWithoutAdapterMessage(t *testing.T) {
 	f, room := newAudienceTestFixture(t)
 	room.omitMessage = true
 	id := f.queue(t, protocol.DeliveryKindMessage)
 	room.join()
 	row := f.attempt(t, id)
 	require.Equal(t, store.GatewayDeliveryDeadLettered, row.State)
-	require.Equal(t, "adapter refused checked delivery", row.LastError)
+	require.Equal(t, audienceTestUnconfirmed, row.LastError)
 	require.Empty(t, room.sends)
 }
 
@@ -241,6 +242,15 @@ func TestCheckedAudienceRecordsRetryWithoutAdapterMessage(t *testing.T) {
 	id := f.queue(t, protocol.DeliveryKindMessage)
 	row := f.attempt(t, id)
 	require.Equal(t, store.GatewayDeliveryRetryScheduled, row.State)
-	require.Equal(t, "adapter refused checked delivery", row.LastError)
+	require.Equal(t, audienceTestUnconfirmed, row.LastError)
 	require.Empty(t, room.sends)
+}
+
+func TestDeliveryErrorMessageKeepsAdapterTextOnlyForUncheckedDeliveries(t *testing.T) {
+	result := &protocol.DeliveryResponse{Message: "private adapter detail"}
+	require.Equal(t, result.Message, deliveryErrorMessage(result, protocol.DeliveryRequest{}))
+	request := protocol.DeliveryRequest{Metadata: map[string]string{
+		protocol.ReplyGateMetadataKey: protocol.ReplyGateCheckedV1,
+	}}
+	require.Equal(t, audienceTestUnconfirmed, deliveryErrorMessage(result, request))
 }

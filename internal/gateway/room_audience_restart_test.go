@@ -22,8 +22,8 @@ func TestRoomAudienceIsVerifiedAfterTimeoutAndRestart(t *testing.T) {
 		wantSends int
 	}{
 		{"audience unchanged", 0, func(*audienceTestAdapter) {}, store.GatewayDeliveryDelivered, "", 1},
-		{"reader joins", 0, (*audienceTestAdapter).join, store.GatewayDeliveryDeadLettered, audienceTestChanged, 0},
-		{"audience unreadable", 0, func(a *audienceTestAdapter) { a.unreadable = true }, store.GatewayDeliveryRetryScheduled, audienceTestUnavailable, 0},
+		{"reader joins", 0, (*audienceTestAdapter).join, store.GatewayDeliveryDeadLettered, audienceTestUnconfirmed, 0},
+		{"audience unreadable", 0, func(a *audienceTestAdapter) { a.unreadable = true }, store.GatewayDeliveryRetryScheduled, audienceTestUnconfirmed, 0},
 		{"receipt replayed after reader joins", 1, (*audienceTestAdapter).join, store.GatewayDeliveryDelivered, "", 1},
 		{"receipt replayed while unreadable", 1, func(a *audienceTestAdapter) { a.unreadable = true }, store.GatewayDeliveryDelivered, "", 1},
 	} {
