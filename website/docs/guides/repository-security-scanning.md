@@ -213,14 +213,95 @@ spec:
 ```
 
 These examples assume dependencies are available offline. The Go commands use vendored
-modules. For envtest, use a namespace with enforced NetworkPolicies. Keep verification
-Pods isolated from both ingress and egress throughout execution.
+modules. For other repositories, see [Offline dependencies](#offline-dependencies).
+
+The `envtest_k8s_job` backend lets tests open network connections, so that a local API
+server can run. Only NetworkPolicy then keeps the Pod off the network. NetworkPolicy does
+not normally block traffic between a Pod and the node it runs on, so a test could reach
+the kubelet or other services on that node. Register this backend only for a cluster that
+enforces NetworkPolicy and isolates Pods from their own node, and keep verification Pods
+isolated from both ingress and egress throughout execution.
 
 With `requireFailBeforePass`, the controller needs evidence of a failing test on the
 base revision and a passing run on the patched revision. Missing output from Go or
 pytest leaves the result inconclusive. The verification artifact records this as
 `unavailable`. A passing suite establishes the command outcome. Individual test coverage
 can differ between revisions.
+
+- **Go:** Orka adds `-json` to a plain `go test` command. Add it yourself when the command
+  uses quotes with shell characters, several steps or a script. Without it, a package that
+  only skipped tests looks like a pass, so the patched run is `unavailable`.
+- **Wrappers such as `make test`:** exit code 1 counts as a failing test. For any other
+  code up to 124, the output must show a failing Go, pytest or Cargo test. Exit code 0
+  counts as a pass, so make sure the wrapper fails when it runs no tests.
+- **Crashes:** a panic in another goroutine or a fatal runtime error ends the test process
+  before a test can fail, so it is not evidence. Run the crashing case in a subprocess and
+  check its result from the test.
+- **Large suites:** Orka reads up to 5 MiB of output and rejects longer output. For Go
+  commands with `-json` it first drops the output of passing tests. Narrow the command if a
+  suite is still too large.
+
+Proof-of-concept checks use the same evidence. A command that does not compile, or that
+shows no failing test, leaves the proof of concept `poc_skipped` instead of verified.
+Proofs of concept verified by an earlier release are checked again before patching.
+
+### Offline dependencies
+
+Set `dependencyResolution` when a Go or Cargo repository does not vendor its dependencies.
+A separate Job downloads them from your mirror into a PersistentVolumeClaim. Verification
+Pods mount the result read-only and stay offline.
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dependency-bundles
+  labels:
+    orka.ai/dependency-bundles: "true"
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 20Gi
+```
+
+```yaml
+spec:
+  patchVerification:
+    profile: go-v1
+    requireFailBeforePass: true
+    dependencyResolution:
+      ecosystem: gomod # or cargohome
+      mirrorURL: https://goproxy.example.com
+      resolverImage: ghcr.io/orka-agents/orka/verify-go@sha256:<digest>
+      bundleClaimName: dependency-bundles
+```
+
+- **Permission:** the resolver writes to the whole volume, so use a volume that holds
+  nothing else. Orka mounts it only with the label above. Whoever sets or changes
+  `dependencyResolution` also needs the `use` verb on that claim:
+
+  ```yaml
+  rules:
+    - apiGroups: [""]
+      resources: [persistentvolumeclaims]
+      resourceNames: [dependency-bundles]
+      verbs: [use]
+  ```
+
+- **Storage:** use `ReadWriteMany` when Pods can run on different nodes.
+- **Resolver image:** it needs `sh`, `find`, `sha256sum` and the Go or Cargo toolchain.
+- **Mirror:** the Go mirror must serve the module proxy protocol. The Cargo mirror must
+  replace crates.io, for example `sparse+https://crates.example.com/index/`, and cannot be
+  the crates.io index itself.
+- **Lock files:** commit `go.sum` or `Cargo.lock`. Cargo repositories can use crates.io and
+  paths inside the scanned directory. Git dependencies, other registries, paths that leave
+  the scanned directory, symlinks, `.cargo/config.toml` and `rust-toolchain` files are
+  rejected.
+- **Retries:** each download is tried three times, and a failed Job is run once more. After
+  a longer outage, validate the finding again to start a new download.
+- **Cleanup:** later resolver Jobs delete bundles unused for 14 days. If you delete a bundle
+  yourself, also delete the `dependency-resolve` Tasks of that scan.
 
 ## Cross-component review
 

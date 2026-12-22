@@ -127,7 +127,7 @@ func testPoCVerifyPodSpec(task *corev1alpha1.Task) corev1.PodSpec {
 			Image:      task.Spec.Image,
 			WorkingDir: workspaceWorkingDir(task),
 			Command:    []string{repositoryMonitorValidationNetworkSandboxMount + "/" + repositoryMonitorValidationNetworkSandboxBinary},
-			Args:       append(append([]string{repositoryMonitorValidationSandboxWorkerMode}, task.Spec.Command...), task.Spec.Args...),
+			Args:       verificationSandboxArgs(task),
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: "workspace", MountPath: workspaceRootPath, ReadOnly: true},
 				{Name: repositoryMonitorValidationNetworkSandboxVolume, MountPath: repositoryMonitorValidationNetworkSandboxMount, ReadOnly: true},
@@ -176,15 +176,16 @@ func TestEvaluateControllerPoCVerificationLifecycle(t *testing.T) {
 		},
 	}
 
+	results := &stubPoCResultStore{results: map[string][]byte{}}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, validationTask).Build()
-	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: results}
 
 	pending, verification, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
 	if err != nil || !pending || verification != nil {
 		t.Fatalf("first PoC eval = (pending=%v, verification=%#v, err=%v), want pending PoC task", pending, verification, err)
 	}
 
-	pocTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhasePoC, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, artifact.PoC.Command, pocVerifyDefaultTimeout)
+	pocTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhasePoC, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, executablePoCCommand(artifact.PoC.Harness, artifact.PoC.Command), pocVerifyDefaultTimeout)
 	pocTask := &corev1alpha1.Task{}
 	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: pocTaskName}, pocTask); err != nil {
 		t.Fatalf("expected PoC task %s: %v", pocTaskName, err)
@@ -201,6 +202,8 @@ func TestEvaluateControllerPoCVerificationLifecycle(t *testing.T) {
 	pocTask.Status.Message = "job failed"
 	pocTask.Status.JobName = "poc-job-1"
 	pocTask.Status.JobUID = "poc-job-uid-1"
+	pocTask.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+	results.results[pocTask.Name] = goTestJSONRun("fail", "TestTraversalPoC")
 	if err := k8sClient.Update(ctx, pocTask); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +250,7 @@ func TestEvaluateControllerPoCVerificationLifecycle(t *testing.T) {
 		t.Fatalf("second PoC eval = (pending=%v, verification=%#v, err=%v), want pending control task", pending, verification, err)
 	}
 
-	controlTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhaseControl, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, artifact.PoC.ControlCommand, pocVerifyDefaultTimeout)
+	controlTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhaseControl, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, executablePoCCommand(artifact.PoC.Harness, artifact.PoC.ControlCommand), pocVerifyDefaultTimeout)
 	controlTask := &corev1alpha1.Task{}
 	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: controlTaskName}, controlTask); err != nil {
 		t.Fatalf("expected control task %s: %v", controlTaskName, err)
@@ -256,6 +259,8 @@ func TestEvaluateControllerPoCVerificationLifecycle(t *testing.T) {
 	controlTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
 	controlTask.Status.JobName = "control-job-1"
 	controlTask.Status.JobUID = "control-job-uid-1"
+	controlTask.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+	results.results[controlTask.Name] = goTestJSONRun("pass", "TestSafeExtract")
 	if err := k8sClient.Update(ctx, controlTask); err != nil {
 		t.Fatal(err)
 	}
@@ -328,8 +333,9 @@ func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t 
 	validationTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "poc-val-2", Namespace: "default"}}
 	finding := &store.Finding{ID: "fnd-poc-2", ScanRunID: "scan-poc-2", CommitSHA: commitSHA}
 
+	results := &stubPoCResultStore{results: map[string][]byte{}}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, validationTask).Build()
-	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: results}
 
 	disallowed := &security.ValidationArtifact{
 		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
@@ -363,7 +369,7 @@ func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t 
 	if err != nil || !pending {
 		t.Fatalf("expected pending PoC task, got pending=%v err=%v", pending, err)
 	}
-	pocTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhasePoC, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, allowed.PoC.Command, pocVerifyDefaultTimeout)
+	pocTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhasePoC, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, executablePoCCommand(allowed.PoC.Harness, allowed.PoC.Command), pocVerifyDefaultTimeout)
 	pocTask := &corev1alpha1.Task{}
 	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: pocTaskName}, pocTask); err != nil {
 		t.Fatal(err)
@@ -372,6 +378,8 @@ func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t 
 	pocTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
 	pocTask.Status.JobName = "poc-zero-exit-job"
 	pocTask.Status.JobUID = "poc-zero-exit-job-uid"
+	pocTask.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+	results.results[pocTask.Name] = goTestJSONRun("pass", "TestTraversalPoC")
 	if err := k8sClient.Update(ctx, pocTask); err != nil {
 		t.Fatal(err)
 	}
@@ -448,14 +456,15 @@ func TestEvaluateControllerPoCVerificationTreatsPytestHarnessErrorsAsSkipped(t *
 	}
 
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	results := &stubPoCResultStore{results: map[string][]byte{}}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, validationTask).Build()
-	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: results}
 
 	pending, _, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
 	if err != nil || !pending {
 		t.Fatalf("initial evaluate = (pending=%v, err=%v), want pending", pending, err)
 	}
-	pocTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhasePoC, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, artifact.PoC.Command, pocVerifyDefaultTimeout)
+	pocTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhasePoC, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, executablePoCCommand(artifact.PoC.Harness, artifact.PoC.Command), pocVerifyDefaultTimeout)
 	pocTask := &corev1alpha1.Task{}
 	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: pocTaskName}, pocTask); err != nil {
 		t.Fatal(err)
@@ -464,6 +473,8 @@ func TestEvaluateControllerPoCVerificationTreatsPytestHarnessErrorsAsSkipped(t *
 	pocTask.Status.Phase = corev1alpha1.TaskPhaseFailed
 	pocTask.Status.JobName = "poc-pytest-job"
 	pocTask.Status.JobUID = "poc-pytest-job-uid"
+	pocTask.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+	results.results[pocTask.Name] = []byte("1 error in 0.10s\n")
 	if err := k8sClient.Update(ctx, pocTask); err != nil {
 		t.Fatal(err)
 	}
@@ -479,6 +490,7 @@ func TestEvaluateControllerPoCVerificationTreatsPytestHarnessErrorsAsSkipped(t *
 		t.Fatal(err)
 	}
 	pocPod.Status.ContainerStatuses[0].State.Terminated.ExitCode = 1
+	results.results[pocTask.Name] = []byte("1 failed in 0.10s\n")
 	if err := k8sClient.Status().Update(ctx, &pocPod); err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +498,7 @@ func TestEvaluateControllerPoCVerificationTreatsPytestHarnessErrorsAsSkipped(t *
 	if err != nil || !pending {
 		t.Fatalf("control dispatch = (pending=%v, verification=%#v, err=%v), want pending", pending, verification, err)
 	}
-	controlTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhaseControl, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, artifact.PoC.ControlCommand, pocVerifyDefaultTimeout)
+	controlTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhaseControl, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, executablePoCCommand(artifact.PoC.Harness, artifact.PoC.ControlCommand), pocVerifyDefaultTimeout)
 	controlTask := &corev1alpha1.Task{}
 	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: controlTaskName}, controlTask); err != nil {
 		t.Fatal(err)
@@ -653,7 +665,7 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 	}
 	finding := &store.Finding{ID: "fnd-1", ValidationJSON: string(valJSON)}
 	plans, problem := effectivePatchVerificationPlans(scan, finding)
-	if problem != "" || len(plans) != 1 || !plans[0].requireFailBeforePass || !plans[0].fromPoC || plans[0].image != testPatchVerificationImage || plans[0].command != "go test ./pkg/auth -run TestPoC" || plans[0].expectedBaseExitCode != 42 {
+	if problem != "" || len(plans) != 1 || !plans[0].requireFailBeforePass || !plans[0].fromPoC || plans[0].image != testPatchVerificationImage || plans[0].command != "go test -json ./pkg/auth -run TestPoC" || plans[0].expectedBaseExitCode != 42 {
 		t.Fatalf("effectivePatchVerificationPlans() = (%#v, problem=%q), want single PoC plan with expected exit 42", plans, problem)
 	}
 
@@ -666,7 +678,7 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 	if problem != "" || len(plans) != 2 {
 		t.Fatalf("effectivePatchVerificationPlans(both) = (%#v, problem=%q), want both operator patchVerification and PoC plans", plans, problem)
 	}
-	if plans[0].command != "go test ./..." || plans[1].command != "go test ./pkg/auth -run TestPoC" || plans[1].expectedBaseExitCode != 42 {
+	if plans[0].command != "go test -json ./..." || plans[1].command != "go test -json ./pkg/auth -run TestPoC" || plans[1].expectedBaseExitCode != 42 {
 		t.Fatalf("unexpected combined plans: %#v", plans)
 	}
 
@@ -764,7 +776,7 @@ func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alp
 	pocOnlyScan := scan.DeepCopy()
 	pocOnlyScan.Spec.PatchVerification = nil
 	plans, problem = effectivePatchVerificationPlans(pocOnlyScan, &store.Finding{ID: "fnd-1", ValidationJSON: string(noPoCJSON)})
-	if problem != "" || len(plans) != 1 || !plans[0].fromPoC || plans[0].command != "go test ./pkg/auth -run TestPoC" {
+	if problem != "" || len(plans) != 1 || !plans[0].fromPoC || plans[0].command != "go test -json ./pkg/auth -run TestPoC" {
 		t.Fatalf("expected PoC-only scan to retain fail->pass PoC plan after no-PoC revalidation, got plans=%#v problem=%q", plans, problem)
 	}
 
@@ -1178,7 +1190,11 @@ func (s *stubPoCResultStore) GetResult(_ context.Context, _, name string) ([]byt
 	if s.err != nil {
 		return nil, s.err
 	}
-	return s.results[name], nil
+	result, ok := s.results[name]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return result, nil
 }
 func (s *stubPoCResultStore) DeleteResult(context.Context, string, string) error { return nil }
 
@@ -1242,7 +1258,7 @@ func TestEvaluateControllerPoCVerificationCargoTestLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("exit 101 with compile error fails PoC verification", func(t *testing.T) {
+	t.Run("exit 101 with compile error is inconclusive", func(t *testing.T) {
 		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
 		pocTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseFailed, 101, "Error", "cargo test --offline auth::tests::rejects_guest", pocVerifyPhasePoC)
 		resStore := &stubPoCResultStore{results: map[string][]byte{
@@ -1250,8 +1266,8 @@ func TestEvaluateControllerPoCVerificationCargoTestLifecycle(t *testing.T) {
 		}}
 		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: resStore}
 		pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, baseArtifact(""))
-		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusFailed {
-			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_failed", pending, ver, err)
+		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusSkipped {
+			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_skipped", pending, ver, err)
 		}
 		if !strings.Contains(ver.Reason, security.VerificationFailureClassBuildFailed) || strings.Contains(ver.Reason, "did not exit with the expected non-zero code") {
 			t.Fatalf("expected build_failed classifier reason instead of exit-mismatch reason, got %q", ver.Reason)
@@ -1283,7 +1299,7 @@ func TestEvaluateControllerPoCVerificationCargoTestLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("cargo control command executing zero tests is rejected as poc_failed", func(t *testing.T) {
+	t.Run("cargo control command executing zero tests is inconclusive", func(t *testing.T) {
 		controlCmd := "cargo test --offline -- --exact nonexistent_test"
 		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
 		pocTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseFailed, 101, "Error", "cargo test --offline auth::tests::rejects_guest", pocVerifyPhasePoC)
@@ -1294,8 +1310,8 @@ func TestEvaluateControllerPoCVerificationCargoTestLifecycle(t *testing.T) {
 		}}
 		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: resStore}
 		pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, baseArtifact(controlCmd))
-		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusFailed {
-			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_failed for zero-test control", pending, ver, err)
+		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusSkipped {
+			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_skipped for zero-test control", pending, ver, err)
 		}
 	})
 
@@ -1456,10 +1472,7 @@ func TestEvaluateControllerPoCVerificationResolvesDepsAndEnvtestBackend(t *testi
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
 	ctx := context.Background()
 	commitSHA := "0123456789abcdef0123456789abcdef01234567"
-	profile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoEnvtestV1, testPatchVerificationImage)
-	if err != nil {
-		t.Fatalf("BuiltinVerificationProfileTemplate() error = %v", err)
-	}
+	profile := verificationProfileFixture("go-envtest-v1", testPatchVerificationImage)
 	catalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{profile})
 	if err != nil {
 		t.Fatalf("NewVerificationProfileCatalog() error = %v", err)
@@ -1474,7 +1487,7 @@ func TestEvaluateControllerPoCVerificationResolvesDepsAndEnvtestBackend(t *testi
 			RepoURL: "https://github.com/example/gatekeeper",
 			Branch:  "master",
 			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
-				Profile: security.VerificationProfileGoEnvtestV1,
+				Profile: "go-envtest-v1",
 				DependencyResolution: &corev1alpha1.RepositoryScanDependencyResolutionSpec{
 					Ecosystem:       security.DependencyEcosystemGoMod,
 					MirrorURL:       "https://proxy.golang.org",
@@ -1624,5 +1637,100 @@ func assertPoCPolicyDigestCoversExecutionBindings(
 	}
 	if _, _, _, _, problem, ok := validatedFindingPoCCommandWithCatalog(scan, priorFinding, catalog); ok || problem == "" {
 		t.Fatalf("expected stale PoC receipt without dependency/envtest bindings to be rejected for patch handoff, got ok=%v problem=%q", ok, problem)
+	}
+}
+
+func goTestJSONRun(outcome, name string) []byte {
+	return []byte(`{"Action":"start","Package":"example.com/pkg"}
+{"Action":"run","Package":"example.com/pkg","Test":"` + name + `"}
+{"Action":"` + outcome + `","Package":"example.com/pkg","Test":"` + name + `"}
+{"Action":"` + outcome + `","Package":"example.com/pkg"}
+`)
+}
+
+func TestEvaluateControllerPoCVerificationRequiresTestEvidence(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	commitSHA := strings.Repeat("a", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "evidence", Namespace: "default", UID: "evidence-uid"},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example", Branch: "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{Image: testPatchVerificationImage},
+		},
+	}
+	validationTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "val", Namespace: "default"}}
+	finding := &store.Finding{ID: "fnd", ScanRunID: "run", CommitSHA: commitSHA}
+	goPoC := security.ValidationPoC{Harness: security.PoCHarnessGoTest, Command: "go test ./a -run TestX", ExpectedExitCode: 1}
+	pytestPoC := security.ValidationPoC{Harness: security.PoCHarnessPytest, Command: "pytest test_x.py", ExpectedExitCode: 1}
+	shell := func(command string) security.ValidationPoC {
+		return security.ValidationPoC{Harness: security.PoCHarnessShell, Command: command, ControlCommand: "./control.sh", ExpectedExitCode: 1}
+	}
+	for name, tc := range map[string]struct {
+		poc    security.ValidationPoC
+		exit   int32
+		output string
+		want   string
+		reason string
+	}{
+		"go assertion":             {goPoC, 1, string(goTestJSONRun("fail", "TestX")), pocVerifyStatusVerified, ""},
+		"go build failure":         {goPoC, 1, "# a\na.go:3: undefined: y\nFAIL\ta [build failed]\nFAIL\n", pocVerifyStatusSkipped, security.VerificationFailureClassBuildFailed},
+		"go missing module":        {goPoC, 1, "a.go:3:8: module lookup disabled by GOPROXY=off\nFAIL\ta [setup failed]\n", pocVerifyStatusSkipped, security.VerificationFailureClassMissingDeps},
+		"go without output":        {goPoC, 1, "", pocVerifyStatusSkipped, security.VerificationFailureClassUnavailable},
+		"go passes":                {goPoC, 0, string(goTestJSONRun("pass", "TestX")), pocVerifyStatusFailed, "exited 0"},
+		"go matches no test":       {goPoC, 0, `{"Action":"pass","Package":"a"}`, pocVerifyStatusSkipped, security.VerificationFailureClassZeroTests},
+		"pytest assertion":         {pytestPoC, 1, "1 failed in 0.10s\n", pocVerifyStatusVerified, ""},
+		"pytest fixture error":     {pytestPoC, 1, "1 error in 0.10s\n", pocVerifyStatusSkipped, security.VerificationFailureClassSetupFailed},
+		"shell hides go test":      {shell("go test ./a >/dev/null 2>&1"), 1, "", pocVerifyStatusSkipped, security.VerificationFailureClassUnavailable},
+		"stored output is missing": {goPoC, 1, "<missing>", pocVerifyStatusSkipped, security.VerificationFailureClassUnavailable},
+		"shell command is missing": {shell("./poc.sh"), 127, "", pocVerifyStatusSkipped, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+			command := executablePoCCommand(tc.poc.Harness, tc.poc.Command)
+			task := buildDesiredPoCVerifyTask(scan, validationTask, finding, pocVerifyPhasePoC, commitSHA, testPatchVerificationImage, command)
+			task.UID = "poc-uid"
+			task.Status = corev1alpha1.TaskStatus{
+				Phase: corev1alpha1.TaskPhaseFailed, JobName: task.Name + "-job", JobUID: "poc-job-uid",
+				ResultRef: &corev1alpha1.ResultReference{Available: true},
+			}
+			if tc.exit == 0 {
+				task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+			}
+			if err := k8sClient.Create(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			createAttestedPoCVerifyJobAndPod(t, k8sClient, task, testPoCVerifyPodSpec(task), task.Name+"-pod", tc.exit, "Error")
+			reconciler := &RepositoryScanReconciler{
+				Client: k8sClient, APIReader: k8sClient, Scheme: scheme,
+				ResultStore: &stubPoCResultStore{results: map[string][]byte{task.Name: []byte(tc.output)}},
+			}
+			if tc.output == "<missing>" {
+				reconciler.ResultStore = &stubPoCResultStore{}
+			}
+			artifact := &security.ValidationArtifact{Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, PoC: &tc.poc}
+			pending, got, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+			if err != nil || pending || got == nil || got.Status != tc.want || !strings.Contains(got.Reason, tc.reason) {
+				t.Fatalf("got pending=%v %+v err=%v, want %s with %q", pending, got, err, tc.want, tc.reason)
+			}
+		})
+	}
+}
+
+func TestSkippedPoCReceiptIsRetriedOnlyByANewerValidation(t *testing.T) {
+	checked := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	validation := func(offset time.Duration) *corev1alpha1.Task {
+		return &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(checked.Add(offset))}}
+	}
+	skipped := &security.ValidationPoCVerification{Status: pocVerifyStatusSkipped, CheckedAt: checked.Format(time.RFC3339)}
+	if !skippedPoCReceiptSuperseded(skipped, validation(time.Minute)) {
+		t.Fatal("a new validation must retry a skipped PoC")
+	}
+	if skippedPoCReceiptSuperseded(skipped, validation(-time.Minute)) {
+		t.Fatal("ingesting the original validation again must keep its receipt")
+	}
+	verified := &security.ValidationPoCVerification{Status: pocVerifyStatusVerified, CheckedAt: skipped.CheckedAt}
+	if skippedPoCReceiptSuperseded(verified, validation(time.Minute)) {
+		t.Fatal("a verified receipt must be kept")
 	}
 }

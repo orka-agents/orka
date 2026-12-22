@@ -175,7 +175,8 @@ const (
 
 	RepositoryValidationMaxOutputTailBytes = 4096
 
-	RepositoryValidationOutputTailFlag = "--output-tail-bytes"
+	RepositoryValidationOutputTailFlag  = "--output-tail-bytes"
+	VerificationCompactGoTestOutputFlag = "--compact-go-test-output"
 )
 
 const trueString = "true"

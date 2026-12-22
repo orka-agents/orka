@@ -553,7 +553,7 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	}
 	sourceBaselineSHA := strings.Repeat("1", 40)
 	patchedCommitSHA := strings.Repeat("b", 40)
-	opPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test ./...", patchVerifyTimeout)
+	opPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test -json ./...", patchVerifyTimeout)
 	opPatched := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: opPatchedName}, opPatched); err != nil {
 		t.Fatalf("expected operator patched verify task %s: %v", opPatchedName, err)
@@ -577,7 +577,7 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 		t.Fatal("expected controller verification receipt not to be saved while PoC plan is still pending")
 	}
 
-	pocBaseName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhaseBase, sourceBaselineSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
+	pocBaseName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhaseBase, sourceBaselineSHA, testPatchVerificationImage, "go test -json ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
 	pocBase := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: pocBaseName}, pocBase); err != nil {
 		t.Fatalf("expected PoC base verify task %s: %v", pocBaseName, err)
@@ -646,18 +646,18 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	}
 	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
 
-	pocCtrlName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, pocVerifyPhaseControl, sourceBaselineSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestControl", pocVerifyDefaultTimeout)
+	pocCtrlName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, pocVerifyPhaseControl, sourceBaselineSHA, testPatchVerificationImage, "go test -json ./pkg/auth -run TestControl", pocVerifyDefaultTimeout)
 	completeVerifyTaskAndIngest(t, ctx, fixture, task, pocCtrlName)
 	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
 
-	pocPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
+	pocPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test -json ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
 	pocPatched := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: pocPatchedName}, pocPatched); err != nil {
 		t.Fatalf("expected PoC patched verify task %s: %v", pocPatchedName, err)
 	}
 	pocPatched.UID = types.UID("poc-patched-uid")
 	pocPatched.Status.Phase = corev1alpha1.TaskPhaseSucceeded
-	saveVerificationOutput(t, fixture.store, pocPatched, "ok  example.com/pkg  0.01s")
+	saveVerificationOutput(t, fixture.store, pocPatched, string(goTestJSONRun("pass", "TestPoC")))
 	pocPatched.Status.JobName = "poc-patched-job"
 	pocPatched.Status.JobUID = "poc-patched-job-uid"
 	if err := fixture.reconciler.Update(ctx, pocPatched); err != nil {
@@ -903,10 +903,7 @@ func TestEvaluatePatchVerificationStepClassifiesBaseBuildFailureAndMissingDeps(t
 
 func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *testing.T) {
 	goImage := "ghcr.io/orka-agents/orka/verify-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	goProfile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoV1, goImage)
-	if err != nil {
-		t.Fatalf("BuiltinVerificationProfileTemplate failed: %v", err)
-	}
+	goProfile := verificationProfileFixture("go-v1", goImage)
 	catalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{goProfile})
 	if err != nil {
 		t.Fatalf("NewVerificationProfileCatalog failed: %v", err)
@@ -915,7 +912,7 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 	scan := &corev1alpha1.RepositoryScan{
 		Spec: corev1alpha1.RepositoryScanSpec{
 			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
-				Profile:               security.VerificationProfileGoV1,
+				Profile:               "go-v1",
 				RequireFailBeforePass: true,
 			},
 		},
@@ -924,7 +921,7 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 	if errMsg != "" {
 		t.Fatalf("unexpected error resolving go-v1 profile: %s", errMsg)
 	}
-	if step.profile != security.VerificationProfileGoV1 || step.image != goImage || step.harness != security.PoCHarnessGoTest || step.backend != security.VerificationBackendConfinedK8sJob {
+	if step.profile != "go-v1" || step.image != goImage || step.harness != security.PoCHarnessGoTest || step.backend != security.VerificationBackendConfinedK8sJob {
 		t.Fatalf("unexpected resolved step: %+v", step)
 	}
 	if gotPoCImage := effectivePoCVerificationImage(scan); gotPoCImage != "" {
@@ -935,29 +932,26 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 		t.Fatalf("expected missing catalog error, got %q", missingCatalogErr)
 	}
 	if conflictErr := validateRepositoryScanPatchVerificationSpecWithCatalog(&corev1alpha1.RepositoryScanPatchVerificationSpec{
-		Profile: security.VerificationProfileGoV1,
+		Profile: "go-v1",
 		Image:   goImage,
 	}, catalog); !strings.Contains(conflictErr, "mutually exclusive") {
 		t.Fatalf("expected mutual exclusivity error, got %q", conflictErr)
 	}
 
 	envtestImage := "ghcr.io/orka-agents/orka/verify-go-envtest@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-	envtestProfile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoEnvtestV1, envtestImage)
-	if err != nil {
-		t.Fatalf("BuiltinVerificationProfileTemplate(go-envtest-v1) failed: %v", err)
-	}
+	envtestProfile := verificationProfileFixture("go-envtest-v1", envtestImage)
 	envtestCatalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{goProfile, envtestProfile})
 	if err != nil {
 		t.Fatalf("NewVerificationProfileCatalog(envtest) failed: %v", err)
 	}
 	envtestStep, errMsg := resolvePatchVerificationStepFromSpec(&corev1alpha1.RepositoryScanPatchVerificationSpec{
-		Profile:               security.VerificationProfileGoEnvtestV1,
+		Profile:               "go-envtest-v1",
 		RequireFailBeforePass: true,
 	}, envtestCatalog)
 	if errMsg != "" {
 		t.Fatalf("unexpected error resolving go-envtest-v1: %s", errMsg)
 	}
-	if envtestStep.backend != security.VerificationBackendEnvtestK8sJob || envtestStep.image != envtestImage || envtestStep.profile != security.VerificationProfileGoEnvtestV1 {
+	if envtestStep.backend != security.VerificationBackendEnvtestK8sJob || envtestStep.image != envtestImage || envtestStep.profile != "go-envtest-v1" {
 		t.Fatalf("unexpected resolved envtest step: %+v", envtestStep)
 	}
 
@@ -1005,10 +999,7 @@ func TestProfilePlatformSchedulingAndTaskIdentityInPatchAndPrePushVerification(t
 
 	makeCatalog := func(platform string) *security.VerificationProfileCatalog {
 		t.Helper()
-		profile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoV1, goImage)
-		if err != nil {
-			t.Fatalf("BuiltinVerificationProfileTemplate failed: %v", err)
-		}
+		profile := verificationProfileFixture("go-v1", goImage)
 		profile.Platform = platform
 		catalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{profile})
 		if err != nil {
@@ -1023,7 +1014,7 @@ func TestProfilePlatformSchedulingAndTaskIdentityInPatchAndPrePushVerification(t
 			RepoURL: "https://github.com/orka-agents/example",
 			Branch:  "main",
 			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
-				Profile: security.VerificationProfileGoV1,
+				Profile: "go-v1",
 			},
 		},
 	}
@@ -1329,4 +1320,18 @@ func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing
 	if goZeroTestsAssessment.Classification != security.VerificationFailureClassZeroTests {
 		t.Fatalf("go zero tests classification = %q, want %q", goZeroTestsAssessment.Classification, security.VerificationFailureClassZeroTests)
 	}
+}
+
+func verificationProfileFixture(name, image string) security.VerificationProfile {
+	profile := security.VerificationProfile{
+		Name: name, Language: "go", Harness: security.PoCHarnessGoTest, Backend: security.VerificationBackendConfinedK8sJob,
+		Image: image, Command: "go test -json -mod=vendor ./...", Platform: "linux/amd64",
+	}
+	switch name {
+	case "go-envtest-v1":
+		profile.Backend = security.VerificationBackendEnvtestK8sJob
+	case "rust-v1":
+		profile.Language, profile.Harness, profile.Command = "rust", security.PoCHarnessCargoTest, "cargo test --offline"
+	}
+	return profile
 }

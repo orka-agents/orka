@@ -1,0 +1,99 @@
+package security
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestClassifyOpaqueCommandUsesRecognizedTestEvidence(t *testing.T) {
+	goFail := "--- FAIL: TestX (0.00s)\n    x_test.go:5: got 1\nFAIL\nFAIL\texample.com/x\t0.1s\n"
+	makeTail := "make: *** [Makefile:2: test] Error 1\n"
+	for name, tc := range map[string]struct {
+		code   int
+		stdout string
+		class  string
+		proof  bool
+	}{
+		"make with a failing go test":         {2, goFail + makeTail, VerificationFailureClassAssertionFailed, true},
+		"make with other passing packages":    {2, "ok  \texample.com/a\t0.1s\n" + goFail + makeTail, VerificationFailureClassAssertionFailed, true},
+		"make with a failing pytest":          {2, "1 failed, 3 passed in 0.10s\n" + makeTail, VerificationFailureClassAssertionFailed, true},
+		"make with a failing cargo test":      {2, "running 1 test\ntest a::b ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n" + makeTail, VerificationFailureClassAssertionFailed, true},
+		"make with a compile error":           {2, "# example.com/x\nx.go:3:1: undefined: y\nFAIL\texample.com/x [build failed]\n" + makeTail, VerificationFailureClassBuildFailed, false},
+		"make with failure and compile error": {2, goFail + "FAIL\texample.com/z [build failed]\n" + makeTail, VerificationFailureClassBuildFailed, false},
+		"make without the target":             {2, "make: *** No rule to make target 'test'.  Stop.\n", VerificationFailureClassUnknownNonZero, false},
+		"make with a missing module":          {2, "x.go:3:8: no required module provides package example.com/y\n" + makeTail, VerificationFailureClassMissingDeps, false},
+		"opaque exit 1 stays accepted":        {1, "", VerificationFailureClassAssertionFailed, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := ClassifyVerificationExit(VerificationExitInput{Command: "make test", ExitCode: &tc.code, Stdout: tc.stdout})
+			if got.Classification != tc.class || got.ValidAssertionProof != tc.proof {
+				t.Fatalf("got %+v, want class %s proof %v", got, tc.class, tc.proof)
+			}
+		})
+	}
+}
+
+func TestClassifyGoTestCrashExplainsHowToProveIt(t *testing.T) {
+	one := 1
+	for name, stdout := range map[string]string{
+		"json":  `{"Action":"start","Package":"x"}` + "\n" + `{"Action":"run","Package":"x","Test":"TestA"}` + "\n" + `{"Action":"output","Package":"x","Test":"TestA","Output":"panic: assignment to entry in nil map\n"}` + "\n" + `{"Action":"fail","Package":"x"}` + "\n",
+		"fatal": `{"Action":"start","Package":"x"}` + "\n" + `{"Action":"run","Package":"x","Test":"TestA"}` + "\n" + `{"Action":"output","Package":"x","Test":"TestA","Output":"fatal error: stack overflow\n"}` + "\n" + `{"Action":"fail","Package":"x"}` + "\n",
+		"plain": "panic: assignment to entry in nil map\n\ngoroutine 19 [running]:\nFAIL\tx\t0.005s\nFAIL\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := ClassifyVerificationExit(VerificationExitInput{Harness: PoCHarnessGoTest, Command: "go test ./...", ExitCode: &one, Stdout: stdout})
+			if got.Classification != VerificationFailureClassSetupFailed || got.ValidAssertionProof || !strings.Contains(got.Message, "subprocess") {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestClassifyRequiresVisibleGoTestPass(t *testing.T) {
+	zero := 0
+	for name, tc := range map[string]struct {
+		stdout  string
+		require bool
+		class   string
+	}{
+		"package result only":          {"ok  \texample.com/x\t0.1s\n", true, VerificationFailureClassUnavailable},
+		"package result not required":  {"ok  \texample.com/x\t0.1s\n", false, VerificationFailureClassPassed},
+		"verbose pass":                 {"--- PASS: TestX (0.00s)\nPASS\nok  \texample.com/x\t0.1s\n", true, VerificationFailureClassPassed},
+		"verbose skip":                 {"--- SKIP: TestX (0.00s)\nPASS\nok  \texample.com/x\t0.1s\n", true, VerificationFailureClassZeroTests},
+		"json pass":                    {`{"Action":"run","Package":"x","Test":"T"}` + "\n" + `{"Action":"pass","Package":"x","Test":"T"}` + "\n" + `{"Action":"pass","Package":"x"}`, true, VerificationFailureClassPassed},
+		"json skip of the only test":   {`{"Action":"run","Package":"x","Test":"T"}` + "\n" + `{"Action":"skip","Package":"x","Test":"T"}` + "\n" + `{"Action":"pass","Package":"x"}`, true, VerificationFailureClassZeroTests},
+		"json stream cut at the limit": {`{"Action":"run","Package":"x","Test":"T"}` + "\n" + `{"Action":"pass","Package":"x","Test":"T"}` + "\n[truncated]", true, VerificationFailureClassSetupFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := ClassifyVerificationExit(VerificationExitInput{
+				Harness: PoCHarnessGoTest, Command: "go test ./...", Succeeded: true, ExitCode: &zero, Stdout: tc.stdout, RequireTestPass: tc.require,
+			})
+			if got.Classification != tc.class {
+				t.Fatalf("got %+v, want %s", got, tc.class)
+			}
+		})
+	}
+}
+
+func TestWithGoTestJSON(t *testing.T) {
+	for command, want := range map[string]string{
+		"go test ./...":                         "go test -json ./...",
+		" go test ./a -run 'TestX|TestY' ":      " go test ./a -run 'TestX|TestY' ",
+		"go test ./a -run TestX":                "go test -json ./a -run TestX",
+		"go test":                               "go test -json",
+		"go test -json ./...":                   "go test -json ./...",
+		"go test --json=true ./...":             "go test --json=true ./...",
+		"go test -c ./a":                        "go test -c ./a",
+		"go test ./json/...":                    "go test -json ./json/...",
+		"go test ./a && go test ./b":            "go test ./a && go test ./b",
+		"go tests ./a":                          "go tests ./a",
+		"make test":                             "make test",
+		"sh -c 'go test ./...'":                 "sh -c 'go test ./...'",
+		"CGO_ENABLED=0 go test ./...":           "CGO_ENABLED=0 go test ./...",
+		"go test ./a -run TestX -args --custom": "go test ./a -run TestX -args --custom",
+	} {
+		if got := WithGoTestJSON(command); got != want {
+			t.Errorf("WithGoTestJSON(%q) = %q, want %q", command, got, want)
+		}
+	}
+}

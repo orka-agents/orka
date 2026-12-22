@@ -59,6 +59,7 @@ type ValidationPoCVerification struct {
 	PoCTriggered    *bool  `json:"poc_triggered,omitempty"`
 	ControlPassed   *bool  `json:"control_passed,omitempty"`
 	Reason          string `json:"reason,omitempty"`
+	CheckedAt       string `json:"checked_at,omitempty"`
 }
 
 const (

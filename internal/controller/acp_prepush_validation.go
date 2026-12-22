@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -30,6 +31,7 @@ const (
 	prePushDeltaWaitTimeout         = 30 * time.Minute
 	prePushValidationInvalidReason  = "PrePushPatchValidationInvalid"
 	prePushValidationConflictReason = "PrePushPatchValidationConflict"
+	prePushResolverFailedReason     = "PrePushDependencyResolutionFailed"
 	prePushValidationFailedReason   = "PrePushPatchValidationFailed"
 )
 
@@ -193,7 +195,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		return err
 	}
 
-	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, step.harness, false)
+	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, prePushExpectation{harness: step.harness, requireTestPass: step.requireFailBeforePass})
 }
 
 func (d *ACPDispatcher) runPrePushBaselineVerification(
@@ -258,7 +260,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 	if err != nil {
 		return err
 	}
-	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, step.harness, true)
+	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, prePushExpectation{harness: step.harness, expectNonZeroExit: true})
 }
 
 func applyVerificationPlatformExecution(task *corev1alpha1.Task, platform string) {
@@ -345,10 +347,35 @@ func (d *ACPDispatcher) runPrePushDependencyResolution(
 			digest,
 			spec.ResolverImage,
 			spec.BundleClaimName,
+			desired.Spec.Args[0],
 			effectiveDependencyResolverTimeout(spec),
 		)
 	}
 	desired.Spec.Workspace = workspace.DeepCopy()
+	baseName := desired.Name
+	for attempt := range dependencyResolverMaxAttempts {
+		task := desired.DeepCopy()
+		task.Name = dependencyResolverAttemptName(baseName, attempt)
+		err = d.runPrePushDependencyResolverTask(ctx, scan, patchTask, task, delta)
+		failure, ok := errors.AsType[*acpDeliveryError](err)
+		if !ok || failure.reason != prePushResolverFailedReason {
+			break
+		}
+		failure.reason = prePushValidationFailedReason
+	}
+	if err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
+func (d *ACPDispatcher) runPrePushDependencyResolverTask(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	patchTask *corev1alpha1.Task,
+	desired *corev1alpha1.Task,
+	delta *harnessv2.WorkspaceDeltaDescriptor,
+) error {
 	if delta != nil && delta.Artifact != nil {
 		capabilitySecretName := desired.Name + "-delta-cap"
 		now := time.Now().UTC()
@@ -362,10 +389,10 @@ func (d *ACPDispatcher) runPrePushDependencyResolution(
 		}
 		authz, err := artifactcap.Issue(d.ArtifactCapabilitySecret, binding, now, prePushDeltaCapabilityTTL)
 		if err != nil {
-			return "", fmt.Errorf("issue pre-push dependency resolver delta download capability: %w", err)
+			return fmt.Errorf("issue pre-push dependency resolver delta download capability: %w", err)
 		}
 		if err := d.ArtifactReservations.Reserve(ctx, binding, now.Add(prePushDeltaCapabilityTTL+artifactcap.MaxClockSkew)); err != nil {
-			return "", fmt.Errorf("reserve pre-push dependency resolver delta download capability: %w", err)
+			return fmt.Errorf("reserve pre-push dependency resolver delta download capability: %w", err)
 		}
 		desired.Annotations[labels.AnnotationValidationDeltaDigest] = delta.Artifact.Digest
 		desired.Annotations[labels.AnnotationValidationDeltaSize] = strconv.FormatInt(delta.Artifact.SizeBytes, 10)
@@ -373,18 +400,15 @@ func (d *ACPDispatcher) runPrePushDependencyResolution(
 		desired.Annotations[labels.AnnotationValidationDeltaRequestDigest] = authz.RequestDigest
 		desired.Annotations[labels.AnnotationValidationDeltaCapabilitySecret] = capabilitySecretName
 		if err := d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability); err != nil {
-			return "", err
+			return err
 		}
 		defer d.cleanupPrePushDeltaCapabilitySecret(context.WithoutCancel(ctx), scan, capabilitySecretName)
 	}
 	ensured, err := d.ensurePrePushValidationTask(ctx, scan, desired)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if err := d.waitForPrePushDeltaValidation(ctx, scan, desired, ensured.UID, "", false); err != nil {
-		return "", err
-	}
-	return digest, nil
+	return d.waitForPrePushDeltaValidation(ctx, scan, desired, ensured.UID, prePushExpectation{})
 }
 
 func (r *TaskReconciler) isVerifiedPrePushPatchVerifyTask(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
@@ -665,13 +689,18 @@ func (d *ACPDispatcher) cleanupPrePushDeltaCapabilitySecret(ctx context.Context,
 	_ = d.Client.Delete(ctx, existing)
 }
 
+type prePushExpectation struct {
+	harness           string
+	expectNonZeroExit bool
+	requireTestPass   bool
+}
+
 func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
 	desired *corev1alpha1.Task,
 	expectedUID types.UID,
-	harness string,
-	expectNonZeroExit bool,
+	expected prePushExpectation,
 ) error {
 	waitCtx, cancel := context.WithTimeout(ctx, prePushDeltaWaitTimeout)
 	defer cancel()
@@ -704,10 +733,14 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 				if msg == "" {
 					msg = "pre-push dependency resolution failed before publication"
 				}
+				var reason corev1alpha1.TaskDeliveryReason = prePushResolverFailedReason
+				if current.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+					reason = prePushValidationFailedReason
+				}
 				return &acpDeliveryError{
 					state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 					outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-					reason:  prePushValidationFailedReason,
+					reason:  reason,
 					message: msg,
 				}
 			}
@@ -745,8 +778,8 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 				}
 				stdout = string(raw)
 			}
-			if expectNonZeroExit {
-				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, harness, stdout) {
+			if expected.expectNonZeroExit {
+				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, expected.harness, stdout) {
 					return nil
 				}
 				return &acpDeliveryError{
@@ -759,11 +792,12 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 				exitCode := 0
 				assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
-					Harness:   harness,
-					Command:   strings.Join(current.Spec.Args, " "),
-					Succeeded: true,
-					ExitCode:  &exitCode,
-					Stdout:    stdout,
+					Harness:         expected.harness,
+					Command:         strings.Join(current.Spec.Args, " "),
+					Succeeded:       true,
+					ExitCode:        &exitCode,
+					Stdout:          stdout,
+					RequireTestPass: expected.requireTestPass,
 				})
 				if assessment.Classification != security.VerificationFailureClassPassed {
 					return &acpDeliveryError{

@@ -72,7 +72,7 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 			Branch:  "main",
 			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
 				Image:   testPatchVerificationImage,
-				Command: "go test ./...",
+				Command: "go test -json ./...",
 			},
 		},
 	}
@@ -148,7 +148,7 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 					Type:     corev1alpha1.TaskTypeContainer,
 					Image:    testPatchVerificationImage,
 					Command:  []string{patchVerifyShell, "-c"},
-					Args:     []string{"go test ./..."},
+					Args:     []string{"go test -json ./..."},
 					Timeout:  &timeout,
 					Priority: &priority,
 					Workspace: &corev1alpha1.WorkspaceConfig{
@@ -296,7 +296,7 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 				Type:     corev1alpha1.TaskTypeContainer,
 				Image:    testPatchVerificationImage,
 				Command:  []string{patchVerifyShell, "-c"},
-				Args:     []string{"go test ./..."},
+				Args:     []string{"go test -json ./..."},
 				Timeout:  &timeout,
 				Priority: &priority,
 				Workspace: &corev1alpha1.WorkspaceConfig{
@@ -363,7 +363,7 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 				Type:     corev1alpha1.TaskTypeContainer,
 				Image:    testPatchVerificationImage,
 				Command:  []string{patchVerifyShell, "-c"},
-				Args:     []string{"go test ./..."},
+				Args:     []string{"go test -json ./..."},
 				Timeout:  &timeout,
 				Priority: &priority,
 				Workspace: &corev1alpha1.WorkspaceConfig{
@@ -461,7 +461,7 @@ func TestJobBuilderAddsDeltaApplyInitContainerBeforeNetworkGate(t *testing.T) {
 			Type:    corev1alpha1.TaskTypeContainer,
 			Image:   testPatchVerificationImage,
 			Command: []string{patchVerifyShell, "-c"},
-			Args:    []string{"go test ./..."},
+			Args:    []string{"go test -json ./..."},
 			Workspace: &corev1alpha1.WorkspaceConfig{
 				Intent:  corev1alpha1.WorkspaceIntentRead,
 				GitRepo: "https://github.com/orka-agents/example",
@@ -561,8 +561,8 @@ func TestValidateSecurityPatchDeltaBeforePublicationDependencyResolution(t *test
 		t.Fatalf("expected distinct baseline and delta dependency bundle digests, got %q", baseBundleDigest)
 	}
 
-	baseDepTaskName := dependencyResolverTaskName(scan.Name, "prepush-base", baseSHA+"@"+string(patchTask.UID), depSpec.Ecosystem, baseBundleDigest, depSpec.ResolverImage, depSpec.BundleClaimName, effectiveDependencyResolverTimeout(depSpec))
-	patchedDepTaskName := dependencyResolverTaskName(scan.Name, "prepush", baseSHA+"+"+deltaDigest+"@"+string(patchTask.UID), depSpec.Ecosystem, patchedBundleDigest, depSpec.ResolverImage, depSpec.BundleClaimName, effectiveDependencyResolverTimeout(depSpec))
+	baseDepTaskName := dependencyResolverTaskName(scan.Name, "prepush-base", baseSHA+"@"+string(patchTask.UID), depSpec.Ecosystem, baseBundleDigest, depSpec.ResolverImage, depSpec.BundleClaimName, resolverScriptFixture(t, depSpec, baseBundleDigest), effectiveDependencyResolverTimeout(depSpec))
+	patchedDepTaskName := dependencyResolverTaskName(scan.Name, "prepush", baseSHA+"+"+deltaDigest+"@"+string(patchTask.UID), depSpec.Ecosystem, patchedBundleDigest, depSpec.ResolverImage, depSpec.BundleClaimName, resolverScriptFixture(t, depSpec, patchedBundleDigest), effectiveDependencyResolverTimeout(depSpec))
 	baseVerifyTaskName := prePushDeltaValidationTaskNameWithBindings(scan.Name, patchTask.Name, "base", baseSHA, patchTask.Spec.Workspace.GitRepo, patchTask.Spec.Workspace.SubPath, "", testPatchVerificationImage, "go test -json ./...", "", "", depSpec.BundleClaimName, depSpec.Ecosystem, baseBundleDigest)
 	patchedVerifyTaskName := prePushDeltaValidationTaskNameWithBindings(scan.Name, patchTask.Name, "patched", baseSHA, patchTask.Spec.Workspace.GitRepo, patchTask.Spec.Workspace.SubPath, deltaDigest, testPatchVerificationImage, "go test -json ./...", "", "", depSpec.BundleClaimName, depSpec.Ecosystem, patchedBundleDigest)
 
@@ -668,7 +668,7 @@ func TestValidateSecurityPatchDeltaBeforePublicationDependencyResolution(t *test
 	})
 
 	t.Run("resolver failure blocks verification and publication", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(scan, patchTask).Build()
 		dispatcher := &ACPDispatcher{
@@ -682,18 +682,21 @@ func TestValidateSecurityPatchDeltaBeforePublicationDependencyResolution(t *test
 		go func() {
 			done <- dispatcher.validateSecurityPatchDeltaBeforePublication(ctx, patchTask, harnessv2.WorkspaceBaseline{Revision: baseSHA}, deltaDesc)
 		}()
-		var baseDep corev1alpha1.Task
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			if err := cl.Get(ctx, types.NamespacedName{Namespace: "default", Name: baseDepTaskName}, &baseDep); err == nil {
-				baseDep.Status.Phase = corev1alpha1.TaskPhaseFailed
-				baseDep.Status.Message = "mirror 404"
-				if err := cl.Status().Update(ctx, &baseDep); err != nil {
-					t.Fatalf("update base dep status: %v", err)
+		for attempt := range dependencyResolverMaxAttempts {
+			name := dependencyResolverAttemptName(baseDepTaskName, attempt)
+			var baseDep corev1alpha1.Task
+			deadline := time.Now().Add(5 * time.Second)
+			for cl.Get(ctx, types.NamespacedName{Namespace: "default", Name: name}, &baseDep) != nil {
+				if time.Now().After(deadline) {
+					t.Fatalf("resolver attempt %d was not created", attempt)
 				}
-				break
+				time.Sleep(10 * time.Millisecond)
 			}
-			time.Sleep(10 * time.Millisecond)
+			baseDep.Status.Phase = corev1alpha1.TaskPhaseFailed
+			baseDep.Status.Message = "mirror 404"
+			if err := cl.Status().Update(ctx, &baseDep); err != nil {
+				t.Fatalf("update base dep status: %v", err)
+			}
 		}
 		err := <-done
 		var deliveryErr *acpDeliveryError
@@ -705,4 +708,13 @@ func TestValidateSecurityPatchDeltaBeforePublicationDependencyResolution(t *test
 			t.Fatalf("expected verification task %q not to be created after resolver failure", baseVerifyTaskName)
 		}
 	})
+}
+
+func resolverScriptFixture(t *testing.T, spec *corev1alpha1.RepositoryScanDependencyResolutionSpec, digest string) string {
+	t.Helper()
+	script, err := security.BuildHookFreeDependencyResolverScript(spec.Ecosystem, spec.MirrorURL, security.DependencyBundleSubDir(digest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return script
 }

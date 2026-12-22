@@ -816,16 +816,8 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {
-				sandboxMode := repositoryMonitorValidationSandboxWorkerMode
-				if usesEnvtestSandbox(task) {
-					sandboxMode = repositoryMonitorValidationLoopbackSandboxWorkerMode
-				}
-				wrapped := make([]string, 0, 1+len(container.Command)+len(container.Args))
-				wrapped = append(wrapped, sandboxMode)
-				wrapped = append(wrapped, container.Command...)
-				wrapped = append(wrapped, container.Args...)
 				container.Command = []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
-				container.Args = wrapped
+				container.Args = verificationSandboxArgs(task)
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			}
