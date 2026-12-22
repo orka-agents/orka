@@ -594,6 +594,9 @@ func (s *Service) AdmitEvent(ctx context.Context, namespace, gatewayName, author
 	if !protocol.ConstantTimeBearerEqual(protocol.BearerToken(authorization), inbound.Token) {
 		return nil, &HTTPError{Code: http.StatusUnauthorized, Message: "invalid gateway bearer token"}
 	}
+	if !compatibleChatGateway(object) {
+		return nil, &HTTPError{Code: http.StatusServiceUnavailable, Message: replyDenied}
+	}
 	eventEnvelope, err := protocol.DecodeEvent(body)
 	if err != nil {
 		return nil, &HTTPError{Code: http.StatusBadRequest, Message: protocol.SanitizeMessage(err.Error(), 1024)}
@@ -651,9 +654,6 @@ func (s *Service) AdmitEvent(ctx context.Context, namespace, gatewayName, author
 		return s.admitRejectedEvent(ctx, baseEvent, rejection)
 	}
 
-	if !compatibleChatGateway(object) {
-		return nil, &HTTPError{Code: http.StatusServiceUnavailable, Message: replyDenied}
-	}
 	if checkedGateway(object) && (eventEnvelope.EventType != protocol.EventTypeText || eventEnvelope.ThreadID == "" || eventEnvelope.ReplyTarget == "" || !checkedBindingAllowed(binding)) {
 		return nil, &HTTPError{Code: http.StatusForbidden, Message: replyDenied}
 	}

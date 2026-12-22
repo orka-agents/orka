@@ -364,9 +364,15 @@ func TestCheckedDeliveryIncompatiblePairBlocksIngress(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s, db, adapter := newCheckedDeliveryService(t)
 			updateMessageGateway(t, s, tt.update)
-			_, err := s.AdmitEvent(t.Context(), "default", "chat", "Bearer inbound-token", checkedDeliveryEventBody(t, "user-1"))
-			var httpErr *HTTPError
-			require.ErrorAs(t, err, &httpErr)
+			for _, sender := range []string{"user-1", "user-2"} {
+				_, err := s.AdmitEvent(t.Context(), "default", "chat", "Bearer inbound-token", checkedDeliveryEventBody(t, sender))
+				var httpErr *HTTPError
+				require.ErrorAs(t, err, &httpErr)
+				require.Equal(t, http.StatusServiceUnavailable, httpErr.Code)
+			}
+			deliveries, err := db.ListGatewayDeliveries(t.Context(), store.GatewayDeliveryFilter{Namespace: "default"})
+			require.NoError(t, err)
+			require.Empty(t, deliveries)
 			events, err := db.ListGatewayEvents(t.Context(), store.GatewayEventFilter{Namespace: "default"})
 			require.NoError(t, err)
 			require.Empty(t, events)
