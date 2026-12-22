@@ -8,10 +8,12 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -285,5 +287,43 @@ func TestEffectivePatchVerificationPlansPropagatesDependencyResolutionToSeparate
 	}
 	if !plans[1].fromPoC || plans[1].dependencyResolution == nil || plans[1].dependencyResolution.BundleClaimName != depSpec.BundleClaimName {
 		t.Fatalf("expected separate PoC plan to inherit dependencyResolution policy, got %+v", plans[1])
+	}
+}
+
+func TestRequireApprovedDependencyBundleClaim(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	claim := func(name string, claimLabels map[string]string) *corev1.PersistentVolumeClaim {
+		return &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "tenant-a", Labels: claimLabels}}
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		claim("orka-store", nil),
+		claim("bundles", map[string]string{labels.LabelDependencyBundles: "true"}),
+	).Build()
+	reconciler := &TaskReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: "tenant-a", UID: "scan-uid"},
+		Spec:       corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/orka-agents/example", Branch: "main"},
+	}
+	for name, approved := range map[string]bool{"bundles": true, "orka-store": false, "missing": false} {
+		t.Run(name, func(t *testing.T) {
+			spec := &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+				Ecosystem: security.DependencyEcosystemGoMod, MirrorURL: "https://proxy.internal.example",
+				ResolverImage: testPatchVerificationImage, BundleClaimName: name,
+			}
+			resolver, digest, err := buildDesiredDependencyResolverTask(scan, spec, patchVerifyPhaseBase, strings.Repeat("a", 40), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			verify := buildDesiredPatchVerifyTask(scan, &corev1alpha1.Task{}, &store.Finding{ID: "fnd"}, patchVerifyPhaseBase,
+				strings.Repeat("a", 40), testPatchVerificationImage, "go test ./...", 0, false)
+			applyDependencyBundleAnnotations(verify, spec, digest)
+			for _, task := range []*corev1alpha1.Task{resolver, verify} {
+				err := reconciler.requireApprovedDependencyBundleClaim(ctx, task)
+				if approved != (err == nil) || (err != nil && !errors.Is(err, errDependencyBundleClaimNotApproved)) {
+					t.Fatalf("stage %s claim %s: err = %v, want approved %v", task.Labels[labels.LabelSecurityStage], name, err, approved)
+				}
+			}
+		})
 	}
 }

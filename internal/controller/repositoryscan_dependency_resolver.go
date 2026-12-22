@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -249,6 +250,30 @@ func (r *RepositoryScanReconciler) ensureDependencyBundleResolved(
 		return false, digest, fmt.Sprintf("dependency resolution failed (%s): %s", security.VerificationFailureClassMissingDeps, msg), nil
 	}
 	return false, digest, "", nil
+}
+
+var errDependencyBundleClaimNotApproved = errors.New("dependency bundle PersistentVolumeClaim is not approved")
+
+func (r *TaskReconciler) requireApprovedDependencyBundleClaim(ctx context.Context, task *corev1alpha1.Task) error {
+	if !isRepositoryScanDependencyResolverTask(task) && !isRepositoryScanPatchVerifyTask(task) && !isRepositoryScanPoCVerifyTask(task) {
+		return nil
+	}
+	name := strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim])
+	if name == "" {
+		return nil
+	}
+	claim := &corev1.PersistentVolumeClaim{}
+	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: name}, claim); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("%w: PersistentVolumeClaim %q does not exist", errDependencyBundleClaimNotApproved, name)
+		}
+		return fmt.Errorf("read dependency bundle PersistentVolumeClaim %q: %w", name, err)
+	}
+	if claim.Labels[labels.LabelDependencyBundles] != scheduledRunLabelValue {
+		return fmt.Errorf("%w: label PersistentVolumeClaim %q with %s=%s to dedicate it to dependency bundles",
+			errDependencyBundleClaimNotApproved, name, labels.LabelDependencyBundles, scheduledRunLabelValue)
+	}
+	return nil
 }
 
 func (b *JobBuilder) applyDependencyResolutionVolumes(job *batchv1.Job, task *corev1alpha1.Task) error {
