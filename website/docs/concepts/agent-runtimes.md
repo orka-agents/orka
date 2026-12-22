@@ -474,8 +474,9 @@ The ACP child may edit the materialized checkout, but its Git configuration, ref
 6. independently verifies the remote ref with the target-read credential;
 7. reconciles a pull request with the forge-only credential when `createPR: true`.
 
-At reservation, Orka freezes the selected Secret UID/resourceVersion and key for
-each role. The credential broker releases a value only to the
+When an attempt is queued, Orka freezes the selected Secret UID, key, and
+authority for each role; [Rotating workspace credentials](../reference/resources.md#rotating-workspace-credentials)
+lists which later rewrites it accepts. The credential broker releases a value only to the
 Workspace/Publisher for the exact active operation. No Git or forge credential
 enters the runtime Pod. Branch push is the minimum durable delivery;
 pull-request reconciliation is opt-in.
@@ -490,7 +491,7 @@ Every `spec.workspace` field, with defaults, is in the
 
 ## Pull request text
 
-Pull-request text comes from the frozen Task spec and prompt, never from files or output produced by the agent. Orka rejects secret-like titles and bodies at runtime before publication, including prompt-derived titles. Orka reserves comments beginning with `<!-- orka.publisher.pr-` for reconciliation. Remove these comments when copying an existing PR body into `prBody`. The publisher keeps the original title and body when reconciling an existing pull request. A continuation does not overwrite a person's edits.
+Pull-request titles and descriptions come from the frozen Task spec and prompt. To publish the final Task result as a separate comment, opt in to [pull request comments](../guides/publication-comments.md). Orka rejects secret-like titles and bodies at runtime before publication, including prompt-derived titles. Orka reserves comments beginning with `<!-- orka.publisher.pr-` for reconciliation. Remove these comments when copying an existing PR body into `prBody`. The publisher keeps the original title and body when reconciling an existing pull request. A continuation does not overwrite a person's edits.
 
 `prTitle` and `prBody` apply only when `createPR: true`. Supplying presentation text alone does not request a pull request; it can remain configured on branch-only Tasks.
 

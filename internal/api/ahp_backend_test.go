@@ -3669,3 +3669,68 @@ func TestAHPToolCallStartsDescribedAndAvoidsTypedNamesWithoutInput(t *testing.T)
 	require.JSONEq(t, string(command), string(turn.tools["bash-2"].input))
 	require.Empty(t, turn.heldTools)
 }
+
+func TestAHPTurnTextBoundsAndPartReset(t *testing.T) {
+	t.Parallel()
+	turn := ahpTurn{ctx: t.Context(), emit: &ahpActionsEmitter{}}
+	var text strings.Builder
+	for _, delta := range []string{strings.Repeat("界", 1365), "α", "β", strings.Repeat("🐳", 2048), "end"} {
+		turn.text(delta)
+		text.WriteString(delta)
+		require.Equal(t, ahpTail(text.String(), ahpExchangeMax), string(turn.reply))
+		require.Equal(t, ahpTail(text.String(), ahpFailureTextMax), string(turn.lastText))
+		require.Equal(t, text.String(), turn.partText.String())
+	}
+	turn.text(strings.Repeat("a", ahpPartCompareMax-text.Len()))
+	require.False(t, turn.partOver)
+	turn.text("x")
+	turn.text("y")
+	require.True(t, turn.partOver)
+	require.Zero(t, turn.partText.Len())
+	turn.thought("thinking")
+	turn.text("next")
+	require.False(t, turn.partOver)
+	require.Equal(t, "next", turn.partText.String())
+	require.Equal(t, "next", string(turn.lastText))
+	require.Equal(t, strings.Repeat("a", ahpExchangeMax-6)+"xynext", string(turn.reply))
+}
+
+func TestAHPTurnStoredAnswerReplacesTheStreamedReply(t *testing.T) {
+	t.Parallel()
+	db, err := sqlite.NewDB(":memory:")
+	require.NoError(t, err)
+	results := sqlite.NewStore(db, ":memory:")
+	require.NoError(t, results.SaveResult(t.Context(), ahpTestNamespace, "turn-task", []byte("  the whole answer \n")))
+	turn := &ahpTurn{b: &ahpBackend{h: &Handlers{resultStore: results}}, ctx: t.Context(), emit: &ahpActionsEmitter{}}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ahpTestNamespace, Name: "turn-task"},
+		Status:     corev1alpha1.TaskStatus{ResultRef: &corev1alpha1.ResultReference{Available: true}},
+	}
+
+	turn.text("earlier text")
+	require.Equal(t, "earlier text", turn.partText.String())
+	turn.thought("thinking")
+	turn.text("the whole answer")
+	turn.lagged = true
+	turn.showStoredAnswer(task)
+	require.Equal(t, "the whole answer", string(turn.reply))
+	require.Equal(t, "the whole answer", turn.partText.String())
+	require.Equal(t, "the whole answer", string(turn.lastText))
+}
+
+func TestAHPReportedTokenCountsLeaveMissingCountsUnset(t *testing.T) {
+	input, output := ahpReportedTokenCounts(harnessv2.UsageUpdate{OutputTokens: 7, MissingInputTokens: true})
+	require.Nil(t, input)
+	require.NotNil(t, output)
+	require.Equal(t, int64(7), *output)
+
+	input, output = ahpReportedTokenCounts(harnessv2.UsageUpdate{InputTokens: 9, MissingOutputTokens: true})
+	require.NotNil(t, input)
+	require.Equal(t, int64(9), *input)
+	require.Nil(t, output)
+
+	input, output = ahpReportedTokenCounts(harnessv2.UsageUpdate{InputTokens: 9})
+	require.NotNil(t, input)
+	require.NotNil(t, output)
+	require.Equal(t, int64(0), *output)
+}

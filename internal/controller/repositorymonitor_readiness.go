@@ -20,15 +20,16 @@ import (
 )
 
 const (
-	repositoryMonitorStatusPending        = "pending"
-	repositoryMonitorStatusSuccess        = "success"
-	repositoryMonitorStatusFailure        = "failure"
-	repositoryMonitorStatusSubmitting     = "submitting"
-	repositoryMonitorMergeableStateBehind = "behind"
-	repositoryMonitorMergeableStateDirty  = "dirty"
-	repositoryMonitorReadinessOperation   = "readiness_status"
-	repositoryMonitorReadinessTargetKind  = "commit"
-	repositoryMonitorReadinessSuccess     = "Orka workflow evidence is current. GitHub controls required approvals and merging."
+	repositoryMonitorStatusPending                = "pending"
+	repositoryMonitorStatusSuccess                = "success"
+	repositoryMonitorStatusFailure                = "failure"
+	repositoryMonitorStatusSubmitting             = "submitting"
+	repositoryMonitorMergeableStateBehind         = "behind"
+	repositoryMonitorMergeableStateDirty          = "dirty"
+	repositoryMonitorReadinessOperation           = "readiness_status"
+	repositoryMonitorReadinessTargetKind          = "commit"
+	repositoryMonitorReadinessSuccess             = "Orka workflow evidence is current. GitHub controls required approvals and merging."
+	repositoryMonitorReadinessEvidenceUnavailable = "Waiting to verify current review and validation evidence."
 )
 
 func repositoryMonitorReadinessContext(monitor *corev1alpha1.RepositoryMonitor) string {
@@ -220,14 +221,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 	}
 	valid, err := r.repositoryMonitorValidationAllowsAutomerge(ctx, monitor, item, pr.HeadSHA)
 	if err != nil {
-		return "", "", err
+		return repositoryMonitorStatusPending, repositoryMonitorReadinessEvidenceUnavailable, err
 	}
 	if !valid {
 		return repositoryMonitorStatusFailure, "Required validation evidence is unavailable or stale.", nil
 	}
 	fresh, err := r.repositoryMonitorReviewedHeadFresh(ctx, monitor, item, pr.HeadSHA)
 	if err != nil {
-		return "", "", err
+		return repositoryMonitorStatusPending, repositoryMonitorReadinessEvidenceUnavailable, err
 	}
 	if !fresh {
 		return repositoryMonitorStatusPending, "Waiting for fresh review evidence.", nil
@@ -315,7 +316,7 @@ func repositoryMonitorPullRequestInScope(monitor *corev1alpha1.RepositoryMonitor
 func (r *RepositoryMonitorReconciler) repositoryMonitorSharedHeadReadiness(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, currentItem *store.MonitorItem, peers []repositoryMonitorPullRequest, endpoint, token string) (string, string, bool, error) {
 	result, resultDescription, err := r.repositoryMonitorReadyOutcome(ctx, monitor, pr, currentItem)
 	if err != nil {
-		return "", "", false, err
+		return result, resultDescription, false, err
 	}
 	shared := false
 	for _, peer := range peers {
@@ -336,7 +337,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSharedHeadReadiness(ctx c
 		}
 		state, description, err := r.repositoryMonitorReadyOutcome(ctx, monitor, peer, item)
 		if err != nil {
-			return "", "", false, err
+			return state, description, shared, err
 		}
 		if (state == repositoryMonitorStatusFailure && result != repositoryMonitorStatusFailure) ||
 			(result == repositoryMonitorStatusSuccess && state != repositoryMonitorStatusSuccess) ||
@@ -347,6 +348,21 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSharedHeadReadiness(ctx c
 	return result, resultDescription, shared, nil
 }
 
+func (r *RepositoryMonitorReconciler) publishRepositoryMonitorSharedHeadReadiness(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem, peers []repositoryMonitorPullRequest, mutation *store.GitHubMutationRecord, endpoint, token string) (string, error) {
+	state, description, shared, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, pr, item, peers, endpoint, token)
+	if err != nil {
+		if state == repositoryMonitorStatusPending {
+			return state, errors.Join(err, r.publishRepositoryMonitorReadinessStatus(ctx, monitor, mutation, endpoint, token, state, description))
+		}
+		return "", err
+	}
+	targetURL, err := r.repositoryMonitorReadinessTargetURL(ctx, monitor, item, pr.HeadSHA, shared)
+	if err != nil {
+		return "", err
+	}
+	return state, r.publishRepositoryMonitorReadinessStatusWithTarget(ctx, monitor, mutation, endpoint, token, state, description, targetURL)
+}
+
 func (r *RepositoryMonitorReconciler) refreshRepositoryMonitorReadinessPullRequest(ctx context.Context, pr repositoryMonitorPullRequest, endpoint, token string) (repositoryMonitorPullRequest, error) {
 	var current repositoryMonitorPullRequestResponse
 	if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, fmt.Sprintf("%s/pulls/%d", endpoint, pr.Number), token, &current); err != nil {
@@ -354,7 +370,7 @@ func (r *RepositoryMonitorReconciler) refreshRepositoryMonitorReadinessPullReque
 	}
 	pr.State, pr.HeadSHA, pr.BaseBranch = current.State, current.Head.SHA, current.Base.Ref
 	pr.MergeableState, pr.Draft = current.MergeableState, current.Draft
-	pr.MaintainerCanModify = current.MaintainerCanModify
+	pr.MaintainerCanModify, pr.Author = current.MaintainerCanModify, current.User.Login
 	pr.HeadBranch, pr.HeadRepo, pr.HeadRepoURL = current.Head.Ref, current.Head.Repo.FullName, current.Head.Repo.CloneURL
 	pr.Labels = nil
 	for _, label := range current.Labels {
@@ -432,15 +448,8 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorReadiness(ctx co
 			return err
 		}
 	}
-	state, description, shared, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, *pr, item, peers, endpoint, token)
+	state, err := r.publishRepositoryMonitorSharedHeadReadiness(ctx, monitor, *pr, item, peers, mutation, endpoint, token)
 	if err != nil {
-		return err
-	}
-	targetURL, err := r.repositoryMonitorReadinessTargetURL(ctx, monitor, item, pr.HeadSHA, shared)
-	if err != nil {
-		return err
-	}
-	if err := r.publishRepositoryMonitorReadinessStatusWithTarget(ctx, monitor, mutation, endpoint, token, state, description, targetURL); err != nil {
 		return err
 	}
 	want := repositoryMonitorAutomergeStatePending
@@ -502,15 +511,8 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorDepartedHeadWith
 		if err != nil {
 			return err
 		}
-		state, description, shared, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, peer, item, peers, endpoint, token)
-		if err != nil {
-			return err
-		}
-		targetURL, err := r.repositoryMonitorReadinessTargetURL(ctx, monitor, item, peer.HeadSHA, shared)
-		if err != nil {
-			return err
-		}
-		return r.publishRepositoryMonitorReadinessStatusWithTarget(ctx, monitor, mutation, endpoint, token, state, description, targetURL)
+		_, err = r.publishRepositoryMonitorSharedHeadReadiness(ctx, monitor, peer, item, peers, mutation, endpoint, token)
+		return err
 	}
 	return r.revokeRepositoryMonitorReadiness(ctx, monitor, sha)
 }

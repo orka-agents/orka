@@ -70,9 +70,14 @@ func (c MCPBrokerErrorCode) Retryable() bool {
 	case MCPBrokerErrorUnavailable, MCPBrokerErrorFenceStale,
 		MCPBrokerErrorPromptInactive, MCPBrokerErrorPolicyStale, MCPBrokerErrorTaskIdentityChanged, MCPBrokerErrorApprovalStorageUnavailable:
 		return true
-	default:
-		return false
+	case MCPBrokerErrorAuthenticationFailed, MCPBrokerErrorInvalidRequest,
+		MCPBrokerErrorPoolIdentityMismatch, MCPBrokerErrorOperationNotAuthorized,
+		MCPBrokerErrorTaskInactive, MCPBrokerErrorConnectionBindingUnavailable,
+		MCPBrokerErrorToolExecutionFailed, MCPBrokerErrorInvalidToolResult, MCPBrokerErrorApprovalConflict,
+		MCPBrokerErrorApprovalContinuationLost, MCPBrokerErrorRejected, MCPBrokerErrorUnreachable,
+		MCPBrokerErrorInvalidResponse:
 	}
+	return false
 }
 
 func NormalizeMCPBrokerErrorCode(raw string) MCPBrokerErrorCode {
@@ -116,9 +121,11 @@ func (c MCPBrokerErrorCode) BeforeExecution() bool {
 		MCPBrokerErrorTaskIdentityChanged, MCPBrokerErrorConnectionBindingUnavailable,
 		MCPBrokerErrorApprovalStorageUnavailable, MCPBrokerErrorApprovalConflict:
 		return true
-	default:
-		return false
+	case MCPBrokerErrorToolExecutionFailed, MCPBrokerErrorInvalidToolResult,
+		MCPBrokerErrorApprovalContinuationLost, MCPBrokerErrorRejected, MCPBrokerErrorUnreachable,
+		MCPBrokerErrorInvalidResponse:
 	}
+	return false
 }
 
 func (e *MCPBrokerError) Declared() bool {

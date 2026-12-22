@@ -8,6 +8,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -16,12 +17,14 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/priorityqueue"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
 )
 
 func wakeTestTask(namespace, name string, mutate ...func(*corev1alpha1.Task)) *corev1alpha1.Task {
@@ -277,6 +280,105 @@ func TestACPRuntimePoolTaskWakePredicate(t *testing.T) {
 	}
 }
 
+func TestACPRuntimePoolCapacityFlipWakesOnlyTheDispatcher(t *testing.T) {
+	t.Parallel()
+	accepting := &corev1alpha1.RuntimePool{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "pool", UID: "pool-uid", Generation: 2},
+		Status: corev1alpha1.RuntimePoolStatus{
+			ObservedGeneration: 2, Lifecycle: corev1alpha1.RuntimePoolLifecycleServing,
+			AdmissionState: corev1alpha1.RuntimePoolAdmissionAccepting,
+			ActiveInstance: &corev1alpha1.RuntimePoolActiveInstanceStatus{RuntimeInstanceID: "instance-1", ControllerEpoch: 1},
+			Capacity:       corev1alpha1.RuntimePoolCapacityStatus{MaxResidentSessions: 10, MaxRunningPrompts: 4, RunningPrompts: 3},
+		},
+	}
+	closeFor := func(pool *corev1alpha1.RuntimePool, reason string) {
+		pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+		pool.Status.Conditions = []metav1.Condition{{
+			Type: corev1alpha1.RuntimePoolConditionAdmissionReady, Status: metav1.ConditionFalse, Reason: reason,
+		}}
+	}
+	full := accepting.DeepCopy()
+	full.Status.Capacity.RunningPrompts = 4
+	closeFor(full, corev1alpha1.RuntimePoolReasonAtCapacity)
+
+	queued := make([]client.Object, 0, 25)
+	for i := range 25 {
+		queued = append(queued, wakeTestTask("team", fmt.Sprintf("queued-%02d", i), wakeTestLabel(acpRuntimeTaskPoolLabel, "pool")))
+	}
+	reconciles := func(oldPool, newPool *corev1alpha1.RuntimePool) int {
+		if !acpRuntimePoolTaskWakePredicate().Update(event.UpdateEvent{ObjectOld: oldPool, ObjectNew: newPool}) {
+			return 0
+		}
+		return len(acpRuntimePoolTaskWakeRequests(wakeTestReader(t, queued...))(context.Background(), newPool))
+	}
+
+	if got := reconciles(full, accepting); got != 0 {
+		t.Errorf("a freed slot enqueued %d queued Tasks, want none", got)
+	}
+	if !acpRuntimePoolOpenedForDispatch(full, accepting) {
+		t.Error("a freed slot must still wake the dispatcher")
+	}
+	if got := reconciles(accepting, full); got != 0 {
+		t.Errorf("a filled pool enqueued %d queued Tasks, want none", got)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(oldPool, newPool *corev1alpha1.RuntimePool)
+	}{
+		{name: "draining", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionDraining
+		}},
+		{name: "ambiguous", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAmbiguous
+		}},
+		{name: "closed with free capacity", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.Capacity.RunningPrompts = 3
+		}},
+		{name: "full but closed for another reason", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			closeFor(pool, corev1alpha1.RuntimePoolReasonAdmissionClosed)
+		}},
+		{name: "full and closed without a recorded reason", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.Conditions = nil
+		}},
+		{name: "full while starting", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleStarting
+		}},
+		{name: "full on a replacement instance", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.ActiveInstance.RuntimeInstanceID = "instance-2"
+		}},
+		{name: "workspace pool", mutate: func(oldPool, newPool *corev1alpha1.RuntimePool) {
+			oldPool.Spec.ExecutionWorkspace = &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{}
+			newPool.Spec.ExecutionWorkspace = &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{}
+		}},
+		{name: "workspace-linked pool", mutate: func(oldPool, newPool *corev1alpha1.RuntimePool) {
+			oldPool.Labels = map[string]string{acpExecutionWorkspaceLinkLabel: "workspace"}
+			newPool.Labels = map[string]string{acpExecutionWorkspaceLinkLabel: "workspace"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldPool, newPool := accepting.DeepCopy(), full.DeepCopy()
+			tc.mutate(oldPool, newPool)
+			if got := reconciles(oldPool, newPool); got != len(queued) {
+				t.Errorf("closing admission enqueued %d Tasks, want all %d", got, len(queued))
+			}
+			if got := reconciles(newPool, oldPool); got != len(queued) {
+				t.Errorf("reopening admission enqueued %d Tasks, want all %d", got, len(queued))
+			}
+		})
+	}
+
+	refreshed := accepting.DeepCopy()
+	refreshed.Annotations = map[string]string{acpRuntimeLastDemandAnnotation: "2026-01-01T00:00:00Z"}
+	if got := reconciles(accepting, refreshed); got != 0 {
+		t.Errorf("a demand refresh enqueued %d queued Tasks, want none", got)
+	}
+	refreshed.Annotations["orka.ai/unrelated"] = "changed"
+	if got := reconciles(accepting, refreshed); got != len(queued) {
+		t.Errorf("another annotation enqueued %d Tasks, want all %d", got, len(queued))
+	}
+}
+
 func TestExecutionBindingLeavesTaskReadyForOptimisticWorkspaceLink(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -345,5 +447,75 @@ func TestExecutionBindingRefusesToAdoptAnAdvancedTask(t *testing.T) {
 	}
 	if lagging.Status.AgentExecutionBinding != nil || lagging.Status.Phase != corev1alpha1.TaskPhasePending {
 		t.Fatalf("the pending pass adopted the advanced Task: phase %q binding %v", lagging.Status.Phase, lagging.Status.AgentExecutionBinding)
+	}
+}
+
+func TestACPWaitingTaskRecheckInterval(t *testing.T) {
+	t.Parallel()
+	queued, reserved := corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved
+	for _, tc := range []struct {
+		name     string
+		state    corev1alpha1.TaskExecutionState
+		plan     ACPRuntimePlan
+		external bool
+		labels   map[string]string
+		want     time.Duration
+	}{
+		{name: "queued on a shared pool", state: queued, want: 30 * time.Second},
+		{name: "queued with a workspace", state: queued, plan: ACPRuntimePlan{Workspace: &ACPRuntimeWorkspaceBinding{}}, want: 5 * time.Second},
+		{name: "queued for an external runtime", state: queued, external: true, want: time.Second},
+		{name: "reserved for an external runtime", state: reserved, external: true, want: time.Second},
+		{name: "queued by a parent Task", state: queued, labels: map[string]string{labels.LabelParentTask: "parent"}, want: 5 * time.Second},
+		{name: "reserved", state: reserved, want: 5 * time.Second},
+		{name: "submitting", state: corev1alpha1.TaskExecutionStateSubmitting, want: time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Labels: tc.labels},
+				Status:     corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{State: tc.state}},
+			}
+			if got := acpWaitingTaskRecheckInterval(task, tc.plan, tc.external); got != tc.want {
+				t.Fatalf("recheck interval = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestACPRuntimePoolReplacementWakesQueuedTasks(t *testing.T) {
+	t.Parallel()
+	wakes := acpRuntimePoolTaskWakePredicate()
+	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "pool", UID: "old", Generation: 1}}
+	deleting, scaled := pool.DeepCopy(), pool.DeepCopy()
+	deletedAt := metav1.Now()
+	deleting.DeletionTimestamp = &deletedAt
+	scaled.Generation = 2
+	if !wakes.Delete(event.DeleteEvent{Object: pool}) || !wakes.Create(event.CreateEvent{Object: pool}) ||
+		!wakes.Update(event.UpdateEvent{ObjectOld: pool, ObjectNew: deleting}) ||
+		!wakes.Update(event.UpdateEvent{ObjectOld: pool, ObjectNew: scaled}) {
+		t.Fatal("queued Tasks rely on RuntimePool events to rebind before their next recheck")
+	}
+}
+
+func TestACPBackgroundRechecksYieldToNewTasks(t *testing.T) {
+	t.Parallel()
+	queue := priorityqueue.New[reconcile.Request]("acp-background-rechecks")
+	defer queue.ShutDown()
+	recheck := acpBackgroundRecheck(time.Millisecond)
+	for i := range 200 {
+		queue.AddWithOpts(
+			priorityqueue.AddOpts{After: recheck.RequeueAfter, Priority: recheck.Priority},
+			reconcile.Request{NamespacedName: types.NamespacedName{Name: fmt.Sprintf("queued-%03d", i)}},
+		)
+	}
+	first, _, _ := queue.GetWithPriority()
+	created := reconcile.Request{NamespacedName: types.NamespacedName{Name: "new"}}
+	queue.Add(created)
+	for queue.Len() < 200 {
+		time.Sleep(time.Millisecond)
+	}
+	next, _, _ := queue.GetWithPriority()
+	if first == created || next != created {
+		t.Fatalf("reconciled %s then %s, want the new Task ahead of every overdue recheck", first.Name, next.Name)
 	}
 }

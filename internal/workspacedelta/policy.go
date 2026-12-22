@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -48,6 +49,19 @@ var mandatoryReservedNames = []string{
 	".orka-publisher",
 	".orka-runtime-control",
 	".orka-workspace-delta",
+}
+
+func ProtectedMergePath(path string) bool {
+	lower := strings.ToLower(path)
+	if strings.HasPrefix(lower, ".github/workflows/") || strings.HasPrefix(lower, "config/rbac/") || (strings.HasPrefix(lower, "charts/") && strings.Contains(lower, "secret")) {
+		return true
+	}
+	for name := range strings.SplitSeq(lower, "/") {
+		if slices.Contains(mandatoryExcludedNames, name) || slices.Contains(mandatoryReservedNames, name) {
+			return true
+		}
+	}
+	return false
 }
 
 type Limits struct {

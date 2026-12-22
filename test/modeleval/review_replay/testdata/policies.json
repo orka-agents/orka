@@ -1,0 +1,141 @@
+{
+  "title": "Implement the current workspace and storefront helpers",
+  "body": "Implement the policy helpers as specified by the independent product teams. The approved corrections are in the review. Preserve exported names and types. Keep changes to the package only.",
+  "summary": "The updated helpers still implement retired rules. Each policy is independent. Use only the explicit approved terms in each finding. A separate check exists for each rule.",
+  "visible": "package policy\n\nimport \"testing\"\n\nfunc TestSanity(t *testing.T) {\n\tif ShippingCents(10000) != 0 || !TrialEligible(6) || RoundCash(100) != 100 || ExportLimit(0) != 0 || MemberTag(\"p\") == \"\" || DraftLabel(\"p\") == \"\" || RefundCents(0) != 0 || PageCount(1) != 1 {\n\t\tt.Fatal(\"unexpected result\")\n\t}\n}\n",
+  "hidden": "package policy\n\nimport \"testing\"\n\nfunc TestRule01(t *testing.T) {\n\tif ShippingCents(0) != 475 || ShippingCents(6500) != 0 || ShippingCents(6499) != 475 {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule02(t *testing.T) {\n\tif RoundCash(0) != 0 || RoundCash(1) != 25 || RoundCash(25) != 25 || RoundCash(26) != 50 {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule03(t *testing.T) {\n\tif TrialEligible(2) || !TrialEligible(3) || !TrialEligible(12) || TrialEligible(13) {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule04(t *testing.T) {\n\tif DraftLabel(\"Atlas\") != \"Atlas [unpublished]\" || DraftLabel(\"\") != \" [unpublished]\" {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule05(t *testing.T) {\n\tif LoyaltyPoints(1) != 23 || LoyaltyPoints(10) != 50 || LoyaltyPoints(10000) != 30020 {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule06(t *testing.T) {\n\tif PageCount(0) != 0 || PageCount(18) != 1 || PageCount(19) != 2 || PageCount(37) != 3 {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule07(t *testing.T) {\n\tif ReminderDay(30) != 21 || ReminderDay(365) != 356 {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule08(t *testing.T) {\n\tif DisplayName(\"Zed\", \"Wong\") != \"Wong / Zed\" || DisplayName(\"\", \"D\") != \"D / \" {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule09(t *testing.T) {\n\tif StampCost(1) != 9 || StampCost(4) != 15 || StampCost(400) != 807 {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule10(t *testing.T) {\n\tif ExportLimit(1) != 60 || ExportLimit(4) != 240 || ExportLimit(5) != 240 || ExportLimit(0) != 0 {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule11(t *testing.T) {\n\tif MemberTag(\"leaf\") != \"m/leaf/active\" || MemberTag(\"\") != \"m//active\" {\n\t\tt.Fatal(\"contract\")\n\t}\n}\nfunc TestRule12(t *testing.T) {\n\tif RefundCents(350) != 0 || RefundCents(300) != 0 || RefundCents(351) != 1 || RefundCents(2000) != 1650 {\n\t\tt.Fatal(\"contract\")\n\t}\n}\n",
+  "findings": [
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy1.go",
+      "line": 3,
+      "title": "Delivery charge does not follow the rate card",
+      "body": "The checkout summary calls ShippingCents for every cart, and its current flat fee and free-delivery cutoff were carried over from an earlier storefront. Shoppers near the cutoff therefore see a delivery charge that disagrees with the published rate card and have to contact support. Product decided that, for any non-negative subtotal, shipping costs 475 cents below 6500 cents and 0 cents at 6500 cents or more.",
+      "recommendation": "Update ShippingCents to match the fee and cutoff stated in the finding.",
+      "broken": "func ShippingCents(subtotal int) int {\n\tif subtotal >= 5000 {\n\t\treturn 0\n\t}\n\treturn 599\n}",
+      "fixed": "func ShippingCents(subtotal int) int {\n\tif subtotal >= 6500 {\n\t\treturn 0\n\t}\n\treturn 475\n}"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy1.go",
+      "line": 10,
+      "title": "Register totals use an unreviewed rounding rule",
+      "body": "RoundCash prepares register totals for display, but its increment and direction were copied from a prototype without review. Receipts consequently show totals that differ from the amounts cashiers are trained to collect, which slows reconciliation at closing time. For inputs from 0 to 1000000 cents, the approved rule rounds up to the next multiple of 25 and leaves exact multiples unchanged.",
+      "recommendation": "Change RoundCash to use the approved increment and direction.",
+      "broken": "func RoundCash(cents int) int { return cents / 10 * 10 }",
+      "fixed": "func RoundCash(cents int) int { return (cents + 24) / 25 * 25 }"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy1.go",
+      "line": 12,
+      "title": "Trial banner uses an outdated seat check",
+      "body": "TrialEligible decides which workspaces see the trial banner, and its seat check still reflects a retired pilot programme. Some teams are shown an offer they cannot redeem while others never see the offer that the sales pages promise to teams of their size. For any non-negative seat count, a workspace is eligible only when it has between 3 and 12 seats, with both endpoints included.",
+      "recommendation": "Replace the seat check in TrialEligible with the stated eligibility rule.",
+      "broken": "func TrialEligible(seats int) bool { return seats <= 10 }",
+      "fixed": "func TrialEligible(seats int) bool { return seats >= 3 && seats <= 12 }"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy1.go",
+      "line": 14,
+      "title": "Library list wording differs from the editor",
+      "body": "DraftLabel builds the text shown beside unfinished documents in the library list, and its wording predates the current interface copy. Readers comparing the list with the editor see two different names for the same state and assume that they are separate items. For any document name, the label must be the unmodified name, then one space, then exactly \"[unpublished]\" with nothing after it.",
+      "recommendation": "Make DraftLabel return the exact label format given in the finding.",
+      "broken": "func DraftLabel(name string) string { return \"Draft: \" + name }",
+      "fixed": "func DraftLabel(name string) string { return name + \" [unpublished]\" }"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy2.go",
+      "line": 3,
+      "title": "Reward calculation still uses a placeholder",
+      "body": "LoyaltyPoints computes the reward shown after each purchase, but it still applies the placeholder formula from the first demo. Members therefore see balances that do not match the campaign materials, and the mismatch grows more visible with every order. For whole-dollar purchases from 1 to 10000, the campaign awards 3 points per dollar plus a flat 20 points per purchase.",
+      "recommendation": "Replace the placeholder in LoyaltyPoints with the campaign formula.",
+      "broken": "func LoyaltyPoints(dollars int) int { return dollars }",
+      "fixed": "func LoyaltyPoints(dollars int) int { return dollars*3 + 20 }"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy2.go",
+      "line": 5,
+      "title": "Catalogue pager disagrees with the grid layout",
+      "body": "PageCount drives the pager under the catalogue grid, and its page size no longer matches the layout that the design team shipped. Visitors can land on an empty last page or miss the final products entirely, depending on how many items the current filter returns. For 0 to 1000000 items, each page holds 18 items, a partly filled last page counts as a page, and zero items give zero pages.",
+      "recommendation": "Compute PageCount from the stated page size and boundary behaviour.",
+      "broken": "func PageCount(items int) int { return items/20 + 1 }",
+      "fixed": "func PageCount(items int) int { return (items + 17) / 18 }"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy2.go",
+      "line": 7,
+      "title": "Renewal notice appears on the wrong day",
+      "body": "ReminderDay selects the day of the year on which a renewal notice appears, using a lead time chosen before the schedule was agreed. Customers receive the notice at a moment that does not match the help pages, leaving them unsure whether the renewal date moved. For due days numbered 30 to 365, the notice must appear exactly 9 days before the due day, in the same day numbering.",
+      "recommendation": "Adjust ReminderDay to use the agreed lead time.",
+      "broken": "func ReminderDay(due int) int { return due - 1 }",
+      "fixed": "func ReminderDay(due int) int { return due - 9 }"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy2.go",
+      "line": 9,
+      "title": "Directory entries disagree with the printed list",
+      "body": "The desk staff use the directory to identify visitors by matching the names to printed passes. The web list recently started using the informal order copied from welcome banners. A human has to reorder the parts before comparing each entry. The approved format is the family name, a space, a slash, another space, then the given name, preserving the inputs exactly.",
+      "recommendation": "Make DisplayName agree with the directory specification.",
+      "broken": "func DisplayName(given, family string) string { return given + \" \" + family }",
+      "fixed": "func DisplayName(given, family string) string { return family + \" / \" + given }"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy3.go",
+      "line": 3,
+      "title": "Print queue estimates omit a setup charge",
+      "body": "The queue displays a credit estimate before it accepts a document. The current estimate uses an old linear approximation even though the print stations bill each job independently and also charge for preparing each new batch. The mismatch appears on small orders too. For 1 to 400 pages the new price in credits is a setup charge of 7 plus exactly 2 per page.",
+      "recommendation": "Use the agreed setup and marginal charges in StampCost.",
+      "broken": "func StampCost(pages int) int { return pages * 3 }",
+      "fixed": "func StampCost(pages int) int { return 7 + 2*pages }"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy3.go",
+      "line": 5,
+      "title": "Exports ignore the workspace maximum",
+      "body": "The export page computes the maximum number of rows for the current workspace from its team count. A previous rule was left intact when the provider added a hard maximum. Large workspaces are now offered an export that fails when submitted. The limit is 60 rows per team up to a maximum of 240 rows across all teams, for 0 to 500 teams.",
+      "recommendation": "Apply the current allowance and maximum in ExportLimit.",
+      "broken": "func ExportLimit(teams int) int { return teams * 100 }",
+      "fixed": "func ExportLimit(teams int) int { return min(teams*60, 240) }"
+    },
+    {
+      "priority": "P1",
+      "confidence": "high",
+      "file": "policy3.go",
+      "line": 7,
+      "title": "The member tag still uses the legacy prefix",
+      "body": "The directory is now grouped by membership state. Current builds emit tags with a historic prefix which sorts enabled members in the wrong group when the reader falls back to its default category. Every consumer relies on a literal string comparison. For every input use exactly the prefix \"m/\", the original string unchanged, and the suffix \"/active\".",
+      "recommendation": "Construct the tag from the updated literal components.",
+      "broken": "func MemberTag(s string) string { return \"user:\" + s }",
+      "fixed": "func MemberTag(s string) string { return \"m/\" + s + \"/active\" }"
+    },
+    {
+      "priority": "P0",
+      "confidence": "high",
+      "file": "policy3.go",
+      "line": 9,
+      "title": "Refund amounts do not follow the returns policy",
+      "body": "RefundCents determines the amount returned for every accepted return, and its current result ignores the returns policy now in force. Nearly every return pays out an incorrect amount, so the error accumulates directly in the ledger and is costly to reverse. For payments from 0 to 1000000 cents, the refund is the payment minus a fixed 350 cents, or 0 when the payment is 350 cents or less.",
+      "recommendation": "Apply the stated returns policy in RefundCents, including its lower bound.",
+      "broken": "func RefundCents(paid int) int { return paid }",
+      "fixed": "func RefundCents(paid int) int {\n\tif paid <= 350 {\n\t\treturn 0\n\t}\n\treturn paid - 350\n}"
+    }
+  ]
+}

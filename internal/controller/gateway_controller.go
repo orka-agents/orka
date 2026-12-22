@@ -166,6 +166,8 @@ func (r *GatewayReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 							observed = observedGatewayCapabilities(probe.Capabilities)
 							if err := validateRequiredGatewayCapabilities(class.Spec.Capabilities, observed.Capabilities); err != nil {
 								message = err.Error()
+							} else if err := validateGatewayReplyGate(object.Spec.ReplyGate, observed.Capabilities); err != nil {
+								message = err.Error()
 							} else {
 								ready = true
 							}
@@ -291,6 +293,8 @@ func (r *GatewayBindingReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			}
 		} else if !gatewayObject.Status.Ready || gatewayObject.Status.ObservedGeneration != gatewayObject.Generation || gatewayObject.Status.ObservedCapabilities == nil {
 			message = fmt.Sprintf("Gateway %q is not ready", gatewayObject.Name)
+		} else if err := validateGatewayReplyGate(gatewayObject.Spec.ReplyGate, gatewayObject.Status.ObservedCapabilities.Capabilities); err != nil {
+			message = err.Error()
 		} else {
 			agent := &corev1alpha1.Agent{}
 			if err := r.Get(ctx, client.ObjectKey{Namespace: object.Namespace, Name: object.Spec.AgentRef.Name}, agent); err != nil {
@@ -303,15 +307,15 @@ func (r *GatewayBindingReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 				resolved = true
 				copy := gatewayObject.Status.ObservedCapabilities.Capabilities
 				capabilities = &copy
-				runtimeMessage, err := r.validateBindingAgentRuntimeDefaults(ctx, object, agent)
-				if err != nil {
+				if rejection := gatewayruntime.CheckedBindingRejection(gatewayObject, object, agent); rejection != "" {
+					message = rejection
+				} else if runtimeMessage, err := r.validateBindingAgentRuntimeDefaults(ctx, object, agent); err != nil {
 					return ctrl.Result{}, err
-				}
-				if runtimeMessage != "" {
+				} else if runtimeMessage != "" {
 					message = runtimeMessage
 				} else if err := validateBindingCapabilities(object, copy); err != nil {
 					message = err.Error()
-				} else if conflict, err := r.findAmbiguousGatewayBinding(ctx, object, copy); err != nil {
+				} else if conflict, err := r.findAmbiguousGatewayBinding(ctx, object, gatewayObject, copy); err != nil {
 					return ctrl.Result{}, err
 				} else if conflict != "" {
 					message = fmt.Sprintf("equal-priority match overlaps GatewayBinding %q", conflict)
@@ -448,6 +452,7 @@ func (r *GatewayBindingReconciler) bindingsForReference(ctx context.Context, nam
 func (r *GatewayBindingReconciler) findAmbiguousGatewayBinding(
 	ctx context.Context,
 	current *gatewayv1alpha1.GatewayBinding,
+	gatewayObject *gatewayv1alpha1.Gateway,
 	capabilities gatewayv1alpha1.GatewayCapabilities,
 ) (string, error) {
 	list := &gatewayv1alpha1.GatewayBindingList{}
@@ -463,7 +468,7 @@ func (r *GatewayBindingReconciler) findAmbiguousGatewayBinding(
 		if !gatewayBindingsOverlap(current, other) {
 			continue
 		}
-		programmable, err := r.gatewayBindingCanBeProgrammed(ctx, other, capabilities)
+		programmable, err := r.gatewayBindingCanBeProgrammed(ctx, other, gatewayObject, capabilities)
 		if err != nil {
 			return "", err
 		}
@@ -477,6 +482,7 @@ func (r *GatewayBindingReconciler) findAmbiguousGatewayBinding(
 func (r *GatewayBindingReconciler) gatewayBindingCanBeProgrammed(
 	ctx context.Context,
 	binding *gatewayv1alpha1.GatewayBinding,
+	gatewayObject *gatewayv1alpha1.Gateway,
 	capabilities gatewayv1alpha1.GatewayCapabilities,
 ) (bool, error) {
 	if validateGatewayBindingSpec(binding) != nil || validateBindingCapabilities(binding, capabilities) != nil {
@@ -488,6 +494,9 @@ func (r *GatewayBindingReconciler) gatewayBindingCanBeProgrammed(
 			return false, nil
 		}
 		return false, err
+	}
+	if gatewayruntime.CheckedBindingRejection(gatewayObject, binding, agent) != "" {
+		return false, nil
 	}
 	message, err := r.validateBindingAgentRuntimeDefaults(ctx, binding, agent)
 	if err != nil {
@@ -580,6 +589,9 @@ func validateGatewaySpec(object *gatewayv1alpha1.Gateway) error {
 	}
 	if strings.TrimSpace(object.Spec.GatewayClassName) == "" {
 		return fmt.Errorf("gatewayClassName is required")
+	}
+	if gate := object.Spec.ReplyGate; gate != "" && gate != gatewayv1alpha1.GatewayReplyGateChecked {
+		return fmt.Errorf("unsupported replyGate %q", gate)
 	}
 	inboundName := strings.TrimSpace(object.Spec.InboundAuthRef.Name)
 	outboundName := strings.TrimSpace(object.Spec.OutboundAuthRef.Name)
@@ -747,11 +759,28 @@ func validateRequiredGatewayCapabilities(required, observed gatewayv1alpha1.Gate
 		{"senderIdentity", required.SenderIdentity, observed.SenderIdentity},
 		{"explicitSessions", required.ExplicitSessions, observed.ExplicitSessions},
 		{"idempotentDelivery", required.IdempotentDelivery, observed.IdempotentDelivery},
+		{"verifiedAudience", required.VerifiedAudience, observed.VerifiedAudience},
 	}
 	for _, check := range checks {
 		if check.want && !check.got {
 			return fmt.Errorf("adapter does not advertise required %s capability", check.name)
 		}
+	}
+	return nil
+}
+
+func validateGatewayReplyGate(replyGate string, observed gatewayv1alpha1.GatewayCapabilities) error {
+	switch replyGate {
+	case "":
+		if observed.VerifiedAudience {
+			return fmt.Errorf("adapter advertises verifiedAudience, which requires replyGate Checked")
+		}
+	case gatewayv1alpha1.GatewayReplyGateChecked:
+		if !observed.VerifiedAudience {
+			return fmt.Errorf("replyGate Checked requires an adapter that advertises verifiedAudience")
+		}
+	default:
+		return fmt.Errorf("unsupported replyGate %q", replyGate)
 	}
 	return nil
 }
@@ -793,7 +822,7 @@ func observedGatewayCapabilities(response *protocol.CapabilitiesResponse) *gatew
 			InboundText: response.Capabilities.InboundText, OutboundText: response.Capabilities.OutboundText,
 			Threads: response.Capabilities.Threads, SenderIdentity: response.Capabilities.SenderIdentity,
 			ExplicitSessions: response.Capabilities.ExplicitSessions, IdempotentDelivery: response.Capabilities.IdempotentDelivery,
-			InterimDelivery: response.Capabilities.InterimDelivery,
+			InterimDelivery: response.Capabilities.InterimDelivery, VerifiedAudience: response.Capabilities.VerifiedAudience,
 		},
 	}
 }

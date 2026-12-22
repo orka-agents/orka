@@ -3,6 +3,7 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -22,6 +23,31 @@ import render_runtimes
 import recovery_checks as recovery
 
 NAMESPACE = "orka-system"
+PROVIDERS = ("agentkit", "foundry")
+
+
+@contextmanager
+def timed_phase(name):
+    print("Starting " + name, flush=True)
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        print(f"Elapsed {name} {time.monotonic() - started:.1f}s", flush=True)
+
+
+def provider_phase(name, items, operation):
+    with timed_phase(name), ThreadPoolExecutor(max_workers=len(PROVIDERS)) as pool:
+        futures = [pool.submit(operation, item) for item in items]
+        return [future.result() for future in futures]
+
+
+def tool_validated(tool):
+    generation = tool.get("metadata", {}).get("generation")
+    for condition in tool.get("status", {}).get("conditions", []):
+        if condition.get("type") == "Available":
+            return condition.get("observedGeneration") == generation and condition.get("reason") != "InvalidConfiguration"
+    return False
 
 
 def wait(description, check, seconds=240):
@@ -78,9 +104,10 @@ class Cluster:
         require(re.fullmatch("[a-f0-9]{64}", identity), "unexpected container identity")
         if guard:
             guard()
-        self.last_injection_requested_at = time.time()
+        injected_at = time.time()
         subprocess.run(["docker", "exec", pod["spec"]["nodeName"], "ctr", "--namespace", "k8s.io",
                         "tasks", "kill", "--signal", "SIGKILL", "--all", identity], check=True, timeout=30)
+        return injected_at
 
     def restarted(self, deployment, before, name):
         current = self.pod(deployment)
@@ -216,10 +243,11 @@ class FixtureAcceptance(Acceptance):
         api_task = self.task(name)
         task = self.kube_json("get", "task", name, "-o", "json")
         require(recovery.identity(task) == recovery.identity(api_task), "Task identity changed while capturing admission")
-        self.cleanup_admissions[name] = recovery.admission_evidence(task, effect, self.witness)
-        self.report["admissions"][name] = self.cleanup_admissions[name]
-        self.report["exposures"].append({"task": name, **recovery.effect_evidence(effect)})
-        self.save()
+        with self._state_lock():
+            self.cleanup_admissions[name] = recovery.admission_evidence(task, effect, self.witness)
+            self.report["admissions"][name] = self.cleanup_admissions[name]
+            self.report["exposures"].append({"task": name, **recovery.effect_evidence(effect)})
+            self.save()
         return name
 
     def recovered(self, old_witness, epoch=None, proof_kind=None):
@@ -237,8 +265,9 @@ class FixtureAcceptance(Acceptance):
     def observe(self, name, enabled):
         if enabled:
             approval = self.approval(name)
-            self.cleanup_approvals[name] = [recovery._approval_evidence(approval)] if approval else []
-            self.cleanup_artifacts[name] = recovery.task_artifacts(self.cluster, self.task(name))
+            with self._state_lock():
+                self.cleanup_approvals[name] = [recovery._approval_evidence(approval)] if approval else []
+                self.cleanup_artifacts[name] = recovery.task_artifacts(self.cluster, self.task(name))
             return super().observe(name, True)
 
         def cleaned():
@@ -256,12 +285,14 @@ class FixtureAcceptance(Acceptance):
                   "artifacts": artifacts, "deleted": False, "productFinalizerReleased": True,
                   **recovery.cleanup_evidence(self.cluster, task, artifacts, self.cleanup_approvals[name], self.witnesses,
                                               self.cleanup_admissions[name])}
-        self.report["cleanup"].append(record)
-        self.save()
+        with self._state_lock():
+            self.report["cleanup"].append(record)
+            self.save()
         super().observe(name, False)
         self.wait("normal Task cleanup and unchanged retained receipts", lambda: recovery.verify_task_cleanup(self.cluster, record))
-        record["deleted"] = True
-        self.save()
+        with self._state_lock():
+            record["deleted"] = True
+            self.save()
 
     def cleanup_tasks(self):
         completed = {item["task"] for item in self.report["cleanup"] if item.get("deleted")}
@@ -339,9 +370,10 @@ def review_permissions(work, run):
     run.still_pending(task, pending)
     run.decision(task, pending, "decline")
     run.settled(task)
-    run.report["checks"].append({"scenario": "review-permissions", "task": task,
-        "readerDecisionHTTPStatus": status, "counts": run.counts(task, 1, 0)})
-    run.save()
+    with run._state_lock():
+        run.report["checks"].append({"scenario": "review-permissions", "task": task,
+            "readerDecisionHTTPStatus": status, "counts": run.counts(task, 1, 0)})
+        run.save()
 
 
 def failure_diagnostics(run):
@@ -397,26 +429,31 @@ def controller_crash(cluster, epoch, guard=None):
     require(controller_epoch(cluster) == epoch, "controller epoch changed before the crash")
     before = cluster.pod("orka-controller-manager")
     retained = {item["name"]: container_state(before, item["name"]) for item in before["spec"]["containers"] if item["name"] != "manager"}
-    cluster.kill_container(before, "manager", guard)
+    injected_at = cluster.kill_container(before, "manager", guard)
     after = wait("restarted controller", lambda: cluster.restarted("orka-controller-manager", before, "manager"))
     for name, value in retained.items():
         require(container_state(after, name) == value, "controller crash changed an unrelated container")
     def advanced():
         value = controller_epoch(cluster)
         return value if value and value > epoch else None
-    return wait("successor controller epoch", advanced)
+    return wait("successor controller epoch", advanced), injected_at
 
 
 def pending_controller_recovery(cluster, runs, epoch):
-    pending_runs = []
-    for run in runs:
+    def prepare(run):
         task = run.create("controller-loss")
         pending = run.pending(task)
-        pending_runs.append((run, task, pending, request_evidence(run, task, pending), run.witness))
-    current_epoch = controller_crash(cluster, epoch)
-    for run, task, pending, evidence, witness in pending_runs:
+        return run, task, pending, request_evidence(run, task, pending), run.witness
+
+    def verify(item):
+        run, task, pending, evidence, witness = item
         run.recovered(witness, current_epoch, proof_kind="authenticated-drain")
         recovery_result(run, task, pending, evidence, "enrolled-controller-loss")
+
+    pending_runs = provider_phase("pending approvals", runs, prepare)
+    with timed_phase("pending controller restart"):
+        current_epoch, _ = controller_crash(cluster, epoch)
+    provider_phase("pending approval recovery", pending_runs, verify)
     return current_epoch
 
 
@@ -459,15 +496,17 @@ def active_call(run, task, approval, original_effect):
 
 
 def inflight_controller_recovery(cluster, runs, epoch):
-    prepared = []
     simulator = cluster.pod("human-approval-tools")
-    for run in runs:
+
+    def prepare(run):
         name = run.prefix + "-inflight-loss"
         http_json(run.args.simulator_url + "/admin/mode", "POST", {"runID": name, "mode": "hold"})
         task = run.create("inflight-loss")
         approval = run.pending(task)
-        prepared.append((run, task, approval, run.approval_effect(task, approval),
-                         request_evidence(run, task, approval), run.witness))
+        return (run, task, approval, run.approval_effect(task, approval),
+                request_evidence(run, task, approval), run.witness)
+
+    prepared = provider_phase("held approvals", runs, prepare)
     for run, task, approval, *_ in prepared:
         run.still_pending(task, approval)
     for run, task, approval, *_ in prepared:
@@ -485,10 +524,11 @@ def inflight_controller_recovery(cluster, runs, epoch):
         require(time.time() < min(item["startedAt"] for item in attempts) + 120,
                 "claimed-call injection window expired")
 
-    injected_at = time.time()
-    current_epoch = controller_crash(cluster, epoch, guard)
-    injected_at = getattr(cluster, "last_injection_requested_at", injected_at)
-    for run, task, approval, original_effect, request, witness in prepared:
+    with timed_phase("held controller restart"):
+        current_epoch, injected_at = controller_crash(cluster, epoch, guard)
+
+    def verify(item):
+        run, task, approval, original_effect, request, witness = item
         run.recovered(witness, current_epoch, proof_kind="authenticated-drain")
         settled = run.settled(task, lambda: run.counts(task, 1, 1))
         require(settled["status"]["execution"]["outcome"] in {"OutcomeUnknown", "Failed", "Cancelled"},
@@ -513,6 +553,8 @@ def inflight_controller_recovery(cluster, runs, epoch):
             "taskOutcome": settled["status"]["execution"]["outcome"], "counts": run.counts(task, 1, 1),
             "controllerEpochBefore": epoch, "controllerEpochAfter": current_epoch, "stableSeconds": 0})
         run.save()
+
+    provider_phase("held approval recovery", prepared, verify)
     started = time.monotonic()
     while time.monotonic() - started < 30:
         for run, task, approval, effect, request, _ in prepared:
@@ -529,6 +571,35 @@ def inflight_controller_recovery(cluster, runs, epoch):
     return current_epoch
 
 
+def scenarios(work, run):
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        expiry = None
+
+        def start_expiry():
+            nonlocal expiry
+            print("Starting " + run.args.backend + " expire", flush=True)
+            expiry = pool.submit(run.run_case, "expire")
+
+        print("Starting " + run.args.backend + " approve", flush=True)
+        run.run_case("approve", after_independent=start_expiry)
+        require(expiry is not None, "independent prompt did not release its slot for expiry")
+        review_permissions(work, run)
+        for scenario in ("decline", "cancel"):
+            print("Starting " + run.args.backend + " " + scenario, flush=True)
+            run.run_case(scenario)
+        expiry.result()
+
+
+def run_providers(cluster, work, runs, epoch):
+    provider_phase("approval scenarios", runs, lambda run: scenarios(work, run))
+    provider_phase("runtime recovery", runs, lambda run: runtime_recovery(cluster, run))
+    current_epoch = pending_controller_recovery(cluster, runs, epoch)
+    current_epoch = inflight_controller_recovery(cluster, runs, current_epoch)
+    provider_phase("task cleanup", runs, lambda run: run.cleanup_tasks())
+    provider_phase("authority cleanup", runs, lambda run: cleanup_authority(cluster, run))
+    return current_epoch
+
+
 def run_acceptance(cluster, args):
     work = args.work
     api_identity(cluster, work)
@@ -540,7 +611,7 @@ def run_acceptance(cluster, args):
     images = json.loads((work / "images.json").read_text())
     composed = json.loads((work / "composed-images.json").read_text())
     items = render_runtimes.fixture_resources(images["fixture"]["image"])
-    for provider in ("agentkit", "foundry"):
+    for provider in PROVIDERS:
         profile = json.loads((work / (provider + "-profile.json")).read_text())
         items += render_runtimes.runtime_resources(provider, profile, composed[provider], images, str(epoch),
                                                    "http://orka-api.orka-system.svc:8080")
@@ -548,7 +619,9 @@ def run_acceptance(cluster, args):
     for name in ("model", "tools", "hosted", "agentkit", "foundry"):
         subprocess.run([*cluster.command, "rollout", "status", "deployment/human-approval-" + name,
                         "--timeout=300s"], check=True, timeout=320)
-    forwards, runs = [], []
+    for name in ("read-inventory", "create-work-order"):
+        wait("Tool " + name + " validated", lambda n=name: tool_validated(cluster.json("get", "tool", n, "-o", "json")))
+    forwards, enrolled = [], {}
     try:
         def forward(name, port):
             value = Forward(cluster, work, name, port)
@@ -556,8 +629,10 @@ def run_acceptance(cluster, args):
             return value.url
         api = forward("orka-api", 8080)
         simulator = forward("human-approval-tools", 8099)
-        for provider in ("agentkit", "foundry"):
-            url = forward("human-approval-" + provider, 8080)
+        urls = {provider: forward("human-approval-" + provider, 8080) for provider in PROVIDERS}
+
+        def enroll(provider):
+            url = urls[provider]
             _, witness = register(cluster, work, provider, url)
             run_args = argparse.Namespace(backend=provider, context=args.context, namespace=NAMESPACE,
                 api_url=api, simulator_url=simulator, capabilities_url=url,
@@ -565,25 +640,11 @@ def run_acceptance(cluster, args):
                 profile_json=work / (provider + "-profile.json"), agent="human-approval-" + provider,
                 runtime="human-approval-" + provider + "-runtime", task_prefix="ci-" + provider,
                 wait_seconds=300, hold_seconds=125, report=work / "evidence" / (provider + ".json"))
-            runs.append(FixtureAcceptance(run_args, cluster, witness))
+            enrolled[provider] = FixtureAcceptance(run_args, cluster, witness)
 
-        def scenarios(run):
-            review_permissions(work, run)
-            for scenario in ("approve", "decline", "cancel", "expire"):
-                print("Starting " + run.args.backend + " " + scenario, flush=True)
-                run.run_case(scenario)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(scenarios, run) for run in runs]
-            for future in futures:
-                future.result()
-
-        for run in runs:
-            runtime_recovery(cluster, run)
-        current_epoch = pending_controller_recovery(cluster, runs, epoch)
-        current_epoch = inflight_controller_recovery(cluster, runs, current_epoch)
-        for run in runs:
-            run.cleanup_tasks()
-            cleanup_authority(cluster, run)
+        provider_phase("runtime enrollment", PROVIDERS, enroll)
+        runs = [enrolled[provider] for provider in PROVIDERS]
+        current_epoch = run_providers(cluster, work, runs, epoch)
         cleanup = {"passed": True, "taskCount": sum(len(run.owned_tasks) for run in runs),
                    "normallyDeletedTasks": sum(len(run.report["cleanup"]) for run in runs),
                    "agentRuntimesDeleted": [run.report["authorityCleanup"]["runtime"] for run in runs],
@@ -597,7 +658,7 @@ def run_acceptance(cluster, args):
     except BaseException as error:
         (work / "evidence" / "failure.json").write_text(json.dumps({"passed": False,
             "error": str(error), "normalCleanupPassed": False}, indent=2) + "\n")
-        for run in runs:
+        for run in enrolled.values():
             run.report["error"] = str(error)
             run.report["diagnostics"] = failure_diagnostics(run)
             run.save()

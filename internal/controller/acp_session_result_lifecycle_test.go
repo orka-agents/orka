@@ -167,9 +167,10 @@ func TestACPSessionResultProjectionPreservesTerminalLifecycleMessage(t *testing.
 							return dispatcher.completeSuccessWithDelivery(ctx, task, delivery, test.directText)
 						case corev1alpha1.TaskPhaseFailed:
 							return dispatcher.failTaskForDelivery(ctx, task, delivery, test.directText)
-						default:
-							return dispatcher.cancelTaskAfterExecution(ctx, task, delivery, test.directText)
+						case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+							corev1alpha1.TaskPhaseScheduled, corev1alpha1.TaskPhaseCancelled:
 						}
+						return dispatcher.cancelTaskAfterExecution(ctx, task, delivery, test.directText)
 					}
 					writes := []acpSessionResultLifecycleWrite{
 						{apply: project, message: test.projectionText},

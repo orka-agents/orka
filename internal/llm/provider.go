@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -101,6 +102,8 @@ func NormalizeCompletionOutcome(resp *CompletionResponse) CompletionOutcome {
 		if len(resp.ToolCalls) == 0 {
 			return CompletionOutcomeUnknown
 		}
+	case CompletionOutcomeIncomplete, CompletionOutcomeRefused, CompletionOutcomeFailed,
+		CompletionOutcomeUnknown:
 	}
 	return outcome
 }
@@ -136,6 +139,16 @@ type Tool struct {
 	Description string          `json:"description"`
 	Parameters  json.RawMessage `json:"parameters"`
 	Strict      *bool           `json:"strict,omitempty"`
+}
+
+func CanonicalizeTools(tools []Tool) []Tool {
+	byName := func(a, b Tool) int { return strings.Compare(a.Name, b.Name) }
+	if slices.IsSortedFunc(tools, byName) {
+		return tools
+	}
+	out := slices.Clone(tools)
+	slices.SortStableFunc(out, byName)
+	return out
 }
 
 type ToolCall struct {

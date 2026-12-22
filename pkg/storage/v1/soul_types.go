@@ -13,7 +13,7 @@ type SessionSoulState struct {
 }
 
 type SessionSoulReader interface {
-	ReadSessionSoul(context.Context, string, string, string, string) (SessionSoulState, error)
+	ReadSessionSoul(ctx context.Context, namespace, name, taskName, taskUID string) (SessionSoulState, error)
 }
 
 type SessionSoulWriter interface {

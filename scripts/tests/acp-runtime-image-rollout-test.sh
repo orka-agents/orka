@@ -210,6 +210,12 @@ jq -e --arg username "${canonical_controller_username}" '
   ($conditions | length) == 3 and
   ([$conditions[] | contains("\u0027" + $username + "\u0027")] | all)
 ' "${shared_webhooks_inventory}" >/dev/null
+jq -e --arg quoted_username "'${canonical_controller_username}'" '
+  [.[] | select(.kind == "ValidatingWebhookConfiguration" and .metadata.name == "orka-admission") |
+    .webhooks[] | select(.name == "teammateidentity.core.orka.ai") | .matchConditions[]? |
+    select(.name == "caller-is-an-untrusted-serviceaccount") | .expression |
+    select(contains($quoted_username))] | length == 1
+' "${shared_webhooks_inventory}" >/dev/null
 grep -F 'scripts/render-acp-runtime-images.sh' "${root}/Makefile" >/dev/null
 grep -F 'controller=${IMG}' "${root}/Makefile" >/dev/null
 grep -F 'docker-build-acp-copilot-runtime' "${root}/Makefile" >/dev/null
@@ -735,6 +741,39 @@ if [[ "$1" == "-n" && "$2" == "orka-system" && "$3" == "get" && "$4" == "endpoin
   exit 0
 fi
 
+if [[ "$1" == "get" && "$2" == "validatingwebhookconfiguration" && "$3" == "orka-admission" ]]; then
+  if [[ -e "${FAKE_KUBE_STATE}/admission-webhooks" || "${FAKE_TEAMMATE_GUARDS:-}" == "installed" ]]; then
+    printf '%s\n' '{"webhooks":[{"name":"teammatededication.core.orka.ai"}]}'
+  elif [[ "${FAKE_TEAMMATE_GUARDS:-}" == "outdated" ]]; then
+    printf '%s\n' '{"webhooks":[{"name":"taskprovenance.core.orka.ai"}]}'
+  fi
+  exit 0
+fi
+
+if [[ "$1" == "get" && "$2" == "customresourcedefinition" && "$3" == "agents.core.orka.ai" ]]; then
+  if [[ "${FAKE_AGENT_CRD:-installed}" == "installed" ]]; then
+    printf 'customresourcedefinition.apiextensions.k8s.io/agents.core.orka.ai\n'
+  fi
+  exit 0
+fi
+
+if [[ "$1" == "get" && ("$2" == "serviceaccounts" || "$2" == "agents.core.orka.ai") && "$3" == "--all-namespaces" ]]; then
+  if [[ "$2" == "agents.core.orka.ai" && "${FAKE_AGENT_CRD:-installed}" != "installed" ]]; then
+    echo 'Agents were listed without their CustomResourceDefinition' >&2
+    exit 1
+  fi
+  if [[ "${FAKE_KUBE_FAIL_MODE:-}" == "teammate-inventory" && ! -e "${FAKE_KUBE_STATE}/failed-teammate-inventory" ]]; then
+    : >"${FAKE_KUBE_STATE}/failed-teammate-inventory"
+    exit 63
+  fi
+  jq -n --argjson marked "$([[ "${FAKE_TEAMMATE_MARKED:-}" == "$2" ]] && echo true || echo false)" '{
+    items: ([{metadata: {name: "ordinary", namespace: "orka-system"}}] +
+      if $marked then [{metadata: {name: "marked", namespace: "tenant",
+        annotations: {"orka.ai/teammate-only": "false"}}}] else [] end)
+  }'
+  exit 0
+fi
+
 [[ "$1" == "apply" && "$2" == "-f" && $# -eq 3 ]] || {
   echo "unexpected fake kubectl invocation: $*" >&2
   exit 2
@@ -759,13 +798,20 @@ if jq -e 'if .kind == "List" then any(.items[]?; .kind == "ValidatingWebhookConf
     exit 61
   }
   [[ -e "${FAKE_KUBE_STATE}/admission-endpoints" ]] || { echo 'admission webhooks applied before ready endpoints' >&2; exit 38; }
-  [[ "$(grep -c '^smoke:' "${FAKE_KUBE_LOG}")" -ge 9 ]] || { echo 'admission webhooks applied before every handler smoke' >&2; exit 39; }
+  [[ "$(grep -c '^smoke:' "${FAKE_KUBE_LOG}")" -ge 13 ]] || { echo 'admission webhooks applied before every handler smoke' >&2; exit 39; }
   jq -e '
     ([.items[] | select(.kind == "ValidatingAdmissionPolicy")] | length) == 0 and
     ([.items[] | select(.kind == "ValidatingAdmissionPolicyBinding")] | length) == 0 and
     ([.items[] | select(.kind == "ValidatingWebhookConfiguration")] | length) == 1 and
-    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[]] | length) == 9 and
-    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[].name] | unique | length) == 9 and
+    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[]] | length) == 13 and
+    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[].name] | unique | length) == 13 and
+    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[] |
+      select(.name | startswith("teammate")) | "\(.name) \(.clientConfig.service.path)"] | sort) == [
+      "teammate.core.orka.ai /validate-core-orka-ai-v1alpha1-teammate",
+      "teammatededication.core.orka.ai /validate-core-orka-ai-v1alpha1-teammate-dedication",
+      "teammateidentity.core.orka.ai /validate-core-orka-ai-v1alpha1-teammate-identity",
+      "teammatereference.core.orka.ai /validate-core-orka-ai-v1alpha1-teammate-reference"
+    ] and
     ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[] |
       (.failurePolicy == "Fail" and .sideEffects == "None" and
        .clientConfig.service.name == "orka-admission" and
@@ -1028,8 +1074,12 @@ assert_converged() {
   [[ "$(grep -c '^proxy-start$' "${state_dir}/apply.log")" -ge 1 ]]
   [[ "$(grep -c '^proxy-start$' "${state_dir}/apply.log")" == "$(grep -c '^proxy-stop$' "${state_dir}/apply.log")" ]]
   [[ "$(grep -c '^secret:agent-execution-snapshot-key$' "${state_dir}/apply.log")" == "1" ]]
-  [[ "$(grep '^smoke:' "${state_dir}/apply.log" | sort -u | wc -l | tr -d '[:space:]')" == "9" ]]
+  [[ "$(grep '^smoke:' "${state_dir}/apply.log" | sort -u | wc -l | tr -d '[:space:]')" == "13" ]]
   grep -Fxq 'smoke:/validate-workspace-orka-ai-v1alpha1-checkpoint-source-use' "${state_dir}/apply.log"
+  local teammate_handler
+  for teammate_handler in teammate teammate-dedication teammate-reference teammate-identity; do
+    grep -Fxq "smoke:/validate-core-orka-ai-v1alpha1-${teammate_handler}" "${state_dir}/apply.log"
+  done
   [[ "$(grep -c '^webhooks:orka-admission$' "${state_dir}/apply.log")" -ge 1 ]]
   converged_start="$(grep -nE '^(namespace|namespace-metadata):' "${state_dir}/apply.log" | tail -1 | cut -d: -f1)"
   [[ -n "${converged_start}" ]]
@@ -1089,6 +1139,44 @@ run_apply_scenario controller-pods
 run_apply_scenario endpoints
 run_apply_scenario smoke
 run_apply_scenario webhooks
+run_apply_scenario teammate-inventory
+
+for guards in absent outdated; do
+  for marked_resource in serviceaccounts agents.core.orka.ai; do
+    marked_state="${test_root}/state-teammate-marked-${guards}-${marked_resource}"
+    mkdir -p "${marked_state}"
+    : >"${marked_state}/apply.log"
+    if marked_output="$(
+      FAKE_KUBE_STATE="${marked_state}" FAKE_KUBE_LOG="${marked_state}/apply.log" FAKE_KUBE_FAIL_MODE="" \
+        FAKE_TEAMMATE_GUARDS="${guards}" FAKE_TEAMMATE_MARKED="${marked_resource}" \
+        "${apply_script}" "${overlay}" "${kustomize}" "${fake_bin}/kubectl" 2>&1
+    )"; then
+      echo "a ${marked_resource} mark made before the guards unexpectedly passed the Teammate inventory" >&2
+      exit 1
+    fi
+    grep -F "${marked_resource} tenant/marked" <<<"${marked_output}" >/dev/null
+    if grep -Eq '^(webhooks|dependencies|full):' "${marked_state}/apply.log"; then
+      echo 'admission webhooks or workloads were applied despite a preexisting Teammate mark' >&2
+      exit 1
+    fi
+  done
+done
+
+guarded_state="${test_root}/state-teammate-guards-installed"
+mkdir -p "${guarded_state}"
+: >"${guarded_state}/apply.log"
+FAKE_KUBE_STATE="${guarded_state}" FAKE_KUBE_LOG="${guarded_state}/apply.log" FAKE_KUBE_FAIL_MODE="" \
+  FAKE_TEAMMATE_GUARDS="installed" FAKE_TEAMMATE_MARKED="serviceaccounts" \
+  "${apply_script}" "${overlay}" "${kustomize}" "${fake_bin}/kubectl" >/dev/null
+assert_converged "${guarded_state}"
+
+fresh_cluster_state="${test_root}/state-teammate-no-agent-crd"
+mkdir -p "${fresh_cluster_state}"
+: >"${fresh_cluster_state}/apply.log"
+FAKE_KUBE_STATE="${fresh_cluster_state}" FAKE_KUBE_LOG="${fresh_cluster_state}/apply.log" FAKE_KUBE_FAIL_MODE="" \
+  FAKE_AGENT_CRD="absent" \
+  "${apply_script}" "${overlay}" "${kustomize}" "${fake_bin}/kubectl" >/dev/null
+assert_converged "${fresh_cluster_state}"
 
 expected_existing_key="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 existing_state="${test_root}/state-existing-key"

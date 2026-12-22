@@ -64,16 +64,16 @@ describe('index.css design tokens', () => {
     }
   })
 
-  it('card surface is distinct from the page background in light theme', () => {
-    const card = tokenValue(themeBody, '--color-card')
+  it('bar surface is distinct from the page background in light theme', () => {
+    const card = tokenValue(themeBody, '--color-bar')
     const bg = tokenValue(themeBody, '--color-background')
     expect(card).toBeTruthy()
     expect(bg).toBeTruthy()
     expect(card).not.toBe(bg)
   })
 
-  it('card surface is distinct from the page background in dark theme', () => {
-    const card = tokenValue(darkBody, '--color-card')
+  it('bar surface is distinct from the page background in dark theme', () => {
+    const card = tokenValue(darkBody, '--color-bar')
     const bg = tokenValue(darkBody, '--color-background')
     expect(card).toBeTruthy()
     expect(bg).toBeTruthy()
@@ -144,5 +144,22 @@ describe('index.css design tokens', () => {
 
   it('honors reduced motion globally', () => {
     expect(css).toMatch(/prefers-reduced-motion:\s*reduce/)
+  })
+
+  it('keeps status, live, destructive and muted text readable inside the dark code surface', () => {
+    const dark = block('.dark {')
+    const code = block('.bg-code {')
+    for (const name of [
+      '--color-muted-foreground',
+      '--color-destructive',
+      '--color-status-pending',
+      '--color-status-running',
+      '--color-status-finalizing',
+      '--color-status-succeeded',
+      '--color-status-failed',
+      '--color-live',
+    ]) {
+      expect(tokenValue(code, name), name).toBe(tokenValue(dark, name))
+    }
   })
 })

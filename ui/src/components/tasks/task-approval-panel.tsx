@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Card, CardContent } from '@/components/ui/card'
+import { SectionHeader } from '@/components/ui/section-header'
+import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -48,15 +50,15 @@ function ApprovalCard({
   taskId,
   taskTerminal,
   parkedApprovalId,
-  onConflict,
+  taskUid,
 }: {
   approval: Approval
   taskId: string
   taskTerminal?: boolean
   parkedApprovalId?: string
-  onConflict?: () => void
+  taskUid?: string
 }) {
-  const decide = useDecideApproval(taskId)
+  const decide = useDecideApproval(taskId, taskUid)
   const [reason, setReason] = useState('')
   const [conflict, setConflict] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -77,10 +79,9 @@ function ApprovalCard({
       toast.success(`Decision recorded: ${statusStyle(updated.status).label}`)
       headingRef.current?.focus()
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+      if (err instanceof ApiError && (err.status === 409 || err.status === 410)) {
         setConflict(err.message || 'This approval was already decided.')
         toast.error('Approval already decided')
-        onConflict?.()
         headingRef.current?.focus()
       } else {
         const message = err instanceof Error ? err.message : 'Unknown error'
@@ -91,23 +92,28 @@ function ApprovalCard({
   }
 
   return (
-    <Card data-testid="approval-card">
-      <CardContent className="space-y-3">
+    <article
+      data-testid="approval-card"
+      className={cn(
+        'space-y-3.5 rounded-[10px] bg-background p-5',
+        isPending ? 'border-2 border-foreground shadow-hard' : 'border border-border',
+      )}
+    >
         <div className="flex flex-wrap items-center gap-2">
           <ApprovalStatusBadge status={approval.status} />
           <h3
             ref={headingRef}
             tabIndex={-1}
-            className="rounded-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="rounded-sm font-mono text-base font-bold outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {approval.action || 'Action'}
           </h3>
           {approval.toolCallID && (
-            <Badge variant="outline" className="font-mono text-[10px]" title={approval.toolCallID}>
+            <Badge variant="secondary" className="font-mono text-[11px]" title={approval.toolCallID}>
               call: {approval.toolCallID.length > 12 ? approval.toolCallID.slice(0, 12) + '…' : approval.toolCallID}
             </Badge>
           )}
-          <span className="ml-auto break-all font-mono text-xs text-muted-foreground">{approval.id}</span>
+          <Badge variant="secondary" className="ml-auto break-all font-mono text-[11px]">{approval.id}</Badge>
         </div>
 
         {isPending && approval.riskSummary && (
@@ -116,8 +122,8 @@ function ApprovalCard({
 
         {approval.targetArgsPreview !== undefined && (
           <div className="space-y-1 text-xs">
-            <p className="font-medium">Proposed inputs{approval.targetTool ? ` for ${approval.targetTool}` : ''}</p>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 font-mono">
+            <p className="label-mono">Proposed inputs{approval.targetTool ? ` for ${approval.targetTool}` : ''}</p>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-code p-4 font-mono text-[13px] leading-[1.65] text-code-foreground [overflow-wrap:anywhere]">
               {JSON.stringify(approval.targetArgsPreview, null, 2)}
             </pre>
             <p className="text-muted-foreground">Sensitive values are hidden. Approval applies to this exact call.</p>
@@ -125,28 +131,28 @@ function ApprovalCard({
         )}
 
         {approval.executionOutcome && (
-          <div className={`rounded-md px-3 py-2 text-xs ${approval.executionOutcome === 'unknown' ? 'bg-status-pending-bg text-status-pending' : 'bg-muted'}`}>
+          <div className={`rounded-md px-3 py-2 text-xs ${approval.executionOutcome === 'unknown' ? 'bg-status-pending-bg text-status-pending' : 'bg-well'}`}>
             <p>Execution: {approval.executionOutcome.replace(/_/g, ' ')}</p>
             {approval.executionReason && <p className="mt-1 break-words">{approval.executionReason}</p>}
             {approval.executionOutcome === 'unknown' && <p className="mt-1">The action may have run. Check its outcome before trying again.</p>}
           </div>
         )}
 
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted-foreground">
           {approval.createdAt && (
-            <span>Requested <span className="tabular-nums">{formatTimestamp(approval.createdAt, { empty: '', hour12: false })}</span></span>
+            <span>Requested <span className="font-mono font-medium tabular-nums text-foreground">{formatTimestamp(approval.createdAt, { empty: '', hour12: false })}</span></span>
           )}
           {approval.expiresAt && (
             <span className="inline-flex items-center gap-1">
               <Clock className="h-3 w-3" aria-hidden="true" />
-              Expires <span className="tabular-nums">{formatTimestamp(approval.expiresAt, { empty: '', hour12: false })}</span>
+              Expires <span className="font-mono font-medium tabular-nums text-foreground">{formatTimestamp(approval.expiresAt, { empty: '', hour12: false })}</span>
             </span>
           )}
           {approval.timeout && <span>Timeout {approval.timeout}</span>}
         </div>
 
         {!isPending && (approval.decisionActor || approval.decisionReason || approval.decisionTime) && (
-          <div className="rounded-md bg-muted px-3 py-2 text-xs">
+          <div className="rounded-md bg-well px-3 py-2 text-xs">
             {approval.decisionActor && <div>Decided by <span className="font-medium">{approval.decisionActor}</span></div>}
             {approval.decisionTime && <div className="tabular-nums text-muted-foreground">{formatTimestamp(approval.decisionTime, { empty: '', hour12: false })}</div>}
             {approval.decisionReason && <div className="mt-1 break-words">{approval.decisionReason}</div>}
@@ -160,23 +166,22 @@ function ApprovalCard({
         )}
 
         {isPending && closed && (
-          <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+          <p className="rounded-md bg-well px-3 py-2 text-xs text-muted-foreground">
             This approval can no longer be decided because the task has completed.
           </p>
         )}
 
         {actionable && (
           <div className="space-y-2">
-            <input
+            <Input
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="Optional reason…"
-              className="h-9 w-full rounded-md border bg-background px-3 text-sm"
               aria-label="Decision reason"
               disabled={submitting}
             />
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
                 onClick={() => submit('approve')}
@@ -199,8 +204,7 @@ function ApprovalCard({
             </div>
           </div>
         )}
-      </CardContent>
-    </Card>
+    </article>
   )
 }
 
@@ -208,95 +212,101 @@ export function TaskApprovalPanel({
   taskId,
   taskPhase,
   taskUid,
+  approvalId,
+  expectedTaskUid,
   parkedApprovalId,
 }: {
   taskId: string
   taskPhase?: TaskPhase
   taskUid?: string
+  approvalId?: string
+  expectedTaskUid?: string
   parkedApprovalId?: string
 }) {
   const taskRunning = isTaskInFlight(taskPhase)
   const taskTerminal = isTaskTerminal(taskPhase)
-  const { data, isLoading, error, refetch } = useTaskApprovals(
-    taskId,
-    true,
-    5000,
-    taskRunning || parkedApprovalId !== undefined,
-    taskTerminal && !parkedApprovalId,
+  const { data, isLoading, error, refetch } = useTaskApprovals(taskId, {
+    pollIntervalMs: 5000,
+    taskRunning: taskRunning || parkedApprovalId !== undefined,
+    taskTerminal: taskTerminal && !parkedApprovalId,
     taskUid,
-  )
-  const approvals = data?.approvals ?? []
-  const pending = approvals.filter((a) => a.status === 'pending')
+  })
 
   if (isLoading) {
     return (
-      <Card>
-        <CardContent className="space-y-3">
-          <Skeleton className="h-6 w-40" />
-          <Skeleton className="h-24 w-full" />
-        </CardContent>
-      </Card>
+      <div className="space-y-3">
+        <Skeleton className="h-6 w-40" />
+        <Skeleton className="h-24 w-full" />
+      </div>
     )
   }
 
   if (error) {
     const notImplemented = error instanceof ApiError && error.status === 501
     return (
-      <Card>
-        <CardContent>
-          <EmptyState
-            icon={ShieldCheck}
-            headline={
-              notImplemented
-                ? 'Execution event storage is not enabled on this server.'
-                : 'Failed to load approvals.'
-            }
-            action={
-              !notImplemented && (
-                <Button variant="outline" size="sm" onClick={() => refetch()}>
-                  <RefreshCw className="mr-1 h-3 w-3" /> Retry
-                </Button>
-              )
-            }
-          />
-        </CardContent>
-      </Card>
+      <EmptyState
+        icon={ShieldCheck}
+        headline={
+          notImplemented
+            ? 'Execution event storage is not enabled on this server.'
+            : 'Failed to load approvals.'
+        }
+        action={
+          !notImplemented && (
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              <RefreshCw className="mr-1 h-3 w-3" /> Retry
+            </Button>
+          )
+        }
+      />
     )
   }
 
+  const targeted = approvalId !== undefined || expectedTaskUid !== undefined
+  const all = data?.approvals ?? []
+  const approvals = targeted ? all.filter((approval) => approval.id === approvalId) : all
+  const replaced = data?.taskUID && taskUid && data.taskUID !== taskUid
+  if (replaced || (targeted && (!approvalId || !expectedTaskUid || expectedTaskUid !== taskUid || !approvals.length))) {
+    return (
+      <EmptyState
+        icon={ShieldCheck}
+        headline="Request unavailable"
+        hint="This approval no longer belongs to the current task or is unavailable in this namespace."
+      />
+    )
+  }
+  const pending = approvals.filter((a) => a.status === 'pending')
   if (approvals.length === 0) {
     return (
-      <Card>
-        <CardContent>
-          <EmptyState
-            icon={ShieldCheck}
-            headline="No approvals requested."
-            hint="High-risk actions that require human approval will appear here."
-          />
-        </CardContent>
-      </Card>
+      <EmptyState
+        icon={ShieldCheck}
+        headline="No approvals requested."
+        hint="High-risk actions that require human approval will appear here."
+      />
     )
   }
 
   return (
-    <div className="space-y-3" data-testid="approval-panel">
-      <div className="flex items-center gap-2">
-        <h2 className="text-base font-semibold">Approvals</h2>
-        {pending.length > 0 && (
-          <Badge variant="outline" className="gap-1.5 text-status-running">
-            <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-current motion-safe:animate-pulse-live" />
-            {pending.length} pending
-          </Badge>
-        )}
-      </div>
+    <div className="space-y-4" data-testid="approval-panel">
+      <SectionHeader
+        title="Approvals"
+        caption={
+          pending.length > 0 && (
+            <Badge variant="outline" className="gap-1.5 text-status-running">
+              <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-current motion-safe:animate-pulse-live" />
+              {pending.length} pending
+            </Badge>
+          )
+        }
+      />
       {approvals.map((approval) => (
         <ApprovalCard
-          key={approval.id}
+          key={JSON.stringify([taskUid ?? data?.taskUID, approval.id])}
           approval={approval}
           taskId={taskId}
           taskTerminal={taskTerminal}
           parkedApprovalId={parkedApprovalId}
-          onConflict={() => refetch()}
+          taskUid={taskUid ?? data?.taskUID}
         />
       ))}
     </div>

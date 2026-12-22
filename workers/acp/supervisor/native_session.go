@@ -232,9 +232,13 @@ func retainsNativeCaptureEvidence(state *sessionState) bool {
 		return true
 	case harnessv2.RuntimeSessionStateFinalizing:
 		return state.publicationFinalization != nil
-	default:
-		return false
+	case harnessv2.RuntimeSessionStateCreating, harnessv2.RuntimeSessionStatePromptRunning,
+		harnessv2.RuntimeSessionStateValidating, harnessv2.RuntimeSessionStatePreparingPublication,
+		harnessv2.RuntimeSessionStatePublishing, harnessv2.RuntimeSessionStateVerifying,
+		harnessv2.RuntimeSessionStateCancelling, harnessv2.RuntimeSessionStatePoisoned,
+		harnessv2.RuntimeSessionStateDeleting, harnessv2.RuntimeSessionStateDeleted:
 	}
+	return false
 }
 
 const nativeInstallUnknownMessage = "native installation outcome is unknown; original plan and private destination retained"

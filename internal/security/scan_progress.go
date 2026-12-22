@@ -84,6 +84,8 @@ func ScanStageProgress(tasks []corev1alpha1.Task) []StageProgress {
 		case corev1alpha1.TaskPhaseCancelled:
 			progress.Cancelled++
 			progress.FailedTasks = append(progress.FailedTasks, task.Name)
+		case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseScheduled:
+			fallthrough
 		default:
 			progress.Pending++
 		}

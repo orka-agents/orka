@@ -15,6 +15,74 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+func TestValidateReclamationProjectionWithOmittedRuntimeIdentity(t *testing.T) {
+	task, sourceUID, attempt, projection := restoredProjectionFixture()
+	now := metav1.Now()
+	task.DeletionTimestamp = &now
+	for _, execution := range []*corev1alpha1.TaskExecutionStatus{task.Status.Execution, &projection.Execution} {
+		execution.RuntimeInstanceID = ""
+		execution.RuntimeSessionUID = ""
+		execution.RuntimeSessionGeneration = 0
+	}
+	payload := marshalProjection(t, projection)
+	if needsReceipt, err := ValidateReclamationProjection(payload, task, sourceUID, attempt); err != nil || !needsReceipt {
+		t.Fatalf("ValidateReclamationProjection() = %v, %v; want true, nil", needsReceipt, err)
+	}
+	if _, err := ValidateRestoredProjection(payload, task, sourceUID, attempt); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("ValidateRestoredProjection() error = %v, want ErrConflict", err)
+	}
+	t.Run("continuity Session", func(t *testing.T) {
+		sessionTask := task.DeepCopy()
+		sessionTask.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "continuity"}
+		turn := finalizedSessionProjectionTurn(t, payload, attempt)
+		if _, err := ValidateSessionCleanupProjection(payload, sessionTask, sourceUID, attempt, turn); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("ValidateSessionCleanupProjection() error = %v, want ErrConflict", err)
+		}
+		if _, err := ValidateReclamationProjection(payload, sessionTask, sourceUID, attempt); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("ValidateReclamationProjection() with a Session error = %v, want ErrConflict", err)
+		}
+	})
+	for _, tt := range []struct {
+		name   string
+		mutate func(*corev1alpha1.Task, *Projection)
+	}{
+		{name: "partial omission", mutate: func(task *corev1alpha1.Task, projection *Projection) {
+			task.Status.Execution.RuntimeSessionGeneration = attempt.SessionLeaseGeneration
+			projection.Execution.RuntimeSessionGeneration = attempt.SessionLeaseGeneration
+		}},
+		{name: "instance mismatch", mutate: func(task *corev1alpha1.Task, projection *Projection) {
+			task.Status.Execution.RuntimeInstanceID = "different-instance"
+			projection.Execution.RuntimeInstanceID = "different-instance"
+		}},
+		{name: "Session mismatch", mutate: func(task *corev1alpha1.Task, projection *Projection) {
+			task.Status.Execution.RuntimeSessionUID = "different-session"
+			projection.Execution.RuntimeSessionUID = "different-session"
+		}},
+		{name: "Task and projection differ", mutate: func(task *corev1alpha1.Task, _ *Projection) {
+			task.Status.Execution.RuntimeSessionGeneration = attempt.SessionLeaseGeneration
+		}},
+		{name: "tampered request digest", mutate: func(_ *corev1alpha1.Task, projection *Projection) {
+			projection.Execution.RequestDigest = digest("tampered")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			comparison, changed := task.DeepCopy(), projection
+			tt.mutate(comparison, &changed)
+			if _, err := ValidateReclamationProjection(marshalProjection(t, changed), comparison, sourceUID, attempt); !errors.Is(err, store.ErrConflict) {
+				t.Fatalf("ValidateReclamationProjection() error = %v, want ErrConflict", err)
+			}
+		})
+	}
+}
+
+func TestRuntimeSessionCleanupDigestCompatibility(t *testing.T) {
+	const want = "sha256:57034089c9f9b356e40cda83ae97c593e80c64b3c7e7aca7b39fcad55e083e80"
+	got, err := RuntimeSessionCleanupDigest("task-uid", 2, "runtime-instance", "session-uid", 3)
+	if err != nil || got != want {
+		t.Fatalf("RuntimeSessionCleanupDigest() = %q, %v; want %q, nil", got, err, want)
+	}
+}
+
 func TestValidateRestoredProjectionAcceptsExactSourceEvidence(t *testing.T) {
 	task, sourceUID, attempt, projection := restoredProjectionFixture()
 

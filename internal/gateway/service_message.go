@@ -60,7 +60,7 @@ func (s *Service) PrepareTaskMessage(ctx context.Context, namespace, taskName, t
 	if err != nil {
 		return nil, err
 	}
-	gateErr := messageGatewayAdmissionError(object)
+	gateErr := s.checkedMessageError(ctx, object, event, content, text)
 	now := time.Now().UTC()
 	return &PreparedTaskMessage{service: s, admissionGateError: gateErr, request: store.GatewayMessageEnqueue{
 		Namespace: event.Namespace, NamespaceUID: event.NamespaceUID, EventID: event.ID,

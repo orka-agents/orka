@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { Card, CardContent } from '@/components/ui/card'
 import { EventTimeline } from '@/components/events/event-timeline'
 import { useSessionEvents } from '@/hooks/use-execution-events'
 import { useExecutionEventStream } from '@/hooks/use-execution-event-stream'
@@ -60,14 +59,13 @@ export function SessionEventTimeline({ sessionId }: SessionEventTimelineProps) {
   const sessionDeleted = stream.streamComplete?.type === 'SessionDeleted'
   const queryClient = useQueryClient()
   useEffect(() => {
-    if (sessionDeleted) queryClient.invalidateQueries({ queryKey: ['session', sessionId] })
+    if (sessionDeleted) void queryClient.invalidateQueries({ queryKey: ['session', sessionId] })
   }, [sessionDeleted, sessionId, queryClient])
 
   return (
-    <Card>
-      <CardContent>
+    <div className="min-w-0">
         {sessionDeleted && (
-          <div className="mb-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          <div className="mb-3 rounded-md border border-status-failed bg-bar px-3 py-2 text-sm text-status-failed">
             This session was deleted. The timeline below shows its final recorded events.
           </div>
         )}
@@ -93,7 +91,6 @@ export function SessionEventTimeline({ sessionId }: SessionEventTimelineProps) {
           )}
           emptyMessage="No execution events recorded for this session yet."
         />
-      </CardContent>
-    </Card>
+    </div>
   )
 }

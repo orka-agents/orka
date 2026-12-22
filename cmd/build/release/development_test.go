@@ -78,12 +78,24 @@ func TestDevelopmentMatrixReusesCompleteReleaseImageInventory(t *testing.T) {
 	if len(matrix.Include) != len(imageNames) {
 		t.Fatalf("matrix contains %d images, want %d", len(matrix.Include), len(imageNames))
 	}
-	for i, image := range matrix.Include {
-		if image.Name != imageNames[i] || image.Repository != imageRepository(image.Name) {
+	names := make([]string, 0, len(matrix.Include))
+	for _, image := range matrix.Include {
+		names = append(names, image.Name)
+		if image.Repository != imageRepository(image.Name) || image.Dockerfile != developmentDockerfiles[image.Name] {
 			t.Fatalf("unexpected matrix entry: %#v", image)
 		}
 		_, err := os.Stat(filepath.Join("..", "..", "..", image.Dockerfile))
 		must(t, err)
+	}
+	first := []string{controllerImage, aiWorkerImage, publisherImage}
+	if len(names) < len(first) || !slices.Equal(names[:len(first)], first) {
+		t.Fatalf("expected the longest builds %v first, got %v", first, names)
+	}
+	want := slices.Clone(imageNames)
+	slices.Sort(want)
+	slices.Sort(names)
+	if !slices.Equal(names, want) {
+		t.Fatalf("development images = %v, want %v", names, want)
 	}
 }
 

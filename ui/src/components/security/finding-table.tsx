@@ -1,15 +1,9 @@
 import { useState, useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Badge } from '@/components/ui/badge'
 import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react'
 import type { SecurityFinding } from '@/schemas/security'
-
-function severityVariant(severity?: string): 'destructive' | 'secondary' | 'outline' {
-  if (severity === 'critical' || severity === 'high') return 'destructive'
-  if (severity === 'medium') return 'secondary'
-  return 'outline'
-}
+import { SeverityMarker } from './finding-count-badges'
 
 const SEVERITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 }
 
@@ -89,34 +83,34 @@ export function FindingTable({ findings }: { findings: SecurityFinding[] }) {
   }
 
   return (
-    <div className="overflow-x-auto">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <SortableHead label="Severity" sortKey="severity" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
-            <SortableHead label="Validation" sortKey="validationStatus" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
-            <SortableHead label="State" sortKey="state" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
-            <SortableHead label="Location" sortKey="location" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
-            <SortableHead label="Finding" sortKey="title" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <SortableHead label="Severity" sortKey="severity" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
+          <SortableHead label="Finding" sortKey="title" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
+          <SortableHead label="Location" sortKey="location" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
+          <SortableHead label="Validation" sortKey="validationStatus" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
+          <SortableHead label="State" sortKey="state" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {sorted.map((finding) => (
+          <TableRow key={finding.id}>
+            <TableCell><SeverityMarker severity={finding.severity} /></TableCell>
+            <TableCell label="Finding" className="min-w-[260px] max-w-md whitespace-normal">
+              <Link to="/security/findings/$findingId" params={{ findingId: finding.id }} className="font-semibold hover:underline">
+                {finding.title}
+              </Link>
+              <div className="mt-1 line-clamp-2 text-[13px] text-muted-foreground">{finding.summary}</div>
+            </TableCell>
+            <TableCell label="Location" className="font-mono text-[13px] whitespace-normal [overflow-wrap:anywhere]">
+              {finding.filePath ? `${finding.filePath}${finding.line ? `:${finding.line}` : ''}` : '-'}
+            </TableCell>
+            <TableCell label="Validation" className="text-muted-foreground">{finding.validationStatus}</TableCell>
+            <TableCell label="State" className="text-muted-foreground">{finding.state}</TableCell>
           </TableRow>
-        </TableHeader>
-        <TableBody>
-          {sorted.map((finding) => (
-            <TableRow key={finding.id}>
-              <TableCell><Badge variant={severityVariant(finding.severity)}>{finding.severity}</Badge></TableCell>
-              <TableCell className="whitespace-nowrap">{finding.validationStatus}</TableCell>
-              <TableCell className="whitespace-nowrap">{finding.state}</TableCell>
-              <TableCell className="whitespace-nowrap text-xs font-mono">{finding.filePath ? `${finding.filePath}${finding.line ? `:${finding.line}` : ''}` : '-'}</TableCell>
-              <TableCell className="max-w-md">
-                <Link to="/security/findings/$findingId" params={{ findingId: finding.id }} className="font-medium text-primary hover:underline">
-                  {finding.title}
-                </Link>
-                <div className="mt-1 text-xs text-muted-foreground truncate max-w-md">{finding.summary}</div>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+        ))}
+      </TableBody>
+    </Table>
   )
 }
