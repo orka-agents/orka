@@ -1770,74 +1770,19 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 	if err := reader.Get(ctx, types.NamespacedName{Name: task.Name, Namespace: task.Namespace}, latest); err != nil {
 		return ctrl.Result{}, err
 	}
-	if !canStartTaskJob(latest.Status.Phase) || executionOutcomePreventsReplay(latest.Status.ExecutionOutcome) {
-		task.Status = latest.Status
-		log.Info("skipping job creation because task is no longer runnable", "phase", latest.Status.Phase)
-		return ctrl.Result{}, nil
+	if result, handled, err := r.settleBlockedTaskJobStart(ctx, reader, task, latest); err != nil || handled {
+		return result, err
 	}
-	if _, requested := latest.Annotations[labels.AnnotationCancelRequested]; requested {
-		log.Info("skipping job creation because the task's cancellation was requested")
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+	validationTask, result, handled, err := r.prepareTaskJobValidation(ctx, task, latest)
+	if err != nil || handled {
+		return result, err
 	}
-	if taskJobIdentityRejected(latest) {
-		if err := r.retireRejectedTaskJob(ctx, latest); err != nil {
-			return ctrl.Result{}, err
-		}
-		if latest.Spec.Type == corev1alpha1.TaskTypeAI {
-			job := &batchv1.Job{}
-			err := reader.Get(ctx, client.ObjectKey{Namespace: latest.Namespace, Name: latest.Status.JobName}, job)
-			if err == nil {
-				return ctrl.Result{RequeueAfter: time.Second}, nil
-			}
-			if !apierrors.IsNotFound(err) {
-				return ctrl.Result{}, err
-			}
-		}
-		return r.failTask(ctx, task, meta.FindStatusCondition(latest.Status.Conditions, ConditionTypeJobCreated).Message)
-	}
-	if delay := r.remainingRetryDelay(latest, time.Now()); delay > 0 {
-		return ctrl.Result{RequeueAfter: delay}, nil
-	}
-	validationTask, err := r.repositoryMonitorValidationTask(ctx, latest)
-	if err != nil {
-		log.Error(err, "failed to verify repository validation provenance")
-		if errors.Is(err, errRepositoryMonitorValidationConfinement) {
-			return r.failTask(ctx, task, err.Error())
-		}
-		return ctrl.Result{}, err
-	}
-	gateReady, err := r.ensureRepositoryMonitorValidationNetworkGateForTask(ctx, latest, validationTask)
-	if err != nil {
-		log.Error(err, "failed to prepare repository validation network gate")
-		if errors.Is(err, errRepositoryMonitorValidationConfinement) {
-			return r.failTask(ctx, task, err.Error())
-		}
-		return ctrl.Result{}, err
-	}
-	if !gateReady {
-		return ctrl.Result{RequeueAfter: time.Second}, nil
-	}
-	jobTask := task
-	if isPublicationCheck(latest) || isPublicationCheck(task) {
-		if err := verifyPublicationCheckOwner(ctx, reader, latest, r.ArtifactCapabilitySecret); err != nil {
-			if apierrors.IsNotFound(err) || errors.Is(err, errRepositoryMonitorValidationConfinement) {
-				return r.failTask(ctx, task, "publication check owner or validation inputs changed")
-			}
-			return ctrl.Result{}, err
-		}
-		jobTask = latest
-	}
-	if validationTask || latest.Spec.Type == corev1alpha1.TaskTypeAI {
-		jobTask = latest
+	jobTask, result, handled, err := r.verifyTaskJobSource(ctx, reader, task, latest, validationTask)
+	if err != nil || handled {
+		return result, err
 	}
 
-	if err := r.ensureWorkerRBAC(ctx, task.Namespace); err != nil {
-		log.Error(err, "failed to ensure worker RBAC")
-		if r.Recorder != nil {
-			r.Recorder.Eventf(task, corev1.EventTypeWarning, workerRBACReconcileFailedReason,
-				"failed to ensure worker RBAC in namespace %q: %v", task.Namespace, err)
-		}
-	}
+	r.ensureTaskJobWorkerRBAC(ctx, task)
 
 	resolvedApprovalsJSON := ""
 	if taskNeedsApprovalState(jobTask, agent) {
@@ -1885,26 +1830,9 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		}
 	}
 
-	var aiSoul *resolvedAISoul
-	if existingGatewayJob && jobTask.Spec.Type == corev1alpha1.TaskTypeAI && jobTask.Status.SoulBinding == nil &&
-		agent != nil && agent.Spec.Soul != nil {
-		err = invalidAISoulConfiguration("AI Task cannot acquire a soul after execution has started; create a new Task")
-	} else {
-		aiSoul, err = r.prepareAISoul(ctx, jobTask, agent)
-	}
-	if err != nil {
-		if isPermanentAISoulConfigurationError(err) {
-			message := fmt.Sprintf("AI soul configuration: %v", err)
-			retired, retirementErr := r.retireAISoulTaskJob(ctx, jobTask, message)
-			if retirementErr != nil {
-				return ctrl.Result{}, retirementErr
-			}
-			if retired {
-				return ctrl.Result{RequeueAfter: time.Second}, nil
-			}
-			return r.failTask(ctx, task, message)
-		}
-		return ctrl.Result{}, err
+	aiSoul, result, handled, err := r.prepareTaskJobAISoul(ctx, task, jobTask, agent, existingGatewayJob)
+	if err != nil || handled {
+		return result, err
 	}
 	if jobTask.Spec.Type == corev1alpha1.TaskTypeAI {
 		task.Status = jobTask.Status
@@ -1940,23 +1868,7 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		GatewayReplyEligible:        gatewayReplyEligible,
 	})
 	if err != nil {
-		if errors.Is(err, ErrConnectorToolResolution) {
-			if result, handled, failErr := r.boundMissingToolPolicy(ctx, task, err); handled {
-				return result, failErr
-			}
-			log.Error(err, "failed to resolve connector-backed tools; retrying dispatch")
-			return ctrl.Result{}, err
-		}
-		if errors.Is(err, ErrContainerTaskSecretUseUnavailable) {
-			log.Error(err, "failed to confirm the container Task Secret use policy; retrying dispatch")
-			return ctrl.Result{}, err
-		}
-		if errors.Is(err, ErrAgentCodeExecSettingsUnavailable) {
-			log.Error(err, "failed to read the Agent code_exec settings; retrying dispatch")
-			return ctrl.Result{}, err
-		}
-		log.Error(err, "failed to build Job")
-		return r.failTask(ctx, task, fmt.Sprintf("failed to build job: %v", err))
+		return r.handleTaskJobBuildError(ctx, task, err)
 	}
 
 	if err := controllerutil.SetControllerReference(jobTask, job, r.Scheme); err != nil {
@@ -1974,23 +1886,210 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		}
 	}
 	if existingGatewayJob || apierrors.IsAlreadyExists(err) {
-		existing, recoveryErr := r.recoverTaskJob(ctx, latest, job, isConfinedVerificationTask(latest, validationTask))
-		if recoveryErr != nil {
-			if errors.Is(recoveryErr, errTaskJobIdentity) || errors.Is(recoveryErr, errRepositoryMonitorValidationConfinement) {
-				return r.failTask(ctx, task, recoveryErr.Error())
-			}
-			return ctrl.Result{}, recoveryErr
+		existing, recovered, result, handled, recoveryErr := r.adoptExistingTaskJob(ctx, task, latest, job, isConfinedVerificationTask(latest, validationTask))
+		if recoveryErr != nil || handled {
+			return result, recoveryErr
 		}
 		job = existing
-		recovered, _, bindingErr := FrozenConnectionBindingsFromJob(existing)
-		if bindingErr != nil {
-			return r.failTask(ctx, task, fmt.Sprintf("%v: %v", errTaskJobIdentity, bindingErr))
-		}
 		connectionBindings = recovered
 	} else if err != nil {
 		log.Error(err, "failed to create Job")
 		return r.failTask(ctx, task, fmt.Sprintf("failed to create job: %v", err))
 	}
+	return r.recordTaskJobStarted(ctx, task, job, connectionBindings)
+}
+
+func (r *TaskReconciler) settleBlockedTaskJobStart(
+	ctx context.Context,
+	reader client.Reader,
+	task *corev1alpha1.Task,
+	latest *corev1alpha1.Task,
+) (ctrl.Result, bool, error) {
+	log := logf.FromContext(ctx)
+
+	if !canStartTaskJob(latest.Status.Phase) || executionOutcomePreventsReplay(latest.Status.ExecutionOutcome) {
+		task.Status = latest.Status
+		log.Info("skipping job creation because task is no longer runnable", "phase", latest.Status.Phase)
+		return ctrl.Result{}, true, nil
+	}
+	if _, requested := latest.Annotations[labels.AnnotationCancelRequested]; requested {
+		log.Info("skipping job creation because the task's cancellation was requested")
+		return ctrl.Result{RequeueAfter: time.Second}, true, nil
+	}
+	if taskJobIdentityRejected(latest) {
+		if err := r.retireRejectedTaskJob(ctx, latest); err != nil {
+			return ctrl.Result{}, true, err
+		}
+		if latest.Spec.Type == corev1alpha1.TaskTypeAI {
+			job := &batchv1.Job{}
+			err := reader.Get(ctx, client.ObjectKey{Namespace: latest.Namespace, Name: latest.Status.JobName}, job)
+			if err == nil {
+				return ctrl.Result{RequeueAfter: time.Second}, true, nil
+			}
+			if !apierrors.IsNotFound(err) {
+				return ctrl.Result{}, true, err
+			}
+		}
+		result, err := r.failTask(ctx, task, meta.FindStatusCondition(latest.Status.Conditions, ConditionTypeJobCreated).Message)
+		return result, true, err
+	}
+	if delay := r.remainingRetryDelay(latest, time.Now()); delay > 0 {
+		return ctrl.Result{RequeueAfter: delay}, true, nil
+	}
+	return ctrl.Result{}, false, nil
+}
+
+func (r *TaskReconciler) prepareTaskJobValidation(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	latest *corev1alpha1.Task,
+) (validationTask bool, result ctrl.Result, handled bool, err error) {
+	log := logf.FromContext(ctx)
+
+	validationTask, err = r.repositoryMonitorValidationTask(ctx, latest)
+	if err != nil {
+		log.Error(err, "failed to verify repository validation provenance")
+		if errors.Is(err, errRepositoryMonitorValidationConfinement) {
+			result, failErr := r.failTask(ctx, task, err.Error())
+			return false, result, true, failErr
+		}
+		return false, ctrl.Result{}, true, err
+	}
+	gateReady, err := r.ensureRepositoryMonitorValidationNetworkGateForTask(ctx, latest, validationTask)
+	if err != nil {
+		log.Error(err, "failed to prepare repository validation network gate")
+		if errors.Is(err, errRepositoryMonitorValidationConfinement) {
+			result, failErr := r.failTask(ctx, task, err.Error())
+			return false, result, true, failErr
+		}
+		return false, ctrl.Result{}, true, err
+	}
+	if !gateReady {
+		return false, ctrl.Result{RequeueAfter: time.Second}, true, nil
+	}
+	return validationTask, ctrl.Result{}, false, nil
+}
+
+func (r *TaskReconciler) verifyTaskJobSource(
+	ctx context.Context,
+	reader client.Reader,
+	task *corev1alpha1.Task,
+	latest *corev1alpha1.Task,
+	validationTask bool,
+) (*corev1alpha1.Task, ctrl.Result, bool, error) {
+	jobTask := task
+	if isPublicationCheck(latest) || isPublicationCheck(task) {
+		if err := verifyPublicationCheckOwner(ctx, reader, latest, r.ArtifactCapabilitySecret); err != nil {
+			if apierrors.IsNotFound(err) || errors.Is(err, errRepositoryMonitorValidationConfinement) {
+				result, failErr := r.failTask(ctx, task, "publication check owner or validation inputs changed")
+				return nil, result, true, failErr
+			}
+			return nil, ctrl.Result{}, true, err
+		}
+		jobTask = latest
+	}
+	if validationTask || latest.Spec.Type == corev1alpha1.TaskTypeAI {
+		jobTask = latest
+	}
+	return jobTask, ctrl.Result{}, false, nil
+}
+
+func (r *TaskReconciler) ensureTaskJobWorkerRBAC(ctx context.Context, task *corev1alpha1.Task) {
+	if err := r.ensureWorkerRBAC(ctx, task.Namespace); err != nil {
+		logf.FromContext(ctx).Error(err, "failed to ensure worker RBAC")
+		if r.Recorder != nil {
+			r.Recorder.Eventf(task, corev1.EventTypeWarning, workerRBACReconcileFailedReason,
+				"failed to ensure worker RBAC in namespace %q: %v", task.Namespace, err)
+		}
+	}
+}
+
+func (r *TaskReconciler) prepareTaskJobAISoul(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	jobTask *corev1alpha1.Task,
+	agent *corev1alpha1.Agent,
+	existingGatewayJob bool,
+) (*resolvedAISoul, ctrl.Result, bool, error) {
+	var aiSoul *resolvedAISoul
+	var err error
+	if existingGatewayJob && jobTask.Spec.Type == corev1alpha1.TaskTypeAI && jobTask.Status.SoulBinding == nil &&
+		agent != nil && agent.Spec.Soul != nil {
+		err = invalidAISoulConfiguration("AI Task cannot acquire a soul after execution has started; create a new Task")
+	} else {
+		aiSoul, err = r.prepareAISoul(ctx, jobTask, agent)
+	}
+	if err != nil {
+		if isPermanentAISoulConfigurationError(err) {
+			message := fmt.Sprintf("AI soul configuration: %v", err)
+			retired, retirementErr := r.retireAISoulTaskJob(ctx, jobTask, message)
+			if retirementErr != nil {
+				return nil, ctrl.Result{}, true, retirementErr
+			}
+			if retired {
+				return nil, ctrl.Result{RequeueAfter: time.Second}, true, nil
+			}
+			result, failErr := r.failTask(ctx, task, message)
+			return nil, result, true, failErr
+		}
+		return nil, ctrl.Result{}, true, err
+	}
+	return aiSoul, ctrl.Result{}, false, nil
+}
+
+func (r *TaskReconciler) handleTaskJobBuildError(ctx context.Context, task *corev1alpha1.Task, err error) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
+	if errors.Is(err, ErrConnectorToolResolution) {
+		if result, handled, failErr := r.boundMissingToolPolicy(ctx, task, err); handled {
+			return result, failErr
+		}
+		log.Error(err, "failed to resolve connector-backed tools; retrying dispatch")
+		return ctrl.Result{}, err
+	}
+	if errors.Is(err, ErrContainerTaskSecretUseUnavailable) {
+		log.Error(err, "failed to confirm the container Task Secret use policy; retrying dispatch")
+		return ctrl.Result{}, err
+	}
+	if errors.Is(err, ErrAgentCodeExecSettingsUnavailable) {
+		log.Error(err, "failed to read the Agent code_exec settings; retrying dispatch")
+		return ctrl.Result{}, err
+	}
+	log.Error(err, "failed to build Job")
+	return r.failTask(ctx, task, fmt.Sprintf("failed to build job: %v", err))
+}
+
+func (r *TaskReconciler) adoptExistingTaskJob(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	latest *corev1alpha1.Task,
+	job *batchv1.Job,
+	confined bool,
+) (*batchv1.Job, []corev1alpha1.ConnectionBinding, ctrl.Result, bool, error) {
+	existing, recoveryErr := r.recoverTaskJob(ctx, latest, job, confined)
+	if recoveryErr != nil {
+		if errors.Is(recoveryErr, errTaskJobIdentity) || errors.Is(recoveryErr, errRepositoryMonitorValidationConfinement) {
+			result, failErr := r.failTask(ctx, task, recoveryErr.Error())
+			return nil, nil, result, true, failErr
+		}
+		return nil, nil, ctrl.Result{}, true, recoveryErr
+	}
+	recovered, _, bindingErr := FrozenConnectionBindingsFromJob(existing)
+	if bindingErr != nil {
+		result, failErr := r.failTask(ctx, task, fmt.Sprintf("%v: %v", errTaskJobIdentity, bindingErr))
+		return nil, nil, result, true, failErr
+	}
+	return existing, recovered, ctrl.Result{}, false, nil
+}
+
+func (r *TaskReconciler) recordTaskJobStarted(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	job *batchv1.Job,
+	connectionBindings []corev1alpha1.ConnectionBinding,
+) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
 	task.Status.JobName = job.Name
 	task.Status.JobUID = string(job.UID)
 	task.Status.ConnectionBindings = connectionBindings
@@ -2054,7 +2153,7 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 }
 
-func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.Task) (ctrl.Result, error) { //nolint:gocyclo
+func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.Task) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
 	if taskManagedByACP(task) {
@@ -2067,91 +2166,15 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 		return acpBackgroundRecheck(time.Second), nil
 	}
 
-	if task.Spec.Timeout != nil && task.Status.StartTime != nil {
-		elapsed := time.Since(task.Status.StartTime.Time)
-		deadline := task.Status.StartTime.Add(task.Spec.Timeout.Duration)
-		if elapsed > task.Spec.Timeout.Duration {
-			succeeded, err := r.taskJobSucceededBy(ctx, task, deadline)
-			if err != nil {
-				return ctrl.Result{}, err
-			}
-			if !succeeded {
-				if result, handled, err := r.handleAutonomousApprovalState(ctx, task); err != nil || handled {
-					return result, err
-				}
-				log.Info("task timed out", "elapsed", elapsed, "timeout", task.Spec.Timeout.Duration)
-				validationCommandStarted, err := r.repositoryMonitorValidationCommandStarted(ctx, task)
-				if err != nil {
-					log.Error(err, "failed to classify timed-out repository validation")
-					if errors.Is(err, errRepositoryMonitorValidationConfinement) {
-						return r.failTask(ctx, task, err.Error())
-					}
-					return ctrl.Result{}, err
-				}
-				if validationCommandStarted {
-					return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
-				}
-				return r.failTask(ctx, task, timedOutTaskMessage(task))
-			}
-		}
+	if result, handled, err := r.settleTimedOutRunningTask(ctx, task); err != nil || handled {
+		return result, err
 	}
 
 	if task.Spec.Type == corev1alpha1.TaskTypeAgent && strings.TrimSpace(task.Status.JobName) == "" {
 		return r.failTask(ctx, task, "agent task is not managed by the ACP runtime dispatcher")
 	}
 
-	if _, isChild := task.Labels[labels.LabelParentTask]; !isChild {
-		var children corev1alpha1.TaskList
-		if err := r.List(ctx, &children, client.InNamespace(task.Namespace),
-			client.MatchingLabels{labels.LabelParentTask: labels.SelectorValue(task.Name)}); err == nil {
-			slices.SortFunc(children.Items, func(a, b corev1alpha1.Task) int {
-				switch {
-				case a.Name < b.Name:
-					return -1
-				case a.Name > b.Name:
-					return 1
-				default:
-					return 0
-				}
-			})
-
-			childStatuses := make([]corev1alpha1.ChildTaskStatus, 0, len(children.Items))
-			for _, child := range children.Items {
-				phase := child.Status.Phase
-				if phase == "" {
-					phase = corev1alpha1.TaskPhasePending
-				}
-				cs := corev1alpha1.ChildTaskStatus{
-					Name:  child.Name,
-					Phase: phase,
-				}
-				if child.Spec.AgentRef != nil {
-					cs.Agent = child.Spec.AgentRef.Name
-				}
-				if child.Status.ResultRef != nil && child.Status.ResultRef.Available && r.ResultStore != nil {
-					result, err := r.ResultStore.GetResult(ctx, child.Namespace, child.Name)
-					if err != nil {
-						log.Error(err, "failed to get child task result", "child", child.Name)
-						cs.Result = "(result fetch error)"
-					} else {
-						cs.Result = string(result)
-						if len(cs.Result) > 4096 {
-							cs.Result = cs.Result[:4096] + "\n[truncated]"
-						}
-					}
-				}
-				childStatuses = append(childStatuses, cs)
-			}
-			if !childTaskStatusesEqual(task.Status.ChildTasks, childStatuses) {
-				childStatusesCopy := append([]corev1alpha1.ChildTaskStatus(nil), childStatuses...)
-				if err := r.updateStatusWithRetry(ctx, task, func(t *corev1alpha1.Task) {
-					t.Status.ChildTasks = childStatusesCopy
-				}); err != nil {
-					log.Error(err, "failed to update child task status")
-				}
-			}
-		}
-	}
+	r.syncRunningTaskChildStatuses(ctx, task)
 
 	job := &batchv1.Job{}
 	if err := r.Get(ctx, types.NamespacedName{
@@ -2159,39 +2182,7 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 		Namespace: task.Namespace,
 	}, job); err != nil {
 		if apierrors.IsNotFound(err) {
-			if r.isAutonomousTask(ctx, task) {
-				oldJob := task.Status.JobName
-				latest := &corev1alpha1.Task{}
-				reader := uncachedReader(r.APIReader, r.Client)
-				if latestErr := reader.Get(ctx, types.NamespacedName{Name: task.Name, Namespace: task.Namespace}, latest); latestErr != nil {
-					return ctrl.Result{}, latestErr
-				}
-				if latest.Status.JobName != oldJob || latest.Status.Phase != corev1alpha1.TaskPhaseRunning {
-					task.Status = latest.Status
-					log.Info("job not found for stale autonomous task state; requeueing with latest status",
-						"oldJob", oldJob,
-						"latestJob", latest.Status.JobName,
-						"latestPhase", latest.Status.Phase)
-					return ctrl.Result{RequeueAfter: time.Second}, nil
-				}
-				task = latest
-				if result, handled, err := r.handleAutonomousApprovalState(ctx, task); err != nil || handled {
-					return result, err
-				}
-			}
-			if r.isWithinJobCreationVisibilityGracePeriod(task) {
-				log.Info("job not found shortly after creation, waiting for cache visibility",
-					"job", task.Status.JobName,
-					"startTime", task.Status.StartTime,
-				)
-				return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-			}
-			if r.shouldRetry(task) {
-				log.Info("job not found while task still has retry budget, scheduling retry", "attempt", task.Status.Attempts)
-				return r.retryTaskAfterFailure(ctx, task, "job not found")
-			}
-			log.Info("Job not found, task may have been cleaned up")
-			return r.failTask(ctx, task, "job not found")
+			return r.handleMissingRunningTaskJob(ctx, task)
 		}
 		log.Error(err, "failed to get Job")
 		return ctrl.Result{}, err
@@ -2215,41 +2206,189 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 	}
 
 	if job.Status.Failed > 0 {
+		return r.settleFailedRunningTaskJob(ctx, task, job)
+	}
+
+	if result, handled, err := r.settlePendingRunningTaskPods(ctx, task); err != nil || handled {
+		return result, err
+	}
+
+	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+}
+
+func (r *TaskReconciler) settleTimedOutRunningTask(ctx context.Context, task *corev1alpha1.Task) (ctrl.Result, bool, error) {
+	log := logf.FromContext(ctx)
+
+	if task.Spec.Timeout != nil && task.Status.StartTime != nil {
+		elapsed := time.Since(task.Status.StartTime.Time)
+		deadline := task.Status.StartTime.Add(task.Spec.Timeout.Duration)
+		if elapsed > task.Spec.Timeout.Duration {
+			succeeded, err := r.taskJobSucceededBy(ctx, task, deadline)
+			if err != nil {
+				return ctrl.Result{}, true, err
+			}
+			if !succeeded {
+				if result, handled, err := r.handleAutonomousApprovalState(ctx, task); err != nil || handled {
+					return result, true, err
+				}
+				log.Info("task timed out", "elapsed", elapsed, "timeout", task.Spec.Timeout.Duration)
+				validationCommandStarted, err := r.repositoryMonitorValidationCommandStarted(ctx, task)
+				if err != nil {
+					log.Error(err, "failed to classify timed-out repository validation")
+					if errors.Is(err, errRepositoryMonitorValidationConfinement) {
+						result, settleErr := r.failTask(ctx, task, err.Error())
+						return result, true, settleErr
+					}
+					return ctrl.Result{}, true, err
+				}
+				if validationCommandStarted {
+					result, settleErr := r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
+					return result, true, settleErr
+				}
+				result, settleErr := r.failTask(ctx, task, timedOutTaskMessage(task))
+				return result, true, settleErr
+			}
+		}
+	}
+	return ctrl.Result{}, false, nil
+}
+
+func (r *TaskReconciler) syncRunningTaskChildStatuses(ctx context.Context, task *corev1alpha1.Task) {
+	if _, isChild := task.Labels[labels.LabelParentTask]; !isChild {
+		var children corev1alpha1.TaskList
+		if err := r.List(ctx, &children, client.InNamespace(task.Namespace),
+			client.MatchingLabels{labels.LabelParentTask: labels.SelectorValue(task.Name)}); err == nil {
+			slices.SortFunc(children.Items, func(a, b corev1alpha1.Task) int {
+				switch {
+				case a.Name < b.Name:
+					return -1
+				case a.Name > b.Name:
+					return 1
+				default:
+					return 0
+				}
+			})
+
+			childStatuses := make([]corev1alpha1.ChildTaskStatus, 0, len(children.Items))
+			for _, child := range children.Items {
+				childStatuses = append(childStatuses, r.runningTaskChildStatus(ctx, &child))
+			}
+			if !childTaskStatusesEqual(task.Status.ChildTasks, childStatuses) {
+				childStatusesCopy := append([]corev1alpha1.ChildTaskStatus(nil), childStatuses...)
+				if err := r.updateStatusWithRetry(ctx, task, func(t *corev1alpha1.Task) {
+					t.Status.ChildTasks = childStatusesCopy
+				}); err != nil {
+					logf.FromContext(ctx).Error(err, "failed to update child task status")
+				}
+			}
+		}
+	}
+}
+
+func (r *TaskReconciler) runningTaskChildStatus(ctx context.Context, child *corev1alpha1.Task) corev1alpha1.ChildTaskStatus {
+	phase := child.Status.Phase
+	if phase == "" {
+		phase = corev1alpha1.TaskPhasePending
+	}
+	cs := corev1alpha1.ChildTaskStatus{
+		Name:  child.Name,
+		Phase: phase,
+	}
+	if child.Spec.AgentRef != nil {
+		cs.Agent = child.Spec.AgentRef.Name
+	}
+	if child.Status.ResultRef != nil && child.Status.ResultRef.Available && r.ResultStore != nil {
+		result, err := r.ResultStore.GetResult(ctx, child.Namespace, child.Name)
+		if err != nil {
+			logf.FromContext(ctx).Error(err, "failed to get child task result", "child", child.Name)
+			cs.Result = "(result fetch error)"
+		} else {
+			cs.Result = string(result)
+			if len(cs.Result) > 4096 {
+				cs.Result = cs.Result[:4096] + "\n[truncated]"
+			}
+		}
+	}
+	return cs
+}
+
+func (r *TaskReconciler) handleMissingRunningTaskJob(ctx context.Context, task *corev1alpha1.Task) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
+	if r.isAutonomousTask(ctx, task) {
+		oldJob := task.Status.JobName
+		latest := &corev1alpha1.Task{}
+		reader := uncachedReader(r.APIReader, r.Client)
+		if latestErr := reader.Get(ctx, types.NamespacedName{Name: task.Name, Namespace: task.Namespace}, latest); latestErr != nil {
+			return ctrl.Result{}, latestErr
+		}
+		if latest.Status.JobName != oldJob || latest.Status.Phase != corev1alpha1.TaskPhaseRunning {
+			task.Status = latest.Status
+			log.Info("job not found for stale autonomous task state; requeueing with latest status",
+				"oldJob", oldJob,
+				"latestJob", latest.Status.JobName,
+				"latestPhase", latest.Status.Phase)
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+		task = latest
 		if result, handled, err := r.handleAutonomousApprovalState(ctx, task); err != nil || handled {
 			return result, err
 		}
-		validationCommandFailed := true
-		var validationTermination *taskWorkloadTermination
-		validationTask, validationErr := r.repositoryMonitorValidationTask(ctx, task)
-		if validationErr != nil {
-			return ctrl.Result{}, validationErr
-		}
-		if validationTask {
-			var err error
-			validationTermination, err = r.repositoryMonitorValidationCommandFailed(ctx, task, job)
-			if err != nil {
-				return ctrl.Result{}, err
-			}
-			validationCommandFailed = validationTermination != nil
-		}
-		if task.Spec.Timeout != nil && jobFailedDueToActiveDeadline(job) {
-			if !validationCommandFailed {
-				return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
-			}
-			return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
-		}
-		if r.shouldRetry(task) {
-			failure := r.diagnoseFailedJob(ctx, task, validationTask)
-			log.Info("retrying task", "attempt", task.Status.Attempts, "failure", failure)
-			return r.retryTaskAfterFailure(ctx, task, failure)
-		}
-		msg := r.diagnoseFailedJob(ctx, task, validationTask)
-		if !validationCommandFailed {
-			return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
-		}
-		return r.completeExecutedTaskWithTermination(ctx, task, corev1alpha1.TaskPhaseFailed, msg, validationTermination)
 	}
+	if r.isWithinJobCreationVisibilityGracePeriod(task) {
+		log.Info("job not found shortly after creation, waiting for cache visibility",
+			"job", task.Status.JobName,
+			"startTime", task.Status.StartTime,
+		)
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
+	if r.shouldRetry(task) {
+		log.Info("job not found while task still has retry budget, scheduling retry", "attempt", task.Status.Attempts)
+		return r.retryTaskAfterFailure(ctx, task, "job not found")
+	}
+	log.Info("Job not found, task may have been cleaned up")
+	return r.failTask(ctx, task, "job not found")
+}
 
+func (r *TaskReconciler) settleFailedRunningTaskJob(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
+	if result, handled, err := r.handleAutonomousApprovalState(ctx, task); err != nil || handled {
+		return result, err
+	}
+	validationCommandFailed := true
+	var validationTermination *taskWorkloadTermination
+	validationTask, validationErr := r.repositoryMonitorValidationTask(ctx, task)
+	if validationErr != nil {
+		return ctrl.Result{}, validationErr
+	}
+	if validationTask {
+		var err error
+		validationTermination, err = r.repositoryMonitorValidationCommandFailed(ctx, task, job)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		validationCommandFailed = validationTermination != nil
+	}
+	if task.Spec.Timeout != nil && jobFailedDueToActiveDeadline(job) {
+		if !validationCommandFailed {
+			return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
+		}
+		return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
+	}
+	if r.shouldRetry(task) {
+		failure := r.diagnoseFailedJob(ctx, task, validationTask)
+		log.Info("retrying task", "attempt", task.Status.Attempts, "failure", failure)
+		return r.retryTaskAfterFailure(ctx, task, failure)
+	}
+	msg := r.diagnoseFailedJob(ctx, task, validationTask)
+	if !validationCommandFailed {
+		return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
+	}
+	return r.completeExecutedTaskWithTermination(ctx, task, corev1alpha1.TaskPhaseFailed, msg, validationTermination)
+}
+
+func (r *TaskReconciler) settlePendingRunningTaskPods(ctx context.Context, task *corev1alpha1.Task) (ctrl.Result, bool, error) {
 	var podList corev1.PodList
 	if err := r.List(ctx, &podList, client.InNamespace(task.Namespace),
 		client.MatchingLabels{labels.LabelTask: labels.SelectorValue(task.Name)}); err == nil {
@@ -2262,46 +2401,58 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 			if podWaiting == "" && podBelongsToJob(pod, task.Status.JobName) {
 				podWaiting = podWaitingMessage(pod)
 			}
-			for _, cs := range pod.Status.ContainerStatuses {
-				if cs.State.Waiting != nil {
-					reason := cs.State.Waiting.Reason
-					if reason == podWaitingReasonCreateContainerConfig || reason == "ErrImageNeverPull" {
-						msg := fmt.Sprintf("pod stuck: %s - %s", reason, cs.State.Waiting.Message)
-						log.Info("failing task due to unrecoverable pod error", "reason", reason)
-						return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
-					}
-				}
-			}
-			for _, cond := range pod.Status.Conditions {
-				if cond.Type == corev1.PodScheduled && cond.Status == corev1.ConditionFalse && cond.Reason == "Unschedulable" {
-					msg := fmt.Sprintf("pod unschedulable: %s", cond.Message)
-					log.Info("failing task due to unschedulable pod", "message", cond.Message)
-					return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
-				}
-			}
-			if task.Status.StartTime != nil && time.Since(task.Status.StartTime.Time) > 2*time.Minute {
-				for _, cs := range pod.Status.ContainerStatuses {
-					if cs.State.Waiting != nil && cs.State.Waiting.Reason == "ContainerCreating" {
-						msg := "pod stuck in ContainerCreating for over 2 minutes (possible missing secret/volume)"
-						log.Info("failing task due to extended ContainerCreating state")
-						return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
-					}
-				}
-				if msg, ok, err := r.failedMountEventMessage(ctx, pod, task.Status.StartTime.Time); err != nil {
-					return ctrl.Result{}, err
-				} else if ok {
-					msg = fmt.Sprintf("pod stuck initializing for over 2 minutes: %s", msg)
-					log.Info("failing task due to failed pod mount", "message", msg)
-					return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
-				}
+			if result, handled, err := r.settleStuckRunningTaskPod(ctx, task, pod); err != nil || handled {
+				return result, true, err
 			}
 		}
 		if err := r.syncPodWaitingMessage(ctx, task, podWaiting); err != nil {
-			return ctrl.Result{}, err
+			return ctrl.Result{}, true, err
 		}
 	}
+	return ctrl.Result{}, false, nil
+}
 
-	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+func (r *TaskReconciler) settleStuckRunningTaskPod(ctx context.Context, task *corev1alpha1.Task, pod *corev1.Pod) (ctrl.Result, bool, error) {
+	log := logf.FromContext(ctx)
+
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.State.Waiting != nil {
+			reason := cs.State.Waiting.Reason
+			if reason == podWaitingReasonCreateContainerConfig || reason == "ErrImageNeverPull" {
+				msg := fmt.Sprintf("pod stuck: %s - %s", reason, cs.State.Waiting.Message)
+				log.Info("failing task due to unrecoverable pod error", "reason", reason)
+				result, settleErr := r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
+				return result, true, settleErr
+			}
+		}
+	}
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.PodScheduled && cond.Status == corev1.ConditionFalse && cond.Reason == "Unschedulable" {
+			msg := fmt.Sprintf("pod unschedulable: %s", cond.Message)
+			log.Info("failing task due to unschedulable pod", "message", cond.Message)
+			result, settleErr := r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
+			return result, true, settleErr
+		}
+	}
+	if task.Status.StartTime != nil && time.Since(task.Status.StartTime.Time) > 2*time.Minute {
+		for _, cs := range pod.Status.ContainerStatuses {
+			if cs.State.Waiting != nil && cs.State.Waiting.Reason == "ContainerCreating" {
+				msg := "pod stuck in ContainerCreating for over 2 minutes (possible missing secret/volume)"
+				log.Info("failing task due to extended ContainerCreating state")
+				result, settleErr := r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
+				return result, true, settleErr
+			}
+		}
+		if msg, ok, err := r.failedMountEventMessage(ctx, pod, task.Status.StartTime.Time); err != nil {
+			return ctrl.Result{}, true, err
+		} else if ok {
+			msg = fmt.Sprintf("pod stuck initializing for over 2 minutes: %s", msg)
+			log.Info("failing task due to failed pod mount", "message", msg)
+			result, settleErr := r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
+			return result, true, settleErr
+		}
+	}
+	return ctrl.Result{}, false, nil
 }
 
 const podWaitingMessagePrefix = "pod waiting: "
