@@ -292,9 +292,9 @@ func (r *exportReader) value(field ExportField) (any, error) {
 			return nil, fmt.Errorf("has %d nanoseconds", nanos)
 		}
 		return time.Unix(seconds, int64(nanos)).UTC(), nil
-	default:
-		return r.bytes()
+	case ExportBytes:
 	}
+	return r.bytes()
 }
 
 const (

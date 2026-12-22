@@ -15,6 +15,9 @@ const (
 	EventTypeDelegatedText = "delegatedText"
 	GatewayGrantRefKey     = "gatewayGrantRef"
 
+	ReplyGateMetadataKey = "orkaReplyGate"
+	ReplyGateCheckedV1   = "checked-v1"
+
 	DeliveryKindFinal   = "final"
 	DeliveryKindError   = "error"
 	DeliveryKindMessage = "message"
@@ -75,6 +78,7 @@ type Capabilities struct {
 	ExplicitSessions   bool `json:"explicitSessions,omitempty"`
 	IdempotentDelivery bool `json:"idempotentDelivery"`
 	InterimDelivery    bool `json:"interimDelivery,omitempty"`
+	VerifiedAudience   bool `json:"verifiedAudience,omitempty"`
 }
 
 type HealthResponse struct {

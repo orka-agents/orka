@@ -11,5 +11,5 @@ export const Route = createFileRoute('/kanban')({
 
 function KanbanPage() {
   const { view } = Route.useSearch()
-  return <KanbanBoard view={view ?? 'phase'} />
+  return <KanbanBoard view={view ?? 'attention'} />
 }

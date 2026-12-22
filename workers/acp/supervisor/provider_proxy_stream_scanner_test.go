@@ -63,9 +63,9 @@ func TestSSETerminalErrorScannerCapturesFullErrorDetail(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "responses failed payload keeps the message after the marker",
+			name:   "responses failed payload yields its nested message",
 			stream: "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"insufficient quota\"}}}\n\n",
-			want:   `{"type":"response.failed","response":{"error":{"message":"insufficient quota"}}}`,
+			want:   "insufficient quota",
 		},
 		{
 			name:   "error object message is extracted",

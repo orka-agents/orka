@@ -541,9 +541,9 @@ func summaryStatus(state *ahptypes.SessionState) ahptypes.SessionStatus {
 			return 2
 		case ahptypes.SessionStatusError:
 			return 1
-		default:
-			return 0
+		case ahptypes.SessionStatusIdle, ahptypes.SessionStatusIsRead, ahptypes.SessionStatusIsArchived:
 		}
+		return 0
 	}
 	for _, chat := range state.Chats {
 		if rank(chat.Status) > rank(activity) {

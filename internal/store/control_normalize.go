@@ -156,6 +156,7 @@ func NormalizePromptAttemptForCreate(attempt *PromptAttempt, fence ControllerEpo
 		return PromptAttempt{}, ControllerEpochFence{}, ValidationErrorf("prompt attempt is required")
 	}
 	normalized := *attempt
+	normalized.OwnerTaskName = ""
 	normalized.Key.Namespace = strings.TrimSpace(normalized.Key.Namespace)
 	normalized.Key.TaskUID = strings.TrimSpace(normalized.Key.TaskUID)
 	normalized.Key.PromptID = strings.TrimSpace(normalized.Key.PromptID)

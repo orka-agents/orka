@@ -7,7 +7,7 @@ description: "The dashboard built into the controller: what each page shows and 
 
 Orka includes a web dashboard built into the controller. There is nothing extra to
 deploy, but it is off by default: the API and the `orka` CLI work without it, and
-a signed-in browser keeps its token in localStorage on the same origin as every API,
+a signed-in browser tab keeps its token in sessionStorage on the same origin as every API,
 so leave it off where nobody needs a browser UI.
 
 ## Turn it on
@@ -54,7 +54,8 @@ CLI, `orka dashboard` opens the dashboard already signed in.
 
 | Page | Route | What it shows |
 |------|-------|---------------|
-| Dashboard | `/` | A **Needs you** card with the top attention items, Task, session, agent, and tool counts, and recent Tasks |
+| Home | `/` | The most urgent items, Task counts by phase, recent Tasks and a chart of concurrent Tasks |
+| Operations | `/operations` | Running Tasks, peak concurrency, success rate, failures and the activity log |
 | Usage | `/usage` | Model usage and tokens per merged pull request by team. See [Usage and PR outcomes](usage-and-pr-outcomes.md) |
 | Chat | `/chat` | The chat orchestrator, with streamed tool calls. See [Interactive chat](chat.md) |
 | Monitors | `/monitors` | Repository monitors: runs, pull request and issue queues, workflow timeline, blocked reasons, implementation jobs, and GitHub mutation audit. See [Repository monitors](repository-monitors.md) |
@@ -71,9 +72,26 @@ CLI, `orka dashboard` opens the dashboard already signed in.
 | Connectors | `/settings/connectors` | Link your own accounts, such as GitHub, for agents to act as you. See [Connectors](connectors.md) |
 | Login | `/login` | Sign in with a token |
 
+## Inspect Task activity
+
+On **Home**, choose a phase in **Task overview** to filter the list of recent
+Tasks. Choose the same phase again to clear the filter. **Ask Orka** opens a
+draft you can edit in Chat before sending it.
+
+On **Home** or **Operations**, choose a 30-minute, 1-hour or 6-hour window.
+Each bar shows the peak number of Tasks running together during that interval.
+The last bar shows the count at the most recent refresh. Select a bar to see
+the Tasks running at its peak. With the keyboard, focus the chart, use the
+arrow keys to choose a time and press Enter. Press Escape to close the list.
+
+The chart uses the start and completion times of loaded Tasks. Tasks with
+missing timestamps or outside the loaded sample can be absent from the chart.
+The success rate divides successful Tasks by the sum of successful and failed
+Tasks.
+
 ## Needs you
 
-The dashboard card, the attention board and the approvals inbox read the
+Home, Operations, the attention board and the approvals inbox read the
 namespace's attention view (`GET /api/v1/attention`) and approvals inbox
 (`GET /api/v1/approvals?status=pending`). See
 [Find pending approvals across Tasks](human-approval-v2.md#find-pending-approvals-across-tasks)
@@ -99,8 +117,9 @@ item for it, because you cannot read its approvals or the ranking is behind,
 Needs you shows a **Waiting for approval** card built from the Task alone. It
 links to the Task and shows no approval detail.
 
-Items show only a short summary. The inbox shows **Review to approve** only
-when the server reports that you may approve; it opens the Task's
+Select a pending request in **Approvals** to see its deadline, Task and
+any available risk summary and proposed inputs. The inbox shows **Review
+and approve** only when the server reports that you may approve. It opens the Task's
 **Approvals** tab, so you inspect the exact operation before approving there.
 **Decline** appears only when you may decline and posts the decision for the
 exact Task the inbox listed. If someone else decided first, the row says
@@ -157,7 +176,7 @@ is not enabled on the server (`501 Not Implemented`).
 
 ## Authentication
 
-The UI uses ServiceAccount bearer tokens stored in localStorage:
+The UI uses ServiceAccount bearer tokens stored in the tab's sessionStorage, so closing the tab signs it out:
 
 1. **CLI**: `orka dashboard` creates a 24-hour ServiceAccount token with `kubectl create token` (or uses `--token`) and opens the browser with `#token=<token>`
 2. **Manual login**: Paste a ServiceAccount token on the login page
@@ -167,7 +186,7 @@ All API requests include `Authorization: Bearer <token>`.
 
 ## Features
 
-- **Dark/light theme**: Toggle with localStorage persistence
+- **Theme** — Click the sun or moon to switch between light and dark. The arrow beside it lets you follow the system setting. The browser remembers your choice.
 - **Namespace selector**: Filter all views by Kubernetes namespace
 - **Security workflow**: Manage repository scans, edit threat models, triage findings, validate/reproduce issues, generate patch proposals, and open remediation PRs
 - **Skeleton loaders**: Loading states for all list/detail pages

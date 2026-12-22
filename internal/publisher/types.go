@@ -35,7 +35,13 @@ type BranchClaim struct {
 	LastVerified RemoteRef `json:"lastVerified"`
 }
 
+type BaseMerge struct {
+	OID string `json:"oid"`
+	Ref string `json:"ref"`
+}
+
 type PrepareRequest struct {
+	DeliberateEdits       []string   `json:"deliberateEdits,omitempty"`
 	PublicationID         string     `json:"publicationId"`
 	PublicationGeneration int64      `json:"publicationGeneration"`
 	OperationID           string     `json:"operationId"`
@@ -45,6 +51,7 @@ type PrepareRequest struct {
 	TargetRef             string     `json:"targetRef"`
 	BranchClaimGeneration int64      `json:"branchClaimGeneration"`
 	BaselineOID           string     `json:"baselineOid"`
+	Merge                 *BaseMerge `json:"merge,omitempty"`
 	RemoteBefore          RemoteRef  `json:"remoteBefore"`
 	DeltaArtifact         []byte     `json:"-"`
 	DeltaArtifactDigest   string     `json:"deltaArtifactDigest"`
@@ -79,6 +86,7 @@ type PreparedPublication struct {
 	TargetRef             string     `json:"targetRef"`
 	BranchClaimGeneration int64      `json:"branchClaimGeneration"`
 	BaselineOID           string     `json:"baselineOid"`
+	Merge                 *BaseMerge `json:"merge,omitempty"`
 	RemoteBefore          RemoteRef  `json:"remoteBefore"`
 	DeltaArtifactDigest   string     `json:"deltaArtifactDigest"`
 	RelativeRoot          string     `json:"relativeRoot,omitempty"`

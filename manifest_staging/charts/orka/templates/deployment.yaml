@@ -4,14 +4,139 @@
 {{- include "orka.validateSQLiteController" . }}
 {{- include "orka.validateStorage" . }}
 {{- $storageConfigEnabled := include "orka.storageConfigEnabled" . -}}
+{{- $storageTokens := include "orka.storageServiceAccountTokens" . | fromJson -}}
 {{- include "orka.validateWebhooks" . }}
 {{- include "orka.validatePublisherAuth" . }}
 {{- include "orka.validateSubstrateCredentials" . }}
 {{- include "orka.validateAgentHosts" . }}
 {{- include "orka.validateAHP" . }}
 {{- include "orka.validateTaskWebhooks" . }}
+{{- $reservedArgs := regexSplit "[[:space:]]+" (trim `
+--acp-claude-runtime-image --acp-codex-runtime-image --acp-copilot-runtime-image
+--acp-dispatch-max-concurrent-tasks --acp-opencode-runtime-image --acp-provider-proxy-base-url
+--acp-provider-proxy-entra-identity --acp-provider-proxy-namespace --acp-provider-proxy-pod-labels
+--acp-provider-proxy-token-file --acp-runtime-class-name --acp-runtime-namespace --acp-runtime-node-selector
+--acp-runtime-tolerations --acp-runtime-pool-cluster-dns
+--acp-runtime-pool-max-resident-sessions --acp-runtime-pool-max-running-prompts --acp-skills-enabled
+--acp-toolbox-allowed-registries --acp-toolbox-image-pull-secrets --acp-toolbox-mount-method
+--acp-toolbox-node-selector --acp-toolboxes-enabled --acp-upgrade-drain-bind-address
+--acp-upgrade-drain-marker-namespace --acp-upgrade-drain-poll-interval --acp-upgrade-drain-timeout
+--acp-upgrade-drain-trigger-timeout --acp-upgrade-drain-trigger-url
+--acp-workspace-allow-provider-token-in-sandbox
+--acp-workspace-dispatch-enabled --agent-execution-snapshot-key-file --agent-execution-snapshot-retention
+--agent-execution-snapshot-retention-interval --agent-execution-snapshot-secret
+--agent-execution-snapshot-secret-key --agent-host-agent-image --agent-host-controller-pod-labels
+--agent-host-namespace --agent-identity-entra-authority --agent-identity-entra-blueprint-client-id
+--agent-identity-entra-tenant-id --agent-identity-max-delegation-age --agent-identity-token-file
+--agent-use-authorization-enabled --ahp-git-credential-secret
+--ahp-token-max-ttl --ahp-turn-timeout --ahp-workspace-class --ahp-workspace-connector-provider
+--ahp-workspace-idle-timeout --ahp-workspace-image --ahp-workspace-namespace --ai-worker-cluster-role-name
+--ai-worker-code-exec-allowed-apparmor-profiles --ai-worker-code-exec-allowed-runtime-classes
+--ai-worker-image --ai-worker-service-account-name --api-port --connector-callback-base-url
+--connectors-allow-private-endpoints --connectors-enabled --container-task-secret-use-authorization-enabled
+--container-task-secret-use-policy-name --container-worker-cluster-role-name
+--container-worker-service-account-name --context-token-agent-read-scopes --context-token-agent-write-scopes
+--context-token-audience --context-token-authz-mode --context-token-child-scope
+--context-token-child-token-ttl --context-token-connector-manage-scopes
+--context-token-connector-read-scopes --context-token-gateway-operate-scopes
+--context-token-gateway-read-scopes --context-token-headers --context-token-issuer --context-token-jwks-url
+--context-token-memory-read-scopes --context-token-memory-write-scopes
+--context-token-monitor-operate-scopes --context-token-monitor-read-scopes
+--context-token-monitor-write-scopes --context-token-outbound-scope --context-token-profile
+--context-token-provider-use-scopes --context-token-secret-credential-read-scopes
+--context-token-secret-read-scopes --context-token-security-read-scopes
+--context-token-security-write-scopes --context-token-session-read-scopes
+--context-token-session-write-scopes --context-token-skill-read-scopes --context-token-skill-write-scopes
+--context-token-subject-token-type --context-token-task-create-scopes --context-token-task-delete-scopes
+--context-token-task-list-scopes --context-token-task-read-scopes --context-token-task-update-scopes
+--context-token-tool-read-scopes --context-token-tool-token-ttl --context-token-tool-use-scopes
+--context-token-tts-audience --context-token-tts-endpoint --context-token-tts-timeout
+--context-token-tts-token-source --controller-mode --controller-url --dashboard-enabled --enable-agent-hosts
+--enable-ahp-api --enable-workspace-provider-api --enforce-namespace-isolation
+--execution-mode-controller-usernames --gateway-batch-size --gateway-claim-lease
+--gateway-delivery-max-attempts --gateway-delivery-timeout --gateway-enabled --gateway-event-expiry
+--gateway-interim-messages-per-task --gateway-max-records-per-gateway
+--gateway-max-rejected-records-per-gateway --gateway-pending-per-session --gateway-poll-interval
+--gateway-terminal-retention --general-worker-image --github-sign-in-allowed-orgs
+--github-sign-in-allowed-teams --github-sign-in-create-hosts --github-sign-in-enabled
+--github-sign-in-provider --health-probe-bind-address --leader-elect --max-tasks-per-namespace
+--mcp-server-enabled --metrics-bind-address --namespace-isolation-observers --oidc-allowed-subjects --oidc-audience --oidc-issuer
+--oidc-jwks-url --oidc-namespace --outbound-access-trusted-gateway-services
+--outbound-access-trusted-token-endpoint-services --provider-identities
+--provider-identity-token-file --provider-use-authorization-enabled
+--repository-monitor-comment-asset-base-url --session-loader-image --storage-allow-partial-wire
+--storage-config --store-backend --store-path --store-sqlite-synchronous --substrate-api-bearer-token-file
+--substrate-api-ca-file --substrate-api-cert-file --substrate-api-endpoint
+--substrate-api-insecure-skip-verify --substrate-api-key-file --substrate-bootstrap-token-secret-key
+--substrate-bootstrap-token-secret-name --substrate-claim-timeout --substrate-cleanup-policy
+--substrate-command-timeout --substrate-default-template --substrate-default-template-namespace
+--substrate-egress-credential-provider --substrate-mcp-tools-enabled --substrate-router-url
+--task-provenance-admission-enabled --task-provenance-admission-external
+--task-provenance-admission-trusted-service-accounts --task-provenance-admission-trusted-users
+--task-webhook-signing-namespace --task-webhook-signing-secret --vendor-worker-cluster-role-name
+--vendor-worker-service-account-name --watch-namespace --webhook-cert-key --webhook-cert-name
+--webhook-cert-path --webhook-cert-rotation-dns-name --webhook-cert-rotation-secret
+--webhook-cert-rotation-webhook --worker-role-binding-prefix --workspace-class-use-admission-enabled
+--runtime-pool-max-concurrent-reconciles --task-max-concurrent-reconciles --zap-log-level
+`) -1 }}
+{{- if and (hasKey .Values.controller "mcp") (not (and (kindIs "map" .Values.controller.mcp) (kindIs "bool" .Values.controller.mcp.enabled))) }}
+{{- fail "controller.mcp.enabled must be a boolean" }}
+{{- end }}
+{{- if and (hasKey .Values.controller "extraEnv") (not (kindIs "slice" .Values.controller.extraEnv)) }}
+{{- fail "controller.extraEnv must be a list of EnvVar entries" }}
+{{- end }}
+{{- $reservedEnv := regexSplit "[[:space:]]+" (trim `
+ORKA_ACP_ARTIFACT_CAPABILITY_SECRET_FILE ORKA_ACP_ARTIFACT_MAX_BYTES ORKA_ACP_ARTIFACT_ROOT
+ORKA_AGENT_DIRECT_SECRET_MOUNTS ORKA_GITHUB_WEBHOOK_SECRET ORKA_GITHUB_WEBHOOK_SECRET_FILE
+ORKA_WORKSPACE_PUBLISHER_CAPABILITY_SECRET_FILE ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE
+ORKA_WORKSPACE_PUBLISHER_URL
+`) -1 }}
+{{- range $flag := $reservedArgs }}
+{{- $reservedEnv = append $reservedEnv (printf "ORKA_%s" (upper (replace "-" "_" (trimPrefix "--" $flag)))) }}
+{{- end }}
+{{- $seenEnv := dict }}
+{{- range $index, $entry := .Values.controller.extraEnv }}
+{{- if not (and (kindIs "map" $entry) (kindIs "string" $entry.name) $entry.name) }}
+{{- fail (printf "controller.extraEnv[%d] must have a nonempty string name" $index) }}
+{{- end }}
+{{- if or (has $entry.name $reservedEnv) (hasPrefix "ORKA_CODE_EXEC_" $entry.name) }}
+{{- fail (printf "controller.extraEnv name %q is reserved by the chart" $entry.name) }}
+{{- end }}
+{{- if hasKey $seenEnv $entry.name }}
+{{- fail (printf "controller.extraEnv contains duplicate name %q" $entry.name) }}
+{{- end }}
+{{- if hasKey $entry "value" }}
+{{- if not (kindIs "string" $entry.value) }}
+{{- fail (printf "controller.extraEnv[%d].value must be a string" $index) }}
+{{- end }}
+{{- if hasKey $entry "valueFrom" }}
+{{- fail (printf "controller.extraEnv[%d] cannot set both value and valueFrom" $index) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $seenEnv $entry.name true }}
+{{- end }}
+{{- if and (hasKey .Values.controller "extraArgs") (not (kindIs "slice" .Values.controller.extraArgs)) }}
+{{- fail "controller.extraArgs must be a list of argument strings" }}
+{{- end }}
+{{- $seen := dict }}
+{{- range $index, $arg := .Values.controller.extraArgs }}
+{{- if not (and (kindIs "string" $arg) (regexMatch "^--[a-zA-Z0-9][a-zA-Z0-9_-]*=[^[:space:]]*$" $arg)) }}
+{{- fail (printf "controller.extraArgs[%d] must be a single --name=value token" $index) }}
+{{- end }}
+{{- $name := first (splitList "=" $arg) }}
+{{- if has $name $reservedArgs }}
+{{- fail (printf "controller.extraArgs flag %q is reserved by the chart" $name) }}
+{{- end }}
+{{- if hasKey $seen $name }}
+{{- fail (printf "controller.extraArgs contains duplicate flag %q" $name) }}
+{{- end }}
+{{- $_ := set $seen $name true }}
+{{- end }}
 {{- $substrateCredentials := .Values.controller.substrate.apiCredentials | default dict -}}
 {{- $startupProbe := .Values.controller.startupProbe | default dict -}}
+{{- include "orka.validateSingleNode" . }}
+{{- $single := (.Values.singleNode | default dict).enabled | default false -}}
+{{- $defaultStartup := and (eq (int ($startupProbe.periodSeconds | default 10)) 10) (eq (int ($startupProbe.failureThreshold | default 60)) 60) -}}
 {{- if not .Values.publisher.enabled }}
 {{- fail "publisher must be enabled when controller.mode=harness-v2" }}
 {{- end }}
@@ -91,10 +216,12 @@ spec:
             - --controller-url=http://{{ include "orka.fullname" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain | default "cluster.local" }}:{{ .Values.service.port }}
             - --metrics-bind-address=:{{ .Values.controller.metricsPort }}
             - --health-probe-bind-address=:{{ .Values.controller.healthPort }}
-            - --metrics-secure=false
             - --watch-namespace={{ include "orka.watchNamespace" . }}
             - --leader-elect={{ .Values.controller.leaderElect }}
             - --controller-mode={{ .Values.controller.mode }}
+            {{- if and .Values.controller.mcp .Values.controller.mcp.enabled }}
+            - --mcp-server-enabled
+            {{- end }}
             - {{ printf "--execution-mode-controller-usernames=%s" (include "orka.controllerUsername" .) | quote }}
             - --webhook-cert-path=/var/run/orka/webhook/tls
             - {{ printf "--webhook-cert-name=%s" .Values.webhooks.tls.certKey | quote }}
@@ -121,7 +248,35 @@ spec:
             - --acp-runtime-namespace={{ .Values.controller.acpRuntime.namespace }}
             - --acp-runtime-pool-max-running-prompts={{ dig "pool" "maxRunningPrompts" 4 .Values.controller.acpRuntime }}
             - --acp-runtime-pool-max-resident-sessions={{ dig "pool" "maxResidentSessions" 10 .Values.controller.acpRuntime }}
+            {{- if dig "pool" "clusterDNS" false .Values.controller.acpRuntime }}
+            - --acp-runtime-pool-cluster-dns=true
+            {{- end }}
             - --acp-dispatch-max-concurrent-tasks={{ dig "dispatch" "maxConcurrentTasks" 4 .Values.controller.acpRuntime }}
+            {{- with .Values.controller.acpRuntime.nodeSelector }}
+            {{- $selector := list }}
+            {{- $name := `[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?` }}
+            {{- $dnsLabel := `[a-z0-9]([-a-z0-9]*[a-z0-9])?` }}
+            {{- $keyPattern := printf `^(%s(\.%s)*/)?%s$` $dnsLabel $dnsLabel $name }}
+            {{- range $key, $value := . }}
+            {{- if or (not (regexMatch $keyPattern $key)) (gt (len (first (splitList "/" $key))) 253) }}
+            {{- fail (printf "controller.acpRuntime.nodeSelector[%q] must use a valid Kubernetes label key" $key) }}
+            {{- end }}
+            {{- if or (not (kindIs "string" $value)) (not (regexMatch (printf `^(%s)?$` $name) $value)) }}
+            {{- fail (printf "controller.acpRuntime.nodeSelector[%q] must be a valid Kubernetes label value string" $key) }}
+            {{- end }}
+            {{- if and (eq $key "kubernetes.io/os") (ne $value "linux") }}
+            {{- fail (printf "controller.acpRuntime.nodeSelector[%q]=%q conflicts with the Linux-only runtime Pods" $key $value) }}
+            {{- end }}
+            {{- $selector = append $selector (printf "%s=%s" $key $value) }}
+            {{- end }}
+            - {{ printf "--acp-runtime-node-selector=%s" (join "," $selector) | quote }}
+            {{- end }}
+            {{- with .Values.controller.acpRuntime.tolerations }}
+            - {{ printf "--acp-runtime-tolerations=%s" (toJson .) | quote }}
+            {{- end }}
+            {{- with .Values.controller.acpRuntime.runtimeClassName }}
+            - {{ printf "--acp-runtime-class-name=%s" . | quote }}
+            {{- end }}
 
             {{- if .Values.controller.acpRuntime.upgradeDrain.enabled }}
             - --acp-upgrade-drain-bind-address=127.0.0.1:{{ .Values.controller.acpRuntime.upgradeDrain.port }}
@@ -135,6 +290,9 @@ spec:
             - --acp-provider-proxy-namespace={{ .Release.Namespace }}
             - --acp-provider-proxy-pod-labels=orka.ai/network-role=provider-auth-proxy
             - --acp-provider-proxy-token-file=/var/run/orka/provider-auth/token
+            {{- with dig "entra" "identity" "" .Values.providerProxy }}
+            - {{ printf "--acp-provider-proxy-entra-identity=%s" . | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.controller.acpRuntime.codexImage }}
             - {{ printf "--acp-codex-runtime-image=%s" .Values.controller.acpRuntime.codexImage | quote }}
@@ -431,6 +589,12 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.workers.ai.codeExecAllowedRuntimeClasses }}
+            - {{ printf "--ai-worker-code-exec-allowed-runtime-classes=%s" (join "," .) | quote }}
+            {{- end }}
+            {{- with .Values.workers.ai.codeExecAllowedAppArmorProfiles }}
+            - {{ printf "--ai-worker-code-exec-allowed-apparmor-profiles=%s" (join "," .) | quote }}
+            {{- end }}
             {{- with .Values.controller.outboundAccess }}
             {{- if .trustedGatewayServices }}
             - {{ printf "--outbound-access-trusted-gateway-services=%s" (join "," .trustedGatewayServices) | quote }}
@@ -441,6 +605,9 @@ spec:
             {{- end }}
             {{- if $storageConfigEnabled }}
             - --storage-config=/etc/orka/storage/storage.yaml
+            {{- if dig "experimental" "allowPartialWire" false (.Values.storage | default dict) }}
+            - --storage-allow-partial-wire
+            {{- end }}
             {{- if include "orka.storageUsesSQLite" . }}
             - --store-path={{ .Values.store.path }}
             - --store-sqlite-synchronous={{ .Values.store.sqliteSynchronous | default "normal" }}
@@ -464,8 +631,24 @@ spec:
             - --container-worker-cluster-role-name={{ include "orka.containerWorkerClusterRoleName" . }}
             - --worker-role-binding-prefix={{ include "orka.fullname" . }}
             - --enforce-namespace-isolation=true
+            {{- with dig "namespaceIsolation" "observers" (list) .Values.controller }}
+            {{- if not (kindIs "slice" .) }}
+            {{- fail "controller.namespaceIsolation.observers must be a list of <namespace>/<serviceaccount> strings" }}
+            {{- end }}
+            {{- range . }}
+            {{- if or (not (kindIs "string" .)) (eq . "") (contains "," .) }}
+            {{- fail "each controller.namespaceIsolation.observers entry must be one non-empty <namespace>/<serviceaccount> string without a comma" }}
+            {{- end }}
+            {{- end }}
+            - {{ printf "--namespace-isolation-observers=%s" (join "," .) | quote }}
+            {{- end }}
             {{- if gt (int .Values.controller.maxTasksPerNamespace) 0 }}
             - --max-tasks-per-namespace={{ .Values.controller.maxTasksPerNamespace }}
+            {{- end }}
+            - --task-max-concurrent-reconciles={{ dig "taskMaxConcurrentReconciles" 4 .Values.controller }}
+            - --runtime-pool-max-concurrent-reconciles={{ dig "runtimePoolMaxConcurrentReconciles" 4 .Values.controller }}
+            {{- if hasKey .Values.controller "repositoryMonitorCommentAssetBaseURL" }}
+            - {{ printf "--repository-monitor-comment-asset-base-url=%s" (toString .Values.controller.repositoryMonitorCommentAssetBaseURL) | quote }}
             {{- end }}
             {{- if .Values.controller.executionWorkspace.dispatchEnabled }}
             - --enable-workspace-provider-api=true
@@ -529,6 +712,9 @@ spec:
             - --substrate-command-timeout={{ .commandTimeout | default "30m" }}
             - --substrate-cleanup-policy={{ .cleanupPolicy | default "delete" }}
             {{- end }}
+            {{- range .Values.controller.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
           env:
             - name: ORKA_AI_WORKER_CLUSTER_ROLE_NAME
               value: {{ include "orka.aiWorkerClusterRoleName" . | quote }}
@@ -543,6 +729,18 @@ spec:
               value: /data/acp-artifacts
             - name: ORKA_ACP_ARTIFACT_MAX_BYTES
               value: {{ .Values.controller.acpArtifact.maxBytes | int64 | quote }}
+            {{- range $name, $value := (.Values.workers.ai.codeExecEnv | default dict) }}
+            {{- if not (hasPrefix "ORKA_CODE_EXEC_" $name) }}
+            {{- fail (printf "workers.ai.codeExecEnv key %q must start with ORKA_CODE_EXEC_" $name) }}
+            {{- end }}
+            {{- if not (kindIs "invalid" $value) }}
+            {{- if not (kindIs "string" $value) }}
+            {{- fail (printf "workers.ai.codeExecEnv.%s must be a string; quote numbers and booleans" $name) }}
+            {{- end }}
+            - name: {{ $name | quote }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
 
             {{- if .Values.publisher.enabled }}
             - name: ORKA_WORKSPACE_PUBLISHER_URL
@@ -553,11 +751,11 @@ spec:
               value: /var/run/orka/publisher-auth/operation-capability-secret
             {{- end }}
             {{- if .Values.github.webhook.secretName }}
-            - name: ORKA_GITHUB_WEBHOOK_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.github.webhook.secretName | quote }}
-                  key: {{ .Values.github.webhook.secretKey | quote }}
+            - name: ORKA_GITHUB_WEBHOOK_SECRET_FILE
+              value: /var/run/orka/github-webhook/secret
+            {{- end }}
+            {{- with .Values.controller.extraEnv }}
+            {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- with .Values.controller.verificationProfileCatalog }}
             - name: ORKA_VERIFICATION_PROFILE_CATALOG
@@ -589,8 +787,8 @@ spec:
             httpGet:
               path: /healthz
               port: health
-            failureThreshold: {{ $startupProbe.failureThreshold | default 60 }}
-            periodSeconds: {{ $startupProbe.periodSeconds | default 10 }}
+            failureThreshold: {{ ternary 600 ($startupProbe.failureThreshold | default 60) (and $single $defaultStartup) }}
+            periodSeconds: {{ ternary 1 ($startupProbe.periodSeconds | default 10) (and $single $defaultStartup) }}
             timeoutSeconds: {{ $startupProbe.timeoutSeconds | default 1 }}
           livenessProbe:
             httpGet:
@@ -602,8 +800,8 @@ spec:
             httpGet:
               path: /readyz
               port: health
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            initialDelaySeconds: {{ ternary 0 5 $single }}
+            periodSeconds: {{ ternary 1 10 $single }}
           {{- with .Values.securityContext }}
           securityContext:
             {{- toYaml . | nindent 12 }}
@@ -613,6 +811,11 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
+            {{- if .Values.github.webhook.secretName }}
+            - name: github-webhook-secret
+              mountPath: /var/run/orka/github-webhook
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
             {{- if $substrateCredentials.existingSecret }}
@@ -633,6 +836,13 @@ spec:
             {{- if $storageConfigEnabled }}
             - name: storage-config
               mountPath: /etc/orka/storage
+              readOnly: true
+            {{- end }}
+            {{- if $storageTokens }}
+            # In-cluster storage adapters verify these tokens; storage.yaml
+            # names each adapter's file.
+            - name: storage-adapter-tokens
+              mountPath: /var/run/secrets/orka.ai/storage
               readOnly: true
             {{- end }}
 
@@ -669,6 +879,15 @@ spec:
               mountPath: /var/run/orka/webhook/tls
               readOnly: {{ if include "orka.webhookTLSGenerated" . }}false{{ else }}true{{ end }}
       volumes:
+        {{- if .Values.github.webhook.secretName }}
+        - name: github-webhook-secret
+          secret:
+            secretName: {{ .Values.github.webhook.secretName | quote }}
+            optional: true
+            items:
+              - key: {{ .Values.github.webhook.secretKey | quote }}
+                path: secret
+        {{- end }}
         - name: tmp
           emptyDir: {}
         {{- if $substrateCredentials.existingSecret }}
@@ -735,6 +954,21 @@ spec:
             items:
               - key: storage.yaml
                 path: storage.yaml
+        {{- end }}
+        {{- if $storageTokens }}
+        # One short-lived token per adapter, at <adapter>/token, bound to that
+        # adapter's audience alone so neither the API server nor another
+        # adapter accepts it. The kubelet replaces it before it expires.
+        - name: storage-adapter-tokens
+          projected:
+            sources:
+              {{- range $name := keys $storageTokens | sortAlpha }}
+              {{- $token := get $storageTokens $name }}
+              - serviceAccountToken:
+                  audience: {{ $token.audience | quote }}
+                  expirationSeconds: {{ $token.expirationSeconds | int64 }}
+                  path: {{ printf "%s/token" $name | quote }}
+              {{- end }}
         {{- end }}
         {{- if .Values.publisher.enabled }}
         - name: workspace-publisher-auth

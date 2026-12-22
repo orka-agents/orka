@@ -14,7 +14,7 @@ export function TaskStateBadges({ task, className }: { task: Task; className?: s
         <Badge variant="outline" className="text-status-failed">Deleting</Badge>
       )}
       {waiting && (
-        <Badge variant="outline" className="gap-1.5 text-status-running">
+        <Badge variant="outline" className="gap-1.5 text-status-running before:hidden">
           <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-current motion-safe:animate-pulse-live" />
           Waiting for approval
         </Badge>

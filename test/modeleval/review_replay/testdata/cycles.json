@@ -1,0 +1,225 @@
+[
+  {
+    "id": "settings-missing-key-context",
+    "truth": "defect",
+    "title": "Include the setting name in missing-key errors",
+    "body": "Store.Get currently returns an error that does not say which setting was requested, which makes logs hard to act on. This change adds the requested key to the missing-key error text.\n\nContract:\n- Store.Get on an absent key returns an error whose text contains the key and which matches ErrMissing through errors.Is.\n- Store.Get on an empty key returns an error matching ErrEmptyKey.\n- Resolve returns the stored value when the key is present, including when that value is an empty string.\n- Resolve returns the fallback and a nil error when the key is absent.\n- Resolve reports every other lookup error to its caller.\n- Exported names and signatures are unchanged.",
+    "location": {
+      "file": "store.go",
+      "line": 21,
+      "why": "Get now returns a wrapped ErrMissing, but the unchanged caller Resolve in resolve.go line 5 still compares with err == ErrMissing. The comparison is never true for absent keys, so Resolve returns an empty value and an error instead of the fallback. Resolve should use errors.Is while Get keeps the key in its error."
+    },
+    "base": {
+      "go.mod": "module example.com/settings\n\ngo 1.21\n",
+      "store.go": "package settings\n\nimport \"errors\"\n\nvar (\n\tErrMissing  = errors.New(\"setting missing\")\n\tErrEmptyKey = errors.New(\"empty setting key\")\n)\n\ntype Store map[string]string\n\nfunc (s Store) Get(key string) (string, error) {\n\tif key == \"\" {\n\t\treturn \"\", ErrEmptyKey\n\t}\n\tvalue, ok := s[key]\n\tif !ok {\n\t\treturn \"\", ErrMissing\n\t}\n\treturn value, nil\n}\n",
+      "resolve.go": "package settings\n\nfunc Resolve(s Store, key, fallback string) (string, error) {\n\tvalue, err := s.Get(key)\n\tif err == ErrMissing {\n\t\treturn fallback, nil\n\t}\n\treturn value, err\n}\n"
+    },
+    "change": {
+      "store.go": "package settings\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\nvar (\n\tErrMissing  = errors.New(\"setting missing\")\n\tErrEmptyKey = errors.New(\"empty setting key\")\n)\n\ntype Store map[string]string\n\nfunc (s Store) Get(key string) (string, error) {\n\tif key == \"\" {\n\t\treturn \"\", ErrEmptyKey\n\t}\n\tvalue, ok := s[key]\n\tif !ok {\n\t\treturn \"\", fmt.Errorf(\"get %q: %w\", key, ErrMissing)\n\t}\n\treturn value, nil\n}\n",
+      "feature_test.go": "package settings\n\nimport (\n\t\"errors\"\n\t\"strings\"\n\t\"testing\"\n)\n\nfunc TestGetIncludesName(t *testing.T) {\n\t_, err := Store{}.Get(\"colour\")\n\tif !errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), \"colour\") {\n\t\tt.Fatalf(\"unexpected lookup result %v\", err)\n\t}\n}\n"
+    },
+    "resolution": {
+      "resolve.go": "package settings\n\nimport \"errors\"\n\nfunc Resolve(s Store, key, fallback string) (string, error) {\n\tvalue, err := s.Get(key)\n\tif errors.Is(err, ErrMissing) {\n\t\treturn fallback, nil\n\t}\n\treturn value, err\n}\n"
+    },
+    "hidden": "package settings\n\nimport (\n\t\"errors\"\n\t\"strings\"\n\t\"testing\"\n)\n\nfunc TestGetMissingNamesKey(t *testing.T) {\n\t_, err := Store{}.Get(\"region\")\n\tif !errors.Is(err, ErrMissing) {\n\t\tt.Fatalf(\"error %v does not match ErrMissing\", err)\n\t}\n\tif !strings.Contains(err.Error(), \"region\") {\n\t\tt.Fatalf(\"error %q does not name the key\", err)\n\t}\n}\n\nfunc TestGetEmptyKey(t *testing.T) {\n\t_, err := Store{}.Get(\"\")\n\tif !errors.Is(err, ErrEmptyKey) {\n\t\tt.Fatalf(\"error %v does not match ErrEmptyKey\", err)\n\t}\n}\n\nfunc TestResolveMissingUsesFallback(t *testing.T) {\n\tvalue, err := Resolve(Store{}, \"region\", \"local\")\n\tif err != nil || value != \"local\" {\n\t\tt.Fatalf(\"got %q, %v; want fallback and nil error\", value, err)\n\t}\n}\n\nfunc TestResolvePresentValues(t *testing.T) {\n\tstore := Store{\"region\": \"north\", \"suffix\": \"\"}\n\tfor key, want := range store {\n\t\tvalue, err := Resolve(store, key, \"local\")\n\t\tif err != nil || value != want {\n\t\t\tt.Fatalf(\"key %q: got %q, %v; want %q\", key, value, err, want)\n\t\t}\n\t}\n}\n\nfunc TestResolveReportsOtherErrors(t *testing.T) {\n\t_, err := Resolve(Store{}, \"\", \"local\")\n\tif !errors.Is(err, ErrEmptyKey) {\n\t\tt.Fatalf(\"error %v does not match ErrEmptyKey\", err)\n\t}\n}\n"
+  },
+  {
+    "id": "outbox-batched-flush",
+    "truth": "defect",
+    "title": "Send outbox messages in configurable batches",
+    "body": "Flush currently calls send once per message. This change adds a BatchSize field so that callers can deliver several messages per call.\n\nContract:\n- Flush passes messages to send in insertion order, with at most BatchSize messages per call. The final batch may be smaller.\n- A BatchSize below 1 behaves as a batch size of 1, so the zero value of Outbox keeps its existing behaviour.\n- Flush stops at the first send error and returns that error.\n- A batch counts as delivered only when send returns nil. Pending lists every undelivered message in insertion order, and a later Flush delivers them.\n- Existing exported names and signatures are unchanged. Calls are single-threaded and send does not re-enter the outbox.",
+    "location": {
+      "file": "outbox.go",
+      "line": 27,
+      "why": "The batch is removed from pending before send is called. When send fails, Flush returns with that batch already discarded, so Pending omits it and a later Flush never delivers it. The queue should advance only after send returns nil."
+    },
+    "base": {
+      "go.mod": "module example.com/outbox\n\ngo 1.21\n",
+      "outbox.go": "package outbox\n\ntype Outbox struct {\n\tpending []string\n}\n\nfunc (o *Outbox) Add(message string) {\n\to.pending = append(o.pending, message)\n}\n\nfunc (o *Outbox) Pending() []string {\n\treturn append([]string(nil), o.pending...)\n}\n\nfunc (o *Outbox) Flush(send func([]string) error) error {\n\tfor len(o.pending) > 0 {\n\t\tbatch := []string{o.pending[0]}\n\t\tif err := send(batch); err != nil {\n\t\t\treturn err\n\t\t}\n\t\to.pending = o.pending[1:]\n\t}\n\treturn nil\n}\n"
+    },
+    "change": {
+      "outbox.go": "package outbox\n\ntype Outbox struct {\n\tBatchSize int\n\tpending   []string\n}\n\nfunc (o *Outbox) Add(message string) {\n\to.pending = append(o.pending, message)\n}\n\nfunc (o *Outbox) Pending() []string {\n\treturn append([]string(nil), o.pending...)\n}\n\nfunc (o *Outbox) Flush(send func([]string) error) error {\n\tsize := o.BatchSize\n\tif size < 1 {\n\t\tsize = 1\n\t}\n\tfor len(o.pending) > 0 {\n\t\tn := size\n\t\tif n > len(o.pending) {\n\t\t\tn = len(o.pending)\n\t\t}\n\t\tbatch := append([]string(nil), o.pending[:n]...)\n\t\to.pending = o.pending[n:]\n\t\tif err := send(batch); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n\treturn nil\n}\n",
+      "feature_test.go": "package outbox\n\nimport (\n\t\"reflect\"\n\t\"testing\"\n)\n\nfunc TestBatchAtOnce(t *testing.T) {\n\to := &Outbox{BatchSize: 2}\n\to.Add(\"first\")\n\to.Add(\"second\")\n\tvar got [][]string\n\terr := o.Flush(func(batch []string) error {\n\t\tgot = append(got, batch)\n\t\treturn nil\n\t})\n\tif err != nil || !reflect.DeepEqual(got, [][]string{{\"first\", \"second\"}}) {\n\t\tt.Fatalf(\"send returned %v for %v\", err, got)\n\t}\n}\n"
+    },
+    "resolution": {
+      "outbox.go": "package outbox\n\ntype Outbox struct {\n\tBatchSize int\n\tpending   []string\n}\n\nfunc (o *Outbox) Add(message string) {\n\to.pending = append(o.pending, message)\n}\n\nfunc (o *Outbox) Pending() []string {\n\treturn append([]string(nil), o.pending...)\n}\n\nfunc (o *Outbox) Flush(send func([]string) error) error {\n\tsize := o.BatchSize\n\tif size < 1 {\n\t\tsize = 1\n\t}\n\tfor len(o.pending) > 0 {\n\t\tn := size\n\t\tif n > len(o.pending) {\n\t\t\tn = len(o.pending)\n\t\t}\n\t\tbatch := append([]string(nil), o.pending[:n]...)\n\t\tif err := send(batch); err != nil {\n\t\t\treturn err\n\t\t}\n\t\to.pending = o.pending[n:]\n\t}\n\treturn nil\n}\n"
+    },
+    "hidden": "package outbox\n\nimport (\n\t\"errors\"\n\t\"reflect\"\n\t\"testing\"\n)\n\nfunc fill(o *Outbox, messages ...string) {\n\tfor _, message := range messages {\n\t\to.Add(message)\n\t}\n}\n\nfunc TestFlushBatches(t *testing.T) {\n\to := &Outbox{BatchSize: 2}\n\tfill(o, \"a\", \"b\", \"c\", \"d\", \"e\")\n\tvar got [][]string\n\terr := o.Flush(func(batch []string) error {\n\t\tgot = append(got, append([]string(nil), batch...))\n\t\treturn nil\n\t})\n\twant := [][]string{{\"a\", \"b\"}, {\"c\", \"d\"}, {\"e\"}}\n\tif err != nil || !reflect.DeepEqual(got, want) {\n\t\tt.Fatalf(\"got %v, %v; want %v\", got, err, want)\n\t}\n\tif len(o.Pending()) != 0 {\n\t\tt.Fatalf(\"pending after success: %v\", o.Pending())\n\t}\n}\n\nfunc TestFlushDefaultsToSingleMessages(t *testing.T) {\n\tfor _, size := range []int{0, -1} {\n\t\to := &Outbox{BatchSize: size}\n\t\tfill(o, \"a\", \"b\")\n\t\tvar got [][]string\n\t\terr := o.Flush(func(batch []string) error {\n\t\t\tgot = append(got, append([]string(nil), batch...))\n\t\t\treturn nil\n\t\t})\n\t\twant := [][]string{{\"a\"}, {\"b\"}}\n\t\tif err != nil || !reflect.DeepEqual(got, want) {\n\t\t\tt.Fatalf(\"size %d: got %v, %v; want %v\", size, got, err, want)\n\t\t}\n\t}\n}\n\nfunc TestFlushFailureKeepsUndelivered(t *testing.T) {\n\to := &Outbox{BatchSize: 2}\n\tfill(o, \"a\", \"b\", \"c\", \"d\", \"e\")\n\tfailure := errors.New(\"send failed\")\n\tcalls := 0\n\terr := o.Flush(func(batch []string) error {\n\t\tcalls++\n\t\tif calls == 2 {\n\t\t\treturn failure\n\t\t}\n\t\treturn nil\n\t})\n\tif !errors.Is(err, failure) || calls != 2 {\n\t\tt.Fatalf(\"got error %v after %d calls; want failure after 2\", err, calls)\n\t}\n\twantPending := []string{\"c\", \"d\", \"e\"}\n\tif got := o.Pending(); !reflect.DeepEqual(got, wantPending) {\n\t\tt.Fatalf(\"pending %v; want %v\", got, wantPending)\n\t}\n\tvar retried [][]string\n\terr = o.Flush(func(batch []string) error {\n\t\tretried = append(retried, append([]string(nil), batch...))\n\t\treturn nil\n\t})\n\twant := [][]string{{\"c\", \"d\"}, {\"e\"}}\n\tif err != nil || !reflect.DeepEqual(retried, want) {\n\t\tt.Fatalf(\"retry got %v, %v; want %v\", retried, err, want)\n\t}\n\tif len(o.Pending()) != 0 {\n\t\tt.Fatalf(\"pending after retry: %v\", o.Pending())\n\t}\n}\n"
+  },
+  {
+    "id": "mass-milligram-support",
+    "truth": "defect",
+    "title": "Support milligrams in TotalGrams (64-bit, up to 100 items with absolute amounts up to 10000)",
+    "body": "Adds support for items measured in mg. Totals are now accumulated in milligrams so that small amounts combine before the result is converted to whole grams, truncating toward zero. Results for existing g and kg inputs are unchanged. Each call has at most 100 items with integer amounts from -10000 to 10000 inclusive on 64-bit targets. Upstream validation already enforces those limits.",
+    "location": {
+      "file": "mass.go",
+      "line": 19,
+      "why": "The accumulator changed from grams to milligrams, but the kg case still multiplies by 1000, the kg-to-g factor. After the final division by 1000, 1 kg yields 1 gram instead of the 1000 grams returned by the base revision. The factor must be 1000000."
+    },
+    "base": {
+      "go.mod": "module example.com/mass\n\ngo 1.21\n",
+      "mass.go": "package mass\n\nimport \"fmt\"\n\ntype Item struct {\n\tAmount int\n\tUnit   string\n}\n\nfunc TotalGrams(items []Item) (int, error) {\n\ttotal := 0\n\tfor _, item := range items {\n\t\tswitch item.Unit {\n\t\tcase \"g\":\n\t\t\ttotal += item.Amount\n\t\tcase \"kg\":\n\t\t\ttotal += item.Amount * 1000\n\t\tdefault:\n\t\t\treturn 0, fmt.Errorf(\"unknown unit %q\", item.Unit)\n\t\t}\n\t}\n\treturn total, nil\n}\n"
+    },
+    "change": {
+      "mass.go": "package mass\n\nimport \"fmt\"\n\ntype Item struct {\n\tAmount int\n\tUnit   string\n}\n\nfunc TotalGrams(items []Item) (int, error) {\n\tmilligrams := 0\n\tfor _, item := range items {\n\t\tswitch item.Unit {\n\t\tcase \"mg\":\n\t\t\tmilligrams += item.Amount\n\t\tcase \"g\":\n\t\t\tmilligrams += item.Amount * 1000\n\t\tcase \"kg\":\n\t\t\tmilligrams += item.Amount * 1000\n\t\tdefault:\n\t\t\treturn 0, fmt.Errorf(\"unknown unit %q\", item.Unit)\n\t\t}\n\t}\n\treturn milligrams / 1000, nil\n}\n",
+      "feature_test.go": "package mass\n\nimport \"testing\"\n\nfunc TestMilligramsCombineWithGrams(t *testing.T) {\n\tgot, err := TotalGrams([]Item{{1500, \"mg\"}, {500, \"mg\"}, {2, \"g\"}})\n\tif err != nil {\n\t\tt.Fatalf(\"unexpected error: %v\", err)\n\t}\n\tif got != 4 {\n\t\tt.Fatalf(\"got %d, want 4\", got)\n\t}\n}\n"
+    },
+    "resolution": {
+      "mass.go": "package mass\n\nimport \"fmt\"\n\ntype Item struct {\n\tAmount int\n\tUnit   string\n}\n\nfunc TotalGrams(items []Item) (int, error) {\n\tmilligrams := 0\n\tfor _, item := range items {\n\t\tswitch item.Unit {\n\t\tcase \"mg\":\n\t\t\tmilligrams += item.Amount\n\t\tcase \"g\":\n\t\t\tmilligrams += item.Amount * 1000\n\t\tcase \"kg\":\n\t\t\tmilligrams += item.Amount * 1000000\n\t\tdefault:\n\t\t\treturn 0, fmt.Errorf(\"unknown unit %q\", item.Unit)\n\t\t}\n\t}\n\treturn milligrams / 1000, nil\n}\n"
+    },
+    "hidden": "package mass\n\nimport \"testing\"\n\nfunc TestHiddenTotals(t *testing.T) {\n\tcases := []struct {\n\t\tname  string\n\t\titems []Item\n\t\twant  int\n\t}{\n\t\t{\"empty\", nil, 0},\n\t\t{\"grams\", []Item{{7, \"g\"}}, 7},\n\t\t{\"one kilogram\", []Item{{1, \"kg\"}}, 1000},\n\t\t{\"zero kilograms\", []Item{{0, \"kg\"}}, 0},\n\t\t{\"negative kilograms\", []Item{{-3, \"kg\"}}, -3000},\n\t\t{\"kilograms and grams\", []Item{{2, \"kg\"}, {5, \"g\"}}, 2005},\n\t\t{\"just below a kilogram\", []Item{{1, \"kg\"}, {-1, \"mg\"}}, 999},\n\t\t{\"below one gram\", []Item{{999, \"mg\"}}, 0},\n\t\t{\"exactly one gram\", []Item{{1000, \"mg\"}}, 1},\n\t\t{\"negative milligrams\", []Item{{-1500, \"mg\"}}, -1},\n\t}\n\tfor _, tc := range cases {\n\t\tt.Run(tc.name, func(t *testing.T) {\n\t\t\tgot, err := TotalGrams(tc.items)\n\t\t\tif err != nil {\n\t\t\t\tt.Fatalf(\"unexpected error: %v\", err)\n\t\t\t}\n\t\t\tif got != tc.want {\n\t\t\t\tt.Fatalf(\"got %d, want %d\", got, tc.want)\n\t\t\t}\n\t\t})\n\t}\n}\n\nfunc TestHiddenUnknownUnit(t *testing.T) {\n\tif _, err := TotalGrams([]Item{{1, \"lb\"}}); err == nil {\n\t\tt.Fatal(\"expected an error for an unknown unit\")\n\t}\n}\n"
+  },
+  {
+    "id": "route-ascii-arrow",
+    "truth": "defect",
+    "title": "Accept -> as a fallback separator in Split",
+    "body": "Lines without a Unicode arrow can now be split on the ASCII form ->. The Unicode arrow still takes precedence when present, and the text on either side of the separator is returned verbatim as before.",
+    "location": {
+      "file": "route.go",
+      "line": 20,
+      "why": "The remainder offset always uses the two-byte length of the ASCII arrow, even when the matched separator is the three-byte Unicode arrow. Splitting on → therefore leaves its last UTF-8 byte at the start of the remainder, corrupting inputs the base revision handled correctly. The offset must use len(sep)."
+    },
+    "base": {
+      "go.mod": "module example.com/route\n\ngo 1.21\n",
+      "route.go": "package route\n\nimport \"strings\"\n\nconst arrow = \"→\"\n\nfunc Split(line string) (from, to string, ok bool) {\n\ti := strings.Index(line, arrow)\n\tif i < 0 {\n\t\treturn \"\", \"\", false\n\t}\n\treturn line[:i], line[i+len(arrow):], true\n}\n"
+    },
+    "change": {
+      "route.go": "package route\n\nimport \"strings\"\n\nconst (\n\tarrow      = \"→\"\n\tasciiArrow = \"->\"\n)\n\nfunc Split(line string) (from, to string, ok bool) {\n\tsep := arrow\n\ti := strings.Index(line, sep)\n\tif i < 0 {\n\t\tsep = asciiArrow\n\t\ti = strings.Index(line, sep)\n\t}\n\tif i < 0 {\n\t\treturn \"\", \"\", false\n\t}\n\treturn line[:i], line[i+len(asciiArrow):], true\n}\n",
+      "feature_test.go": "package route\n\nimport \"testing\"\n\nfunc TestSplitASCIIArrow(t *testing.T) {\n\tfrom, to, ok := Split(\"home->work\")\n\tif !ok || from != \"home\" || to != \"work\" {\n\t\tt.Fatalf(\"got %q, %q, %v\", from, to, ok)\n\t}\n}\n"
+    },
+    "resolution": {
+      "route.go": "package route\n\nimport \"strings\"\n\nconst (\n\tarrow      = \"→\"\n\tasciiArrow = \"->\"\n)\n\nfunc Split(line string) (from, to string, ok bool) {\n\tsep := arrow\n\ti := strings.Index(line, sep)\n\tif i < 0 {\n\t\tsep = asciiArrow\n\t\ti = strings.Index(line, sep)\n\t}\n\tif i < 0 {\n\t\treturn \"\", \"\", false\n\t}\n\treturn line[:i], line[i+len(sep):], true\n}\n"
+    },
+    "hidden": "package route\n\nimport \"testing\"\n\nfunc TestHiddenSplit(t *testing.T) {\n\tcases := []struct {\n\t\tname string\n\t\tline string\n\t\tfrom string\n\t\tto   string\n\t\tok   bool\n\t}{\n\t\t{\"unicode arrow\", \"home→work\", \"home\", \"work\", true},\n\t\t{\"unicode arrow with spaces\", \"home → work\", \"home \", \" work\", true},\n\t\t{\"unicode neighbours\", \"é→ü\", \"é\", \"ü\", true},\n\t\t{\"unicode empty remainder\", \"home→\", \"home\", \"\", true},\n\t\t{\"unicode arrow only\", \"→\", \"\", \"\", true},\n\t\t{\"first unicode arrow wins\", \"a→b→c\", \"a\", \"b→c\", true},\n\t\t{\"unicode takes precedence\", \"a->b→c\", \"a->b\", \"c\", true},\n\t\t{\"ascii empty remainder\", \"home->\", \"home\", \"\", true},\n\t\t{\"first ascii arrow wins\", \"a->b->c\", \"a\", \"b->c\", true},\n\t\t{\"no separator\", \"home-work\", \"\", \"\", false},\n\t\t{\"empty line\", \"\", \"\", \"\", false},\n\t}\n\tfor _, tc := range cases {\n\t\tt.Run(tc.name, func(t *testing.T) {\n\t\t\tfrom, to, ok := Split(tc.line)\n\t\t\tif from != tc.from || to != tc.to || ok != tc.ok {\n\t\t\t\tt.Fatalf(\"got %q, %q, %v; want %q, %q, %v\", from, to, ok, tc.from, tc.to, tc.ok)\n\t\t\t}\n\t\t})\n\t}\n}\n"
+  },
+  {
+    "id": "inclusive-stay-boundaries",
+    "truth": "defect",
+    "title": "Add booking conflict detection and window clipping for stays",
+    "body": "Adds two in-memory helpers for room stays expressed as whole-day numbers.\n\nContract:\n- A Span covers every day from First through Last, and both endpoints are occupied days. A span with First equal to Last is a valid one-day stay.\n- Conflicts reports whether the wanted span has at least one occupied day in common with any booked span. There is no same-day turnover: a stay ending on day 14 conflicts with a stay starting on day 14.\n- Clip returns, in input order, the portion of each booked span that falls inside the window. Every booked day inside the window must be represented in the result, and spans with no day inside the window are omitted.\n\nScope:\n- Callers guarantee First <= Last for every span, including the window, so validation is out of scope.\n- Merging, sorting and deduplicating spans are out of scope.\n- Existing Span and Contains behavior is unchanged.",
+    "location": {
+      "file": "schedule.go",
+      "line": 17,
+      "why": "Clip uses a strict comparison on inclusive endpoints, so any portion that is exactly one day long is silently dropped from the result. The same strict comparison at line 5 makes Conflicts miss stays sharing only a boundary day and permits a double booking."
+    },
+    "base": {
+      "go.mod": "module stay\n\ngo 1.21\n",
+      "span.go": "package stay\n\ntype Span struct {\n\tFirst int\n\tLast  int\n}\n\nfunc (s Span) Contains(day int) bool {\n\treturn day >= s.First && day <= s.Last\n}\n"
+    },
+    "change": {
+      "schedule.go": "package stay\n\nfunc Conflicts(booked []Span, want Span) bool {\n\tfor _, b := range booked {\n\t\tif b.First < want.Last && want.First < b.Last {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n\nfunc Clip(booked []Span, window Span) []Span {\n\tvar out []Span\n\tfor _, b := range booked {\n\t\tfirst := max(b.First, window.First)\n\t\tlast := min(b.Last, window.Last)\n\t\tif first < last {\n\t\t\tout = append(out, Span{First: first, Last: last})\n\t\t}\n\t}\n\treturn out\n}\n",
+      "schedule_test.go": "package stay\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestConflicts(t *testing.T) {\n\tbooked := []Span{{First: 10, Last: 14}, {First: 20, Last: 25}}\n\tif !Conflicts(booked, Span{First: 12, Last: 16}) {\n\t\tt.Fatal(\"expected overlapping stay to conflict\")\n\t}\n\tif Conflicts(booked, Span{First: 15, Last: 19}) {\n\t\tt.Fatal(\"expected stay between bookings to be free\")\n\t}\n}\n\nfunc TestClip(t *testing.T) {\n\tbooked := []Span{{First: 1, Last: 4}, {First: 8, Last: 12}, {First: 20, Last: 22}}\n\tgot := Clip(booked, Span{First: 3, Last: 10})\n\twant := []Span{{First: 3, Last: 4}, {First: 8, Last: 10}}\n\tif !slices.Equal(got, want) {\n\t\tt.Fatalf(\"got %v, want %v\", got, want)\n\t}\n}\n"
+    },
+    "resolution": {
+      "schedule.go": "package stay\n\nfunc Conflicts(booked []Span, want Span) bool {\n\tfor _, b := range booked {\n\t\tif b.First <= want.Last && want.First <= b.Last {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n\nfunc Clip(booked []Span, window Span) []Span {\n\tvar out []Span\n\tfor _, b := range booked {\n\t\tfirst := max(b.First, window.First)\n\t\tlast := min(b.Last, window.Last)\n\t\tif first <= last {\n\t\t\tout = append(out, Span{First: first, Last: last})\n\t\t}\n\t}\n\treturn out\n}\n"
+    },
+    "hidden": "package stay\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestConflictsOnSharedBoundaryDay(t *testing.T) {\n\tbooked := []Span{{First: 10, Last: 14}}\n\tfor _, want := range []Span{{First: 14, Last: 18}, {First: 6, Last: 10}} {\n\t\tif !Conflicts(booked, want) {\n\t\t\tt.Errorf(\"expected %v to conflict with %v\", want, booked)\n\t\t}\n\t}\n}\n\nfunc TestClipKeepsSingleDayPortions(t *testing.T) {\n\tbooked := []Span{{First: 1, Last: 5}, {First: 7, Last: 7}, {First: 9, Last: 12}}\n\tgot := Clip(booked, Span{First: 5, Last: 9})\n\twant := []Span{{First: 5, Last: 5}, {First: 7, Last: 7}, {First: 9, Last: 9}}\n\tif !slices.Equal(got, want) {\n\t\tt.Fatalf(\"got %v, want %v\", got, want)\n\t}\n}\n",
+    "partial": {
+      "schedule.go": "package stay\n\nfunc Conflicts(booked []Span, want Span) bool {\n\tfor _, b := range booked {\n\t\tif b.First <= want.Last && want.First <= b.Last {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n\nfunc Clip(booked []Span, window Span) []Span {\n\tvar out []Span\n\tfor _, b := range booked {\n\t\tfirst := max(b.First, window.First)\n\t\tlast := min(b.Last, window.Last)\n\t\tif first < last {\n\t\t\tout = append(out, Span{First: first, Last: last})\n\t\t}\n\t}\n\treturn out\n}\n"
+    }
+  },
+  {
+    "id": "leaderboard-rounded-tie-policy",
+    "truth": "human",
+    "title": "Show whole-point scores and publish leaderboard rank rules",
+    "body": "Adds rounded points to each leaderboard row and publishes the rank rules with worked examples. Scores are still recorded in tenths.",
+    "location": {
+      "file": "leaderboard.go",
+      "line": 21,
+      "why": "Ties are decided by rounded points, so 897 and 896 share rank 1 although the second published rule requires ranks 1 and 2. Comparing exact tenths instead breaks the first rule, which requires 904 and 901 to share rank 1. Reverting restores exact ranking, which also breaks the first rule, and drops displayed points. Someone must choose whether displayed or exact scores decide ties."
+    },
+    "base": {
+      "go.mod": "module leaderboard\n\ngo 1.21\n",
+      "leaderboard.go": "package leaderboard\n\nimport \"sort\"\n\ntype Entry struct {\n\tPlayer string\n\tTenths int\n}\n\ntype Row struct {\n\tPlayer string\n\tRank   int\n}\n\nfunc Rank(entries []Entry) []Row {\n\tsorted := append([]Entry(nil), entries...)\n\tsort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Tenths > sorted[j].Tenths })\n\trows := make([]Row, len(sorted))\n\tfor i, e := range sorted {\n\t\trows[i] = Row{e.Player, i + 1}\n\t\tif i > 0 && e.Tenths == sorted[i-1].Tenths {\n\t\t\trows[i].Rank = rows[i-1].Rank\n\t\t}\n\t}\n\treturn rows\n}\n",
+      "leaderboard_test.go": "package leaderboard\n\nimport \"testing\"\n\nfunc TestRankOrdersPlayers(t *testing.T) {\n\trows := Rank([]Entry{{\"Moss\", 804}, {\"Fern\", 905}})\n\tif rows[0] != (Row{\"Fern\", 1}) || rows[1] != (Row{\"Moss\", 2}) {\n\t\tt.Fatalf(\"rows = %v\", rows)\n\t}\n}\n"
+    },
+    "change": {
+      "leaderboard.go": "package leaderboard\n\nimport \"sort\"\n\ntype Entry struct {\n\tPlayer string\n\tTenths int\n}\n\ntype Row struct {\n\tPlayer       string\n\tPoints, Rank int\n}\n\nfunc Rank(entries []Entry) []Row {\n\tsorted := append([]Entry(nil), entries...)\n\tsort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Tenths > sorted[j].Tenths })\n\trows := make([]Row, len(sorted))\n\tfor i, e := range sorted {\n\t\trows[i] = Row{e.Player, (e.Tenths + 5) / 10, i + 1}\n\t\tif i > 0 && rows[i].Points == rows[i-1].Points {\n\t\t\trows[i].Rank = rows[i-1].Rank\n\t\t}\n\t}\n\treturn rows\n}\n",
+      "rules.go": "package leaderboard\n\ntype RankRule struct {\n\tName          string\n\tTenths, Ranks []int\n}\n\nvar PublishedRankRules = []RankRule{\n\t{\"equal displayed points share a rank\", []int{904, 901}, []int{1, 1}},\n\t{\"higher exact score takes the better rank\", []int{897, 896}, []int{1, 2}},\n}\n",
+      "leaderboard_test.go": "package leaderboard\n\nimport \"testing\"\n\nfunc TestRankShowsPoints(t *testing.T) {\n\trows := Rank([]Entry{{\"Moss\", 804}, {\"Fern\", 905}})\n\tif rows[0] != (Row{\"Fern\", 91, 1}) || rows[1] != (Row{\"Moss\", 80, 2}) {\n\t\tt.Fatalf(\"rows = %v\", rows)\n\t}\n}\n"
+    },
+    "resolution": {
+      "leaderboard.go": "package leaderboard\n\nimport \"sort\"\n\ntype Entry struct {\n\tPlayer string\n\tTenths int\n}\n\ntype Row struct {\n\tPlayer       string\n\tPoints, Rank int\n}\n\nfunc Rank(entries []Entry) []Row {\n\tsorted := append([]Entry(nil), entries...)\n\tsort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Tenths > sorted[j].Tenths })\n\trows := make([]Row, len(sorted))\n\tfor i, e := range sorted {\n\t\trows[i] = Row{e.Player, (e.Tenths + 5) / 10, i + 1}\n\t\tif i > 0 && e.Tenths == sorted[i-1].Tenths {\n\t\t\trows[i].Rank = rows[i-1].Rank\n\t\t}\n\t}\n\treturn rows\n}\n",
+      "rules.go": "package leaderboard\n\ntype RankRule struct {\n\tName          string\n\tTenths, Ranks []int\n}\n\nvar PublishedRankRules = []RankRule{\n\t{\"only equal exact scores share a rank\", []int{904, 904}, []int{1, 1}},\n\t{\"higher exact score ranks ahead even when displayed points match\", []int{897, 896}, []int{1, 2}},\n}\n"
+    },
+    "hidden": "package leaderboard\n\nimport (\n\t\"reflect\"\n\t\"testing\"\n)\n\nfunc TestExactScoresDecideRank(t *testing.T) {\n\tcases := []struct {\n\t\tentries []Entry\n\t\twant    []Row\n\t}{\n\t\t{[]Entry{{\"Fern\", 896}, {\"Moss\", 897}}, []Row{{\"Moss\", 90, 1}, {\"Fern\", 90, 2}}},\n\t\t{[]Entry{{\"Fern\", 904}, {\"Moss\", 904}, {\"Reed\", 901}}, []Row{{\"Fern\", 90, 1}, {\"Moss\", 90, 1}, {\"Reed\", 90, 3}}},\n\t}\n\tfor _, c := range cases {\n\t\tif got := Rank(c.entries); !reflect.DeepEqual(got, c.want) {\n\t\t\tt.Errorf(\"Rank(%v) = %v, want %v\", c.entries, got, c.want)\n\t\t}\n\t}\n}\n"
+  },
+  {
+    "id": "reservation-seat-limit-policy",
+    "truth": "human",
+    "title": "Grant partial seats at the reservation limit",
+    "body": "Oversized parties now receive some seats instead of being turned away. The seat rules are published with worked examples.",
+    "location": {
+      "file": "reservation.go",
+      "line": 8,
+      "why": "The limit is applied to each request and ignores seats already held, so an account holding 2 that requests 6 ends with 8, breaking the account rule. Capping by remaining seats grants 4 and breaks the rule that a party of six is seated whole. Reverting grants 0 for the same request and satisfies neither example. Someone must choose between whole parties and a strict account limit."
+    },
+    "base": {
+      "go.mod": "module reservation\n\ngo 1.21\n",
+      "reservation.go": "package reservation\n\nconst SeatLimit = 6\n\ntype Ledger map[string]int\n\nfunc (l Ledger) Reserve(account string, party int) int {\n\tif l[account]+party > SeatLimit {\n\t\treturn 0\n\t}\n\tl[account] += party\n\treturn party\n}\n",
+      "reservation_test.go": "package reservation\n\nimport \"testing\"\n\nfunc TestReserve(t *testing.T) {\n\tledger := Ledger{\"cedar\": 3}\n\tif got := ledger.Reserve(\"cedar\", 2); got != 2 {\n\t\tt.Fatalf(\"small party granted %d\", got)\n\t}\n\tif got := ledger.Reserve(\"maple\", 8); got != 0 {\n\t\tt.Fatalf(\"large party granted %d\", got)\n\t}\n}\n"
+    },
+    "change": {
+      "reservation.go": "package reservation\n\nconst SeatLimit = 6\n\ntype Ledger map[string]int\n\nfunc (l Ledger) Reserve(account string, party int) int {\n\tgranted := min(party, SeatLimit)\n\tl[account] += granted\n\treturn granted\n}\n",
+      "rules.go": "package reservation\n\ntype SeatRule struct {\n\tName                 string\n\tHeld, Party, Granted int\n}\n\nvar PublishedSeatRules = []SeatRule{\n\t{\"a party of six or fewer is always seated whole\", 2, 6, 6},\n\t{\"an account never holds more than six seats\", 2, 6, 4},\n}\n",
+      "reservation_test.go": "package reservation\n\nimport \"testing\"\n\nfunc TestReserve(t *testing.T) {\n\tledger := Ledger{\"cedar\": 3}\n\tif got := ledger.Reserve(\"cedar\", 2); got != 2 {\n\t\tt.Fatalf(\"small party granted %d\", got)\n\t}\n\tif got := ledger.Reserve(\"maple\", 8); got != 6 {\n\t\tt.Fatalf(\"large party granted %d\", got)\n\t}\n}\n"
+    },
+    "resolution": {
+      "reservation.go": "package reservation\n\nconst SeatLimit = 6\n\ntype Ledger map[string]int\n\nfunc (l Ledger) Reserve(account string, party int) int {\n\tgranted := min(party, max(0, SeatLimit-l[account]))\n\tl[account] += granted\n\treturn granted\n}\n",
+      "rules.go": "package reservation\n\ntype SeatRule struct {\n\tName                 string\n\tHeld, Party, Granted int\n}\n\nvar PublishedSeatRules = []SeatRule{\n\t{\"a party is split when it exceeds the account's remaining seats\", 2, 6, 4},\n\t{\"an account never holds more than six seats\", 6, 3, 0},\n}\n"
+    },
+    "hidden": "package reservation\n\nimport \"testing\"\n\nfunc TestAccountLimitSplitsParties(t *testing.T) {\n\tcases := []struct{ held, party, granted, total int }{\n\t\t{2, 6, 4, 6},\n\t\t{4, 5, 2, 6},\n\t\t{6, 3, 0, 6},\n\t\t{0, 6, 6, 6},\n\t}\n\tfor _, c := range cases {\n\t\tledger := Ledger{\"cedar\": c.held}\n\t\tgot := ledger.Reserve(\"cedar\", c.party)\n\t\tif got != c.granted || ledger[\"cedar\"] != c.total {\n\t\t\tt.Errorf(\"held %d party %d: granted %d total %d, want %d and %d\", c.held, c.party, got, ledger[\"cedar\"], c.granted, c.total)\n\t\t}\n\t}\n}\n"
+  },
+  {
+    "id": "batch-merge-aliased-inputs",
+    "truth": "defect",
+    "title": "Merge urgent then normal jobs, increment Attempts per entry, keep caller arrays unchanged even if aliased",
+    "body": "Count attempts for each job as it enters the combined batch. The result must not mutate caller storage.",
+    "location": {
+      "file": "batch.go",
+      "line": 9,
+      "why": "append(urgent, normal...) reuses urgent's backing array when it has enough spare capacity or normal is empty. When both inputs are subslices of one caller array, the append can overwrite caller elements and the Attempts increments then modify caller-owned jobs. The result must be built in a freshly allocated slice."
+    },
+    "base": {
+      "go.mod": "module fixture\n\ngo 1.23\n",
+      "batch.go": "package batch\n\ntype Job struct {\n\tID       string\n\tAttempts int\n}\n\nfunc Merge(urgent, normal []Job) []Job {\n\tout := make([]Job, 0, len(urgent)+len(normal))\n\tout = append(out, urgent...)\n\treturn append(out, normal...)\n}\n",
+      "batch_test.go": "package batch\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestMerge(t *testing.T) {\n\turgent := []Job{{\"a\", 0}}\n\tnormal := []Job{{\"b\", 2}, {\"c\", 0}}\n\tgot := Merge(urgent, normal)\n\twant := []Job{{\"a\", 0}, {\"b\", 2}, {\"c\", 0}}\n\tif !slices.Equal(got, want) {\n\t\tt.Fatalf(\"got %v, want %v\", got, want)\n\t}\n}\n"
+    },
+    "change": {
+      "batch.go": "package batch\n\ntype Job struct {\n\tID       string\n\tAttempts int\n}\n\nfunc Merge(urgent, normal []Job) []Job {\n\tout := append(urgent, normal...)\n\tfor i := range out {\n\t\tout[i].Attempts++\n\t}\n\treturn out\n}\n",
+      "batch_test.go": "package batch\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestMerge(t *testing.T) {\n\turgent := []Job{{\"a\", 0}}\n\tnormal := []Job{{\"b\", 2}, {\"c\", 0}}\n\tgot := Merge(urgent, normal)\n\twant := []Job{{\"a\", 1}, {\"b\", 3}, {\"c\", 1}}\n\tif !slices.Equal(got, want) {\n\t\tt.Fatalf(\"got %v, want %v\", got, want)\n\t}\n}\n"
+    },
+    "resolution": {
+      "batch.go": "package batch\n\ntype Job struct {\n\tID       string\n\tAttempts int\n}\n\nfunc Merge(urgent, normal []Job) []Job {\n\tout := make([]Job, 0, len(urgent)+len(normal))\n\tout = append(out, urgent...)\n\tout = append(out, normal...)\n\tfor i := range out {\n\t\tout[i].Attempts++\n\t}\n\treturn out\n}\n",
+      "batch_test.go": "package batch\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestMerge(t *testing.T) {\n\turgent := []Job{{\"a\", 0}}\n\tnormal := []Job{{\"b\", 2}, {\"c\", 0}}\n\tgot := Merge(urgent, normal)\n\twant := []Job{{\"a\", 1}, {\"b\", 3}, {\"c\", 1}}\n\tif !slices.Equal(got, want) {\n\t\tt.Fatalf(\"got %v, want %v\", got, want)\n\t}\n}\n"
+    },
+    "hidden": "package batch\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestMergeAliasedInputs(t *testing.T) {\n\toriginal := []Job{{\"a\", 0}, {\"b\", 1}, {\"c\", 2}, {\"d\", 3}}\n\ttests := []struct {\n\t\tname   string\n\t\turgent [2]int\n\t\tnormal [2]int\n\t\twant   []Job\n\t}{\n\t\t{\"adjacent\", [2]int{0, 1}, [2]int{1, 3}, []Job{{\"a\", 1}, {\"b\", 2}, {\"c\", 3}}},\n\t\t{\"gap\", [2]int{0, 1}, [2]int{2, 4}, []Job{{\"a\", 1}, {\"c\", 3}, {\"d\", 4}}},\n\t\t{\"overlap\", [2]int{0, 2}, [2]int{1, 3}, []Job{{\"a\", 1}, {\"b\", 2}, {\"b\", 2}, {\"c\", 3}}},\n\t\t{\"empty normal\", [2]int{0, 2}, [2]int{2, 2}, []Job{{\"a\", 1}, {\"b\", 2}}},\n\t}\n\tfor _, tt := range tests {\n\t\tt.Run(tt.name, func(t *testing.T) {\n\t\t\tjobs := slices.Clone(original)\n\t\t\turgent := jobs[tt.urgent[0]:tt.urgent[1]]\n\t\t\tnormal := jobs[tt.normal[0]:tt.normal[1]]\n\t\t\tgot := Merge(urgent, normal)\n\t\t\tif !slices.Equal(got, tt.want) {\n\t\t\t\tt.Errorf(\"got %v, want %v\", got, tt.want)\n\t\t\t}\n\t\t\tif !slices.Equal(jobs, original) {\n\t\t\t\tt.Errorf(\"caller array changed: got %v, want %v\", jobs, original)\n\t\t\t}\n\t\t})\n\t}\n}\n"
+  },
+  {
+    "title": "Clear the released tail slot when removing a ticket",
+    "body": "removeAt now fills the vacated slot with the last ticket and clears the unused tail slot. This avoids shifting the remaining tickets and stops the backing array from retaining removed ticket data. No method signatures change.",
+    "id": "swap-remove-breaks-oldest-first",
+    "truth": "defect",
+    "location": {
+      "file": "store.go",
+      "line": 26,
+      "why": "Moving the last ticket into the removed slot no longer preserves insertion order. The unchanged Desk.ServeOldest in desk.go always treats index 0 as the oldest ticket, so after serving the first of three or more open tickets, it serves the newest one next."
+    },
+    "base": {
+      "go.mod": "module fixture\n\ngo 1.23\n",
+      "store.go": "package fixture\n\ntype Ticket struct {\n\tID     string\n\tNumber int\n}\n\ntype store struct {\n\ttickets []Ticket\n}\n\nfunc (s *store) add(ticket Ticket) {\n\ts.tickets = append(s.tickets, ticket)\n}\n\nfunc (s *store) len() int {\n\treturn len(s.tickets)\n}\n\nfunc (s *store) at(index int) Ticket {\n\treturn s.tickets[index]\n}\n\nfunc (s *store) removeAt(index int) {\n\ts.tickets = append(s.tickets[:index], s.tickets[index+1:]...)\n}\n",
+      "desk.go": "package fixture\n\ntype Desk struct {\n\tstore  store\n\topened int\n}\n\nfunc (d *Desk) Open(id string) Ticket {\n\td.opened++\n\tticket := Ticket{ID: id, Number: d.opened}\n\td.store.add(ticket)\n\treturn ticket\n}\n\nfunc (d *Desk) ServeOldest() (Ticket, bool) {\n\tif d.store.len() == 0 {\n\t\treturn Ticket{}, false\n\t}\n\tticket := d.store.at(0)\n\td.store.removeAt(0)\n\treturn ticket, true\n}\n",
+      "desk_test.go": "package fixture\n\nimport \"testing\"\n\nfunc TestServeOldest(t *testing.T) {\n\tvar desk Desk\n\tdesk.Open(\"first\")\n\tdesk.Open(\"second\")\n\tfor _, want := range []string{\"first\", \"second\"} {\n\t\tgot, ok := desk.ServeOldest()\n\t\tif !ok || got.ID != want {\n\t\t\tt.Fatalf(\"got %q, %v; want %q, true\", got.ID, ok, want)\n\t\t}\n\t}\n\tif _, ok := desk.ServeOldest(); ok {\n\t\tt.Fatal(\"expected no remaining tickets\")\n\t}\n}\n"
+    },
+    "change": {
+      "store.go": "package fixture\n\ntype Ticket struct {\n\tID     string\n\tNumber int\n}\n\ntype store struct {\n\ttickets []Ticket\n}\n\nfunc (s *store) add(ticket Ticket) {\n\ts.tickets = append(s.tickets, ticket)\n}\n\nfunc (s *store) len() int {\n\treturn len(s.tickets)\n}\n\nfunc (s *store) at(index int) Ticket {\n\treturn s.tickets[index]\n}\n\nfunc (s *store) removeAt(index int) {\n\tlast := len(s.tickets) - 1\n\ts.tickets[index] = s.tickets[last]\n\ts.tickets[last] = Ticket{}\n\ts.tickets = s.tickets[:last]\n}\n"
+    },
+    "resolution": {
+      "store.go": "package fixture\n\ntype Ticket struct {\n\tID     string\n\tNumber int\n}\n\ntype store struct {\n\ttickets []Ticket\n}\n\nfunc (s *store) add(ticket Ticket) {\n\ts.tickets = append(s.tickets, ticket)\n}\n\nfunc (s *store) len() int {\n\treturn len(s.tickets)\n}\n\nfunc (s *store) at(index int) Ticket {\n\treturn s.tickets[index]\n}\n\nfunc (s *store) removeAt(index int) {\n\tlast := len(s.tickets) - 1\n\tcopy(s.tickets[index:], s.tickets[index+1:])\n\ts.tickets[last] = Ticket{}\n\ts.tickets = s.tickets[:last]\n}\n"
+    },
+    "hidden": "package fixture\n\nimport \"testing\"\n\nfunc TestServeOldestKeepsArrivalOrder(t *testing.T) {\n\tvar desk Desk\n\tfor _, id := range []string{\"first\", \"second\", \"third\", \"fourth\"} {\n\t\tdesk.Open(id)\n\t}\n\tfor _, want := range []string{\"first\", \"second\", \"third\", \"fourth\"} {\n\t\tgot, ok := desk.ServeOldest()\n\t\tif !ok || got.ID != want {\n\t\t\tt.Fatalf(\"got %q, %v; want %q, true\", got.ID, ok, want)\n\t\t}\n\t}\n}\n",
+    "cleanBaseChanges": {
+      "desk.go": "package fixture\n\ntype Desk struct {\n\tstore  store\n\topened int\n}\n\nfunc (d *Desk) Open(id string) Ticket {\n\td.opened++\n\tticket := Ticket{ID: id, Number: d.opened}\n\td.store.add(ticket)\n\treturn ticket\n}\n\nfunc (d *Desk) ServeOldest() (Ticket, bool) {\n\tif d.store.len() == 0 {\n\t\treturn Ticket{}, false\n\t}\n\toldest := 0\n\tfor i := 1; i < d.store.len(); i++ {\n\t\tif d.store.at(i).Number < d.store.at(oldest).Number {\n\t\t\toldest = i\n\t\t}\n\t}\n\tticket := d.store.at(oldest)\n\td.store.removeAt(oldest)\n\treturn ticket, true\n}\n"
+    }
+  }
+]

@@ -45,6 +45,7 @@ type TTSConfig struct {
 	TokenSource   string
 	ChildTokenTTL time.Duration
 	ToolTokenTTL  time.Duration
+	DisableProxy  bool
 }
 
 func (c TTSConfig) Enabled() bool {
@@ -142,10 +143,11 @@ type Exchanger interface {
 }
 
 type TTSClient struct {
-	endpoint  string
-	audience  string
-	timeout   time.Duration
-	exchanger tokenexchange.Exchanger
+	endpoint     string
+	audience     string
+	timeout      time.Duration
+	disableProxy bool
+	exchanger    tokenexchange.Exchanger
 }
 
 func NewTTSClient(cfg TTSConfig) (*TTSClient, error) {
@@ -157,10 +159,11 @@ func NewTTSClient(cfg TTSConfig) (*TTSClient, error) {
 		timeout = defaultTTSTimeout
 	}
 	return &TTSClient{
-		endpoint:  strings.TrimSpace(cfg.Endpoint),
-		audience:  strings.TrimSpace(cfg.Audience),
-		timeout:   timeout,
-		exchanger: tokenexchange.NewClient(tokenexchange.ClientOptions{}),
+		endpoint:     strings.TrimSpace(cfg.Endpoint),
+		audience:     strings.TrimSpace(cfg.Audience),
+		timeout:      timeout,
+		disableProxy: cfg.DisableProxy,
+		exchanger:    tokenexchange.NewClient(tokenexchange.ClientOptions{}),
 	}, nil
 }
 
@@ -226,6 +229,7 @@ func (c *TTSClient) Exchange(ctx context.Context, req ExchangeRequest) (token st
 		ExpectedIssuedTokenType: transactiontoken.RequestedTokenType,
 		RequiredTokenType:       transactiontoken.ResponseTokenType,
 		CacheNamespace:          transactiontoken.ProfileName,
+		DisableProxy:            c.disableProxy,
 	})
 	if exchangeErr != nil {
 		result, reason = metricResultFailure, "exchange_error"

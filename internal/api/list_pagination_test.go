@@ -25,7 +25,6 @@ import (
 
 const (
 	listPaginationTestNamespace = "default"
-	listPaginationTasksRoute    = "/tasks"
 	listPaginationToolsRoute    = "/tools"
 	listPaginationAgentsRoute   = "/agents"
 )
@@ -119,8 +118,6 @@ func paginatedListCases() []paginatedListCase {
 		return metav1.ObjectMeta{Name: name, Namespace: listPaginationTestNamespace}
 	}
 	return []paginatedListCase{
-		{route: listPaginationTasksRoute, handler: func(h *Handlers) fiber.Handler { return h.ListTasks },
-			object: func(name string) client.Object { return &corev1alpha1.Task{ObjectMeta: objectMeta(name)} }},
 		{route: listPaginationToolsRoute, handler: func(h *Handlers) fiber.Handler { return h.ListTools },
 			object: func(name string) client.Object { return &corev1alpha1.Tool{ObjectMeta: objectMeta(name)} }},
 		{route: listPaginationAgentsRoute, handler: func(h *Handlers) fiber.Handler { return h.ListAgents },

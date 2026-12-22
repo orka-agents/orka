@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { SectionHeader } from '@/components/ui/section-header'
 import { Badge } from '@/components/ui/badge'
-import { GitFork, ArrowRight } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 
 const ANNOTATION_FORK_SOURCE_TASK = 'orka.ai/fork-source-task'
 const ANNOTATION_FORK_SOURCE_SEQ = 'orka.ai/fork-source-seq'
@@ -19,13 +19,9 @@ export function ForkProvenance({ annotations }: ForkProvenanceProps) {
   const truncated = annotations?.[ANNOTATION_FORK_CONTEXT_TRUNCATED] === 'true'
 
   return (
-    <Card data-testid="fork-provenance">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <GitFork className="h-4 w-4" /> Fork provenance
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-2 text-sm">
+    <section data-testid="fork-provenance" className="flex flex-col gap-3.5">
+      <SectionHeader title="Fork provenance" />
+      <div className="space-y-2 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-muted-foreground">Forked from</span>
           <Link
@@ -44,7 +40,7 @@ export function ForkProvenance({ annotations }: ForkProvenanceProps) {
             The forked context was truncated to a bounded window of prior events.
           </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

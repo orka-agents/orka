@@ -28,12 +28,12 @@ const mcpToolServerSchema = z.object({
     templateRef: workspaceTemplateReferenceSchema,
     poolRef: substrateActorPoolReferenceSchema.optional(),
     boot: z.boolean().optional(),
-  }),
+  }).optional(),
 })
 
 export const toolSpecSchema = z.object({
   description: z.string(),
-  parameters: z.any().optional(),
+  parameters: z.unknown().optional(),
   http: httpExecutionSchema.optional(),
   mcp: mcpToolServerSchema.optional(),
 }).refine((spec) => spec.http || spec.mcp?.substrateActor, {
@@ -82,4 +82,11 @@ export const toolListItemSchema = z.object({
 })
 
 export type Tool = z.infer<typeof toolSchema>
+export interface BuiltinTool {
+  builtin: true
+  name: string
+  description: string
+  parameters?: unknown
+}
+export type ToolDetail = BuiltinTool | Tool
 export type ToolListItem = z.infer<typeof toolListItemSchema>

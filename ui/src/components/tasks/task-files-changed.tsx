@@ -10,9 +10,9 @@ export function TaskFilesChanged({ files }: TaskFilesChangedProps) {
   }
 
   return (
-    <ul className="space-y-1" data-testid="files-changed">
+    <ul className="divide-y divide-border rounded-lg border" data-testid="files-changed">
       {files.map((file) => (
-        <li key={file} className="flex items-center gap-2 text-sm font-mono">
+        <li key={file} className="flex items-center gap-2.5 px-3 py-2 font-mono text-[13px] [overflow-wrap:anywhere]">
           <FileText className="size-4 shrink-0 text-muted-foreground" />
           {file}
         </li>

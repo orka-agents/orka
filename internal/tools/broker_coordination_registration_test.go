@@ -69,8 +69,8 @@ func TestBrokeredWaitPollsSameChildWithinMCPDeadline(t *testing.T) {
 	if err := json.Unmarshal(tool.Parameters(), &schema); err != nil {
 		t.Fatal(err)
 	}
-	if got := schema.Properties["timeout"].Default; got != "30s" {
-		t.Fatalf("advertised wait default = %q, want 30s", got)
+	if got := schema.Properties["timeout"].Default; got != "10m0s" {
+		t.Fatalf("advertised wait default = %q, want 10m0s", got)
 	}
 	tool.maxWait = 10 * time.Millisecond
 	ctx := WithToolContext(t.Context(), &ToolContext{
@@ -237,10 +237,10 @@ func TestBrokeredMemoryToolsUseRequestScopedStores(t *testing.T) {
 		t.Fatalf("recall filter = %#v", memoryStore.memoryFilter)
 	}
 
-	if _, err := NewRememberMemoryTool().Execute(ctx, json.RawMessage(`{"content":"Remember request-scoped stores."}`)); err != nil {
+	if _, err := NewRememberMemoryTool().Execute(ctx, json.RawMessage(`{"content":"Remember request-scoped stores.","agent_name":"another-agent"}`)); err != nil {
 		t.Fatalf("remember Execute() error = %v", err)
 	}
-	if _, err := NewProposeMemoryTool().Execute(ctx, json.RawMessage(`{"title":"Add broker guidance","content":"Use request context."}`)); err != nil {
+	if _, err := NewProposeMemoryTool().Execute(ctx, json.RawMessage(`{"title":"Add broker guidance","content":"Use request context.","agentName":"another-agent"}`)); err != nil {
 		t.Fatalf("propose_memory Execute() error = %v", err)
 	}
 	if len(memoryStore.proposals) != 2 {

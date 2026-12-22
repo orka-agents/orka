@@ -23,7 +23,7 @@ function TaskChip({ name }: { name: string }) {
     <Link
       to="/tasks/$taskId"
       params={{ taskId: name }}
-      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs font-mono transition-colors hover:bg-accent"
+      className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-well px-2 py-0.5 text-xs font-mono transition-colors hover:bg-accent"
     >
       <StatusDot phase={phase ?? 'Pending'} hideLabel />
       <span className="truncate">{name}</span>
@@ -39,7 +39,7 @@ export function ChatMessage({ message }: { message: ChatMessageType }) {
   if (message.role === 'status') {
     return (
       <div className="flex justify-center py-1">
-        <span className="flex min-w-0 max-w-full items-center gap-1.5 rounded-2xl bg-muted px-3 py-1 text-xs text-muted-foreground">
+        <span className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-well px-3 py-1 font-mono text-[11px] text-muted-foreground">
           <Info className="h-3 w-3 shrink-0" />
           <span className="min-w-0 wrap-anywhere">{message.content}</span>
         </span>
@@ -50,7 +50,7 @@ export function ChatMessage({ message }: { message: ChatMessageType }) {
   if (message.role === 'error') {
     return (
       <div className="flex justify-center py-1">
-        <span className="flex min-w-0 max-w-full items-center gap-1.5 rounded-2xl bg-destructive/10 px-3 py-1 text-xs text-destructive">
+        <span className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-destructive/10 px-3 py-1 text-xs text-destructive">
           <AlertCircle className="h-3 w-3 shrink-0" />
           <span className="min-w-0 wrap-anywhere">{message.content}</span>
         </span>
@@ -63,10 +63,10 @@ export function ChatMessage({ message }: { message: ChatMessageType }) {
   if (isUser) {
     return (
       <div className="flex justify-end gap-3 py-2">
-        <div className="max-w-[80%] rounded-2xl bg-primary px-4 py-2.5 text-sm text-primary-foreground">
+        <div className="max-w-[80%] rounded-xl bg-primary px-4 py-2.5 text-sm text-primary-foreground">
           <div className="whitespace-pre-wrap wrap-anywhere">{message.content}</div>
         </div>
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-well">
           <User className="h-4 w-4" />
         </div>
       </div>
@@ -75,10 +75,10 @@ export function ChatMessage({ message }: { message: ChatMessageType }) {
 
   return (
     <div className="flex gap-3 py-2">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10">
-        <Bot className="h-4 w-4 text-primary" />
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-well">
+        <Bot className="h-4 w-4" />
       </div>
-      <div className="min-w-0 flex-1 space-y-1.5">
+      <div className="min-w-0 flex-1 space-y-2 rounded-xl border border-border bg-background px-4 py-3">
         <div className="whitespace-pre-wrap wrap-anywhere text-sm text-foreground">{message.content}</div>
 
         {message.tasksCreatedNames && message.tasksCreatedNames.length > 0 && (
@@ -90,7 +90,7 @@ export function ChatMessage({ message }: { message: ChatMessageType }) {
         )}
 
         {message.usage && (
-          <div className="flex flex-wrap gap-3 text-[10px] text-muted-foreground tabular-nums">
+          <div className="flex flex-wrap gap-3 font-mono text-[11px] text-muted-foreground tabular-nums">
             {message.usage.llmCalls !== undefined && <span>{plural(message.usage.llmCalls, 'LLM call')}</span>}
             {message.usage.toolCalls !== undefined && <span>{plural(message.usage.toolCalls, 'tool call')}</span>}
             {message.usage.tasksCreated !== undefined && message.usage.tasksCreated > 0 && (

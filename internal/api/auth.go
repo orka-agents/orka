@@ -84,6 +84,9 @@ type UserInfo struct {
 	Issuer       string
 	Roles        []string
 	ContextToken *ContextToken
+
+	namespaceIsolationObserver bool
+	personalSignIn             bool
 }
 
 type OIDCConfig struct {
@@ -93,6 +96,9 @@ type OIDCConfig struct {
 	AllowedSubjects []string
 	Namespace       string
 	Scopes          []string
+
+	PersonalSignInClaim string
+	PersonalSignInValue string
 }
 
 func (c OIDCConfig) Enabled() bool {
@@ -108,6 +114,10 @@ type AuthConfig struct {
 	Sessions func(ctx context.Context, token string) (*UserInfo, error)
 
 	ReportTokenReviewUnavailable bool
+
+	NamespaceIsolationObservers NamespaceIsolationObservers
+
+	TeammateIdentities *TeammateIdentityGuard
 }
 
 func parseServiceAccountNamespace(username string) string {
@@ -184,7 +194,11 @@ func NewAuthMiddleware(c client.Client, configs ...AuthConfig) fiber.Handler {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid token")
 		}
 
-		ctx.Locals(UserInfoContextKey, userInfo)
+		if err := cfg.TeammateIdentities.authorize(ctx.Context(), userInfo); err != nil {
+			return err
+		}
+
+		ctx.Locals(UserInfoContextKey, cfg.NamespaceIsolationObservers.observerIdentity(userInfo))
 
 		return ctx.Next()
 	}
@@ -321,6 +335,15 @@ func GetUserInfo(ctx fiber.Ctx) *UserInfo {
 		return nil
 	}
 	return userInfo
+}
+
+func verifiedPersonalOwner(c fiber.Ctx) (issuer, subject string, ok bool) {
+	ui := GetUserInfo(c)
+	if ui == nil || ui.AuthType != AuthTypeOIDC || ui.ContextToken != nil || !ui.personalSignIn ||
+		ui.Issuer == "" || ui.Subject == "" {
+		return "", "", false
+	}
+	return ui.Issuer, ui.Subject, true
 }
 
 func GetEffectiveNamespace(ctx fiber.Ctx, explicit string) string {

@@ -7,7 +7,7 @@ export type AttentionLane = 'needsYou' | 'working' | 'done'
 
 export const attentionLanes: { lane: AttentionLane; label: string; description: string }[] = [
   { lane: 'needsYou', label: 'Needs you', description: 'Approvals, unknown outcomes, failures and stuck Pods' },
-  { lane: 'working', label: 'Agent working', description: 'Queued, running, or waiting on capacity, child Tasks or a timer' },
+  { lane: 'working', label: 'Agents working', description: 'Queued, running, or waiting on capacity, child Tasks or a timer' },
   { lane: 'done', label: 'Done', description: 'Everything else' },
 ]
 
@@ -108,16 +108,12 @@ function approvalsNoteFor(state: AttentionSourceState | undefined): string | und
       return approvalsPartialText
     case 'unavailable':
       return approvalsUnreadText
+    case 'forbidden':
+    case 'notRequested':
+    case undefined:
     default:
       return approvalsUnknownText
   }
-}
-
-const approvalsStateWeight: Partial<Record<AttentionSourceState, number>> = { included: 0, partial: 1 }
-
-export function mergeApprovalsSource(a: AttentionSourceState | undefined, b: AttentionSourceState | undefined): AttentionSourceState | undefined {
-  const weight = (state: AttentionSourceState | undefined) => (state === undefined ? 3 : approvalsStateWeight[state] ?? 2)
-  return weight(b) > weight(a) ? b : a
 }
 
 export function attentionSourceNotes(sources: Partial<AttentionResponse['sources']> | undefined): AttentionSourceNotes {
@@ -128,6 +124,10 @@ export function attentionSourceNotes(sources: Partial<AttentionResponse['sources
       return { ...approvals, monitorsNote: 'Blocked monitor actions are not shown: your token cannot list repository monitors.' }
     case 'unavailable':
       return { ...approvals, monitorsNote: 'Blocked monitor actions are not shown: monitor storage is not enabled on this controller.' }
+    case 'included':
+    case 'partial':
+    case 'notRequested':
+    case undefined:
     default:
       return approvals
   }

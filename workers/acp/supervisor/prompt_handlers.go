@@ -164,6 +164,8 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 		startedAt:            now,
 		permissionRequestIDs: make(map[harnessv2.PermissionRequestID]struct{}),
 		live:                 r.Header.Get(harnessv2.LiveUpdatesHeader) == "1",
+		partialUsage:         r.Header.Get(harnessv2.PartialUsageHeader) == "1",
+		extendedUsage:        r.Header.Get(harnessv2.TerminalUsageHeader) == "1",
 		redactor:             redactor,
 		assistantRedaction:   redactor.stream(),
 		thoughtRedaction:     redactor.stream(),
@@ -340,7 +342,6 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 		encodeEvent(held)
 	}
 	result := <-run.Result
-	prompt.genai.setUsage(result.Usage)
 	if result.Err != nil {
 		stage, rpcCode, rpcService, rpcErrorName := promptExecutionDiagnostic(result.Err)
 		slog.Error(
@@ -365,8 +366,10 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 	s.waitProviderProxyDrained(state, prompt)
 	result = s.settleRemoteProvider(state, prompt, result)
 	if state.providerProxy != nil {
+		result.Usage = state.providerProxy.promptUsage(string(request.Metadata.PromptID), result.Usage)
 		state.providerProxy.deactivate(string(request.Metadata.PromptID))
 	}
+	prompt.genai.setUsage(result.Usage)
 	terminal, settledResult, terminalErr := s.terminalEvent(state, prompt, result)
 	if settledResult.Outcome == acp.PromptOutcomeFailed {
 		outcome, stopReason := promptTerminalDiagnostic(settledResult)
@@ -1577,68 +1580,11 @@ func workspaceDeltaChangedPaths(result workspacedelta.Result) []string {
 	return resultPaths
 }
 
-func workspaceDeltaPathAllowed(changedPath string, patterns []string) bool {
-	if len(patterns) == 0 {
-		return true
-	}
-	for _, patternValue := range patterns {
-		patternValue = strings.TrimPrefix(strings.TrimSpace(patternValue), "./")
-		if strings.HasSuffix(patternValue, "/**") && strings.HasPrefix(changedPath, strings.TrimSuffix(patternValue, "**")) {
-			return true
-		}
-		if workspaceDeltaPatternMatches(patternValue, changedPath) {
-			return true
-		}
-		if strings.TrimSuffix(patternValue, "/") == strings.TrimSuffix(changedPath, "/") {
-			return true
-		}
-	}
-	return false
-}
-
-func workspaceDeltaPatternMatches(patternValue, changedPath string) bool {
-	if !strings.Contains(patternValue, "**") {
-		matched, err := path.Match(patternValue, changedPath)
-		return err == nil && matched
-	}
-	return workspaceDeltaSegmentsMatch(strings.Split(patternValue, "/"), strings.Split(changedPath, "/"))
-}
-
-func workspaceDeltaSegmentsMatch(patternSegments, pathSegments []string) bool {
-	patternIndex, pathIndex := 0, 0
-	starPattern, starPath := -1, 0
-	for pathIndex < len(pathSegments) {
-		switch {
-		case patternIndex < len(patternSegments) && patternSegments[patternIndex] == "**":
-			starPattern, starPath = patternIndex, pathIndex
-			patternIndex++
-		case patternIndex < len(patternSegments) && workspaceDeltaSegmentMatches(patternSegments[patternIndex], pathSegments[pathIndex]):
-			patternIndex++
-			pathIndex++
-		case starPattern >= 0:
-			starPath++
-			pathIndex = starPath
-			patternIndex = starPattern + 1
-		default:
-			return false
-		}
-	}
-	for patternIndex < len(patternSegments) && patternSegments[patternIndex] == "**" {
-		patternIndex++
-	}
-	return patternIndex == len(patternSegments)
-}
-
-func workspaceDeltaSegmentMatches(pattern, segment string) bool {
-	matched, err := path.Match(pattern, segment)
-	return err == nil && matched
-}
-
 func workspaceDeltaPathViolation(workspaceRelativeRoot, changedPath string, limits harnessv2.WorkspaceDeltaLimits) string {
 	if limits.DenyRepositoryControlPaths && workspaceDeltaRepositoryControlPathForWorkspace(workspaceRelativeRoot, changedPath) {
 		return harnessv2.WorkspaceDeltaRepositoryControlPathMessage
 	}
-	if !workspaceDeltaPathAllowed(changedPath, limits.AllowedPaths) {
+	if !harnessv2.WorkspaceDeltaPathAllowed(changedPath, limits.AllowedPaths) {
 		return harnessv2.WorkspaceDeltaDisallowedPathMessage
 	}
 	return ""
@@ -1951,7 +1897,11 @@ func (s *Server) handleWorkspaceDelta(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "workspace delta exceeds changed-file limit", nil, false)
 		return
 	}
-	for _, changedPath := range changedPaths {
+	policyPaths := changedPaths
+	if request.VerifiedBaseline.MergeRevision != "" {
+		policyPaths = result.MergeEdits
+	}
+	for _, changedPath := range policyPaths {
 		if message := workspaceDeltaPathViolation(state.workspaceRelativeRoot, changedPath, request.Limits); message != "" {
 			s.poisonSession(state, message)
 			writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, message, nil, false)
@@ -2217,6 +2167,7 @@ func (s *Server) terminalEvent(
 	if prompt.settlement != nil {
 		effective = promptResultFromSettlement(*prompt.settlement)
 		effective.Err = prompt.cancelInferenceFailure
+		effective.Usage = result.Usage
 	} else {
 		effective = providerTurnLimitResult(state, prompt, effective)
 		effective = providerDrainFailureResult(prompt, effective)
@@ -2234,8 +2185,17 @@ func (s *Server) terminalEvent(
 	event := s.buildTerminalEventLocked(state, prompt, effective, now)
 	limit := s.cfg.Capabilities.Limits.MaxTerminalResultBytes
 	_, overflow := prompt.terminalResultText()
-	if (!overflow || effective.Outcome != acp.PromptOutcomeCompleted) && serializedEventWithinLimit(event, limit) {
-		return event, effective, nil
+	if !overflow || effective.Outcome != acp.PromptOutcomeCompleted {
+		if serializedEventWithinLimit(event, limit) {
+			attachFailureUsage(&event, prompt, result.Usage, limit)
+			return event, effective, nil
+		}
+		if event.Completed != nil && event.Completed.Result.Usage != (harnessv2.UsageUpdate{}) {
+			event.Completed.Result.Usage = harnessv2.UsageUpdate{}
+			if serializedEventWithinLimit(event, limit) {
+				return event, effective, nil
+			}
+		}
 	}
 
 	effective = acp.PromptResult{
@@ -2256,7 +2216,32 @@ func (s *Server) terminalEvent(
 	if !serializedEventWithinLimit(event, limit) {
 		return event, effective, fmt.Errorf("bounded terminal failure event exceeds %d bytes", limit)
 	}
+	attachFailureUsage(&event, prompt, result.Usage, limit)
 	return event, effective, nil
+}
+
+func attachFailureUsage(event *harnessv2.Event, prompt *promptState, reported *acp.PromptUsage, limit int) {
+	if !prompt.extendedUsage || reported == nil {
+		return
+	}
+	var target **harnessv2.UsageUpdate
+	switch {
+	case event.Failed != nil:
+		target = &event.Failed.Usage
+	case event.Cancelled != nil:
+		target = &event.Cancelled.Usage
+	default:
+		return
+	}
+	usage := prompt.terminalUsageUpdate(reported)
+	if !usage.Reported {
+		return
+	}
+	usage.Complete = false
+	*target = &usage
+	if !serializedEventWithinLimit(*event, limit) {
+		*target = nil
+	}
 }
 
 func (s *Server) buildTerminalEventLocked(
@@ -2282,6 +2267,7 @@ func (s *Server) buildTerminalEventLocked(
 			Result: harnessv2.PromptResult{
 				Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: text}},
 				Model:   s.cfg.Provider.Model,
+				Usage:   prompt.terminalUsageUpdate(result.Usage),
 			},
 		}
 	case acp.PromptOutcomeCancelled:
@@ -2290,6 +2276,8 @@ func (s *Server) buildTerminalEventLocked(
 	case acp.PromptOutcomeOutcomeUnknown:
 		event.Type = harnessv2.EventOutcomeUnknown
 		event.OutcomeUnknown = &harnessv2.OutcomeUnknownEvent{Code: "acp_settlement_unproven", Message: "ACP prompt outcome could not be proven", Retryable: false}
+	case acp.PromptOutcomeFailed:
+		fallthrough
 	default:
 		event.Type = harnessv2.EventFailed
 		code, message := "acp_prompt_failed", "ACP prompt failed"
@@ -2297,7 +2285,7 @@ func (s *Server) buildTerminalEventLocked(
 			code = "turn_limit"
 			message = "ACP prompt exceeded maximum provider inference requests"
 		} else if upstreamFailure, ok := errors.AsType[*providerUpstreamFailureError](result.Err); ok {
-			code = providerUpstreamErrorCode
+			code = upstreamFailure.code()
 			message = promptStreamErrorDetail(upstreamFailure)
 		} else if drainFailure, ok := errors.AsType[*providerDrainTimeoutError](result.Err); ok {
 			code = providerUpstreamErrorCode
@@ -2313,6 +2301,82 @@ func (s *Server) buildTerminalEventLocked(
 		}
 	}
 	return event
+}
+
+func (p *promptState) terminalUsageUpdate(usage *acp.PromptUsage) harnessv2.UsageUpdate {
+	if usage == nil {
+		return harnessv2.UsageUpdate{}
+	}
+	count := func(value *int64) *uint64 {
+		if value == nil || *value < 0 {
+			return nil
+		}
+		converted := uint64(*value)
+		return &converted
+	}
+	input, output := count(usage.InputTokens), count(usage.OutputTokens)
+	update := harnessv2.UsageUpdate{
+		InputTokens:           valueOrZero(input),
+		OutputTokens:          valueOrZero(output),
+		MissingInputTokens:    input == nil,
+		MissingOutputTokens:   output == nil,
+		CachedInputTokens:     count(usage.CachedReadTokens),
+		CacheWriteInputTokens: count(usage.CachedWriteTokens),
+		Scope:                 "attempt",
+		Reported:              true,
+		ProviderReported:      p.extendedUsage && usage.ProviderReported,
+	}
+	if total := count(usage.TotalTokens); input != nil && output != nil && total != nil &&
+		!reconcileTerminalUsage(&update, *total, valueOrZero(count(usage.ThoughtTokens))) {
+		slog.Warn("ACP agent reported inconsistent or ambiguous token totals; usage omitted from the terminal event")
+		return harnessv2.UsageUpdate{}
+	}
+	if update.MissingOutputTokens && terminalCacheTokens(&update) > update.InputTokens {
+		update.InputTokens = 0
+		update.MissingInputTokens = true
+	}
+	if update.MissingInputTokens && update.MissingOutputTokens && update.CachedInputTokens == nil && update.CacheWriteInputTokens == nil {
+		return harnessv2.UsageUpdate{}
+	}
+	if !p.partialUsage && (update.MissingInputTokens || update.MissingOutputTokens) {
+		return harnessv2.UsageUpdate{}
+	}
+	if update.Validate() != nil {
+		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the terminal event")
+		return harnessv2.UsageUpdate{}
+	}
+	update.Complete = !usage.Incomplete && !update.MissingInputTokens && !update.MissingOutputTokens
+	return update
+}
+
+func reconcileTerminalUsage(usage *harnessv2.UsageUpdate, total, thought uint64) bool {
+	if total < usage.InputTokens || total-usage.InputTokens < usage.OutputTokens {
+		return false
+	}
+	extra := total - usage.InputTokens - usage.OutputTokens
+	cache := terminalCacheTokens(usage)
+	cacheIncluded := cache <= usage.InputTokens && (extra == 0 || extra == thought)
+	cacheExcluded := cache > 0 && extra >= cache && (extra == cache || extra-cache == thought)
+	if cacheIncluded == cacheExcluded {
+		return false
+	}
+	if cacheExcluded {
+		usage.InputTokens += cache
+		extra -= cache
+	}
+	usage.OutputTokens += extra
+	return true
+}
+
+func terminalCacheTokens(usage *harnessv2.UsageUpdate) uint64 {
+	return valueOrZero(usage.CachedInputTokens) + valueOrZero(usage.CacheWriteInputTokens)
+}
+
+func valueOrZero(value *uint64) uint64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 func (p *promptState) appendAssistantText(text, phase, messageID string, limit int) {
@@ -2372,15 +2436,38 @@ func providerTurnLimitResult(state *sessionState, prompt *promptState, result ac
 	return result
 }
 
-const providerUpstreamErrorCode = "provider_upstream_error"
+const (
+	providerUpstreamErrorCode = "provider_upstream_error"
+	providerRateLimitedCode   = "provider_rate_limited"
+)
 
 type providerUpstreamFailureError struct {
-	Status int
-	Detail string
+	InferenceSeq uint64
+	Status       int
+	Detail       string
+	RateLimit    providerRateLimit
+}
+
+func (e providerUpstreamFailureError) code() string {
+	if e.RateLimit.limited {
+		return providerRateLimitedCode
+	}
+	return providerUpstreamErrorCode
 }
 
 func (e providerUpstreamFailureError) Error() string {
-	message := fmt.Sprintf("provider upstream returned HTTP %d for the final inference request", e.Status)
+	var message string
+	switch {
+	case !e.RateLimit.limited:
+		message = fmt.Sprintf("provider upstream returned HTTP %d for the final inference request", e.Status)
+	case e.RateLimit.inStream:
+		message = fmt.Sprintf("provider rate limited the final inference request inside its HTTP %d response stream", e.RateLimit.status)
+	default:
+		message = fmt.Sprintf("provider rate limited the final inference request with HTTP %d", e.RateLimit.status)
+	}
+	if e.RateLimit.hinted {
+		message += fmt.Sprintf(" (retry after %s)", e.RateLimit.retryAfter)
+	}
 	if detail := sanitizeProviderUpstreamDetail(e.Detail); detail != "" {
 		message += ": " + detail
 	}
@@ -2410,18 +2497,27 @@ func providerUpstreamFailureResult(state *sessionState, prompt *promptState, res
 		return result
 	}
 	promptID := string(prompt.request.Metadata.PromptID)
-	failed, status, detail := state.providerProxy.upstreamFailureUnrecovered(promptID)
+	failure, failed := state.providerProxy.upstreamFailureUnrecovered(promptID)
 	if !failed {
 		return result
 	}
-	slog.Error(
-		"ACP prompt settled as failed: the final provider inference request failed upstream",
-		"promptID", promptID, "upstreamStatus", status,
-	)
+	if failure.RateLimit.limited {
+		attributes := []any{"promptID", promptID, "inferenceSeq", failure.InferenceSeq, "upstreamStatus", failure.RateLimit.status, "inStream", failure.RateLimit.inStream, "failureCategory", "provider_inference_failed"}
+		if failure.RateLimit.hinted {
+			attributes = append(attributes, "retryAfter", failure.RateLimit.retryAfter.String())
+		}
+		slog.Error("ACP prompt settled as failed: the provider rate limited the final inference request", attributes...)
+	} else {
+		slog.Error(
+			"ACP prompt settled as failed: the final provider inference request failed upstream",
+			"promptID", promptID, "inferenceSeq", failure.InferenceSeq, "upstreamStatus", failure.Status,
+			"failureCategory", "provider_inference_failed",
+		)
+	}
 	result.Outcome = acp.PromptOutcomeFailed
 	result.StopReason = acp.StopReasonRefusal
 	result.Accepted = true
-	result.Err = &providerUpstreamFailureError{Status: status, Detail: detail}
+	result.Err = &failure
 	return result
 }
 
@@ -2449,9 +2545,9 @@ func failedEventStopReason(reason acp.StopReason) harnessv2.ACPStopReason {
 	switch reason {
 	case acp.StopReasonEndTurn, acp.StopReasonCancelled:
 		return harnessv2.ACPStopReasonRefusal
-	default:
-		return harnessv2.ACPStopReason(reason)
+	case acp.StopReasonMaxTokens, acp.StopReasonMaxTurnRequests, acp.StopReasonRefusal:
 	}
+	return harnessv2.ACPStopReason(reason)
 }
 
 func serializedEventWithinLimit(event harnessv2.Event, limit int) bool {
@@ -2470,6 +2566,9 @@ func promptResultFromSettlement(settlement harnessv2.PromptSettlement) acp.Promp
 		result.StopReason = acp.StopReasonCancelled
 	case harnessv2.EventOutcomeUnknown:
 		result.Outcome = acp.PromptOutcomeOutcomeUnknown
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
+		harnessv2.EventFailed:
+		fallthrough
 	default:
 		result.Outcome = acp.PromptOutcomeFailed
 		if result.StopReason == "" {
@@ -2511,6 +2610,12 @@ func recordPromptSettlementLocked(state *sessionState, prompt *promptState, sett
 			return settlement
 		}
 	case harnessv2.RuntimeSessionStatePromptRunning, harnessv2.RuntimeSessionStateCancelling:
+	case harnessv2.RuntimeSessionStateCreating, harnessv2.RuntimeSessionStateValidating,
+		harnessv2.RuntimeSessionStatePreparingPublication, harnessv2.RuntimeSessionStatePublicationPrepared,
+		harnessv2.RuntimeSessionStatePublishing, harnessv2.RuntimeSessionStateVerifying,
+		harnessv2.RuntimeSessionStateFinalizing, harnessv2.RuntimeSessionStatePoisoned,
+		harnessv2.RuntimeSessionStateDeleting, harnessv2.RuntimeSessionStateDeleted:
+		fallthrough
 	default:
 		return settlement
 	}
@@ -2737,6 +2842,8 @@ func settlementFromResult(result acp.PromptResult, at time.Time) harnessv2.Promp
 		settlement.TerminalEvent, settlement.Outcome, settlement.StopReason = harnessv2.EventCancelled, harnessv2.PromptOutcomeCancelled, harnessv2.ACPStopReasonCancelled
 	case acp.PromptOutcomeOutcomeUnknown:
 		settlement.TerminalEvent, settlement.Outcome = harnessv2.EventOutcomeUnknown, harnessv2.PromptOutcomeUnknown
+	case acp.PromptOutcomeFailed:
+		fallthrough
 	default:
 		mapping := harnessv2.MapACPStopReason(harnessv2.ACPStopReason(result.StopReason), true)
 		settlement.TerminalEvent, settlement.Outcome, settlement.StopReason = mapping.EventType, mapping.Outcome, harnessv2.ACPStopReason(result.StopReason)

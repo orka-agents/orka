@@ -22,13 +22,14 @@ describe('NotFoundPage', () => {
     render(<NotFoundPage />)
     expect(screen.getByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
     expect(screen.getByText('Nothing lives at /no-such-page')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Go to Dashboard' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/')
     expect(document.title).toBe('Page not found · Orka')
   })
 
-  it('leaves the top padding to the card', () => {
+  it('sits in a page without a card', () => {
     const { container } = render(<NotFoundPage />)
-    expect(container.querySelector('[data-slot="card-content"]')).not.toHaveClass('pt-6')
+    expect(container.querySelector('[data-slot="page"]')).toBeInTheDocument()
+    expect(container.querySelector('[data-slot="card-content"]')).toBeNull()
   })
 })
 

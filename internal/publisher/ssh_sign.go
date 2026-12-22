@@ -240,10 +240,12 @@ func dearmorSSHSig(armored string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(joined)
 }
 
-func buildUnsignedCommitObject(treeOID, parentOID, authorName, authorEmail, date, message string) []byte {
+func buildUnsignedCommitObject(treeOID string, parents []string, authorName, authorEmail, date, message string) []byte {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "tree %s\n", treeOID)
-	fmt.Fprintf(&buf, "parent %s\n", parentOID)
+	for _, parent := range parents {
+		fmt.Fprintf(&buf, "parent %s\n", parent)
+	}
 	fmt.Fprintf(&buf, "author %s <%s> %s\n", authorName, authorEmail, date)
 	fmt.Fprintf(&buf, "committer %s <%s> %s\n", authorName, authorEmail, date)
 	buf.WriteByte('\n')
@@ -251,10 +253,12 @@ func buildUnsignedCommitObject(treeOID, parentOID, authorName, authorEmail, date
 	return buf.Bytes()
 }
 
-func buildSignedCommitObject(treeOID, parentOID, authorName, authorEmail, date, armoredSig, message string) []byte {
+func buildSignedCommitObject(treeOID string, parents []string, authorName, authorEmail, date, armoredSig, message string) []byte {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "tree %s\n", treeOID)
-	fmt.Fprintf(&buf, "parent %s\n", parentOID)
+	for _, parent := range parents {
+		fmt.Fprintf(&buf, "parent %s\n", parent)
+	}
 	fmt.Fprintf(&buf, "author %s <%s> %s\n", authorName, authorEmail, date)
 	fmt.Fprintf(&buf, "committer %s <%s> %s\n", authorName, authorEmail, date)
 	buf.WriteString("gpgsig ")

@@ -2319,6 +2319,20 @@ func TestSessionRuntimeGenerationCommit(t *testing.T) {
 	}
 }
 
+func TestSessionLineageRuntimeIdentityConflictsAreConfigurationMismatches(t *testing.T) {
+	t.Parallel()
+	claim := testSessionLineageClaim(&controlstore.SessionControl{Namespace: "tenant-a", SessionName: "session", SessionUID: "session-uid"})
+	existing, err := resolveSessionLineage(nil, *claim, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim.RuntimeIdentity = "runtimeRef:external-uid"
+	lineage, err := resolveSessionLineage(existing, *claim, testNow)
+	if lineage != nil || !errors.Is(err, controlstore.ErrConflict) || !errors.Is(err, controlstore.ErrSessionConfigurationMismatch) {
+		t.Fatalf("runtime identity change returned lineage %v and error %v, want a Session configuration conflict", lineage, err)
+	}
+}
+
 func TestSessionLineageStatusCASRecoversAfterLeaseWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -3652,5 +3666,43 @@ func TestControlRecordsDoNotInstallUnmanagedFinalizers(t *testing.T) {
 	}
 	if len(epochs.Items) != 1 || len(epochs.Items[0].Finalizers) != 0 {
 		t.Fatalf("ControllerEpoch finalizers = %#v", epochs.Items)
+	}
+}
+
+func TestPromptAttemptFreezesVersionedCredentialAuthority(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
+	key := controlstore.PromptAttemptKey{Namespace: "tenant-a", TaskUID: "task-authority", Attempt: 1, PromptID: "prompt-authority"}
+	ensureActiveAgentTask(t, ctx, kubeClient, key.Namespace, key.TaskUID, key.TaskUID)
+	binding := controlstore.PromptCredentialBinding{
+		Role: controlstore.PromptCredentialTargetWrite, Namespace: key.Namespace,
+		SecretName: "publish-token", SecretKey: "token", SecretUID: "secret-uid", ResourceVersion: "17",
+		Scheme:              controlstore.PromptCredentialBindingSchemeV1,
+		MaterialFingerprint: "hmac-sha256:" + strings.Repeat("a", 64),
+		Authority:           "sha256:" + strings.Repeat("b", 64),
+	}
+	created, err := kubeStore.CreatePromptAttempt(ctx, boundPromptAttemptForKubeTest(&controlstore.PromptAttempt{
+		Key: key, RequestDigest: testDigest("prompt-authority"), CredentialBindings: []controlstore.PromptCredentialBinding{binding},
+	}), fence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created.CredentialBindings) != 1 || created.CredentialBindings[0] != binding {
+		t.Fatalf("credential bindings = %#v", created.CredentialBindings)
+	}
+	read, err := kubeStore.GetPromptAttempt(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read.CredentialBindings) != 1 || read.CredentialBindings[0] != binding {
+		t.Fatalf("read credential bindings = %#v", read.CredentialBindings)
+	}
+	changed := binding
+	changed.Authority = "sha256:" + strings.Repeat("c", 64)
+	if _, err := kubeStore.CreatePromptAttempt(ctx, boundPromptAttemptForKubeTest(&controlstore.PromptAttempt{
+		Key: key, RequestDigest: testDigest("prompt-authority"), CredentialBindings: []controlstore.PromptCredentialBinding{changed},
+	}), fence); !errors.Is(err, controlstore.ErrConflict) {
+		t.Fatalf("changed credential authority error = %v, want conflict", err)
 	}
 }

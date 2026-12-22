@@ -215,8 +215,13 @@ for `review_only`, `other_requests`, or `unassociated` usage.
 | `kind` | `issue` or `pull_request`; omit for all work. PR review and repair remain outside delivery totals. |
 | `model` | Select whole requests that used the given model. |
 | `from`, `until` | Request-start period, accepting UTC dates or RFC3339 timestamps. `until` is exclusive. The summary defaults to the current UTC month through the report time. Work details default to all retained history. |
-| `asOf` | Include observations through this timestamp; defaults to now. Future report times are rejected. |
+| `asOf` | Include observations through this timestamp. If omitted, the API selects a recent snapshot. Future report times are rejected. |
 | `limit`, `offset` | Work-summary or other-usage Task page size and offset. The default limit is 25, capped at 100; offset defaults to 0. Pagination never changes aggregate totals. |
+
+Repeated requests with the same filters and no `asOf` can share a snapshot
+for up to 30 seconds. To check a change as soon as it has been recorded,
+set `asOf` to the current UTC timestamp after the write completes.
+The API checks the caller's access on each request, including cached reports.
 
 Paged responses include `page.limit`, `page.offset`, and `page.total`. Pass the
 summary's `asOf` on later page and detail requests to preserve the report time.

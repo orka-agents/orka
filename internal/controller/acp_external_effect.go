@@ -250,7 +250,7 @@ func runACPExternalEffectWithRetryPolicy[T any](
 		for {
 			value, err := call(retryCtx)
 			if retryErr := externalEffectContextExpired(retryCtx); retryErr != nil {
-				return zero, fmt.Errorf("bounded external-effect reconciliation expired: %w", retryErr)
+				return zero, fmt.Errorf("bounded external-effect reconciliation expired: %w", errors.Join(retryErr, err))
 			}
 			if err == nil {
 				return value, nil
@@ -258,15 +258,33 @@ func runACPExternalEffectWithRetryPolicy[T any](
 			if !retryableACPExternalEffectError(err) {
 				return zero, err
 			}
-			timer := time.NewTimer(retryDelay)
+			delay := retryDelay
+			if failure, ok := errors.AsType[*publisherservice.ClientError](err); ok {
+				delay = max(delay, failure.RetryAfter)
+			}
+			timer := time.NewTimer(delay)
 			select {
 			case <-retryCtx.Done():
 				timer.Stop()
-				return zero, fmt.Errorf("bounded external-effect reconciliation expired: %w", retryCtx.Err())
+				return zero, fmt.Errorf("bounded external-effect reconciliation expired: %w", errors.Join(retryCtx.Err(), err))
 			case <-timer.C:
+			}
+			if err := requireExternalEffectRetryFence(retryCtx, d.Store, fence); err != nil {
+				return zero, err
 			}
 		}
 	})
+}
+
+func requireExternalEffectRetryFence(ctx context.Context, control store.ControllerEpochStore, fence store.ControllerEpochFence) error {
+	current, err := control.GetControllerEpoch(ctx, fence.Name)
+	if err != nil {
+		return fmt.Errorf("read controller epoch before external effect retry: %w", err)
+	}
+	if current == nil || current.Name != fence.Name || current.Epoch != fence.Epoch || current.HolderID != fence.HolderID {
+		return store.ConflictErrorf("controller lost authority before external effect retry")
+	}
+	return externalEffectContextExpired(ctx)
 }
 
 func externalEffectContextExpired(ctx context.Context) error {
@@ -284,6 +302,9 @@ func retryableACPExternalEffectError(err error) bool {
 		return false
 	}
 	if clientErr, ok := errors.AsType[*publisherservice.ClientError](err); ok {
+		if !clientErr.Response.Retryable && credentialBlockedPublisherCode(clientErr.Response.Code) {
+			return false
+		}
 		return clientErr.Response.Retryable || clientErr.StatusCode == http.StatusTooManyRequests || clientErr.StatusCode >= 500
 	}
 	if errors.Is(err, store.ErrConflict) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -405,7 +426,24 @@ func (d *ACPDispatcher) reconcileExpiredExternalEffects(ctx context.Context, tas
 			approvalEffects[effect.Spec.ID] = candidate
 		}
 	}
-	return d.reconcileMCPApprovalExecutions(ctx, fence, tasks, approvalEffects)
+	return d.reconcileMCPApprovalExecutions(ctx, fence, mcpApprovalEffectOwnerTasks(tasks, approvalEffects), approvalEffects)
+}
+
+func mcpApprovalEffectOwnerTasks(tasks []corev1alpha1.Task, effects map[string]acpMCPApprovalEffect) []corev1alpha1.Task {
+	if len(effects) == 0 {
+		return nil
+	}
+	owners := make(map[acpMCPApprovalTaskKey]struct{}, len(effects))
+	for _, effect := range effects {
+		owners[acpMCPApprovalTaskKey{namespace: effect.Identity.Namespace, uid: effect.taskUID}] = struct{}{}
+	}
+	owned := make([]corev1alpha1.Task, 0, len(owners))
+	for i := range tasks {
+		if _, owns := owners[acpMCPApprovalTaskKey{namespace: tasks[i].Namespace, uid: tasks[i].UID}]; owns {
+			owned = append(owned, *tasks[i].DeepCopy())
+		}
+	}
+	return owned
 }
 
 func RunExternalEffectWithReplayCallTimeout[T any](

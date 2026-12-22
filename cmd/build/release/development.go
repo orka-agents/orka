@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -40,7 +41,19 @@ func (w *workflow) developmentMatrix() error {
 		}
 		matrix.Include = append(matrix.Include, developmentImage{name, imageRepository(name), dockerfile})
 	}
+	slices.SortStableFunc(matrix.Include, func(a, b developmentImage) int {
+		return developmentBuildPriority(a.Name) - developmentBuildPriority(b.Name)
+	})
 	return json.NewEncoder(w.stdout).Encode(matrix)
+}
+
+func developmentBuildPriority(name string) int {
+	switch name {
+	case controllerImage, aiWorkerImage, publisherImage:
+		return 0
+	default:
+		return 1
+	}
 }
 
 func (w *workflow) publishDevelopment(directory, sha string) error {

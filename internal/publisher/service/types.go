@@ -15,35 +15,41 @@ import (
 const (
 	ProtocolVersion = "orka.workspace-publisher.v1"
 
+	BaseMergeFeature               = "base-merge.v1"
 	PullRequestPresentationFeature = "pull-request-presentation.v1"
 
-	HealthPath                   = "/v1/health"
-	CapabilitiesPath             = "/v1/capabilities"
-	WorkspaceResolvePath         = "/v1/workspaces/resolve"
-	WorkspacePreparePath         = "/v1/workspaces/prepare"
-	PublicationPreflightPath     = "/v1/publications/preflight"
-	PublicationPreparePath       = "/v1/publications/prepare"
-	PublicationPublishPath       = "/v1/publications/publish"
-	PublicationVerifyPath        = "/v1/publications/verify"
-	PublicationReclaimPath       = "/v1/publications/reclaim"
-	PullRequestReconcilePath     = "/v1/pull-requests/reconcile"
-	BranchRebasePath             = "/v1/branches/rebase"
-	OperationCapabilityHeader    = "X-Orka-Publisher-Operation-Capability"
-	OperationRequestDigestHeader = "X-Orka-Publisher-Request-Digest"
+	HealthPath                    = "/v1/health"
+	CapabilitiesPath              = "/v1/capabilities"
+	WorkspaceResolvePath          = "/v1/workspaces/resolve"
+	WorkspacePreparePath          = "/v1/workspaces/prepare"
+	PublicationPreflightPath      = "/v1/publications/preflight"
+	PublicationPreparePath        = "/v1/publications/prepare"
+	PublicationPublishPath        = "/v1/publications/publish"
+	PublicationVerifyPath         = "/v1/publications/verify"
+	PublicationReclaimPath        = "/v1/publications/reclaim"
+	PullRequestCommentPath        = "/v1/pull-requests/comment"
+	PullRequestCommentReceiptPath = "/v1/pull-requests/comment/receipt"
+	PullRequestReconcilePath      = "/v1/pull-requests/reconcile"
+	BranchRebasePath              = "/v1/branches/rebase"
+	OperationCapabilityHeader     = "X-Orka-Publisher-Operation-Capability"
+	OperationRequestDigestHeader  = "X-Orka-Publisher-Request-Digest"
+	DeltaRejectionStageHeader     = "X-Orka-Publisher-Delta-Rejection-Stage"
 )
 
 type Operation string
 
 const (
-	OperationWorkspaceResolve     Operation = "workspace.resolve"
-	OperationWorkspacePrepare     Operation = "workspace.prepare"
-	OperationPublicationPreflight Operation = "publication.preflight"
-	OperationPublicationPrepare   Operation = "publication.prepare"
-	OperationPublicationPublish   Operation = "publication.publish"
-	OperationPublicationVerify    Operation = "publication.verify"
-	OperationPublicationReclaim   Operation = "publication.reclaim"
-	OperationPullRequestReconcile Operation = "pull-request.reconcile"
-	OperationBranchRebase         Operation = "branch.rebase"
+	OperationWorkspaceResolve          Operation = "workspace.resolve"
+	OperationWorkspacePrepare          Operation = "workspace.prepare"
+	OperationPublicationPreflight      Operation = "publication.preflight"
+	OperationPublicationPrepare        Operation = "publication.prepare"
+	OperationPublicationPublish        Operation = "publication.publish"
+	OperationPublicationVerify         Operation = "publication.verify"
+	OperationPublicationReclaim        Operation = "publication.reclaim"
+	OperationPullRequestComment        Operation = "pull-request.comment"
+	OperationPullRequestCommentReceipt Operation = "pull-request.comment-receipt"
+	OperationPullRequestReconcile      Operation = "pull-request.reconcile"
+	OperationBranchRebase              Operation = "branch.rebase"
 )
 
 func (o Operation) Path() string {
@@ -62,6 +68,10 @@ func (o Operation) Path() string {
 		return PublicationVerifyPath
 	case OperationPublicationReclaim:
 		return PublicationReclaimPath
+	case OperationPullRequestComment:
+		return PullRequestCommentPath
+	case OperationPullRequestCommentReceipt:
+		return PullRequestCommentReceiptPath
 	case OperationPullRequestReconcile:
 		return PullRequestReconcilePath
 	case OperationBranchRebase:
@@ -124,6 +134,7 @@ type WorkspaceResolveResponse struct {
 }
 
 type WorkspacePrepareRequest struct {
+	Merge         *publisher.BaseMerge `json:"merge,omitempty"`
 	Metadata      OperationMetadata    `json:"metadata"`
 	Source        publisher.Repository `json:"source"`
 	SourceRef     string               `json:"sourceRef"`
@@ -133,6 +144,7 @@ type WorkspacePrepareRequest struct {
 }
 
 type WorkspacePrepareResponse struct {
+	Merge          *harnessv2.WorkspaceMerge   `json:"merge,omitempty"`
 	OperationID    string                      `json:"operationId"`
 	RequestDigest  string                      `json:"requestDigest"`
 	RepositoryID   string                      `json:"repositoryId"`
@@ -166,6 +178,7 @@ type PublicationPrepareRequest struct {
 }
 
 type PreparedPublication struct {
+	Merge                 *publisher.BaseMerge        `json:"merge,omitempty"`
 	PublicationID         string                      `json:"publicationId"`
 	PublicationGeneration int64                       `json:"publicationGeneration"`
 	OperationID           string                      `json:"operationId"`
@@ -262,6 +275,7 @@ type ErrorResponse struct {
 	Code          string `json:"code"`
 	Message       string `json:"message"`
 	Retryable     bool   `json:"retryable"`
+	Stage         string `json:"-"`
 	OperationID   string `json:"operationId,omitempty"`
 	RequestDigest string `json:"requestDigest,omitempty"`
 }
@@ -285,6 +299,7 @@ type CapabilityLimits struct {
 }
 
 type CapabilitiesResponse struct {
+	BaseMerge                 bool             `json:"baseMerge,omitempty"`
 	Protocol                  string           `json:"protocol"`
 	NetworkIdentity           string           `json:"networkIdentity"`
 	Operations                []Operation      `json:"operations"`

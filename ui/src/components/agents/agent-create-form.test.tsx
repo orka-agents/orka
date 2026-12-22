@@ -83,9 +83,9 @@ describe('AgentCreateForm', () => {
     expect(screen.getAllByText('Native AI (LLM provider)').length).toBeGreaterThan(0)
     expect(screen.getByText('Provider')).toBeInTheDocument()
     expect(screen.getByText('Temperature')).toBeInTheDocument()
-    expect(screen.getByText('Max Tokens')).toBeInTheDocument()
-    expect(screen.getByText('Secret Reference')).toBeInTheDocument()
-    expect(screen.getByLabelText('System Prompt')).not.toBeRequired()
+    expect(screen.getByText('Max tokens')).toBeInTheDocument()
+    expect(screen.getByText('Secret reference')).toBeInTheDocument()
+    expect(screen.getByLabelText('System prompt')).not.toBeRequired()
     expect(screen.getByLabelText('Soul (optional)')).toBeInTheDocument()
   })
 
@@ -120,9 +120,9 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'runtime-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'runtime-agent')
     await user.type(screen.getByLabelText('Model'), 'claude-sonnet-4-20250514')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent created'))
     expect(submitted.spec.runtime).toEqual({ type: 'claude' })
@@ -148,7 +148,7 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'runtime-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'runtime-agent')
     const profileTrigger = screen.getByText('Runtime profile').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await act(async () => {
       fireEvent.pointerDown(profileTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
@@ -160,12 +160,12 @@ describe('AgentCreateForm', () => {
       await user.type(screen.getByLabelText('Context Window'), '32768')
       await user.type(screen.getByLabelText('Max Output Tokens'), '4096')
     }
-    expect(screen.getByLabelText('System Prompt')).not.toBeRequired()
+    expect(screen.getByLabelText('System prompt')).not.toBeRequired()
     const roleText = runtimeType === 'copilot' ? 'Review code for correctness.' : 'Discuss @mentions literally.'
     const soulText = runtimeType === 'copilot' ? 'Be concise and respectful.' : 'Sign off as @owl.'
-    await user.type(screen.getByLabelText('System Prompt'), roleText)
+    await user.type(screen.getByLabelText('System prompt'), roleText)
     await user.type(screen.getByLabelText('Soul (optional)'), soulText)
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent created'))
     expect(submitted.spec.runtime.type).toBe(runtimeType)
@@ -182,8 +182,8 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'runtime-agent')
-    await user.type(screen.getByLabelText('System Prompt'), 'Original AI role')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'runtime-agent')
+    await user.type(screen.getByLabelText('System prompt'), 'Original AI role')
     await user.type(screen.getByLabelText('Soul (optional)'), 'Shared persona')
     const modeTrigger = screen.getByText('Mode').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await act(async () => {
@@ -192,12 +192,12 @@ describe('AgentCreateForm', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'ACP agent runtime' }))
     await user.type(screen.getByLabelText('Model'), 'runtime-model')
 
-    const roleInput = screen.getByLabelText('System Prompt')
+    const roleInput = screen.getByLabelText('System prompt')
     expect(roleInput).toHaveValue('Original AI role')
     await user.clear(roleInput)
     await user.type(roleInput, 'Updated runtime role')
     expect(screen.getByLabelText('Soul (optional)')).toHaveValue('Shared persona')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent created'))
     expect(submitted.spec.runtime).toEqual({ type: 'claude' })
@@ -205,7 +205,7 @@ describe('AgentCreateForm', () => {
     expect(submitted.spec.soul).toEqual({ inline: 'Shared persona' })
   })
 
-  it.each(['System Prompt', 'Soul (optional)'])('rejects Copilot import markers in %s before posting', async (fieldLabel) => {
+  it.each(['System prompt', 'Soul (optional)'])('rejects Copilot import markers in %s before posting', async (fieldLabel) => {
     useStateModeOverride = 'runtime'
     let postCount = 0
     server.use(http.post('/api/v1/agents', () => {
@@ -215,7 +215,7 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'copilot-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'copilot-agent')
     const profileTrigger = screen.getByText('Runtime profile').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await act(async () => {
       fireEvent.pointerDown(profileTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
@@ -224,7 +224,7 @@ describe('AgentCreateForm', () => {
     await waitFor(() => expect(profileTrigger).toHaveTextContent('GitHub Copilot ACP'))
     await user.type(screen.getByLabelText('Model'), 'runtime-model')
     await user.type(screen.getByLabelText(fieldLabel), 'Follow @instructions.md')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     expect(toast.error).toHaveBeenCalledWith('Copilot instructions must not contain @ references; inline the referenced text')
     expect(postCount).toBe(0)
@@ -242,7 +242,7 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'copilot-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'copilot-agent')
     const profileTrigger = screen.getByText('Runtime profile').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await act(async () => {
       fireEvent.pointerDown(profileTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
@@ -253,7 +253,7 @@ describe('AgentCreateForm', () => {
     })
     await waitFor(() => expect(profileTrigger).toHaveTextContent('GitHub Copilot ACP'))
     await user.type(screen.getByLabelText('Model'), 'gpt-5.3-codex')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent created'))
     expect(submitted.spec.runtime).toEqual({ type: 'copilot' })
@@ -270,7 +270,7 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'opencode-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'opencode-agent')
     const profileTrigger = screen.getByText('Runtime profile').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await act(async () => {
       fireEvent.pointerDown(profileTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
@@ -289,7 +289,7 @@ describe('AgentCreateForm', () => {
     await user.type(modelInput, 'openai/gpt-5.4')
     await user.type(screen.getByLabelText('Context Window'), '32768')
     await user.type(screen.getByLabelText('Max Output Tokens'), '4096')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent created'))
     expect(submitted.spec.runtime).toEqual({
@@ -310,14 +310,14 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'opencode-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'opencode-agent')
     const profileTrigger = screen.getByText('Runtime profile').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await act(async () => {
       fireEvent.pointerDown(profileTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
     })
     fireEvent.click(await screen.findByRole('option', { name: 'OpenCode ACP' }))
     await user.type(screen.getByLabelText('Model'), 'openai/gpt-5.4')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     expect(toast.error).toHaveBeenCalledWith('OpenCode requires a positive context window')
     expect(postCount).toBe(0)
@@ -333,7 +333,7 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'opencode-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'opencode-agent')
     const profileTrigger = screen.getByText('Runtime profile').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await act(async () => {
       fireEvent.pointerDown(profileTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
@@ -343,7 +343,7 @@ describe('AgentCreateForm', () => {
       fireEvent.click(opencodeOption)
     })
     await user.type(screen.getByLabelText('Model'), 'gpt-5.4')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     expect(toast.error).toHaveBeenCalledWith('OpenCode requires a literal provider/model ID')
     expect(postCount).toBe(0)
@@ -360,9 +360,9 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'runtime-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'runtime-agent')
     await user.type(screen.getByLabelText('Model'), '   ')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     expect(toast.error).toHaveBeenCalledWith('Model is required for built-in ACP runtimes')
     expect(postCount).toBe(0)
@@ -380,7 +380,7 @@ describe('AgentCreateForm', () => {
 
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'external-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'external-agent')
     const profileTrigger = screen.getByText('Runtime profile').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await act(async () => {
       fireEvent.pointerDown(profileTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
@@ -388,7 +388,7 @@ describe('AgentCreateForm', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'GitHub Copilot ACP' }))
     await waitFor(() => expect(profileTrigger).toHaveTextContent('GitHub Copilot ACP'))
     await user.type(screen.getByLabelText('Model'), 'stale-built-in-model')
-    await user.type(screen.getByLabelText('System Prompt'), 'Stale built-in @role')
+    await user.type(screen.getByLabelText('System prompt'), 'Stale built-in @role')
     await user.type(screen.getByLabelText('Soul (optional)'), 'Stale built-in @persona')
     const sourceTrigger = screen.getByText('Runtime source').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await act(async () => {
@@ -401,9 +401,9 @@ describe('AgentCreateForm', () => {
     await waitFor(() => expect(sourceTrigger).toHaveTextContent('External v2 AgentRuntime'))
     await user.type(screen.getByPlaceholderText('external-codex'), 'external-codex')
     expect(screen.queryByLabelText('Model')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('System Prompt')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('System prompt')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Soul (optional)')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent created'))
     expect(submitted.spec.runtime).toEqual({ runtimeRef: { name: 'external-codex' } })
@@ -420,7 +420,7 @@ describe('AgentCreateForm', () => {
     }))
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'native-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'native-agent')
     const providerTrigger = screen.getByLabelText('Provider')
     await waitFor(() => expect(providerTrigger).not.toBeDisabled())
     await pickOption(providerTrigger, /anthropic-prod/)
@@ -428,10 +428,10 @@ describe('AgentCreateForm', () => {
     expect(screen.getByLabelText('Model')).toHaveAttribute('placeholder', 'claude-default')
     await user.type(screen.getByLabelText('Model'), 'native-model')
     if (withPrompts) {
-      await user.type(screen.getByLabelText('System Prompt'), 'Native AI @role')
+      await user.type(screen.getByLabelText('System prompt'), 'Native AI @role')
       await user.type(screen.getByLabelText('Soul (optional)'), 'Native AI @persona')
     }
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent created'))
     expect(submitted.spec.runtime).toBeUndefined()
@@ -462,8 +462,8 @@ describe('AgentCreateForm', () => {
     }))
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'native-agent')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'native-agent')
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     expect(await screen.findByText('Select a Provider for native AI agents.')).toBeInTheDocument()
     expect(screen.getByLabelText('Provider')).toHaveAttribute('aria-invalid', 'true')
@@ -492,14 +492,14 @@ describe('AgentCreateForm', () => {
     }))
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'native-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'native-agent')
     const providerTrigger = screen.getByLabelText('Provider')
     await waitFor(() => expect(providerTrigger).not.toBeDisabled())
     await pickOption(providerTrigger, /anthropic-prod/)
-    const maxTokens = screen.getByLabelText('Max Tokens')
+    const maxTokens = screen.getByLabelText('Max tokens')
     expect(maxTokens).toHaveAttribute('min', '1')
     fireEvent.change(maxTokens, { target: { value: '-5' } })
-    fireEvent.submit(screen.getByRole('button', { name: 'Create Agent' }).closest('form')!)
+    fireEvent.submit(screen.getByRole('button', { name: 'Create agent' }).closest('form')!)
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Max tokens must be a positive integer'))
     expect(postCount).toBe(0)
@@ -513,7 +513,7 @@ describe('AgentCreateForm', () => {
     }))
     const user = userEvent.setup()
     render(<AgentCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-agent'), 'native-agent')
+    await user.type(screen.getByPlaceholderText('e.g. release-captain'), 'native-agent')
     const providerTrigger = screen.getByLabelText('Provider')
     await waitFor(() => expect(providerTrigger).not.toBeDisabled())
     await pickOption(providerTrigger, /anthropic-prod/)
@@ -523,7 +523,7 @@ describe('AgentCreateForm', () => {
     expect(temperature).toHaveAttribute('max', '2')
     await user.clear(temperature)
     await user.type(temperature, '0.15')
-    await user.click(screen.getByRole('button', { name: 'Create Agent' }))
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent created'))
     expect(submitted.spec.model).toEqual({ temperature: 0.15 })
@@ -533,7 +533,7 @@ describe('AgentCreateForm', () => {
     const user = userEvent.setup()
     render(<AgentCreateForm />)
     await user.type(screen.getByLabelText('Model'), 'native-model')
-    await user.type(screen.getByLabelText('Max Tokens'), '2048')
+    await user.type(screen.getByLabelText('Max tokens'), '2048')
 
     await pickOption(screen.getByLabelText('Mode'), 'ACP agent runtime')
     await waitFor(() => expect(screen.getByLabelText('Runtime profile')).toBeInTheDocument())
