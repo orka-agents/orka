@@ -280,7 +280,7 @@ func TestListTasksRejectsCursorsFromAnotherList(t *testing.T) {
 	newest := env.get(t, "limit=2&sort=newest").next
 	require.True(t, strings.HasPrefix(byName, taskListCursorPrefix))
 	require.True(t, strings.HasPrefix(newest, taskListCursorPrefix))
-	otherNamespace := encodeTaskListCursor(taskListSortName, "other", listTestTask("item-1"))
+	otherNamespace := encodeTaskListCursor(taskListSortName, "other", time.Now(), listTestTask("item-1"))
 	unnamed := taskListCursorPrefix + base64.RawURLEncoding.EncodeToString([]byte(`{"s":"name","ns":"default"}`))
 
 	for name, query := range map[string]string{
@@ -686,4 +686,69 @@ func TestListTasksCountsReadGatewayOwnershipInBoundedBatches(t *testing.T) {
 	require.EqualValues(t, 2, events.batches.Load())
 	require.EqualValues(t, store.MaxGatewayTaskKeys+3, events.keys.Load())
 	require.Zero(t, events.single.Load())
+}
+
+func TestListTasksMovesOldFailuresToFinished(t *testing.T) {
+	t.Parallel()
+	ago := func(age time.Duration) metav1.Time { return metav1.NewTime(time.Now().Add(-age)) }
+	created := func(age time.Duration) func(*corev1alpha1.Task) {
+		return func(task *corev1alpha1.Task) { task.CreationTimestamp = ago(age) }
+	}
+	ended := func(age time.Duration) func(*corev1alpha1.Task) {
+		return func(task *corev1alpha1.Task) {
+			at := ago(age)
+			task.Status.CompletionTime = &at
+		}
+	}
+	transitioned := func(age time.Duration) func(*corev1alpha1.Task) {
+		return func(task *corev1alpha1.Task) {
+			task.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionFalse, LastTransitionTime: ago(age)}}
+		}
+	}
+	failed := listTestPhase(corev1alpha1.TaskPhaseFailed)
+	running := listTestPhase(corev1alpha1.TaskPhaseRunning)
+	env := newTaskListTestEnv(t, true,
+		listTestTask("approval", created(100*time.Hour), running, func(task *corev1alpha1.Task) {
+			task.Status.Message = "waiting for approval a for b"
+		}),
+		listTestTask("failed-23h", created(90*time.Hour), failed, ended(23*time.Hour)),
+		listTestTask("failed-25h", created(26*time.Hour), failed, ended(25*time.Hour)),
+		listTestTask("long-running", created(200*time.Hour), failed, ended(time.Hour)),
+		listTestTask("new-condition", created(80*time.Hour), failed, transitioned(time.Hour)),
+		listTestTask("old-condition", created(70*time.Hour), failed, transitioned(30*time.Hour)),
+		listTestTask("parked", created(100*time.Hour), failed, ended(48*time.Hour), func(task *corev1alpha1.Task) {
+			task.Status.Wait = &corev1alpha1.TaskWaitStatus{
+				Kind: corev1alpha1.TaskWaitKindApproval, State: corev1alpha1.TaskWaitStateWaiting,
+				References: []string{"approval-1"}, Deadline: metav1.NewTime(time.Now().Add(time.Hour)),
+			}
+		}),
+		listTestTask("pod", created(100*time.Hour), running, func(task *corev1alpha1.Task) {
+			task.Status.Message = "pod waiting: ImagePullBackOff"
+		}),
+	)
+
+	needsYou := []string{"approval", "failed-23h", "long-running", "new-condition", "parked", "pod"}
+	finished := []string{"failed-25h", "old-condition"}
+	require.Equal(t, needsYou, env.get(t, "group=needsYou").names)
+	require.Equal(t, finished, env.get(t, "group=finished").names)
+	require.Equal(t, map[string]int{"needsYou": len(needsYou), "finished": len(finished)}, env.get(t, "view=counts").counts.Groups)
+
+	cursorFailedSince := func(token string) int64 {
+		cursor, err := decodeTaskListCursor(token, taskListSortName, "default")
+		require.NoError(t, err)
+		return cursor.FailedSince
+	}
+	first := env.get(t, "group=needsYou&limit=2")
+	require.WithinDuration(t, time.Now().Add(-attentionDefaultSince), time.Unix(0, cursorFailedSince(first.next)), time.Minute)
+	second := env.get(t, "group=needsYou&limit=2&continue="+first.next)
+	require.Equal(t, cursorFailedSince(first.next), cursorFailedSince(second.next))
+
+	issuedEarlier := encodeTaskListCursor(taskListSortName, "default", time.Now().Add(-30*time.Hour), listTestTask("failed-23h"))
+	require.Equal(t, []string{"failed-25h", "long-running", "new-condition", "parked", "pod"},
+		env.get(t, "group=needsYou&limit=10&continue="+issuedEarlier).names)
+	require.Equal(t, []string{"old-condition"}, env.get(t, "group=finished&limit=10&continue="+issuedEarlier).names)
+
+	withoutCutoff := taskListCursorPrefix + base64.RawURLEncoding.EncodeToString([]byte(`{"s":"name","ns":"default","n":"default","k":"failed-23h"}`))
+	require.Equal(t, []string{"long-running", "new-condition", "parked", "pod"},
+		env.get(t, "group=needsYou&limit=10&continue="+withoutCutoff).names)
 }

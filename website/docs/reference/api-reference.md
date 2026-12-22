@@ -121,6 +121,10 @@ optional query parameters. An invalid value returns 400.
 | `group` | `needsYou`, `inProgress` or `finished`, the groups on the dashboard's Tasks page |
 | `activeWithin` | A duration up to `168h`. Keeps unfinished Tasks and those that finished within it |
 
+A failed Task is in `needsYou` for 24 hours after it ended, and in `finished` after that.
+Tasks waiting for approval and Tasks whose Pod cannot start stay in `needsYou` however old
+they are. A `continue` token keeps the 24 hour cutoff of the first page.
+
 Filters combine, and they apply to `counts` too. A `continue` token belongs to the sort
 and namespace it was issued for, so send it with the same parameters. Every Task is
 checked against the caller's access, and `counts` includes only Tasks the caller may read.
