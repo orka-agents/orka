@@ -193,7 +193,7 @@ vet: ensure-ui-embed ## Run go vet against code.
 
 
 .PHONY: test-teammate-wiki
-test-teammate-wiki: ## Check the signed wiki lifecycle and reader without a model or cluster.
+test-teammate-wiki: ensure-ui-embed ## Check the signed wiki lifecycle and reader without a model or cluster.
 	cd examples/adaptive-retrieval && python3 -B -m unittest test_wiki
 	go test -count=1 ./cmd/orka-reference ./internal/retrieval
 
