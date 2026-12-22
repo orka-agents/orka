@@ -48,3 +48,23 @@ func TestRepositoryMonitorReviewRequestersAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryMonitorCommentRequestersAdmission(t *testing.T) {
+	admit := admitSpec(t, "../../config/crd/bases/core.orka.ai_repositorymonitors.yaml", "spec")
+	for name, tc := range map[string]struct {
+		requesters map[string]any
+		want       bool
+	}{
+		"team without review labels":        {map[string]any{"teams": []any{"org/maintainers"}}, true},
+		"code owners without review labels": {map[string]any{"codeOwners": "Repository"}, true},
+		"empty":                             {map[string]any{}, false},
+		"invalid team":                      {map[string]any{"teams": []any{"no-slash"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := map[string]any{"repoURL": "https://github.com/o/r", "triggers": map[string]any{"github": map[string]any{"comments": map[string]any{"requesters": tc.requesters}}}}
+			if got := admit(spec); got != tc.want {
+				t.Fatalf("admitted = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

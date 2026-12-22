@@ -40,6 +40,8 @@ func TestEvaluateContentRules(t *testing.T) {
 		"model wrote the marker":         {raw: "Logs show [REDACTED] here.", posted: "Logs show [REDACTED] here."},
 		"credential":                     {raw: "Use " + credential, want: []Rule{RuleCredential}},
 		"credential stripped from post":  {raw: "Fixed.<!-- " + credential + " -->", posted: "Fixed.", want: []Rule{RuleCredential}},
+		"entity encoded credential":      {raw: "Use api&#95;key&#61;" + strings.Repeat("a&#49;B2", 8), want: []Rule{RuleCredential}},
+		"fullwidth credential":           {raw: "Use ａｐｉ＿ｋｅｙ＝" + strings.Repeat("a1B2", 8), want: []Rule{RuleCredential}},
 		"sanitizer withheld a line":      {raw: "first part", posted: "[REDACTED]", want: []Rule{RuleCredential}},
 		"identifier":                     {raw: "Owned by EMP-123456.", want: []Rule{RulePersonalIdentifier}},
 		"identifier split by zero width": {raw: "Owned by EMP-\u200b123456.", want: []Rule{RulePersonalIdentifier}},

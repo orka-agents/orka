@@ -73,8 +73,9 @@ var (
 		labels.LabelAHPTurn,
 	}
 
-	controllerManagedReviewLabelKeys = []string{
+	controllerManagedMonitorLabelKeys = []string{
 		labels.LabelReviewSupersessionPending,
+		labels.LabelBot,
 	}
 
 	controllerManagedSecurityLabelKeys = []string{
@@ -88,6 +89,8 @@ var (
 	controllerManagedTaskAnnotationKeys = []string{
 		labels.AnnotationCancelRequested,
 		labels.AnnotationMonitorCommandID,
+		labels.AnnotationMonitorAskCommandID,
+		labels.AnnotationMonitorAskReplyPolicy,
 		labels.AnnotationMonitorReviewCreated,
 		labels.AnnotationMonitorReviewLabelRequest,
 		labels.AnnotationReviewSupersessionHead,
@@ -306,7 +309,7 @@ func presentTaskProvenanceFields(task *corev1alpha1.Task, workerTrusted bool) []
 		fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, []string{labels.AnnotationMonitorHeadSHA})...)
 	}
 	fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, controllerManagedSecurityLabelKeys)...)
-	fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, controllerManagedReviewLabelKeys)...)
+	fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, controllerManagedMonitorLabelKeys)...)
 	fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, controllerManagedTaskAnnotationKeys)...)
 	fields = append(fields, presentManagedPrefixFields(fieldMetadataLabels, task.Labels)...)
 	fields = append(fields, presentManagedPrefixFields(fieldMetadataAnnotations, task.Annotations)...)
@@ -328,7 +331,7 @@ func changedTaskProvenanceFields(oldTask, newTask *corev1alpha1.Task, workerTrus
 	}
 	fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, controllerManagedTaskAnnotationKeys)...)
 	fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, controllerManagedTaskLabelKeys)...)
-	fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, controllerManagedReviewLabelKeys)...)
+	fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, controllerManagedMonitorLabelKeys)...)
 	fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, controllerManagedSecurityLabelKeys)...)
 	if hasSecurityProvenanceLabel(oldTask.Labels) || hasSecurityProvenanceLabel(newTask.Labels) {
 		fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, []string{labels.LabelCreatedBy})...)

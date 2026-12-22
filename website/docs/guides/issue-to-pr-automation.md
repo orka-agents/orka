@@ -175,6 +175,34 @@ comment command, including the read-only ones, needs the
 `spec.policy.allowedRepositoryPermissions` also applies. A command from an author below the
 minimum is recorded as rejected and starts nothing.
 
+You can also restrict all comment commands to members of named teams or repository
+code owners. For example, this configuration accepts a maintainer who belongs to
+the engineering team or is a code owner.
+
+```yaml
+spec:
+  triggers:
+    github:
+      comments:
+        enabled: true
+        prefix: /orka
+        requireActorPermission: maintain
+        requesters:
+          teams: [example/engineering]
+          codeOwners: Repository
+```
+
+The team check needs organization Members read access. The code owner check needs
+Contents read access. It reads CODEOWNERS from the default branch for an issue
+and from the monitored base branch for a pull request. A fork cannot supply that
+file. If Orka cannot verify the requester, it starts no work. This setting is
+independent of `spec.review.requesters` and does not require review labels.
+
+Check the monitor’s `CommentRequestersReady` condition if commands stop working.
+A missing CODEOWNERS file or an inaccessible team can leave it false. An
+inconclusive lookup can leave it unknown. This reports webhook checks only.
+Orka never uses this condition to grant access.
+
 - Only newly created comments count. Edited and deleted comments are ignored, so an edit can
   never turn a comment into a command or change one.
 - Comments from bots, GitHub Apps, and the account behind `forgeCredentialRef` are ignored.
@@ -217,6 +245,12 @@ with the rest of the prompt.
   refuses an ask accepted for a repository other than the monitor's current `repoURL`. The same
   checks run again before the answer is posted, and for a pull request the head the answer
   was read at is checked too.
+- Orka checks the author's permission and any configured requester policy again
+  before starting or recovering the ask and before posting. A revoked author
+  gets no answer. An unavailable lookup leaves the ask pending.
+- The controller labels new ask Tasks with `orka.ai/bot` using the same value
+  as the RepositoryMonitor label. Task admission reserves the bot label and the
+  command and policy annotations for the controller.
 - It starts one read-only Task with `spec.agents.researcher`: a read workspace at the
   monitor's `spec.branch` (default `main`) for an issue or at the head commit for a pull
   request, read-only tools,

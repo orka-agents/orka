@@ -301,6 +301,9 @@ func (h *Handlers) recordRepositoryMonitorCommentAssociationRejection(ctx contex
 
 func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, payload githubIssueCommentWebhookPayload, target githubLabelTarget, parsed repositoryMonitorCommentCommand, intent, delivery string) (githubRepositoryMonitorEventResult, error) {
 	result := githubRepositoryMonitorEventResult{Matched: 1}
+	if monitor.Spec.Triggers.GitHub.Comments.Requesters == nil {
+		h.reportRepositoryMonitorCommentRequesters(c.Context(), monitor, target.Kind, false, nil)
+	}
 	commentID := strconv.FormatInt(payload.Comment.ID, 10)
 	author := strings.TrimSpace(payload.Comment.User.Login)
 	metadata := controller.RepositoryMonitorCommandContextMetadata(controller.SanitizeRepositoryMonitorCommandContext(parsed.Context), author, payload.Comment.HTMLURL)
@@ -315,7 +318,8 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 		PermissionAllowed: func(permission string) bool {
 			return repositoryMonitorCommentPermissionAllowed(monitor, permission)
 		},
-		Metadata: metadata,
+		RequesterAdmitted: h.repositoryMonitorCommentRequesterCheck(monitor, target, author),
+		Metadata:          metadata,
 	})
 	if errors.Is(err, store.ErrCapacity) {
 		metrics.RecordRepositoryMonitorCommand(intent, "capacity")
@@ -360,6 +364,21 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 		result.SkippedActive++
 	}
 	return result, nil
+}
+
+func (h *Handlers) repositoryMonitorCommentRequesterCheck(monitor *corev1alpha1.RepositoryMonitor, target githubLabelTarget, author string) func(context.Context) (bool, error) {
+	if monitor.Spec.Triggers.GitHub.Comments.Requesters == nil {
+		return nil
+	}
+	return func(ctx context.Context) (bool, error) {
+		admitted := false
+		token, err := h.repositoryMonitorGitHubToken(ctx, monitor)
+		if err == nil {
+			admitted, err = controller.RepositoryMonitorCommentRequesterAdmitted(ctx, monitorGitHubAPIBaseURL(), token, monitor, target.Kind, int64(target.Number), author)
+		}
+		h.reportRepositoryMonitorCommentRequesters(ctx, monitor, target.Kind, admitted, err)
+		return admitted, err
+	}
 }
 
 func repositoryMonitorCommandContextDedupeKey(dedupe string, metadata map[string]any) string {
