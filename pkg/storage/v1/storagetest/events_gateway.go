@@ -580,6 +580,98 @@ func runGatewayEvents(t *testing.T, newProvider StateFactory) {
 		require.Len(t, session.Messages, 2)
 		require.Empty(t, session.ActiveTask)
 	})
+
+	t.Run("the first admission pins the reply policy", func(t *testing.T) {
+		p := newProvider(t)
+		ctx := t.Context()
+		event := gatewayEvent(now, eventsTenant, "pinned")
+		unpinned := event
+		event.ExplicitRepliesOnly, event.RoomLinkDigest = true, controlDigest("room-link")
+		requirePinned := func(got *storagev1.GatewayEvent, err error) {
+			t.Helper()
+			require.NoError(t, err)
+			require.True(t, got.ExplicitRepliesOnly)
+			require.Equal(t, event.RoomLinkDigest, got.RoomLinkDigest)
+		}
+		requirePinned(admitGateway(t, p, event), nil)
+		replay, created, err := p.AdmitGatewayEvent(ctx, storagev1.GatewayEventAdmission{Event: unpinned, AppendUserMessage: true, PendingLimit: 100})
+		requirePinned(replay, err)
+		require.False(t, created, "a redelivery after the binding changed is the same event")
+		requirePinned(p.GetGatewayEventDuplicate(ctx, &unpinned, now))
+		requirePinned(p.ClaimNextGatewayEvent(ctx, event.Namespace, "owner", now, time.Minute))
+		requirePinned(p.RenewGatewayEventClaim(ctx, event.Namespace, event.ID, "owner", now, time.Minute))
+		requirePinned(p.FreezeGatewayEventTaskRuntimeAllowedTools(ctx, event.Namespace, event.ID, "owner", []string{"tool"}, now))
+		require.NoError(t, p.MarkGatewayEventTaskCreated(ctx, event.Namespace, event.ID, event.TaskName, "task-uid", "owner", now))
+		requirePinned(p.GetGatewayEvent(ctx, event.Namespace, event.ID))
+		requirePinned(p.GetGatewayEventForTask(ctx, event.Namespace, event.TaskName, "task-uid"))
+		batch, err := p.ListGatewayEventsForTasks(ctx, []storagev1.GatewayTaskKey{
+			{Namespace: event.Namespace, TaskName: event.TaskName, TaskUID: "task-uid"},
+		})
+		require.NoError(t, err)
+		require.Len(t, batch, 1)
+		requirePinned(&batch[0], nil)
+		listed, err := p.ListGatewayEvents(ctx, storagev1.GatewayEventFilter{Namespace: event.Namespace, ID: event.ID})
+		require.NoError(t, err)
+		require.Len(t, listed, 1)
+		requirePinned(&listed[0], nil)
+
+		plain := admitGateway(t, p, gatewayEvent(now.Add(time.Second), eventsTenant, "unpinned"))
+		require.False(t, plain.ExplicitRepliesOnly)
+		require.Empty(t, plain.RoomLinkDigest)
+	})
+
+	t.Run("a suppressed terminal projection completes the event without a delivery", func(t *testing.T) {
+		p := newProvider(t)
+		ctx := t.Context()
+		admitted := gatewayEvent(now, eventsTenant, "suppressed")
+		admitted.ExplicitRepliesOnly, admitted.RoomLinkDigest = true, controlDigest("room-link")
+		event := linkGatewayTask(t, p, admitted, "task-uid")
+		projection := storagev1.GatewayTerminalProjection{
+			EventID: event.ID, CompletedAt: now, SuppressDelivery: true,
+			Message: storagev1.SessionMessage{
+				ID: storagev1.GatewayAssistantMessageID(event.ID), Role: "assistant", Content: "done",
+				SourceType: "gateway-task", SourceRef: event.TaskName, Timestamp: now,
+			},
+			Delivery: gatewayDelivery(event, "gdl-suppressed", "final", now),
+		}
+		assertPinned := func() {
+			t.Helper()
+			legacy := projection
+			legacy.SuppressDelivery = false
+			legacy.Message.Content = "private working notes"
+			legacy.Delivery.Text = legacy.Message.Content
+			_, _, err := p.ProjectGatewayTerminal(ctx, legacy)
+			require.ErrorIs(t, err, storagev1.ErrConflict)
+			_, _, err = p.CreateGatewayDelivery(ctx, &legacy.Delivery)
+			require.ErrorIs(t, err, storagev1.ErrConflict)
+			deliveries, err := p.ListGatewayDeliveries(ctx, storagev1.GatewayDeliveryFilter{Namespace: event.Namespace, EventID: event.ID})
+			require.NoError(t, err)
+			require.Empty(t, deliveries)
+		}
+		assertPinned()
+		active, err := p.GetGatewayEvent(ctx, event.Namespace, event.ID)
+		require.NoError(t, err)
+		require.Equal(t, storagev1.GatewayEventTaskCreated, active.State)
+		for _, attempt := range []string{"projection", "replay"} {
+			delivery, _, err := p.ProjectGatewayTerminal(ctx, projection)
+			require.NoError(t, err, attempt)
+			require.Nil(t, delivery, attempt)
+			completed, err := p.GetGatewayEvent(ctx, event.Namespace, event.ID)
+			require.NoError(t, err, attempt)
+			require.Equal(t, storagev1.GatewayEventCompleted, completed.State, attempt)
+			require.NotNil(t, completed.CompletedAt, attempt)
+			require.Empty(t, completed.DeliveryID, attempt)
+			require.True(t, completed.ExplicitRepliesOnly, attempt)
+			deliveries, err := p.ListGatewayDeliveries(ctx, storagev1.GatewayDeliveryFilter{Namespace: event.Namespace, EventID: event.ID})
+			require.NoError(t, err, attempt)
+			require.Empty(t, deliveries, attempt)
+			session, err := p.GetSession(ctx, event.Namespace, event.SessionName)
+			require.NoError(t, err, attempt)
+			require.Len(t, session.Messages, 2, attempt)
+			require.Empty(t, session.ActiveTask, attempt)
+			assertPinned()
+		}
+	})
 }
 
 func runGatewayDeliveries(t *testing.T, newProvider StateFactory) {

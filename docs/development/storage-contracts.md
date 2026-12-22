@@ -390,6 +390,23 @@ the observable parts.
   one lookup per Task; when the batch fails, it looks each Task up on its
   own as before, so a Task whose ownership cannot be read is refused as
   before.
+  Revision 21 adds the reply policy of a gateway event. A provider stores
+  `GatewayEvent.ExplicitRepliesOnly` and `RoomLinkDigest` from the first
+  admission, keeps them through every later write and returns them from every
+  method that returns the event. Orka derives both; they are never in the
+  event's JSON, and `GatewayEventEnvelopeDigest` leaves them out, so a
+  redelivery after the binding changed is still the same event and keeps the
+  first values. `ProjectGatewayTerminal` with `SuppressDelivery` appends the
+  message, completes the event and frees the Session as before, but creates no
+  delivery, leaves the event's `DeliveryID` empty and returns a nil delivery,
+  also when it is repeated. The projection's `Delivery` still names the event
+  it belongs to. Providers must consult the stored event even when the
+  caller omits the flag. For a pinned explicit-only event, reject an
+  unsuppressed successful final projection and direct creation of a final
+  delivery with `ErrConflict`, including after completion. Leave the event,
+  Session and deliveries unchanged on refusal. This protects a pinned turn
+  if an older controller takes over. Ordinary unpinned events retain their
+  previous behavior.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a
@@ -1477,7 +1494,9 @@ capability, so it does not raise `ContractRevision`.
 - **Schema versions.** Each provider numbers its own schemas, so
   `DatasetSource.SchemaVersion` is informational and never compared with the
   target's. Whether a record can be copied rests on its family's encoding
-  name and record version.
+  name and record version. `gateway_events` is at version 2, which adds
+  `explicit_replies_only` and `room_link_digest`, so an importer refuses a
+  version 1 record instead of dropping the reply policy.
 - **Import.** `BeginImport` requires a dataset whose `Describe` reports
   origin `new`, `ready`, `Bootstrap.Complete` false and `Bootstrap.Empty`
   true, no binding and no marker, and that holds no controller epoch, write
@@ -1890,7 +1909,8 @@ artifact-fence cases run only in process.
   the Session RPCs, 8 since the Session turn record RPCs, 9 since the
   usage RPCs, 10 since the sealed execution snapshot and native session
   RPCs, 11 since the repository monitor RPCs, 12 since the `Gateway`
-  RPCs and 13 since `ListGatewayEventsForTasks`; a release raises it when it adds RPCs or request fields, and the client calls
+  RPCs, 13 since `ListGatewayEventsForTasks`, 14 since the optional Teammate
+  inbox and 15 since the gateway reply policy fields; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it

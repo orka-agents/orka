@@ -41,7 +41,7 @@ func checkedAgentAllowed(agent *corev1alpha1.Agent) bool {
 }
 
 func checkedGateway(g *gatewayv1alpha1.Gateway) bool {
-	return g != nil && g.Spec.ReplyGate == gatewayv1alpha1.GatewayReplyGateChecked
+	return g != nil && (g.Spec.ReplyGate == gatewayv1alpha1.GatewayReplyGateChecked || isRoomGateway(g))
 }
 
 func verifiedAudience(g *gatewayv1alpha1.Gateway) bool {
@@ -108,7 +108,10 @@ func (s *Service) validateCheckedRoute(ctx context.Context, g *gatewayv1alpha1.G
 	if err := s.validateCheckedAgent(ctx, event); err != nil {
 		return err
 	}
-	sessionName, err := deriveSessionName(object, binding, &protocol.EventEnvelope{
+	if err := s.validateRoom(ctx, object, binding, event); err != nil {
+		return err
+	}
+	sessionName, err := s.roomSessionName(object, binding, &protocol.EventEnvelope{
 		ExternalEventID: event.ExternalEventID, AccountID: event.AccountID, ContextID: event.ContextID,
 		ThreadID: event.ThreadID, Sender: protocol.Sender{ID: event.SenderID},
 	})

@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const SchemaVersion = 11
+const SchemaVersion = 12
 
 const datasetSchema = `CREATE TABLE IF NOT EXISTS store_dataset (
  singleton INTEGER PRIMARY KEY CHECK(singleton = 1),

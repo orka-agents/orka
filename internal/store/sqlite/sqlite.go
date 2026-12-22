@@ -954,6 +954,8 @@ func currentSchemaStatements() []string {
 			created_at            TIMESTAMP NOT NULL,
 			updated_at            TIMESTAMP NOT NULL,
 			completed_at          TIMESTAMP,
+			explicit_replies_only BOOLEAN NOT NULL DEFAULT FALSE CHECK(explicit_replies_only IN (0, 1)),
+			room_link_digest      TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (namespace, id),
 			UNIQUE(namespace, gateway_uid, external_event_id)
 		)`,

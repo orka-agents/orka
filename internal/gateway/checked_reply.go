@@ -28,8 +28,10 @@ var (
 	checkedReplyForbiddenPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`<[!@#][^\s=]`),
 		regexp.MustCompile(`(?i)<[a-z][a-z0-9+.-]*:[^<>\n]*\|`),
-		regexp.MustCompile(`(?i)</?(?:at|a|attachment|img|script|style|iframe|svg|div|span|p|br|b|i|u|strong|em|emoji|h[1-6]|ul|ol|li|pre|blockquote|systemeventmessage)(?:\s+[a-z:_-]+(?:\s*=[^<>]*)?)?\s*/?>`),
+		regexp.MustCompile(`(?i)</?(?:at|a|attachment|img|script|style|iframe|svg|div|span|p|br|b|i|u|strong|em|emoji|h[1-6]|ul|ol|li|pre|blockquote|systemeventmessage)(?:\s+[a-z:_-]+|(?:[\s/]+[a-z:_-][a-z0-9:_-]*)+\s*=[^<>]*)?\s*/?>`),
 		regexp.MustCompile(`!\[[^\]\n]*\][\[(]`),
+		regexp.MustCompile(`(?is)!\[[^\]\n]+\].*\n[ \t>]*\[[^\]\n]+\]:\s*<?(?:[a-z][a-z0-9+.-]*:)?//`),
+		regexp.MustCompile(`(?is)(?:^|\n)[ \t>]*\[[^\]\n]+\]:\s*<?(?:[a-z][a-z0-9+.-]*:)?//.*!\[[^\]\n]+\]`),
 		regexp.MustCompile(`(?i)\]\(\s*<?(?:[a-z][a-z0-9+.-]*:|//)`),
 		regexp.MustCompile(`(?:^|[^\p{L}\p{N}._~%-]|localhost|/(?:var|private|export|Data|[a-z]|Volumes/[^/\s]+))/(?:(?:Users|home)/[\p{L}\p{N}_]|root/[\p{L}\p{N}_.])`),
 		regexp.MustCompile(`(?i)(?:\b[a-z]:[\\/]+|\\)(?:Users|home|Documents and Settings)[\\/]+[\p{L}\p{N}_]`),

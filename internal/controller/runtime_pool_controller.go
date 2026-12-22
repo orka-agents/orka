@@ -848,6 +848,9 @@ func (r *RuntimePoolReconciler) runtimePoolConfigWithImageAdmission(
 	if err := validateTeammateRuntimePool(pool, profile); err != nil {
 		return runtimePoolConfig{}, err
 	}
+	if err := validateRoomRuntimePool(pool, profile); err != nil {
+		return runtimePoolConfig{}, err
+	}
 	namespace, err := r.runtimePoolNamespace(pool)
 	if err != nil {
 		return runtimePoolConfig{}, err
@@ -1107,7 +1110,7 @@ func (r *RuntimePoolReconciler) reconcileRuntimePoolServingWithPostProbeFence(
 	}
 	active, err := validateRuntimePoolProbeForRollout(pool, cfg, &readyPods[0], probe, r.now())
 	if err == nil {
-		err = requireTeammateRuntimePoolCapabilities(pool, probe.Capabilities)
+		err = requireRuntimePoolHostedToolsDenied(pool, probe.Capabilities)
 	}
 	if err != nil {
 		if !runtimePoolActiveInstanceMatchesPod(status.ActiveInstance, &readyPods[0]) {
@@ -3767,7 +3770,7 @@ func (r *RuntimePoolReconciler) supervisorClientForPool(pool *corev1alpha1.Runti
 		return unavailableSupervisorClient{err: err}
 	}
 	if routed == nil || r.SupervisorClient != nil {
-		return r.supervisorClient(runtimePoolDedicatedToTeammate(pool))
+		return r.supervisorClient(runtimePoolDeniesHostedTools(pool))
 	}
 	return &runtimePoolHTTPSupervisorClient{client: routed, now: r.now}
 }
