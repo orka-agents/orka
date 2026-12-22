@@ -166,7 +166,8 @@ func TestTeammateSubscriptionsAloneStartNoWork(t *testing.T) {
 
 	receipt, err := h.store.AdmitTeammateInput(t.Context(), storagev1.TeammateInput{
 		TeammateScope: h.scope(), Kind: storagev1.TeammateInputKindEvent, Key: "event-1",
-		Text: `Event subscription "build-failed" fired. Follow your charter.`,
+		EventActiveUntil: activeUntil,
+		Text:             `Event subscription "build-failed" fired. Follow your charter.`,
 	})
 	require.NoError(t, err)
 	reconcileTeammateIdle(h)
