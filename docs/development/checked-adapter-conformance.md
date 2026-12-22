@@ -64,7 +64,9 @@ two steps:
 
 1. **A delivery without the marker**, under its own delivery ID. The adapter must refuse it.
 2. **Deliveries with the marker**, under different IDs. The adapter must deliver them and
-   return the original receipt for each duplicate.
+   return the original receipt for each duplicate. When the adapter supports interim messages,
+   the last probe repeats the first interim message after the final reply. It must return
+   the same receipt without posting again.
 
 All use the fixed text `[Orka conformance check] No action required.`, apart from the
 oversized-text probes. A conforming adapter posts one message, or three if it advertises

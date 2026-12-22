@@ -104,7 +104,7 @@ func TestCheckCheckedRepliesSequence(t *testing.T) {
 			name: "interim", interim: true,
 			wantSuffixes: []string{
 				"auth", "auth", "unstamped", "size-text", "size-body",
-				"message-size", "message-1", "message-1", "message-2", "idempotency", "idempotency",
+				"message-size", "message-1", "message-1", "message-2", "idempotency", "idempotency", "message-1",
 			},
 			wantKinds: []string{"message", "message", "final"},
 		},
@@ -303,6 +303,31 @@ func TestCheckCheckedRepliesStopsAfterUncertainSend(t *testing.T) {
 			}
 			if suffixes[len(suffixes)-1] != tt.wantLast || counts[tt.wantLast] != 1 || counts["idempotency"] != tt.wantFinals {
 				t.Fatalf("requests after uncertain send = %v", suffixes)
+			}
+		})
+	}
+}
+
+func TestCheckCheckedRepliesRejectsLostInterimReceiptAfterFinal(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		response protocol.DeliveryResponse
+	}{
+		{"refused", protocol.DeliveryResponse{Status: protocol.DeliveryStatusNonRetryableError}},
+		{"replaced", protocol.DeliveryResponse{Status: protocol.DeliveryStatusDelivered, ProviderMessageID: "different"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stub, target := newCheckedStub(t, true, true)
+			stub.override = func(w http.ResponseWriter, d protocol.DeliveryRequest) bool {
+				if len(stub.sends) != 3 || !strings.HasSuffix(d.DeliveryID, "-message-1") {
+					return false
+				}
+				writeTestJSON(w, http.StatusOK, test.response)
+				return true
+			}
+			result := Check(t.Context(), target)
+			if result.Passed || !strings.Contains(result.Message, "interim replay after terminal failed") {
+				t.Fatalf("expected rejection of a lost interim receipt, got %+v", result)
 			}
 		})
 	}

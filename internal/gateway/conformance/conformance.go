@@ -201,7 +201,7 @@ func Check(ctx context.Context, target Target) (result CheckResult) {
 	if err := verifyTerminalIdempotency(ctx, client, baseURL, target, delivery); err != nil {
 		return CheckResult{Message: err.Error(), Capabilities: probe.Capabilities}
 	}
-	if probe.Capabilities.Capabilities.InterimDelivery && !target.CheckedReplies {
+	if probe.Capabilities.Capabilities.InterimDelivery {
 		replayed, err := sendInterimProbe(ctx, client, baseURL, target, interim)
 		if err != nil || replayed.ProviderMessageID != interimReceipt.ProviderMessageID {
 			return CheckResult{Message: target.safeError("interim replay after terminal failed", err), Capabilities: probe.Capabilities}
