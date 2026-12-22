@@ -184,6 +184,10 @@ func classifyOpaqueNonZeroExit(input VerificationExitInput) VerificationExitAsse
 		switch parsed.Classification {
 		case VerificationFailureClassBuildFailed, VerificationFailureClassMissingDeps, VerificationFailureClassTimeout:
 			return parsed
+		case VerificationFailureClassSetupFailed:
+			if opaqueToolSetupFailed(candidate.harness, attempt) {
+				return parsed
+			}
 		case VerificationFailureClassAssertionFailed:
 			if parsed.ValidAssertionProof && proof == nil {
 				proof = &parsed
@@ -197,6 +201,15 @@ func classifyOpaqueNonZeroExit(input VerificationExitInput) VerificationExitAsse
 		Classification: VerificationFailureClassUnknownNonZero,
 		Message:        fmt.Sprintf("verification command exited with code %d without a recognized failing go test, pytest or cargo test result", *input.ExitCode),
 	}
+}
+
+func opaqueToolSetupFailed(harness string, attempt VerificationExitInput) bool {
+	if harness == PoCHarnessCargoTest && !strings.Contains(attempt.Stdout, "test result:") {
+		return false
+	}
+	attempt.Succeeded = true
+	parsed, ok := classifyVerificationHarnessOutput(harness, attempt)
+	return ok && parsed.Classification != VerificationFailureClassPassed && parsed.Classification != VerificationFailureClassZeroTests
 }
 
 func CommandEmitsGoTestJSON(command string) bool {

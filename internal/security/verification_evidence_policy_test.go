@@ -14,15 +14,20 @@ func TestClassifyOpaqueCommandUsesRecognizedTestEvidence(t *testing.T) {
 		class  string
 		proof  bool
 	}{
-		"make with a failing go test":         {2, goFail + makeTail, VerificationFailureClassAssertionFailed, true},
-		"make with other passing packages":    {2, "ok  \texample.com/a\t0.1s\n" + goFail + makeTail, VerificationFailureClassAssertionFailed, true},
-		"make with a failing pytest":          {2, "1 failed, 3 passed in 0.10s\n" + makeTail, VerificationFailureClassAssertionFailed, true},
-		"make with a failing cargo test":      {2, "running 1 test\ntest a::b ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n" + makeTail, VerificationFailureClassAssertionFailed, true},
-		"make with a compile error":           {2, "# example.com/x\nx.go:3:1: undefined: y\nFAIL\texample.com/x [build failed]\n" + makeTail, VerificationFailureClassBuildFailed, false},
-		"make with failure and compile error": {2, goFail + "FAIL\texample.com/z [build failed]\n" + makeTail, VerificationFailureClassBuildFailed, false},
-		"make without the target":             {2, "make: *** No rule to make target 'test'.  Stop.\n", VerificationFailureClassUnknownNonZero, false},
-		"make with a missing module":          {2, "x.go:3:8: no required module provides package example.com/y\n" + makeTail, VerificationFailureClassMissingDeps, false},
-		"opaque exit 1 stays accepted":        {1, "", VerificationFailureClassAssertionFailed, true},
+		"make with a failing go test":                 {2, goFail + makeTail, VerificationFailureClassAssertionFailed, true},
+		"make with other passing packages":            {2, "ok  \texample.com/a\t0.1s\n" + goFail + makeTail, VerificationFailureClassAssertionFailed, true},
+		"make with a failing pytest":                  {2, "1 failed, 3 passed in 0.10s\n" + makeTail, VerificationFailureClassAssertionFailed, true},
+		"make with a failing cargo test":              {2, "running 1 test\ntest a::b ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n" + makeTail, VerificationFailureClassAssertionFailed, true},
+		"make with a compile error":                   {2, "# example.com/x\nx.go:3:1: undefined: y\nFAIL\texample.com/x [build failed]\n" + makeTail, VerificationFailureClassBuildFailed, false},
+		"make with failure and compile error":         {2, goFail + "FAIL\texample.com/z [build failed]\n" + makeTail, VerificationFailureClassBuildFailed, false},
+		"make without the target":                     {2, "make: *** No rule to make target 'test'.  Stop.\n", VerificationFailureClassUnknownNonZero, false},
+		"failing go test and pytest collection error": {2, goFail + "1 error in 0.10s\n" + makeTail, VerificationFailureClassSetupFailed, false},
+		"failing pytest and go process crash":         {2, "1 failed in 0.10s\npanic: boom\n\ngoroutine 7 [running]:\nFAIL\texample.com/x\t0.1s\n" + makeTail, VerificationFailureClassSetupFailed, false},
+		"failing go test and passing pytest":          {2, goFail + "3 passed in 0.10s\n" + makeTail, VerificationFailureClassAssertionFailed, true},
+		"failing pytest and passing go test":          {2, "ok  \texample.com/a\t0.1s\n1 failed in 0.10s\n" + makeTail, VerificationFailureClassAssertionFailed, true},
+		"failing go test beside an error log line":    {2, "error: expected by the test\n" + goFail + makeTail, VerificationFailureClassAssertionFailed, true},
+		"make with a missing module":                  {2, "x.go:3:8: no required module provides package example.com/y\n" + makeTail, VerificationFailureClassMissingDeps, false},
+		"opaque exit 1 stays accepted":                {1, "", VerificationFailureClassAssertionFailed, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := ClassifyVerificationExit(VerificationExitInput{Command: "make test", ExitCode: &tc.code, Stdout: tc.stdout})
