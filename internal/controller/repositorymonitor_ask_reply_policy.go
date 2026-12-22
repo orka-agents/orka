@@ -222,7 +222,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskRepositoryVisibility(c
 		return ""
 	}
 	if !strings.EqualFold(response.FullName, owner+"/"+repository) || response.Private == nil ||
-		*response.Private == (response.Visibility == replypolicy.VisibilityPublic) {
+		(response.Visibility == replypolicy.VisibilityPublic && *response.Private) ||
+		(response.Visibility == replypolicy.VisibilityPrivate && !*response.Private) {
 		return ""
 	}
 	return response.Visibility

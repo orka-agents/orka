@@ -285,8 +285,10 @@ func TestRepositoryMonitorGatedAskChecksConfigurationAgainstVisibility(t *testin
 		repository string
 		posted     bool
 	}{
-		"public repository":  {repository: gatedAskPublicRepo},
-		"private repository": {repository: gatedAskPrivateRepo, posted: true},
+		"public repository":                     {repository: gatedAskPublicRepo},
+		"private repository":                    {repository: gatedAskPrivateRepo, posted: true},
+		"internal repository":                   {repository: `{"full_name":"orka-agents/orka","visibility":"internal","private":false}`, posted: true},
+		"internal repository with private flag": {repository: `{"full_name":"orka-agents/orka","visibility":"internal","private":true}`, posted: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newGatedAskTestEnv(t)
@@ -420,4 +422,34 @@ func TestRepositoryMonitorGatedAskRetainsPolicyRequirement(t *testing.T) {
 		env.monitor.Spec.Policy.AskReplyPolicySecretRef.Name = replacement.Name
 		env.requireWithheld(t)
 	})
+}
+
+func TestRepositoryMonitorGatedAskRechecksBeforeAdoption(t *testing.T) {
+	for name, change := range map[string]func(*testing.T, *gatedAskTestEnv){
+		"policy removed": func(t *testing.T, e *gatedAskTestEnv) { e.deletePolicy(t) },
+		"researcher changed": func(t *testing.T, e *gatedAskTestEnv) {
+			e.updateResearcher(t, func(a *corev1alpha1.Agent) { a.Spec.Runtime.Type = corev1alpha1.AgentRuntimeCodex })
+		},
+		"unlabelled prompt": func(t *testing.T, e *gatedAskTestEnv) {
+			e.updateResearcher(t, func(a *corev1alpha1.Agent) {
+				a.Spec.SystemPrompt = &corev1alpha1.PromptSource{Inline: "Answer briefly."}
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newGatedAskTestEnv(t)
+			env.reconciler.Store = &askFailingRunningStore{RepositoryMonitorStore: env.store, fail: true}
+			env.start(t)
+			env.reconciler.Store = env.store
+			change(t, env)
+			env.reconcile(t)
+			env.requireNothingSent(t)
+			if action := env.action(t, gatedAskID); action.Status != repositoryMonitorWorkActionStatusBlocked {
+				t.Fatalf("recovered action status = %s, want blocked", action.Status)
+			}
+			if len(env.tasks(t)) != 0 {
+				t.Fatal("invalid queued task was retained")
+			}
+		})
+	}
 }

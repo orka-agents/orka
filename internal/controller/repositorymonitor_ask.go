@@ -396,13 +396,26 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorAskTask(ctx contex
 	if !metav1.IsControlledBy(&existing, monitor) {
 		return nil, &errRepositoryMonitorAskTarget{reason: "a Task with the ask's name is not owned by this monitor"}
 	}
+	var refusal *errRepositoryMonitorAskTarget
 	if repositoryMonitorAskTaskKeepsContract(monitor, command, owner, repository, &existing) {
-		return &existing, nil
-	}
-	if existing.DeletionTimestamp == nil {
-		if err := r.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
+		if existing.Status.Phase.IsTerminal() {
+			return &existing, nil
+		}
+		err := r.checkRepositoryMonitorAskReplyPolicy(ctx, monitor, &existing)
+		if err == nil {
+			return &existing, nil
+		}
+		if !errors.As(err, &refusal) {
 			return nil, err
 		}
+	}
+	if existing.DeletionTimestamp == nil {
+		if err := r.Delete(ctx, &existing, deleteCurrentObjectPreconditions(&existing)...); err != nil && !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+	}
+	if refusal != nil {
+		return nil, refusal
 	}
 	return nil, fmt.Errorf("ask Task %s/%s does not keep the ask's read-only contract; retrying after it is deleted", existing.Namespace, existing.Name)
 }
