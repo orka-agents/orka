@@ -248,7 +248,7 @@ func TestRepositoryMonitorCommentRequestersAreSeparateFromReviewRequesters(t *te
 	})
 	env.monitor.Spec.Review.Requesters = commentRequestersTestTeams()
 	for login, want := range map[string]bool{"maintainer": false, "operator": true} {
-		admitted, err := env.reconciler.repositoryMonitorCommentRequesterAdmitted(context.Background(), env.monitor, "orka-agents", "orka", "test-token", repositoryMonitorIssueKind, 77, login)
+		admitted, _, err := env.reconciler.repositoryMonitorCommentRequesterAdmitted(context.Background(), env.monitor, "orka-agents", "orka", "test-token", repositoryMonitorIssueKind, 77, login)
 		if err != nil || admitted != want {
 			t.Fatalf("%s: admitted = %t err = %v, want %t from the comment policy", login, admitted, err, want)
 		}
@@ -288,7 +288,10 @@ func TestRepositoryMonitorCommentRequestersReadCodeOwnersFromTrustedRefs(t *test
 				g.defaultBranch = tc.defaultBranch
 				g.codeOwners = tc.owners
 			})
-			admitted, err := env.reconciler.repositoryMonitorCommentRequesterAdmitted(context.Background(), env.monitor, "orka-agents", "orka", "test-token", tc.kind, tc.number, "maintainer")
+			admitted, skipped, err := env.reconciler.repositoryMonitorCommentRequesterAdmitted(context.Background(), env.monitor, "orka-agents", "orka", "test-token", tc.kind, tc.number, "maintainer")
+			if err == nil && skipped != (tc.prBase == "side") {
+				t.Fatalf("CODEOWNERS skipped = %t, base = %q", skipped, tc.prBase)
+			}
 			if (err != nil) != tc.wantErr || admitted != tc.want {
 				t.Fatalf("admitted = %t err = %v, want %t and error %t", admitted, err, tc.want, tc.wantErr)
 			}

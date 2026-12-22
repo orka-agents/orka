@@ -117,7 +117,7 @@ func (r *RepositoryMonitorReconciler) authorizeRepositoryMonitorAskAuthor(ctx co
 	if !RepositoryMonitorCommentPermissionAllowed(&monitor.Spec, permission) {
 		return refused
 	}
-	admitted, err := r.repositoryMonitorCommentRequesterAdmitted(ctx, monitor, owner, repository, token, command.Kind, command.Number, author)
+	admitted, _, err := r.repositoryMonitorCommentRequesterAdmitted(ctx, monitor, owner, repository, token, command.Kind, command.Number, author)
 	if err != nil {
 		if problem, ok := errors.AsType[*repositoryMonitorRequestersError](err); ok {
 			return fmt.Errorf("could not verify the ask author against the comment requesters: %s", problem.reason)

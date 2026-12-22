@@ -141,7 +141,7 @@ func TestGitHubCommentRequesterStatusSkipsAnOutdatedMonitor(t *testing.T) {
 	} {
 		checked := commentRequesterStatusMonitor(t, env)
 		change(checked)
-		handlers.reportRepositoryMonitorCommentRequesters(t.Context(), checked, repositoryMonitorTargetKindIssue, true, nil)
+		handlers.reportRepositoryMonitorCommentRequesters(t.Context(), checked, false, true, nil)
 		if got := commentRequesterStatusMonitor(t, env).Status.Conditions; len(got) != 0 {
 			t.Fatalf("%s: conditions = %+v, want none from an outdated check", name, got)
 		}
@@ -183,4 +183,15 @@ func TestGitHubCommentRequesterStatusFailureDoesNotChangeAdmission(t *testing.T)
 	if status, response := env.deliver(t, "delivery-status-failure", commentTestPayload{body: "/orka plan"}); status != http.StatusCreated {
 		t.Fatalf("status = %d response = %#v, want the admitted command accepted", status, response)
 	}
+}
+
+func TestGitHubCommentRequesterStatusHiddenTeamBeforeMember(t *testing.T) {
+	requesters := commentRequestersTeams()
+	requesters.Teams = []string{"acme/hidden", commentRequestersTestTeam}
+	env, _ := newCommentRequesterStatusEnv(t, requesters, interceptor.Funcs{})
+	status, _ := env.deliver(t, "delivery-hidden", commentTestPayload{body: "/orka ask"})
+	if status != http.StatusServiceUnavailable || len(env.commands(t)) != 0 {
+		t.Fatalf("status = %d, want unavailable and no accepted commands", status)
+	}
+	requireCommentRequesterStatus(t, env, metav1.ConditionFalse, "TeamNotVisible")
 }

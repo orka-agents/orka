@@ -15,7 +15,7 @@ import (
 
 const repositoryMonitorCommentRequesterStatusTimeout = 5 * time.Second
 
-func (h *Handlers) reportRepositoryMonitorCommentRequesters(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, kind string, admitted bool, checkErr error) {
+func (h *Handlers) reportRepositoryMonitorCommentRequesters(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, skipped, admitted bool, checkErr error) {
 	if monitor.Spec.Triggers.GitHub.Comments.Requesters == nil &&
 		meta.FindStatusCondition(monitor.Status.Conditions, controller.RepositoryMonitorCommentRequestersConditionType) == nil {
 		return
@@ -32,7 +32,7 @@ func (h *Handlers) reportRepositoryMonitorCommentRequesters(ctx context.Context,
 			return nil
 		}
 		before := current.DeepCopy()
-		controller.ApplyRepositoryMonitorCommentRequestersCondition(current, kind, admitted, checkErr)
+		controller.ApplyRepositoryMonitorCommentRequestersCondition(current, skipped, admitted, checkErr)
 		if reflect.DeepEqual(before.Status, current.Status) {
 			return nil
 		}

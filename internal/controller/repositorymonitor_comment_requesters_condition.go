@@ -17,13 +17,13 @@ const (
 	repositoryMonitorRequestersReasonNotAllChecked = "SourcesNotAllChecked"
 )
 
-func ApplyRepositoryMonitorCommentRequestersCondition(monitor *corev1alpha1.RepositoryMonitor, kind string, admitted bool, checkErr error) {
+func ApplyRepositoryMonitorCommentRequestersCondition(monitor *corev1alpha1.RepositoryMonitor, skipped, admitted bool, checkErr error) {
 	requesters := monitor.Spec.Triggers.GitHub.Comments.Requesters
 	if requesters == nil {
 		meta.RemoveStatusCondition(&monitor.Status.Conditions, RepositoryMonitorCommentRequestersConditionType)
 		return
 	}
-	condition := repositoryMonitorCommentRequestersCondition(requesters, kind, admitted, checkErr)
+	condition := repositoryMonitorCommentRequestersCondition(requesters, skipped, admitted, checkErr)
 	condition.ObservedGeneration = monitor.Generation
 	existing := meta.FindStatusCondition(monitor.Status.Conditions, RepositoryMonitorCommentRequestersConditionType)
 	if existing != nil && existing.ObservedGeneration == monitor.Generation && condition.Status == metav1.ConditionUnknown {
@@ -36,7 +36,7 @@ func ApplyRepositoryMonitorCommentRequestersCondition(monitor *corev1alpha1.Repo
 	meta.SetStatusCondition(&monitor.Status.Conditions, condition)
 }
 
-func repositoryMonitorCommentRequestersCondition(requesters *corev1alpha1.RepositoryMonitorReviewRequestersSpec, kind string, admitted bool, checkErr error) metav1.Condition {
+func repositoryMonitorCommentRequestersCondition(requesters *corev1alpha1.RepositoryMonitorReviewRequestersSpec, skipped, admitted bool, checkErr error) metav1.Condition {
 	condition := metav1.Condition{Type: RepositoryMonitorCommentRequestersConditionType}
 	if checkErr != nil {
 		condition.Status = metav1.ConditionFalse
@@ -55,7 +55,7 @@ func repositoryMonitorCommentRequestersCondition(requesters *corev1alpha1.Reposi
 		}
 		return condition
 	}
-	if !repositoryMonitorCommentRequestersAllChecked(requesters, kind, admitted) {
+	if !repositoryMonitorCommentRequestersAllChecked(requesters, skipped, admitted) {
 		condition.Status = metav1.ConditionUnknown
 		condition.Reason = repositoryMonitorRequestersReasonNotAllChecked
 		condition.Message = "The latest comment requester check finished without confirming every configured source"
@@ -77,10 +77,10 @@ func repositoryMonitorCommentRequestersProblemReason(err error) string {
 	return repositoryMonitorRequestersReasonLookupFailed
 }
 
-func repositoryMonitorCommentRequestersAllChecked(requesters *corev1alpha1.RepositoryMonitorReviewRequestersSpec, kind string, admitted bool) bool {
+func repositoryMonitorCommentRequestersAllChecked(requesters *corev1alpha1.RepositoryMonitorReviewRequestersSpec, skipped, admitted bool) bool {
 	codeOwners := strings.TrimSpace(requesters.CodeOwners) == repositoryMonitorCodeOwnersRepository
 	if !admitted {
-		return !codeOwners || kind != repositoryMonitorPullRequestKind
+		return !skipped
 	}
 	if codeOwners {
 		return len(requesters.Teams) == 0

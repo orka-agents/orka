@@ -302,7 +302,7 @@ func (h *Handlers) recordRepositoryMonitorCommentAssociationRejection(ctx contex
 func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, payload githubIssueCommentWebhookPayload, target githubLabelTarget, parsed repositoryMonitorCommentCommand, intent, delivery string) (githubRepositoryMonitorEventResult, error) {
 	result := githubRepositoryMonitorEventResult{Matched: 1}
 	if monitor.Spec.Triggers.GitHub.Comments.Requesters == nil {
-		h.reportRepositoryMonitorCommentRequesters(c.Context(), monitor, target.Kind, false, nil)
+		h.reportRepositoryMonitorCommentRequesters(c.Context(), monitor, false, false, nil)
 	}
 	commentID := strconv.FormatInt(payload.Comment.ID, 10)
 	author := strings.TrimSpace(payload.Comment.User.Login)
@@ -371,12 +371,12 @@ func (h *Handlers) repositoryMonitorCommentRequesterCheck(monitor *corev1alpha1.
 		return nil
 	}
 	return func(ctx context.Context) (bool, error) {
-		admitted := false
+		var admitted, skipped bool
 		token, err := h.repositoryMonitorGitHubToken(ctx, monitor)
 		if err == nil {
-			admitted, err = controller.RepositoryMonitorCommentRequesterAdmitted(ctx, monitorGitHubAPIBaseURL(), token, monitor, target.Kind, int64(target.Number), author)
+			admitted, skipped, err = controller.RepositoryMonitorCommentRequesterAdmitted(ctx, monitorGitHubAPIBaseURL(), token, monitor, target.Kind, int64(target.Number), author)
 		}
-		h.reportRepositoryMonitorCommentRequesters(ctx, monitor, target.Kind, admitted, err)
+		h.reportRepositoryMonitorCommentRequesters(ctx, monitor, skipped, admitted, err)
 		return admitted, err
 	}
 }

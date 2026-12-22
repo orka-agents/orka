@@ -30,7 +30,7 @@ func TestApplyRepositoryMonitorCommentRequestersCondition(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		requesters *corev1alpha1.RepositoryMonitorReviewRequestersSpec
-		kind       string
+		skipped    bool
 		existing   *metav1.Condition
 		admitted   bool
 		err        error
@@ -50,8 +50,9 @@ func TestApplyRepositoryMonitorCommentRequestersCondition(t *testing.T) {
 		{name: "mixed admission clears without claiming readiness", requesters: mixed, existing: broken, admitted: true, wantStatus: metav1.ConditionUnknown, wantReason: repositoryMonitorRequestersReasonNotAllChecked},
 		{name: "mixed admission keeps ready", requesters: mixed, existing: ready, admitted: true, wantStatus: metav1.ConditionTrue, wantReason: repositoryMonitorRequestersReasonReady},
 		{name: "mixed admission replaces ready from an older generation", requesters: mixed, existing: staleReady, admitted: true, wantStatus: metav1.ConditionUnknown, wantReason: repositoryMonitorRequestersReasonNotAllChecked},
-		{name: "pull request refusal may skip CODEOWNERS", requesters: codeOwners, kind: repositoryMonitorPullRequestKind, wantStatus: metav1.ConditionUnknown, wantReason: repositoryMonitorRequestersReasonNotAllChecked},
-		{name: "pull request refusal keeps a known problem", requesters: codeOwners, kind: repositoryMonitorPullRequestKind, existing: broken, wantStatus: metav1.ConditionFalse, wantReason: repositoryMonitorRequestersReasonCodeOwners},
+		{name: "completed pull request refusal confirms availability", requesters: codeOwners, wantStatus: metav1.ConditionTrue, wantReason: repositoryMonitorRequestersReasonReady},
+		{name: "pull request refusal may skip CODEOWNERS", requesters: codeOwners, skipped: true, wantStatus: metav1.ConditionUnknown, wantReason: repositoryMonitorRequestersReasonNotAllChecked},
+		{name: "pull request refusal keeps a known problem", requesters: codeOwners, skipped: true, existing: broken, wantStatus: metav1.ConditionFalse, wantReason: repositoryMonitorRequestersReasonCodeOwners},
 		{name: "unset removes", existing: broken},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,12 +66,7 @@ func TestApplyRepositoryMonitorCommentRequestersCondition(t *testing.T) {
 				existing.Type = RepositoryMonitorCommentRequestersConditionType
 				monitor.Status.Conditions = append(monitor.Status.Conditions, existing)
 			}
-			kind := tc.kind
-			if kind == "" {
-				kind = repositoryMonitorIssueKind
-			}
-
-			ApplyRepositoryMonitorCommentRequestersCondition(monitor, kind, tc.admitted, tc.err)
+			ApplyRepositoryMonitorCommentRequestersCondition(monitor, tc.skipped, tc.admitted, tc.err)
 
 			if got := meta.FindStatusCondition(monitor.Status.Conditions, repositoryMonitorReviewRequestersConditionType); got == nil || *got != review {
 				t.Fatalf("review condition = %+v, want %+v", got, review)

@@ -11,16 +11,16 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func RepositoryMonitorCommentRequesterAdmitted(ctx context.Context, baseURL, token string, monitor *corev1alpha1.RepositoryMonitor, kind string, number int64, login string) (bool, error) {
+func RepositoryMonitorCommentRequesterAdmitted(ctx context.Context, baseURL, token string, monitor *corev1alpha1.RepositoryMonitor, kind string, number int64, login string) (bool, bool, error) {
 	if monitor == nil {
-		return false, errors.New("repository monitor is missing")
+		return false, false, errors.New("repository monitor is missing")
 	}
 	if monitor.Spec.Triggers.GitHub.Comments.Requesters == nil {
-		return true, nil
+		return true, false, nil
 	}
 	owner, repository, err := repositoryMonitorOwnerRepository(monitor)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, repositoryMonitorCommentScopeTimeout)
 	defer cancel()
@@ -28,17 +28,17 @@ func RepositoryMonitorCommentRequesterAdmitted(ctx context.Context, baseURL, tok
 	return reader.repositoryMonitorCommentRequesterAdmitted(ctx, monitor, owner, repository, token, kind, number, login)
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorCommentRequesterAdmitted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository, token, kind string, number int64, login string) (bool, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorCommentRequesterAdmitted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository, token, kind string, number int64, login string) (bool, bool, error) {
 	configured := monitor.Spec.Triggers.GitHub.Comments.Requesters
 	if configured == nil {
-		return true, nil
+		return true, false, nil
 	}
 	requesters := *configured
 	codeOwnersRef := ""
 	if strings.TrimSpace(requesters.CodeOwners) == repositoryMonitorCodeOwnersRepository {
 		ref, err := r.repositoryMonitorCommentCodeOwnersRef(ctx, monitor, owner, repository, token, kind, number)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if ref == "" {
 			requesters.CodeOwners = ""
@@ -46,16 +46,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCommentRequesterAdmitted(
 		codeOwnersRef = ref
 	}
 	admitted, problem, err := r.repositoryMonitorRequesterPolicyAdmitted(withFreshRepositoryMonitorRequestersCache(ctx), &requesters, r.repositoryMonitorGitHubBaseURL(), token, owner, repository, codeOwnersRef, login)
-	switch {
-	case err != nil:
-		return false, err
-	case admitted:
-		return true, nil
-	case problem != nil:
-		return false, problem
-	default:
-		return false, nil
+	if err != nil {
+		return false, false, err
 	}
+	if problem != nil {
+		return false, false, problem
+	}
+	return admitted, requesters.CodeOwners != configured.CodeOwners, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorCommentCodeOwnersRef(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository, token, kind string, number int64) (string, error) {
