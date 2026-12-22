@@ -365,40 +365,25 @@ func excludedMembers(dir string, workspace map[string]any) func(string) bool {
 }
 
 func (c *checker) enqueueMatches(base, pattern string, excluded func(string) bool) error {
-	if !strings.Contains(pattern, "**") && !strings.Contains(pattern, "[") {
-		matches, err := filepath.Glob(filepath.Join(escapeGlob(base), filepath.FromSlash(pattern)))
-		if err != nil {
-			return fmt.Errorf("expand workspace member pattern %q: %w", pattern, err)
-		}
-		for _, match := range matches {
-			info, err := os.Lstat(match)
-			if err != nil {
-				return err
-			}
-			if !info.IsDir() || excluded(match) {
-				continue
-			}
-			if err := c.enqueue(match); err != nil {
-				return err
-			}
-		}
-		return nil
+	if err := c.enqueue(filepath.Join(base, pattern)); err != nil {
+		return err
 	}
-	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	var segments []memberSegment
+	for segment := range strings.SplitSeq(pattern, "/") {
+		if segment == "" || segment == "." {
+			continue
 		}
-		if !entry.IsDir() || excluded(path) {
+		parsed, err := parseMemberSegment(segment)
+		if err != nil {
+			return fmt.Errorf("workspace member pattern %q: %w", pattern, err)
+		}
+		segments = append(segments, parsed)
+	}
+	walk := memberWalk{segments: segments, seen: map[memberWalkState]bool{}, visit: func(dir string) error {
+		if excluded(dir) {
 			return nil
 		}
-		return c.enqueue(path)
-	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
-}
-
-func escapeGlob(path string) string {
-	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace(path)
+		return c.enqueue(dir)
+	}}
+	return walk.from(base, 0)
 }

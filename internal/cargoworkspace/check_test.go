@@ -42,6 +42,15 @@ func TestCheckAcceptsOrdinaryWorkspaces(t *testing.T) {
 			"crates/fixture/Cargo.toml":  "not toml [",
 			"crates/fixture2/Cargo.toml": packageB,
 		},
+		"broken fixture below a class match": {
+			"Cargo.toml":                          "[workspace]\nmembers = [\"[ab]\"]\n",
+			"a/tests/fixtures/invalid/Cargo.toml": "not toml [",
+		},
+		"broken fixture beside a recursive match": {
+			"Cargo.toml":                     "[workspace]\nmembers = [\"a\", \"b\", \"crates/**/lib\"]\n",
+			"crates/x/lib/Cargo.toml":        packageA,
+			"crates/x/lib/broken/Cargo.toml": "not toml [",
+		},
 		"explicit in-tree root": {"a/Cargo.toml": packageA + "workspace = \"..\"\n"},
 		"unreachable broken fixture": {
 			"a/tests/fixtures/broken/Cargo.toml": "not toml [",
@@ -97,6 +106,15 @@ func TestCheckRejectsWhatCargoCouldLoadElsewhere(t *testing.T) {
 			"app/Cargo.toml":   "[workspace]\nmembers = [\"*\"]\nexclude = [\"a/../a\"]\n",
 			"app/a/Cargo.toml": packageA + "[dependencies]\n" + git,
 		}, "git"},
+		"git in a recursive member": {map[string]string{
+			"app/Cargo.toml":              "[workspace]\nmembers = [\"crates/**\"]\n",
+			"app/crates/x/y/z/Cargo.toml": packageB + "[dependencies]\n" + git,
+		}, "git"},
+		"git in a literal bracket directory": {map[string]string{
+			"app/Cargo.toml":             "[workspace]\nmembers = [\"crates/[ab]\"]\n",
+			"app/crates/[ab]/Cargo.toml": packageB + "[dependencies]\n" + git,
+		}, "git"},
+		"unclosed class":             {map[string]string{"app/Cargo.toml": "[workspace]\nmembers = [\"crates/[ab\"]\n"}, "unclosed"},
 		"git lockfile source":        {map[string]string{"app/Cargo.lock": "[[package]]\nname = \"x\"\n\"sour\\u0063e\" = \"git\\u002bhttps://x.example/x#a\"\n"}, "in Cargo.lock is not crates.io"},
 		"git in an old lockfile":     {map[string]string{"app/Cargo.lock": "[root]\nname = \"a\"\ndependencies = [\"x 1.0.0 (git+https://x.example/x)\"]\n"}, "other than crates.io"},
 		"nested cargo config":        {map[string]string{"app/a/.cargo/config.toml": "[net]\n"}, "registry or toolchain"},
@@ -135,4 +153,26 @@ func TestCheckRejectsSymlinksExceptTheWorkerArtifactsLink(t *testing.T) {
 func TestCheckRejectsAWorkspaceOutsideTheCheckout(t *testing.T) {
 	root := t.TempDir()
 	require.ErrorContains(t, Check(filepath.Join(root, "checkout"), root), "outside the checkout")
+}
+
+func TestMemberSegmentMatchesLikeCargo(t *testing.T) {
+	for pattern, names := range map[string]map[string]bool{
+		"*":        {"a": true, ".hidden": true},
+		"lib-*":    {"lib-": true, "lib-a": true, "lib": false},
+		"*-core":   {"a-core": true, "a-core-b": false},
+		"a?c":      {"abc": true, "ac": false, "a\u00e9c": true},
+		"[a-c]x":   {"bx": true, "dx": false},
+		"[!a-c]x":  {"dx": true, "ax": false},
+		"[]a]":     {"]": true, "a": true, "b": false},
+		"[a-]":     {"a": true, "-": true, "b": false},
+		"[^a]":     {"^": true, "a": true, "b": false},
+		"a\\*":     {"a\\b": true, "a*": false},
+		"v1.[0-9]": {"v1.2": true, "v1x2": false},
+	} {
+		segment, err := parseMemberSegment(pattern)
+		require.NoError(t, err)
+		for name, want := range names {
+			require.Equal(t, want, segment.matches(name), "%s against %s", pattern, name)
+		}
+	}
 }
