@@ -125,7 +125,7 @@ func Check(ctx context.Context, target Target) (result CheckResult) {
 	}
 
 	const defaultRoute = "conformance"
-	unauthorizedRequest := protocol.DeliveryRequest{
+	baseRequest := protocol.DeliveryRequest{
 		ProtocolVersion: protocol.Version,
 		DeliveryID:      "conformance-auth", IdempotencyID: "conformance-auth", OriginatingEvent: "conformance-event",
 		Kind: protocol.DeliveryKindFinal, AccountID: defaultRoute, ContextID: defaultRoute,
@@ -136,7 +136,7 @@ func Check(ctx context.Context, target Target) (result CheckResult) {
 			return CheckResult{Message: "delivery fixture cannot be combined with reference fixtures"}
 		}
 		var err error
-		unauthorizedRequest, err = target.DeliveryFixture.deliveryRequest()
+		baseRequest, err = target.DeliveryFixture.deliveryRequest()
 		if err != nil {
 			return CheckResult{Message: err.Error()}
 		}
@@ -154,7 +154,8 @@ func Check(ctx context.Context, target Target) (result CheckResult) {
 		return CheckResult{Message: err.Error()}
 	}
 
-	body, _ := json.Marshal(unauthorizedRequest)
+	probeRequest := target.withReplyGate(baseRequest)
+	body, _ := json.Marshal(probeRequest)
 	unauthorizedBody, status, err := request(ctx, client, http.MethodPost, baseURL+"/v1/deliveries", "", body)
 	if err != nil {
 		return CheckResult{Message: target.safeError("unauthenticated delivery probe failed", err), Capabilities: probe.Capabilities}
@@ -178,17 +179,16 @@ func Check(ctx context.Context, target Target) (result CheckResult) {
 		return CheckResult{Message: fmt.Sprintf("adapter accepted bad outbound auth with HTTP %d", status), Capabilities: probe.Capabilities}
 	}
 	if target.CheckedReplies {
-		if err := verifyUnstampedRefusal(ctx, client, baseURL, target, unauthorizedRequest); err != nil {
+		if err := verifyUnstampedRefusal(ctx, client, baseURL, target, baseRequest); err != nil {
 			return CheckResult{Message: err.Error(), Capabilities: probe.Capabilities}
 		}
 	}
-	authorizedRequest := target.authorizedRequest(unauthorizedRequest)
-	if err := verifyDeliverySizeBounds(ctx, client, baseURL, target.AuthorizationValue, authorizedRequest); err != nil {
+	if err := verifyDeliverySizeBounds(ctx, client, baseURL, target.AuthorizationValue, probeRequest); err != nil {
 		return CheckResult{Message: err.Error(), Capabilities: probe.Capabilities}
 	}
 
-	delivery := authorizedRequest
-	delivery.DeliveryID = strings.TrimSuffix(unauthorizedRequest.DeliveryID, "-auth") + "-idempotency"
+	delivery := probeRequest
+	delivery.DeliveryID = strings.TrimSuffix(baseRequest.DeliveryID, "-auth") + "-idempotency"
 	delivery.IdempotencyID = delivery.DeliveryID
 	var interim protocol.DeliveryRequest
 	var interimReceipt protocol.DeliveryResponse

@@ -59,8 +59,9 @@ whole run gets four times that value. Raise it if membership checks are slow.
 
 ## What it sends
 
-The usual health, capability, authentication and size probes run as well. The checked part has
-two steps:
+The CLI checks health and capabilities first. It then sends marked requests with missing
+and invalid credentials. Both must return HTTP 401. With valid credentials, it checks
+two cases.
 
 1. **A delivery without the marker**, under its own delivery ID. The adapter must refuse it.
 2. **Deliveries with the marker**, under different IDs. The adapter must deliver them and

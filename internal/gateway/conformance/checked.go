@@ -37,7 +37,7 @@ func (target Target) verifyAudienceMode(capabilities protocol.Capabilities) erro
 	return nil
 }
 
-func (target Target) authorizedRequest(base protocol.DeliveryRequest) protocol.DeliveryRequest {
+func (target Target) withReplyGate(base protocol.DeliveryRequest) protocol.DeliveryRequest {
 	if target.CheckedReplies {
 		base.Metadata = map[string]string{protocol.ReplyGateMetadataKey: protocol.ReplyGateCheckedV1}
 	}

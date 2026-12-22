@@ -188,9 +188,11 @@ func TestGatewayBindingCheckedReadinessAmbiguousPeers(t *testing.T) {
 		name            string
 		change          func(*gatewayv1alpha1.GatewayBindingSpec)
 		annotations     map[string]string
+		terminating     bool
 		wantPeerMessage string
 	}{
 		{name: "valid peer"},
+		{name: "terminating agent peer", terminating: true, wantPeerMessage: checkedReadinessAgentMessage},
 		{
 			name: "context session peer",
 			change: func(spec *gatewayv1alpha1.GatewayBindingSpec) {
@@ -229,8 +231,14 @@ func TestGatewayBindingCheckedReadinessAmbiguousPeers(t *testing.T) {
 					if test.change != nil {
 						test.change(&peer.Spec)
 					}
+					peerAgent := checkedReadinessAgent("peer-agent", test.annotations)
+					if test.terminating {
+						now := metav1.Now()
+						peerAgent.DeletionTimestamp = &now
+						peerAgent.Finalizers = []string{"orka.ai/testing"}
+					}
 					reconciler := newCheckedReadinessReconciler(t, checkedReadinessGateway(checked),
-						checkedReadinessAgent("current-agent", nil), checkedReadinessAgent("peer-agent", test.annotations), current, peer)
+						checkedReadinessAgent("current-agent", nil), peerAgent, current, peer)
 					updated := make(map[string]*gatewayv1alpha1.GatewayBinding, len(order))
 					for _, bindingName := range order {
 						updated[bindingName] = reconcileCheckedReadiness(t, reconciler, bindingName)

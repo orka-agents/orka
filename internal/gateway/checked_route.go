@@ -33,7 +33,7 @@ func CheckedBindingRejection(g *gatewayv1alpha1.Gateway, binding *gatewayv1alpha
 }
 
 func checkedAgentAllowed(agent *corev1alpha1.Agent) bool {
-	if agent == nil {
+	if agent == nil || !agent.DeletionTimestamp.IsZero() {
 		return false
 	}
 	_, dedicated := agent.Annotations[corev1alpha1.TeammateOnlyAnnotation]

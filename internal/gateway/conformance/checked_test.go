@@ -122,9 +122,9 @@ func TestCheckCheckedRepliesSequence(t *testing.T) {
 			seen := map[string]protocol.DeliveryRequest{}
 			for index, recorded := range stub.requests {
 				delivery := recorded.delivery
-				wantStamp := index >= 3
+				wantStamp := !strings.HasSuffix(delivery.DeliveryID, "-unstamped")
 				if wantStamp && !reflect.DeepEqual(delivery.Metadata, stamp) {
-					t.Errorf("authorized probe %d metadata = %v", index, delivery.Metadata)
+					t.Errorf("probe %d metadata = %v", index, delivery.Metadata)
 				}
 				if !wantStamp && delivery.Metadata != nil {
 					t.Errorf("probe %d unexpectedly carried metadata", index)
