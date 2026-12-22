@@ -20,6 +20,10 @@ func TestRegistryAbsenceIsDistinctFromAuthOrTransportFailure(t *testing.T) {
 	}{
 		{result: commandResult{stdout: `{"digest":"` + testDigest + `"}`}, expected: testDigest},
 		{result: commandResult{err: errors.New("absent"), stderr: "ERROR: ghcr.io/orka-agents/orka:0.2.0: not found"}},
+		{result: commandResult{
+			err:    errors.New("absent"),
+			stderr: "ERROR: ghcr.io/orka-agents/orka:sha-78ad95437ce3ac39bcc0729a3043ba25ee6429bf: not found",
+		}},
 	} {
 		f.command = func(commandSpec) (commandResult, bool) { return entry.result, true }
 		digest, err := f.w.registryDigest("ghcr.io/orka-agents/orka:0.2.0")
@@ -28,7 +32,10 @@ func TestRegistryAbsenceIsDistinctFromAuthOrTransportFailure(t *testing.T) {
 			t.Fatalf("unexpected digest %q", digest)
 		}
 	}
-	for _, message := range []string{"unauthorized: not found", "403 forbidden", "429 too many requests", "i/o timeout"} {
+	for _, message := range []string{
+		"unauthorized: not found", "403 forbidden", "429 too many requests",
+		"unexpected status: 429: not found", "i/o timeout",
+	} {
 		f.command = func(commandSpec) (commandResult, bool) {
 			return commandResult{err: errors.New("failed"), stderr: message}, true
 		}
