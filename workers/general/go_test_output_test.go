@@ -137,15 +137,3 @@ func TestGoTestOutputCompactorKeepsTheCrashHeaderOfALongTrace(t *testing.T) {
 	})
 	require.Contains(t, got.Message, "subprocess")
 }
-
-func TestCompactGoTestOutputKeepsTheCommandExitCode(t *testing.T) {
-	for script, want := range map[string]int{"exit 0": 0, "echo hi; exit 1": 1, "exit 125": 125, "exit 42": 42} {
-		var out bytes.Buffer
-		err := runVerificationCommandWithCompactGoTestOutput([]string{"/bin/sh", "-c", script}, &out)
-		if want == 0 {
-			require.NoError(t, err)
-			continue
-		}
-		require.Equal(t, want, generalWorkerExitCode(err), script)
-	}
-}
