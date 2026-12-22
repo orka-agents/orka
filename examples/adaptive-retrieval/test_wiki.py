@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
@@ -6,7 +7,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
+from unittest.mock import patch
 
 import wiki
 
@@ -50,7 +53,7 @@ class WikiTest(unittest.TestCase):
         db = sqlite3.connect(str(self.root / "desk.db"))
         try:
             with db:
-                yield wiki.Desk(db, policy or self.policy, now)
+                yield wiki.Desk(db, policy or self.policy, lambda: now)
         finally:
             db.close()
 
@@ -105,6 +108,78 @@ class WikiTest(unittest.TestCase):
         self.assertEqual(self.pages(), {"alpha.md": "alpha one"})
         with self.refused():
             self.decide(undo)
+
+    def test_concurrent_approvals_choose_one_head(self):
+        self.policy["editors"]["frank"] = self.public["frank"]
+        edits = [("uid-a", "from alice", "erin"), ("uid-b", "from bob", "frank")]
+        approvals = []
+        for uid, text, editor in edits:
+            target = self.submit(self.proposal(uid, "m1", text))
+            with self.desk() as desk:
+                raw = wiki.encode(desk.inspect("approve", target, editor)[0])
+            approvals.append((raw, self.sign(editor, raw, REVIEW)))
+        start = Barrier(2, timeout=10)
+
+        def approve(signed):
+            start.wait()
+            try:
+                return self.decide(signed)
+            except ValueError as exc:
+                self.assertEqual(str(exc), "invalid or unauthorized operation")
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            revisions = list(pool.map(approve, approvals))
+        self.assertEqual(revisions.count(None), 1)
+        loser = revisions.index(None)
+        winner = 1 - loser
+        with self.desk() as desk:
+            status = desk.status()
+            self.assertEqual(desk.snapshot()["revision"], revisions[winner])
+        self.assertEqual(self.pages(), {"alpha.md": edits[winner][1]})
+        self.assertEqual(status["pending"], [json.loads(approvals[loser][0])["target"]])
+        self.assertEqual([r["editor"] for r in status["recent"]], [edits[winner][2]])
+        with self.refused():
+            self.decide(approvals[loser])
+
+    def test_reused_desk_observes_its_own_decisions(self):
+        first = self.review("approve", self.submit(self.proposal("uid-a", "m1", "first")))
+        stale = self.review("approve", self.submit(self.proposal("uid-b", "m1", "second")))
+        with self.desk() as desk:
+            head = desk.decide(*first)["revision"]
+            self.assertEqual(desk.snapshot()["revision"], head)
+            self.assertEqual(desk.status()["revision"], head)
+            with self.refused():
+                desk.decide(*stale)
+            undo = wiki.encode(desk.inspect("undo", head, "erin")[0])
+            restored = desk.decide(undo, self.sign("erin", undo, REVIEW))["revision"]
+            self.assertEqual(desk.snapshot()["revision"], restored)
+            self.assertEqual(desk.snapshot()["documents"], [])
+            with self.refused():
+                desk.inspect("undo", restored, "erin")
+        self.assertEqual(self.pages(), {})
+
+    def test_approval_expiring_during_verification_is_refused(self):
+        target = self.submit(self.proposal("uid-a", "m1", "private draft"))
+        decision = self.review("approve", target)
+        now = NOW + wiki.MAX_AGE - 1
+        verify = wiki.verify
+
+        def finish_verification(key, namespace, raw, signature):
+            nonlocal now
+            verify(key, namespace, raw, signature)
+            if namespace == REVIEW:
+                now += 1
+
+        with self.desk(now=now) as desk:
+            desk.clock = lambda: now
+            with patch.object(wiki, "verify", finish_verification), self.refused():
+                desk.decide(*decision)
+        self.assertEqual(now, NOW + wiki.MAX_AGE)
+        with self.desk(now=now) as desk:
+            self.assertEqual(desk.status()["revision"], wiki.EMPTY)
+            self.assertEqual(desk.status()["recent"], [])
+            self.assertEqual(desk.status()["pending"], [])
 
     def test_stale_and_replayed_decisions_are_refused(self):
         first = self.submit(self.proposal("uid-a", "m1", "from alice"))
@@ -388,5 +463,32 @@ class WikiTest(unittest.TestCase):
         self.check_undo_refused_after(lambda policy: policy["owners"].update(alice=self.public["frank"]))
 
 
+def reader_snapshots():
+    WikiTest.setUpClass()
+    case = WikiTest()
+    try:
+        case.setUp()
+
+        def emit():
+            with case.desk() as desk:
+                sys.stdout.buffer.write(wiki.encode(desk.snapshot()))
+
+        first = case.publish("uid-a", "message-a", "Wait 17 seconds.")
+        proposal = case.submit(case.proposal("uid-b", "message-b", "Wait 29 seconds.", base=first))
+        emit()
+        second = case.decide(case.review("approve", proposal))
+        emit()
+        case.decide(case.review("undo", second))
+        emit()
+        case.decide(case.review("remove", "alpha.md"))
+        emit()
+    finally:
+        case.doCleanups()
+        WikiTest.doClassCleanups()
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--snapshots"]:
+        reader_snapshots()
+    else:
+        unittest.main()

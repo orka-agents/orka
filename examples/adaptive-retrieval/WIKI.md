@@ -206,11 +206,15 @@ which page was chosen and when. Keep page choices within one trusted audience.
 
 ## Verify offline
 
-From the repository root, run these checks using temporary test identities.
-They need no model quota, production credentials or live tenants.
+Run `make test-teammate-wiki` from the repository root. This also runs in
+the Tests workflow preflight. It uses temporary signing identities and
+passes the exact snapshots from two authors through the Go reader. It
+checks the page while a change is pending, after approval, after undo and
+after removal. No model quota, cluster or live tenant is needed.
+
+For the owner CLI, inbox, privacy and broker tests, run these additional checks.
 
 ```sh
 make ensure-ui-embed
-go test ./cmd/cli ./internal/api ./internal/controller ./internal/retrieval -run 'Test.*(Teammate.*Wiki|Page)'
-(cd examples/adaptive-retrieval && python3 -B -m unittest test_wiki)
+go test ./cmd/cli ./internal/api ./internal/controller -run 'TestTeammate.*Wiki'
 ```

@@ -94,9 +94,9 @@ def validate_policy(policy):
 
 
 class Desk:
-    def __init__(self, db, policy, now):
+    def __init__(self, db, policy, clock=time.time):
         validate_policy(policy)
-        self.db, self.policy, self.now = db, policy, now
+        self.db, self.policy, self.clock = db, policy, clock
         self.audience = policy["audience"]
         db.execute("PRAGMA secure_delete=ON")
         db.execute("BEGIN IMMEDIATE")
@@ -122,12 +122,16 @@ class Desk:
             fingerprint TEXT, PRIMARY KEY(revision,page))""")
         db.execute("""UPDATE queue SET state='expired',proposal=NULL,signature=NULL
                    WHERE state='pending' AND (created <= ? OR policy != ?)""",
-                   (now - MAX_AGE, self.version))
+                   (self.now - MAX_AGE, self.version))
         db.commit()
         db.execute("BEGIN IMMEDIATE")
         check(db.execute("SELECT max(rowid) FROM epochs").fetchone()[0] == generation)
         row = db.execute("SELECT revision,pages,previous FROM history ORDER BY rowid DESC LIMIT 1").fetchone()
         self.head, self.pages, self.previous = (row[0], parse(row[1]), row[2]) if row else (EMPTY, {}, None)
+
+    @property
+    def now(self):
+        return int(self.clock())
 
     def authorized(self, raw, signature, namespace="orka-wiki-proposal"):
         item = parse(raw)
@@ -240,7 +244,9 @@ class Desk:
         plan, pages = self.inspect(action, target, editor)
         check(encode(plan) == raw)
         verify(self.policy["editors"][editor], "orka-wiki-review", raw, signature)
+        decided = self.now
         if action in ("approve", "reject"):
+            check(plan["expires"] - MAX_AGE <= decided < plan["expires"])
             self.db.execute("UPDATE queue SET state=?, proposal=NULL, signature=NULL WHERE id=?",
                             (action, target))
         revision = self.head
@@ -262,7 +268,9 @@ class Desk:
         receipt = {k: plan[k] for k in ("action", "target", "editor", "head", "policy")}
         receipt["decisionDigest"] = digest(raw)
         self.db.execute("INSERT INTO decisions VALUES (?,?,?,?)",
-                        (encode(receipt), signature, revision, self.now))
+                        (encode(receipt), signature, revision, decided))
+        if action != "reject":
+            self.head, self.pages, self.previous = revision, pages, previous
         return {"revision": revision, **receipt}
 
     def status(self):
@@ -306,7 +314,7 @@ def main():
         with db:
             if args.command != "init":
                 check(db.execute("SELECT audience FROM scope").fetchall() == [(policy["audience"],)])
-            desk = Desk(db, policy, int(time.time()))
+            desk = Desk(db, policy)
             if args.command == "review":
                 output = desk.inspect(args.action, args.target, args.editor)[0]
             elif args.command == "block":
