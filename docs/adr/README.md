@@ -129,7 +129,7 @@ How Orka accepts work from and returns work to external systems exactly once. Se
 | [0055](0055-mcp-oauth-protected-resource-metadata.md) | Serve OAuth protected-resource metadata for the MCP server | Accepted |
 | [0058](0058-keyless-azure-openai-providers.md) | Keyless Azure OpenAI Providers authenticate in the controller | Accepted |
 | [0084](0084-namespace-isolation-observers.md) | Let listed observer ServiceAccounts read across namespace isolation, and let RBAC decide | Accepted |
-| [0090](0090-agent-tasks-as-the-github-user.md) | Run agent Tasks as the signed-in GitHub user | Proposed |
+| [0093](0093-agent-tasks-as-the-github-user.md) | Run agent Tasks as the signed-in GitHub user | Proposed |
 
 ### Agent hosts and the Agent Host Protocol
 
