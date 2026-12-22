@@ -393,10 +393,15 @@ the observable parts.
   Revision 21 adds the reply policy of a gateway event. A provider stores
   `GatewayEvent.ExplicitRepliesOnly` and `RoomLinkDigest` from the first
   admission, keeps them through every later write and returns them from every
-  method that returns the event. Orka derives both; they are never in the
+  method that returns the stored event. Orka derives both; they are never in the
   event's JSON, and `GatewayEventEnvelopeDigest` leaves them out, so a
   redelivery after the binding changed is still the same event and keeps the
-  first values. `ProjectGatewayTerminal` with `SuppressDelivery` appends the
+  first values. Once retention deletes the event, a duplicate matched by a
+  tombstone or a retained message is only a terminal acknowledgement. It
+  returns the original identity, completed state, Session and transcript order.
+  Its reply policy fields are unspecified. They must never authorize a new
+  turn, Task or delivery.
+  `ProjectGatewayTerminal` with `SuppressDelivery` appends the
   message, completes the event and frees the Session as before, but creates no
   delivery, leaves the event's `DeliveryID` empty and returns a nil delivery,
   also when it is repeated. The projection's `Delivery` still names the event
@@ -407,6 +412,12 @@ the observable parts.
   Session and deliveries unchanged on refusal. This protects a pinned turn
   if an older controller takes over. Ordinary unpinned events retain their
   previous behavior.
+  Revision 22 adds `GitHubMutationRecord.ProvenanceJSON`, an opaque string
+  that only `CreateGitHubMutationRecord` sets. A provider stores it unchanged
+  and returns it from every read. `UpdateGitHubMutationRecord` ignores the
+  value the caller sends, keeps the stored one and writes it back into the
+  caller's record. It is never in the record's JSON. The request digest covers
+  it, and a record without provenance keeps the digest it had.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a
@@ -1497,6 +1508,8 @@ capability, so it does not raise `ContractRevision`.
   name and record version. `gateway_events` is at version 2, which adds
   `explicit_replies_only` and `room_link_digest`, so an importer refuses a
   version 1 record instead of dropping the reply policy.
+  `github_mutation_records` is at version 2, which adds `provenance_json`,
+  for the same reason.
 - **Import.** `BeginImport` requires a dataset whose `Describe` reports
   origin `new`, `ready`, `Bootstrap.Complete` false and `Bootstrap.Empty`
   true, no binding and no marker, and that holds no controller epoch, write
@@ -1910,7 +1923,8 @@ artifact-fence cases run only in process.
   usage RPCs, 10 since the sealed execution snapshot and native session
   RPCs, 11 since the repository monitor RPCs, 12 since the `Gateway`
   RPCs, 13 since `ListGatewayEventsForTasks`, 14 since the optional Teammate
-  inbox and 15 since the gateway reply policy fields; a release raises it when it adds RPCs or request fields, and the client calls
+  inbox, 15 since the gateway reply policy fields and 16 since the GitHub
+  mutation provenance field; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it

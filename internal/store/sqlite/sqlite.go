@@ -862,7 +862,8 @@ func currentSchemaStatements() []string {
 			status             TEXT NOT NULL DEFAULT '',
 			error              TEXT NOT NULL DEFAULT '',
 			pending_at         TIMESTAMP,
-			created_at         TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			created_at         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			provenance_json    TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_github_mutation_records_monitor
 			ON github_mutation_records(monitor_namespace, monitor_name, target_kind, target_number, operation, created_at DESC)`,

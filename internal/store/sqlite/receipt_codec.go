@@ -175,7 +175,7 @@ func setReceiptStruct(node any, v reflect.Value) error {
 	for i := range v.NumField() {
 		name := v.Type().Field(i).Name
 		field, recorded := fields[name]
-		if !recorded && v.Type() == reflect.TypeFor[store.GatewayEvent]() && (name == "RoomLinkDigest" || name == "ExplicitRepliesOnly") {
+		if !recorded && receiptFieldAddedLater(v.Type(), name) {
 			v.Field(i).SetZero()
 			continue
 		}
@@ -184,6 +184,17 @@ func setReceiptStruct(node any, v reflect.Value) error {
 		}
 	}
 	return nil
+}
+
+func receiptFieldAddedLater(record reflect.Type, name string) bool {
+	switch record {
+	case reflect.TypeFor[store.GatewayEvent]():
+		return name == "RoomLinkDigest" || name == "ExplicitRepliesOnly"
+	case reflect.TypeFor[store.GitHubMutationRecord]():
+		return name == "ProvenanceJSON"
+	default:
+		return false
+	}
 }
 
 func setReceiptSequence(node any, v reflect.Value) error {

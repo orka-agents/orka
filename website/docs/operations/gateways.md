@@ -118,8 +118,8 @@ Do not send the same text with a new ID. The Task result still exists and
 remains visible to readers with access to that Task.
 
 Upgrade storage and drain old writers before using the setting. Check that all
-controllers understand storage contract 21 and wire revision 15. Back up SQLite
-before opening it with schema version 12. Downgrading a controller alone cannot
+controllers understand storage contract 21 and wire revision 15 or later. Back up SQLite
+before upgrading it to schema version 12 or later. Downgrading a controller alone cannot
 undo a database migration.
 
 ## Task and Session access
@@ -258,7 +258,9 @@ A binary-only rollback requires the prior release to support the retained SQLite
 
 :::danger[A controller that starts is not a controller that is safe]
 Use a controller release that supports the restored database layout and Kubernetes
-resources. This release provides no SQLite schema conversion in either direction.
+resources. SQLite upgrades are forward-only: Orka cannot convert a database back to an
+older layout. If monitors answer `ask` comments, also follow
+[Restore an earlier SQLite snapshot](upgrading.md#restore-ask-replies).
 :::
 
 ## Cleanup

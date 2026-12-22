@@ -242,6 +242,11 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	if task == nil || task.UID == "" || task.Generation < 1 {
 		return nil, errors.New("task UID and positive spec generation are required for execution binding")
 	}
+	if _, gated := task.Annotations[repositoryMonitorAnnotationAskReplyPolicy]; gated {
+		if reason := repositoryMonitorAskRuntimeReason(task, agent); reason != "" {
+			return nil, permanentACPAgentConfiguration(errors.New(reason))
+		}
+	}
 	teammate, err := acpTeammateTaskIdentity(task)
 	if err != nil {
 		return nil, err
