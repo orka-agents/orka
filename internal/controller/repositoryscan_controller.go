@@ -190,13 +190,18 @@ func (r *RepositoryScanReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 	if done, err := r.reconcileScanRunIdentity(ctx, scan); err != nil || done {
-		if err == nil && scan.DeletionTimestamp.IsZero() {
-			if ingestErr := r.ingestFindingActionTasks(ctx, scan); ingestErr != nil {
-				logger.Error(ingestErr, "failed to ingest finding action tasks while retiring scan run")
-				return ctrl.Result{}, ingestErr
-			}
+		if err != nil || !scan.DeletionTimestamp.IsZero() {
+			return ctrl.Result{RequeueAfter: time.Second}, err
 		}
-		return ctrl.Result{RequeueAfter: time.Second}, err
+		ingested, err := r.ingestFindingActionTasks(ctx, scan)
+		if err != nil {
+			logger.Error(err, "failed to ingest finding action tasks while retiring scan run")
+			return ctrl.Result{}, err
+		}
+		if ingested {
+			return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+		}
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	if scan.Status.Phase == "" {
@@ -2251,38 +2256,39 @@ func failedFirstReviewAttempt(task *corev1alpha1.Task) bool {
 		task.Status.Phase == corev1alpha1.TaskPhaseFailed && taskSecurityStage(task) == security.StageReview
 }
 
-func (r *RepositoryScanReconciler) ingestFindingActionTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan) error {
+func (r *RepositoryScanReconciler) ingestFindingActionTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan) (bool, error) {
 	if r.SecurityStore == nil {
-		return nil
+		return false, nil
 	}
 
 	tasks, err := r.listCurrentScanTasks(ctx, scan, "")
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	slices.SortFunc(tasks.Items, compareScanTasksForIngestion)
 
+	ingested := false
 	for i := range tasks.Items {
 		task := &tasks.Items[i]
-		stage := taskSecurityStage(task)
 		if !task.Status.Phase.IsTerminal() || task.Status.Phase == corev1alpha1.TaskPhaseCancelled {
 			continue
 		}
-		if stage == security.StagePatch {
-			if err := r.ingestPatchTask(ctx, scan, task); err != nil {
-				return err
-			}
+		switch taskSecurityStage(task) {
+		case security.StagePatch:
+			err = r.ingestPatchTask(ctx, scan, task)
+		case security.StageValidation:
+			err = r.ingestValidationTask(ctx, scan, task)
+		default:
 			continue
 		}
-		if stage == security.StageValidation {
-			if err := r.ingestValidationTask(ctx, scan, task); err != nil {
-				return err
-			}
+		if err != nil {
+			return ingested, err
 		}
+		ingested = true
 	}
 
-	return nil
+	return ingested, nil
 }
 
 func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan) error {

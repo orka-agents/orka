@@ -1453,8 +1453,9 @@ func TestRepositoryScanReconcileIngestsValidationDuringStaleRunRetirement(t *tes
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(scan).
 		WithObjects(scan, stuckReview, failedValidation, repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name)).Build()
 	r := &RepositoryScanReconciler{Client: cl, APIReader: cl, Scheme: scheme, SecurityStore: db, ResultStore: db}
-	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(scan)})
+	result, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(scan)})
 	require.NoError(t, err)
+	require.Equal(t, 15*time.Second, result.RequeueAfter)
 	updated, err := db.GetFinding(ctx, scan.Namespace, finding.ID)
 	require.NoError(t, err)
 	require.Equal(t, findingValidationStatusError, updated.ValidationStatus)

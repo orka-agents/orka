@@ -1,10 +1,14 @@
 package controller
 
 import (
+	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -12,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
@@ -255,6 +260,81 @@ func TestACPDispatcherSettlesDeletedTaskWithRetiredRuntimeSession(t *testing.T) 
 				t.Fatalf("Task deletion ready = %t, err %v; want finalizer released", ready, err)
 			}
 		})
+	}
+}
+
+func TestACPDispatcherResumesInterruptedDeletedTaskCompletion(t *testing.T) {
+	t.Parallel()
+	fixture := newACPRecoveryFixtureWithBinding(t, store.PromptExecutionSettling, &attemptRuntimeBinding{
+		RuntimeInstanceID: acpRecoveryRuntimeInstanceID, SessionUID: acpRecoveryRuntimeSessionUID, SessionGeneration: 1,
+	})
+	defer fixture.close(t)
+	ctx := fixture.ctx
+	task := configureRecoveryJournalIdentity(t, fixture)
+	if err := fixture.controlStore.SaveResult(ctx, task.Namespace, task.Name, []byte("exact recovered result")); err != nil {
+		t.Fatal(err)
+	}
+	appendRecoveryPromptTerminal(t, fixture, task, harnessv2.EventCompleted, false)
+	deleteACPOutageTestTask(t, fixture, func(task *corev1alpha1.Task) {
+		digest, err := taskScopedRuntimeSessionCleanupDigest(
+			task.UID, task.Status.Execution.Attempt, acpRecoveryRuntimeInstanceID, acpRecoveryRuntimeSessionUID, 1,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task.Status.Execution.RuntimeSessionCleanupDigest = digest
+	})
+
+	rawClient, ok := fixture.kubeClient.(client.WithWatch)
+	if !ok {
+		t.Fatal("recovery fake client does not implement client.WithWatch")
+	}
+	injectedErr := errors.New("injected result-reference patch failure")
+	var resultReferencePatches atomic.Int32
+	fixture.dispatcher.Client = interceptor.NewClient(rawClient, interceptor.Funcs{
+		SubResourcePatch: func(
+			ctx context.Context, c client.Client, subresource string, obj client.Object, patch client.Patch,
+			opts ...client.SubResourcePatchOption,
+		) error {
+			task, isTask := obj.(*corev1alpha1.Task)
+			if isTask && task.Status.ResultRef != nil && task.Status.ResultRef.Available && resultReferencePatches.Add(1) == 1 {
+				return injectedErr
+			}
+			return c.SubResource(subresource).Patch(ctx, obj, patch, opts...)
+		},
+	})
+	if err := fixture.dispatcher.recoverStaleAttempts(ctx); !errors.Is(err, injectedErr) {
+		t.Fatalf("first recovery error = %v, want injected result-reference failure", err)
+	}
+	attempt, err := fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt.ExecutionState != store.PromptExecutionSucceeded || attempt.DeliveryState != store.PromptDeliveryValidating {
+		t.Fatalf("interrupted attempt = %s/%s, want Succeeded/Validating", attempt.ExecutionState, attempt.DeliveryState)
+	}
+
+	recoverAndSettleACPOutageTestTask(t, fixture)
+
+	attempt, err = fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt.DeliveryState != store.PromptDeliveryConflict {
+		t.Fatalf("recovered delivery = %s, want %s", attempt.DeliveryState, store.PromptDeliveryConflict)
+	}
+	projector := &ACPOutboxProjector{
+		Client: rawClient, Store: fixture.controlStore, Epochs: fixture.dispatcher.Epochs, WorkerID: "interrupted-outage-test",
+	}
+	if err := projector.projectOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := rawClient.Get(ctx, client.ObjectKeyFromObject(task), task); err != nil {
+		t.Fatal(err)
+	}
+	reconciler := &TaskReconciler{Client: rawClient, DurableControlStore: fixture.controlStore}
+	if ready, err := reconciler.acpTaskDeletionReady(ctx, task); err != nil || !ready {
+		t.Fatalf("Task deletion ready = %t, err %v; want finalizer released", ready, err)
 	}
 }
 
