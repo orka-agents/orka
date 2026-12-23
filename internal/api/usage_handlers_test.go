@@ -509,6 +509,11 @@ func TestUsageWorkerRecordsUseAuthenticatedTaskIdentity(t *testing.T) {
 	response := doJSONRequest(t, app, "/internal/v1/events/default/task/owned-task", body)
 	require.Equal(t, http.StatusForbidden, response.StatusCode)
 	require.NoError(t, response.Body.Close())
+	body["type"] = events.ExecutionEventTypeApprovalRequested
+	body["content"] = map[string]any{"approvalID": "forged", "action": "deploy", "parked": true}
+	response = doJSONRequest(t, app, "/internal/v1/events/default/task/owned-task", body)
+	require.Equal(t, http.StatusForbidden, response.StatusCode)
+	require.NoError(t, response.Body.Close())
 }
 
 func TestUsageWorkerRejectsCacheBreakdownsExceedingInput(t *testing.T) {

@@ -908,7 +908,7 @@ func attentionApprovalDecidable(task *corev1alpha1.Task, approval approvals.Appr
 			return "", false
 		}
 		return AttentionApprovalSourceBrokered, true
-	case parkedWait || approval.Action == taskwait.ParkedApprovalAction:
+	case parkedWait || approval.Parked:
 		if !taskwait.AcceptsApprovalDecision(task, approval.ID) {
 			return "", false
 		}
