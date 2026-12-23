@@ -2167,7 +2167,7 @@ func (r *RepositoryScanReconciler) progressScanRunAfterMapper(ctx context.Contex
 			return false, err
 		}
 		metrics.RecordSecurityScanRun(run.Mode, run.Phase)
-		if err := r.updateNoopScanStatus(ctx, scan, run); err != nil {
+		if err := r.publishScanRunStatus(ctx, scan, run); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -2184,45 +2184,11 @@ func (r *RepositoryScanReconciler) progressScanRunAfterMapper(ctx context.Contex
 		return false, err
 	}
 	metrics.RecordSecurityScanRun(run.Mode, run.Phase)
-	if err := r.updateNoopScanStatus(ctx, scan, run); err != nil {
+	if err := r.publishScanRunStatus(ctx, scan, run); err != nil {
 		return false, err
 	}
 
 	return true, nil
-}
-
-func (r *RepositoryScanReconciler) updateNoopScanStatus(ctx context.Context, scan *corev1alpha1.RepositoryScan, run *store.ScanRun) error {
-	counts, err := r.SecurityStore.GetFindingCounts(ctx, scan.Namespace, scan.Name)
-	if err != nil {
-		return err
-	}
-
-	var threatModelVersion int64
-	if model, err := r.SecurityStore.GetLatestThreatModel(ctx, scan.Namespace, scan.Name); err == nil {
-		threatModelVersion = model.Version
-	}
-
-	return r.updateStatusWithRetry(ctx, scan, func(s *corev1alpha1.RepositoryScan) {
-		s.Status.Phase = repositoryScanPhaseReady
-		s.Status.LastScanID = run.ID
-		s.Status.LastScanTaskName = run.TaskName
-		s.Status.LastObservedHeadSHA = run.HeadCommit
-		s.Status.LastProcessedCommit = run.HeadCommit
-		s.Status.ThreatModelVersion = threatModelVersion
-		s.Status.FindingCounts = corev1alpha1.FindingCountsStatus{
-			Total:    counts.Total,
-			Critical: counts.Critical,
-			High:     counts.High,
-			Medium:   counts.Medium,
-			Low:      counts.Low,
-		}
-		if run.CompletedAt != nil {
-			completedAt := &metav1.Time{Time: *run.CompletedAt}
-			s.Status.LastScanAt = completedAt
-			s.Status.LastSuccessfulScanAt = completedAt
-		}
-		meta.SetStatusCondition(&s.Status.Conditions, readyCondition(s.Generation, metav1.ConditionTrue, "ScanSucceeded", repositoryScanConditionMessage(run.Summary, "scan completed successfully")))
-	})
 }
 
 func needsNoopScanSummary(summary string) bool {

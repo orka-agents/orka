@@ -147,7 +147,7 @@ func TestBuildKeepsTaskEnvOutOfTheWorkspaceInitContainer(t *testing.T) {
 		GitRepo:           "https://github.com/example/repo",
 		ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "my-git-creds"},
 	}
-	job, err := setupJobBuilder().Build(context.Background(), task, nil, nil)
+	job, err := setupJobBuilderWithTokens(t, "my-git-creds").Build(context.Background(), task, nil, nil)
 	if err != nil {
 		t.Fatalf("Build() error = %v", err)
 	}

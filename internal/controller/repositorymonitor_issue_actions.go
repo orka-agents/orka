@@ -1308,7 +1308,7 @@ func repositoryMonitorIssueFailedTaskSummary(actionKind string, task *corev1alph
 
 func taskEndedAtItsTimeout(task *corev1alpha1.Task, message string) (timedOut, started bool) {
 	if task != nil && task.Status.Execution != nil {
-		return task.Status.Execution.Reason == corev1alpha1.TaskExecutionReason(acpTaskTimeoutReason), task.Status.Execution.RuntimeInstanceID != ""
+		return task.Status.Execution.Reason == corev1alpha1.TaskExecutionReason(acpTaskTimeoutReason), task.Status.StartTime != nil
 	}
 	return strings.HasPrefix(message, taskTimedOutMessage), true
 }

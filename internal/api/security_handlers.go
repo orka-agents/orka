@@ -1730,7 +1730,9 @@ func (h *Handlers) ReopenSecurityFinding(c fiber.Ctx) error {
 }
 
 func (h *Handlers) reopenedFindingState(ctx context.Context, finding *store.Finding) (string, error) {
-	if finding.State != findingStateDismissed {
+	switch finding.State {
+	case findingStateDismissed, findingStatePatchPending, findingStatePatchReady, findingStatePROpen:
+	default:
 		return findingStateOpen, nil
 	}
 	if finding.PatchProposalID != "" {

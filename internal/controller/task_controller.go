@@ -1737,7 +1737,10 @@ func resolvedApprovalBlocksExecution(approval approvals.ResolvedApproval) bool {
 	return status != "" && status != approvals.StatusApproved
 }
 
-const missingToolPolicyGrace = 2 * time.Minute
+const (
+	missingToolPolicyGrace          = 2 * time.Minute
+	missingWorkspaceCredentialGrace = 2 * time.Minute
+)
 
 func (r *TaskReconciler) boundMissingToolPolicy(ctx context.Context, task *corev1alpha1.Task, err error) (ctrl.Result, bool, error) {
 	if !apierrors.IsNotFound(err) {
@@ -2052,6 +2055,10 @@ func (r *TaskReconciler) handleTaskJobBuildError(ctx context.Context, task *core
 	if errors.Is(err, ErrAgentCodeExecSettingsUnavailable) {
 		log.Error(err, "failed to read the Agent code_exec settings; retrying dispatch")
 		return ctrl.Result{}, err
+	}
+	if errors.Is(err, errWorkspaceCredentialMissing) && time.Since(task.CreationTimestamp.Time) < missingWorkspaceCredentialGrace {
+		log.Info("the workspace credential does not exist yet; retrying dispatch", "error", err.Error())
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 	if errors.Is(err, errWorkspaceCredentialUnavailable) {
 		log.Error(err, "failed to read the workspace credential; retrying dispatch")

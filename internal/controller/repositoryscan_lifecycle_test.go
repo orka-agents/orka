@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -120,6 +121,23 @@ func TestSuspendedScanStatusSettlesAndResumes(t *testing.T) {
 	resumed := f.reconcile(t)
 	require.Equal(t, repositoryScanPhaseReady, resumed.Status.Phase)
 	require.Equal(t, f.run.ID, resumed.Status.LastScanID)
+}
+
+func TestSuspendedScanStaysSuspendedWhenItsRunHasNothingToReview(t *testing.T) {
+	for _, skipped := range []int{0, 2} {
+		f := newScanLifecycleFixture(t, corev1alpha1.TaskPhaseRunning, func(s *corev1alpha1.RepositoryScanSpec) { s.Suspend = new(true) })
+		f.run.Mode, f.run.SliceCount, f.run.SkippedSliceCount = scanModeIncremental, skipped, skipped
+		scan := f.reconcile(t)
+		progressed, err := f.r.progressScanRunAfterMapper(t.Context(), scan, f.run)
+		require.NoError(t, err)
+		require.True(t, progressed)
+		require.Equal(t, scanRunPhaseSucceeded, f.run.Phase)
+		current := &corev1alpha1.RepositoryScan{}
+		require.NoError(t, f.r.Get(t.Context(), client.ObjectKeyFromObject(scan), current))
+		require.Equal(t, repositoryScanPhaseSuspended, current.Status.Phase)
+		require.True(t, meta.IsStatusConditionFalse(current.Status.Conditions, readyConditionType))
+		require.NotNil(t, current.Status.LastSuccessfulScanAt)
+	}
 }
 
 func TestPatchTaskSettlesItsFindingAfterARescan(t *testing.T) {

@@ -438,3 +438,25 @@ func taskJobIdentityFixture() *corev1alpha1.Task {
 		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
 	}
 }
+
+func TestMissingWorkspaceCredentialIsRetriedBeforeItFailsTheTask(t *testing.T) {
+	t.Parallel()
+	for age, want := range map[time.Duration]corev1alpha1.TaskPhase{
+		0: corev1alpha1.TaskPhasePending, 2 * missingWorkspaceCredentialGrace: corev1alpha1.TaskPhaseFailed,
+	} {
+		task := taskJobIdentityFixture()
+		task.CreationTimestamp = metav1.NewTime(time.Now().Add(-age))
+		task.Status.Phase = corev1alpha1.TaskPhasePending
+		r := newUnitReconciler(newTestScheme(), task)
+		task.Spec.Workspace = &corev1alpha1.WorkspaceConfig{GitRepo: "https://github.com/example/repo",
+			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "git"}}
+		_, buildErr := r.JobBuilder.Build(t.Context(), task, nil, nil)
+		require.ErrorIs(t, buildErr, errWorkspaceCredentialMissing)
+		result, err := r.handleTaskJobBuildError(t.Context(), task, buildErr)
+		require.NoError(t, err)
+		require.Equal(t, want, task.Status.Phase)
+		if want == corev1alpha1.TaskPhasePending {
+			require.Positive(t, result.RequeueAfter)
+		}
+	}
+}

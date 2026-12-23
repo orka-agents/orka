@@ -2,19 +2,16 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base32"
 	"encoding/json"
 	"strings"
 	"time"
+
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
 const (
 	GatewaySessionCleanupOperationPrefix = "gateway-retention-v1-"
-	GatewayRoomSessionPrefix             = "gateway-room-v1-"
-
-	gatewaySessionSuccessorPrefix = "gateway-"
-	maxGatewaySessionNameLength   = 63
+	GatewayRoomSessionPrefix             = storagev1.GatewayRoomSessionPrefix
 )
 
 type GatewaySessionCleanupStore interface {
@@ -34,12 +31,5 @@ func GatewaySessionCleanupOperation(namespace, sessionName, sessionUID, gatewayU
 }
 
 func GatewaySessionSuccessorName(namespace, logicalName, operationDigest string) string {
-	encoded, _ := json.Marshal([]string{"orka.gateway.session-continuation.v1", namespace, logicalName, operationDigest})
-	digest := sha256.Sum256(encoded)
-	prefix := gatewaySessionSuccessorPrefix
-	if strings.HasPrefix(logicalName, GatewayRoomSessionPrefix) {
-		prefix = GatewayRoomSessionPrefix
-	}
-	name := prefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest[:]))
-	return name[:min(len(name), maxGatewaySessionNameLength)]
+	return storagev1.GatewaySessionSuccessorName(namespace, logicalName, operationDigest)
 }

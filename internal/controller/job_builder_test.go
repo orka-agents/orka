@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -122,6 +123,18 @@ func setupJobBuilder() *JobBuilder {
 	b := NewJobBuilder(fakeClient)
 	b.ControllerURL = testControllerURL
 	b.ControllerMode = executionmode.HarnessV2
+	return b
+}
+
+func setupJobBuilderWithTokens(t *testing.T, secretNames ...string) *JobBuilder {
+	t.Helper()
+	b := setupJobBuilder()
+	for _, name := range secretNames {
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: defaultNS}, Data: map[string][]byte{"token": []byte("value")}}
+		if err := b.Create(t.Context(), secret); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return b
 }
 
@@ -1747,7 +1760,7 @@ func hasAgentEnvFromSecret(envFrom []corev1.EnvFromSource) bool {
 func TestJobBuilder_Build_ContainerTask_GitSecretVolume_DirectMountOptIn(t *testing.T) {
 	t.Setenv(directGitCredentialsEnvVar, "true")
 
-	builder := setupJobBuilder()
+	builder := setupJobBuilderWithTokens(t, "my-git-creds")
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "container-task",
@@ -1792,7 +1805,8 @@ func TestJobBuilderProjectsTheKeyThatHoldsTheWorkspaceToken(t *testing.T) {
 		{name: "password", reference: "token", data: map[string][]byte{"password": []byte("value")}, want: "password"},
 		{name: "environment name", data: map[string][]byte{"GITHUB_TOKEN": []byte("value")}, want: "GITHUB_TOKEN"},
 		{name: "named key", reference: "deploy", data: map[string][]byte{"password": []byte("value")}, want: "deploy"},
-		{name: "missing Secret", want: "token"},
+		{name: "missing Secret"},
+		{name: "Secret without a token", data: map[string][]byte{"username": []byte("value")}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			objects := fake.NewClientBuilder().WithScheme(scheme)
@@ -1804,10 +1818,24 @@ func TestJobBuilderProjectsTheKeyThatHoldsTheWorkspaceToken(t *testing.T) {
 				Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Image: testBusyboxImage, Workspace: &corev1alpha1.WorkspaceConfig{
 					GitRepo: "https://github.com/example/repo", ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "git", Key: tt.reference}}}}
 			job, err := builder.Build(t.Context(), task, nil, nil)
+			if tt.want == "" {
+				if !errors.Is(err, errWorkspaceCredentialMissing) {
+					t.Fatalf("Build() error = %v, want a missing credential", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("Build() error = %v", err)
 			}
 			requireWorkspaceCredentialProjection(t, job.Spec.Template.Spec.Volumes, "git-read-credentials", "git", tt.want)
+			builder.Client = fake.NewClientBuilder().WithScheme(scheme).Build()
+			rendered, err := builder.BuildWithOptions(t.Context(), task, nil, nil, JobBuildOptions{DispatchedJob: job})
+			if err != nil {
+				t.Fatalf("BuildWithOptions() for a dispatched Job error = %v", err)
+			}
+			if !reflect.DeepEqual(rendered.Spec, job.Spec) {
+				t.Fatal("a dispatched Job was rendered differently after its Secret changed")
+			}
 		})
 	}
 }
@@ -1875,7 +1903,7 @@ func TestJobBuilder_Build_UntrustedContainerTask_DirectSecretsDisabledByDefault(
 }
 
 func TestJobBuilder_Build_ContainerTask_Workspace(t *testing.T) {
-	builder := setupJobBuilder()
+	builder := setupJobBuilderWithTokens(t, "git-credentials")
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "container-task",
@@ -1968,7 +1996,7 @@ func TestJobBuilder_Build_ContainerTask_CustomImagePushBranchFailsClosed(t *test
 }
 
 func TestJobBuilder_Build_ContainerTask_ManagedPushBranchAccepted(t *testing.T) {
-	builder := setupJobBuilder()
+	builder := setupJobBuilderWithTokens(t, "source-read", "publication-write")
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "managed-container-publish", Namespace: defaultNS},
 		Spec: corev1alpha1.TaskSpec{

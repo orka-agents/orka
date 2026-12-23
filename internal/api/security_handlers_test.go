@@ -2410,6 +2410,16 @@ func TestSecurityFindingMutationsResolveCanonicalAlias(t *testing.T) {
 			finding, err = handlers.securityStore.GetFinding(t.Context(), "demo", finding.ID)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, finding.State)
+
+			if tt.state != findingStateDismissed {
+				return
+			}
+			resp, err = app.Test(httptest.NewRequest(http.MethodPost, "/security/findings/finding-1/reopen?namespace=demo", nil))
+			require.NoError(t, err)
+			require.Equal(t, http.StatusNoContent, resp.StatusCode)
+			finding, err = handlers.securityStore.GetFinding(t.Context(), "demo", finding.ID)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, finding.State, "a repeated reopen changed the state")
 		})
 	}
 

@@ -424,8 +424,8 @@ the observable parts.
   run. `UpdateScanRun` never changes it. A run created without one keeps the
   request digest it had.
   A Gateway Session that continues a reclaimed one must be named by
-  `store.GatewaySessionSuccessorName`, because the checked reply route derives
-  the same name to prove the continuation. Room Sessions keep their
+  `GatewaySessionSuccessorName` in `pkg/storage/v1`, because the checked reply
+  route derives the same name to prove the continuation. Room Sessions keep their
   `gateway-room-v1-` prefix.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
