@@ -2523,11 +2523,13 @@ func (r *TaskReconciler) taskJobSucceededBy(ctx context.Context, task *corev1alp
 	return !autonomous && err == nil, err
 }
 
+const taskTimedOutMessage = "task timed out"
+
 func timedOutTaskMessage(task *corev1alpha1.Task) string {
 	if strings.HasPrefix(task.Status.Message, podWaitingMessagePrefix) {
-		return "task timed out; " + task.Status.Message
+		return taskTimedOutMessage + "; " + task.Status.Message
 	}
-	return "task timed out"
+	return taskTimedOutMessage
 }
 
 func podWaitingForMountInitialization(pod *corev1.Pod) bool {
@@ -5539,7 +5541,7 @@ func (r *TaskReconciler) taskIsLinkedContinuation(ctx context.Context, task *cor
 func withoutParkedApprovals(pending []approvals.Approval) []approvals.Approval {
 	kept := pending[:0]
 	for _, approval := range pending {
-		if approval.Binding == nil && approval.Action == taskwait.ParkedApprovalAction {
+		if approval.Parked {
 			continue
 		}
 		kept = append(kept, approval)

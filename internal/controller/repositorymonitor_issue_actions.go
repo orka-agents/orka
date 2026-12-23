@@ -1291,7 +1291,10 @@ func repositoryMonitorIssueFailedTaskSummary(actionKind string, task *corev1alph
 		message = strings.TrimSpace(task.Status.Message)
 		name = task.Name
 	}
-	if strings.Contains(strings.ToLower(message), "timed out") {
+	if timedOut, started := taskEndedAtItsTimeout(task, message); timedOut {
+		if !started {
+			return fmt.Sprintf("Task `%s` timed out while it was waiting to start.", name)
+		}
 		if actionKind == repositoryMonitorIssueActionImplementation {
 			return fmt.Sprintf("Implementation task `%s` timed out before producing a patch. This issue may need decomposition into smaller tracer-bullet issues.", name)
 		}
@@ -1301,6 +1304,13 @@ func repositoryMonitorIssueFailedTaskSummary(actionKind string, task *corev1alph
 		return fmt.Sprintf("Task `%s` produced changes that were rejected before publication: %s.", name, guidance)
 	}
 	return fmt.Sprintf("Task `%s` ended in phase %s without producing a valid result.", name, phase)
+}
+
+func taskEndedAtItsTimeout(task *corev1alpha1.Task, message string) (timedOut, started bool) {
+	if task != nil && task.Status.Execution != nil {
+		return task.Status.Execution.Reason == corev1alpha1.TaskExecutionReason(acpTaskTimeoutReason), task.Status.Execution.RuntimeInstanceID != ""
+	}
+	return strings.HasPrefix(message, taskTimedOutMessage), true
 }
 
 func repositoryMonitorWorkspaceValidationGuidance(task *corev1alpha1.Task) string {
