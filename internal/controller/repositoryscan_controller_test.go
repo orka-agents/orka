@@ -7356,59 +7356,103 @@ func TestEnqueueAutoValidationTasksHonorsRunCapAcrossExistingTasks(t *testing.T)
 	}
 }
 
-func TestEnqueueAutoValidationTasksSkipsTerminalValidationStatuses(t *testing.T) {
+func TestEnqueueAutoValidationTasksSkipsSettledCurrentRunValidations(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	scan := &corev1alpha1.RepositoryScan{
-		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
-		ObjectMeta: metav1.ObjectMeta{Name: "gatekeeper", Namespace: defaultNS, UID: types.UID("scan-uid")},
-		Spec: corev1alpha1.RepositoryScanSpec{
-			RepoURL:          "https://github.com/open-policy-agent/gatekeeper",
-			Branch:           "master",
-			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "scan-reviewer"},
-			ValidationMode:   "full",
-		},
-	}
-	existing := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      security.AutoValidationTaskName(scan.Name, "fnd_err", "scan_run"),
-			Namespace: defaultNS,
-			Labels: map[string]string{
-				labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
-				labels.LabelSecurityStage:     security.StageValidation,
-				labels.LabelSecurityScanID:    "scan_run",
-				labels.LabelSecurityFindingID: "fnd_err",
-			},
-		},
-		Spec: corev1alpha1.TaskSpec{
-			Type:   corev1alpha1.TaskTypeAgent,
-			Prompt: "older-prompt-before-controller-upgrade",
-		},
-	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, existing)...).Build()
-	reconciler := &RepositoryScanReconciler{Client: cl, Scheme: scheme}
-	findings := []*storepkg.Finding{
-		{ID: "fnd_err", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run", Severity: "high", Confidence: "high", ValidationStatus: findingValidationStatusError},
-		{ID: "fnd_fail", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run", Severity: "high", Confidence: "high", ValidationStatus: findingValidationStatusFailed},
-		{ID: "fnd_skip", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run", Severity: "high", Confidence: "high", ValidationStatus: findingValidationStatusSkipped},
-	}
-	if err := reconciler.enqueueAutoValidationTasks(ctx, scan, findings); err != nil {
-		t.Fatalf("enqueueAutoValidationTasks() error = %v, want nil when findings already reached terminal validation status", err)
+	for _, status := range []string{findingValidationStatusFailed, findingValidationStatusSkipped, findingValidationStatusError} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			scan, scheme := autoValidationTestScan(t)
+			existing := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      security.AutoValidationTaskName(scan.Name, "fnd_settled", "scan_run"),
+					Namespace: defaultNS,
+					Labels: map[string]string{
+						labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
+						labels.LabelSecurityStage:     security.StageValidation,
+						labels.LabelSecurityScanID:    "scan_run",
+						labels.LabelSecurityFindingID: "fnd_settled",
+					},
+				},
+				Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Prompt: "older-prompt-before-controller-upgrade"},
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(
+				scan, repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name), existing)...).Build()
+			reconciler := &RepositoryScanReconciler{Client: cl, Scheme: scheme}
+			finding := &storepkg.Finding{
+				ID: "fnd_settled", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run",
+				Severity: "high", Confidence: "high", ValidationStatus: status,
+			}
+			if err := reconciler.enqueueAutoValidationTasks(ctx, scan, []*storepkg.Finding{finding}); err != nil {
+				t.Fatalf("enqueueAutoValidationTasks() error = %v, want settled validation left alone", err)
+			}
+			if finding.ValidationStatus != status {
+				t.Fatalf("validation status = %q, want %q", finding.ValidationStatus, status)
+			}
+		})
 	}
 }
 
-func TestEnqueueAutoValidationTasksRetriesPriorRunValidationError(t *testing.T) {
+func TestEnqueueAutoValidationTasksRevalidatesPriorRunOutcomes(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	for _, status := range []string{findingValidationStatusFailed, findingValidationStatusSkipped, findingValidationStatusError} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			scan, scheme := autoValidationTestScan(t)
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(
+				scan, repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name))...).Build()
+			securityStore := setupControllerSQLiteStore(t)
+			prior := &storepkg.Finding{
+				ID: "fnd_prior", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior",
+				Fingerprint: "prior-finding", Title: "Prior finding", Severity: "high", Confidence: "high",
+				CommitSHA: strings.Repeat("1", 40), State: findingStateOpen,
+				ValidationStatus: status, ValidationJSON: fmt.Sprintf(`{"status":%q}`, status),
+			}
+			if err := securityStore.UpsertFinding(ctx, prior); err != nil {
+				t.Fatalf("UpsertFinding() error = %v", err)
+			}
+			reconciler := &RepositoryScanReconciler{Client: cl, Scheme: scheme, SecurityStore: securityStore}
+			current := *prior
+			current.ScanRunID = "scan_current"
+			current.CommitSHA = strings.Repeat("2", 40)
+			current.ValidationStatus = "unvalidated"
+			current.ValidationJSON = ""
+			if err := reconciler.mergeExistingFinding(ctx, scan, &current); err != nil {
+				t.Fatalf("mergeExistingFinding() error = %v", err)
+			}
+			if err := securityStore.UpsertObservedFinding(ctx, &current); err != nil {
+				t.Fatalf("UpsertObservedFinding() error = %v", err)
+			}
+			observed, err := securityStore.GetFinding(ctx, defaultNS, current.ID)
+			if err != nil {
+				t.Fatalf("GetFinding() error = %v", err)
+			}
+			if err := reconciler.enqueueAutoValidationTasks(ctx, scan, []*storepkg.Finding{observed}); err != nil {
+				t.Fatalf("enqueueAutoValidationTasks() error = %v", err)
+			}
+			var tasks corev1alpha1.TaskList
+			if err := cl.List(ctx, &tasks, client.InNamespace(defaultNS)); err != nil {
+				t.Fatalf("List(Task) error = %v", err)
+			}
+			if len(tasks.Items) != 1 || tasks.Items[0].Labels[labels.LabelSecurityScanID] != current.ScanRunID {
+				t.Fatalf("validation tasks = %#v, want one task for %s", tasks.Items, current.ScanRunID)
+			}
+			stored, err := securityStore.GetFinding(ctx, defaultNS, current.ID)
+			if err != nil || stored.ValidationStatus != findingValidationStatusPending {
+				t.Fatalf("finding = %#v, err %v, want validation pending for the current run", stored, err)
+			}
+		})
+	}
+}
+
+func autoValidationTestScan(t *testing.T) (*corev1alpha1.RepositoryScan, *runtime.Scheme) {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
 	}
-	scan := &corev1alpha1.RepositoryScan{
+	return &corev1alpha1.RepositoryScan{
 		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
 		ObjectMeta: metav1.ObjectMeta{Name: "gatekeeper", Namespace: defaultNS, UID: types.UID("scan-uid")},
 		Spec: corev1alpha1.RepositoryScanSpec{
@@ -7417,58 +7461,7 @@ func TestEnqueueAutoValidationTasksRetriesPriorRunValidationError(t *testing.T) 
 			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "scan-reviewer"},
 			ValidationMode:   validationModeFull,
 		},
-	}
-	analysisAgent := repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name)
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, analysisAgent)...).Build()
-	securityStore := setupControllerSQLiteStore(t)
-	priorFinding := &storepkg.Finding{
-		ID:               "fnd_errored",
-		Namespace:        defaultNS,
-		RepositoryScan:   scan.Name,
-		ScanRunID:        "scan_prior",
-		Fingerprint:      "errored-finding",
-		Title:            "Errored finding",
-		Severity:         "high",
-		Confidence:       "high",
-		ValidationStatus: findingValidationStatusError,
-		ValidationJSON:   `{"status":"error","summary":"upstream 502"}`,
-		State:            findingStateOpen,
-	}
-	if err := securityStore.UpsertFinding(ctx, priorFinding); err != nil {
-		t.Fatalf("UpsertFinding() error = %v", err)
-	}
-	reconciler := &RepositoryScanReconciler{Client: cl, Scheme: scheme, SecurityStore: securityStore}
-	current := *priorFinding
-	current.ScanRunID = "scan_current"
-	current.ValidationStatus = "unvalidated"
-	current.ValidationJSON = ""
-	if err := reconciler.mergeExistingFinding(ctx, scan, &current); err != nil {
-		t.Fatalf("mergeExistingFinding() error = %v", err)
-	}
-	if err := securityStore.UpsertObservedFinding(ctx, &current); err != nil {
-		t.Fatalf("UpsertObservedFinding() error = %v", err)
-	}
-	if current.ValidationStatus != "unvalidated" || current.ValidationJSON != "" {
-		t.Fatalf("current validation = %q/%q, want prior error reset for new scan run", current.ValidationStatus, current.ValidationJSON)
-	}
-	observed, err := securityStore.GetFinding(ctx, defaultNS, current.ID)
-	if err != nil || observed.ScanRunID != current.ScanRunID || observed.ValidationStatus != "unvalidated" || observed.ValidationJSON != "" {
-		t.Fatalf("observed finding = %#v, err %v, want current occurrence unvalidated", observed, err)
-	}
-	if err := reconciler.enqueueAutoValidationTasks(ctx, scan, []*storepkg.Finding{&current}); err != nil {
-		t.Fatalf("enqueueAutoValidationTasks() error = %v", err)
-	}
-	var tasks corev1alpha1.TaskList
-	if err := cl.List(ctx, &tasks, client.InNamespace(defaultNS)); err != nil {
-		t.Fatalf("List(Task) error = %v", err)
-	}
-	if len(tasks.Items) != 1 || tasks.Items[0].Labels[labels.LabelSecurityScanID] != current.ScanRunID {
-		t.Fatalf("validation tasks = %#v, want one task for %s", tasks.Items, current.ScanRunID)
-	}
-	stored, err := securityStore.GetFinding(ctx, defaultNS, current.ID)
-	if err != nil || stored.ValidationStatus != findingValidationStatusPending {
-		t.Fatalf("finding = %#v, err %v, want validation pending after re-enqueue", stored, err)
-	}
+	}, scheme
 }
 
 func TestRepositoryScanPolicyDigestDriftFailsReviewTaskCreation(t *testing.T) {
