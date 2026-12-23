@@ -97,3 +97,63 @@ func TestRepositoryMonitorDeliveredImplementationRetriesATemporaryStorageRefusal
 		t.Fatalf("finishIssueImplementation under a definite failure = %q, %q, %v; want blocked", phase, reason, err)
 	}
 }
+
+func TestRepositoryMonitorDeliveredImplementationExitsFinalizeTheJob(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	remoteBefore := "base-sha"
+	for _, test := range []struct {
+		name      string
+		artifacts func(store.ArtifactStore) store.ArtifactStore
+		branch    string
+		reason    string
+	}{
+		{"delivery branch mismatch", func(s store.ArtifactStore) store.ArtifactStore { return s }, "orka/other", "implementation_delivery_branch_mismatch"},
+		{"artifact store missing", func(store.ArtifactStore) store.ArtifactStore { return nil }, "orka/issue-58", "artifact_store_missing"},
+		{"patch summary save failure", func(s store.ArtifactStore) store.ArtifactStore {
+			return unacceptedArtifactStore{ArtifactStore: s, err: errors.New("disk full")}
+		}, "orka/issue-58", "patch_summary_artifact_save_failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			monitorStore := setupControllerSQLiteStore(t)
+			monitor := repositoryMonitorReviewIngestTestMonitor("delivery-exit")
+			item := &store.MonitorItem{MonitorNamespace: "default", MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 58, SnapshotDigest: "sha256:test"}
+			record := &store.ActionRecord{ID: "act-exit", CommandEventID: "cmd-exit"}
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Name: "impl-exit", Namespace: "default", UID: "impl-exit-uid"},
+				Spec: corev1alpha1.TaskSpec{
+					Type: corev1alpha1.TaskTypeAgent,
+					Workspace: &corev1alpha1.WorkspaceConfig{
+						Intent: corev1alpha1.WorkspaceIntentWrite, ExpectedRemoteSHA: remoteBefore,
+						PublicationGitRepo: "https://github.com/orka-agents/orka.git", PushBranch: test.branch,
+					},
+				},
+				Status: corev1alpha1.TaskStatus{Delivery: &corev1alpha1.TaskDeliveryStatus{
+					State: corev1alpha1.TaskDeliveryStateVerifiedExact, Outcome: corev1alpha1.TaskDeliveryOutcomeVerifiedExact,
+					PublicationID:         "publication-impl-exit",
+					PublicationRepository: &corev1alpha1.RepositoryIdentity{Provider: "github", ID: "github.com/orka-agents/orka"},
+					Branch:                "orka/issue-58", RemoteBeforeSHA: &remoteBefore,
+					ExpectedCommitSHA: "head-sha", VerifiedRemoteSHA: "head-sha",
+					ArtifactDigest: "sha256:" + strings.Repeat("a", 64),
+				}},
+			}
+			if err := monitorStore.CreateImplementationJob(ctx, &store.ImplementationJob{ID: "exit-job", MonitorNamespace: "default", MonitorName: monitor.Name,
+				Repo: "orka-agents/orka", IssueNumber: 58, Phase: repositoryMonitorIssuePhaseImplementing, Branch: "orka/issue-58", TaskName: task.Name}); err != nil {
+				t.Fatalf("CreateImplementationJob() error = %v", err)
+			}
+			reconciler := &RepositoryMonitorReconciler{Store: monitorStore, ArtifactStore: test.artifacts(monitorStore)}
+			phase, _, reason, err := reconciler.finishIssueImplementation(ctx, monitor, item, record, task)
+			if err != nil || phase != repositoryMonitorIssuePhaseBlocked || reason != test.reason {
+				t.Fatalf("finishIssueImplementation = %q, %q, %v; want blocked with %q", phase, reason, err, test.reason)
+			}
+			job, err := monitorStore.GetImplementationJob(ctx, "default", "exit-job")
+			if err != nil {
+				t.Fatalf("GetImplementationJob() error = %v", err)
+			}
+			if job.Phase != repositoryMonitorIssuePhaseBlocked || job.Error != test.reason || job.CompletedAt == nil {
+				t.Fatalf("job = %#v; want blocked with error %q and a completion time", job, test.reason)
+			}
+		})
+	}
+}

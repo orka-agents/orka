@@ -62,13 +62,14 @@ const (
 )
 
 const (
-	defaultMemoryContextLimit      = 5
-	maxMemoryContextLimit          = 8
-	defaultMemoryContextMaxChars   = 6000
-	memoryContextPerEntryMaxChars  = 1200
-	memoryContextResponseBodyLimit = 1 << 20
-	serviceAccountTokenPath        = "/var/run/secrets/kubernetes.io/serviceaccount/token"
-	secretCredentialReadScope      = "orka:secrets:credentials:read"
+	defaultMemoryContextLimit       = 5
+	maxMemoryContextLimit           = 8
+	defaultMemoryContextMaxChars    = 6000
+	memoryContextPerEntryMaxChars   = 1200
+	memoryContextResponseBodyLimit  = 1 << 20
+	durableMemoryUnavailableRetries = 5
+	serviceAccountTokenPath         = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	secretCredentialReadScope       = "orka:secrets:credentials:read"
 
 	durableMemoryContextHeader = "## Durable Memory\n\n" +
 		"Reviewed namespace-scoped memories from prior work. " +
@@ -106,10 +107,12 @@ func main() {
 
 //nolint:gocyclo // Worker startup wires each optional subsystem in order.
 func run(transcriptPath string) (err error) {
+	tools.UseCodeExecWorkerMode()
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 
 	workerEnv := workerenv.ParseAIWorkerEnv(os.Getenv)
+	worker.SetAllowPrivateToolEndpoints(workerenv.IsTrue(os.Getenv(workerenv.AllowPrivateToolEndpoints)))
 	taskName := workerEnv.TaskName
 	taskNamespace := workerEnv.TaskNamespace
 	eventRecorder := common.NewHTTPEventRecorderFromEnv()
@@ -165,93 +168,14 @@ func run(transcriptPath string) (err error) {
 			logFieldModel:    workerEnv.Model,
 		})),
 	)
-	provider := workerEnv.Provider
-	model := workerEnv.Model
-	prompt := workerEnv.Prompt
-	systemPrompt := workerEnv.SystemPrompt
-	baseURL := workerEnv.BaseURL
-	azureAPIVersion := workerEnv.AzureAPIVersion
 
-	relaySlots, err := workerenv.ParseProviderRelay(os.Getenv(workerenv.AIProviderRelay))
+	llmProvider, err := newWorkerLLMProvider(workerEnv)
 	if err != nil {
 		return err
 	}
-	primaryConfig := llm.ProviderConfig{
-		BaseURL:             baseURL,
-		ProviderType:        provider,
-		AzureAPIVersion:     azureAPIVersion,
-		AzureDeploymentName: workerEnv.AzureDeploymentName,
-	}
-	if _, relayed := relaySlots[workerenv.ProviderRelayPrimary]; relayed {
-		primaryConfig.Relay = providerRelay(workerEnv, workerenv.ProviderRelayPrimary)
-	} else {
-		primaryConfig.APIKey = getAPIKey(provider)
-		if primaryConfig.APIKey == "" {
-			return fmt.Errorf("API key for %s not found", provider)
-		}
-	}
-
-	llmProvider, err := llm.NewProvider(provider, primaryConfig)
-	if err != nil {
-		return fmt.Errorf("failed to create LLM provider: %w", err)
-	}
-
-	llmProvider = llm.NewRetryProvider(llmProvider)
-
-	if len(workerEnv.Fallbacks) > 0 {
-		var fallbacks []llm.FallbackEntry
-		for i, fallbackEnv := range workerEnv.Fallbacks {
-			fallbackConfig := llm.ProviderConfig{
-				APIKey:              fallbackEnv.APIKey,
-				BaseURL:             fallbackEnv.BaseURL,
-				ProviderType:        fallbackEnv.Provider,
-				AzureAPIVersion:     fallbackEnv.AzureAPIVersion,
-				AzureDeploymentName: fallbackEnv.AzureDeploymentName,
-			}
-			if _, relayed := relaySlots[workerenv.ProviderRelayFallback(i)]; relayed {
-				fallbackConfig.APIKey = ""
-				fallbackConfig.Relay = providerRelay(workerEnv, workerenv.ProviderRelayFallback(i))
-			}
-			if fallbackEnv.Provider == "" || (fallbackConfig.APIKey == "" && fallbackConfig.Relay == nil) {
-				fmt.Printf("Warning: skipping fallback %d: missing provider or API key\n", i)
-				continue
-			}
-
-			fbProvider, err := llm.NewProvider(fallbackEnv.Provider, fallbackConfig)
-			if err != nil {
-				fmt.Printf("Warning: skipping fallback %d: %v\n", i, err)
-				continue
-			}
-
-			fallbacks = append(fallbacks, llm.FallbackEntry{
-				Provider: llm.NewRetryProvider(fbProvider),
-				Model:    fallbackEnv.Model,
-			})
-		}
-		if len(fallbacks) > 0 {
-			fp := llm.NewFallbackProvider(llmProvider, fallbacks)
-			fp.SetCooldownTracker(llm.NewCooldownTracker())
-			llmProvider = fp
-		}
-	}
-
-	llmProvider = llm.NewTracingProvider(llmProvider)
 
 	if strings.TrimSpace(os.Getenv(workerenv.MemoryConsolidationMode)) != "" {
-		result, err := runMemoryConsolidation(ctx, llmProvider, model, settings, prompt)
-		if err != nil {
-			return fmt.Errorf("memory consolidation failed: %w", err)
-		}
-		if err := writeResult(ctx, result); err != nil {
-			return fmt.Errorf("failed to write result: %w", err)
-		}
-		common.RecordEvent(ctx, eventRecorder, events.ExecutionEventTypeResultSubmitted,
-			common.WithEventTaskName(taskName),
-			common.WithEventSummary("Memory consolidation run submitted its report"),
-			common.WithEventContent(eventContent(map[string]any{logFieldResultLength: len(result)})),
-		)
-		fmt.Printf("Memory consolidation run %s/%s completed%s\n", taskNamespace, taskName, transactionLogFields)
-		return nil
+		return runMemoryConsolidationTask(ctx, llmProvider, settings, workerEnv, eventRecorder, transactionLogFields)
 	}
 
 	enabledTools := normalizeEnabledTools(workerEnv.Tools)
@@ -271,83 +195,248 @@ func run(transcriptPath string) (err error) {
 
 	registerMemoryTools()
 
+	ctx, customTools, err := loadWorkerTools(
+		ctx, k8sClient, taskNamespace, taskName, enabledTools, worker.NewToolExecutor,
+	)
+	if err != nil {
+		return err
+	}
+
+	prompts, err := buildWorkerPrompts(ctx, workerEnv, coordinationEnv, enabledTools)
+	if err != nil {
+		return err
+	}
+
+	messages := buildInitialMessages(sessionContext, prompts.task, promptIncluded, prompts.plan, prompts.approvals)
+
+	toolExecutor := worker.NewToolExecutor()
+
+	baseToolCtx, err := newWorkerToolContext(ctx, k8sClient, workerEnv)
+	if err != nil {
+		return err
+	}
+	llmTools := buildLLMTools(enabledTools, customTools, baseToolCtx)
+
+	result, err := executeAgentLoopWithEvents(
+		ctx, llmProvider, messages, prompts.system, workerEnv.Model, settings,
+		llmTools, customTools, toolExecutor, eventRecorder, baseToolCtx,
+	)
+	if err != nil {
+		return fmt.Errorf("agent execution failed: %w", err)
+	}
+
+	return submitWorkerResult(ctx, eventRecorder, workerEnv, result, transactionLogFields)
+}
+
+func newWorkerLLMProvider(workerEnv workerenv.AIWorkerEnv) (llm.Provider, error) {
+	provider := workerEnv.Provider
+
+	relaySlots, err := workerenv.ParseProviderRelay(os.Getenv(workerenv.AIProviderRelay))
+	if err != nil {
+		return nil, err
+	}
+	primaryConfig := llm.ProviderConfig{
+		BaseURL:             workerEnv.BaseURL,
+		ProviderType:        provider,
+		AzureAPIVersion:     workerEnv.AzureAPIVersion,
+		AzureDeploymentName: workerEnv.AzureDeploymentName,
+	}
+	if _, relayed := relaySlots[workerenv.ProviderRelayPrimary]; relayed {
+		primaryConfig.Relay = providerRelay(workerEnv, workerenv.ProviderRelayPrimary)
+	} else {
+		primaryConfig.APIKey = getAPIKey(provider)
+		if primaryConfig.APIKey == "" {
+			return nil, fmt.Errorf("API key for %s not found", provider)
+		}
+	}
+
+	llmProvider, err := llm.NewProvider(provider, primaryConfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create LLM provider: %w", err)
+	}
+
+	llmProvider = llm.NewRetryProvider(llmProvider)
+
+	if len(workerEnv.Fallbacks) > 0 {
+		fallbacks := workerFallbackProviders(workerEnv, relaySlots)
+		if len(fallbacks) > 0 {
+			llmProvider = llm.NewFallbackProvider(llmProvider, fallbacks, llm.NewCooldownTracker())
+		}
+	}
+
+	return llm.NewTracingProvider(llmProvider), nil
+}
+
+func workerFallbackProviders(
+	workerEnv workerenv.AIWorkerEnv,
+	relaySlots map[string]workerenv.ProviderRelayTarget,
+) []llm.FallbackEntry {
+	var fallbacks []llm.FallbackEntry
+	for i, fallbackEnv := range workerEnv.Fallbacks {
+		fallbackConfig := llm.ProviderConfig{
+			APIKey:              fallbackEnv.APIKey,
+			BaseURL:             fallbackEnv.BaseURL,
+			ProviderType:        fallbackEnv.Provider,
+			AzureAPIVersion:     fallbackEnv.AzureAPIVersion,
+			AzureDeploymentName: fallbackEnv.AzureDeploymentName,
+		}
+		if _, relayed := relaySlots[workerenv.ProviderRelayFallback(i)]; relayed {
+			fallbackConfig.APIKey = ""
+			fallbackConfig.Relay = providerRelay(workerEnv, workerenv.ProviderRelayFallback(i))
+		}
+		if fallbackEnv.Provider == "" || (fallbackConfig.APIKey == "" && fallbackConfig.Relay == nil) {
+			fmt.Printf("Warning: skipping fallback %d: missing provider or API key\n", i)
+			continue
+		}
+
+		fbProvider, err := llm.NewProvider(fallbackEnv.Provider, fallbackConfig)
+		if err != nil {
+			fmt.Printf("Warning: skipping fallback %d: %v\n", i, err)
+			continue
+		}
+
+		fallbacks = append(fallbacks, llm.FallbackEntry{
+			Provider: llm.NewRetryProvider(fbProvider),
+			Model:    fallbackEnv.Model,
+		})
+	}
+	return fallbacks
+}
+
+func runMemoryConsolidationTask(
+	ctx context.Context,
+	llmProvider llm.Provider,
+	settings modelSettings,
+	workerEnv workerenv.AIWorkerEnv,
+	eventRecorder common.EventRecorder,
+	transactionLogFields string,
+) error {
+	result, err := runMemoryConsolidation(ctx, llmProvider, workerEnv.Model, settings, workerEnv.Prompt)
+	if err != nil {
+		return fmt.Errorf("memory consolidation failed: %w", err)
+	}
+	if err := writeResult(ctx, result); err != nil {
+		return fmt.Errorf("failed to write result: %w", err)
+	}
+	common.RecordEvent(ctx, eventRecorder, events.ExecutionEventTypeResultSubmitted,
+		common.WithEventTaskName(workerEnv.TaskName),
+		common.WithEventSummary("Memory consolidation run submitted its report"),
+		common.WithEventContent(eventContent(map[string]any{logFieldResultLength: len(result)})),
+	)
+	fmt.Printf("Memory consolidation run %s/%s completed%s\n",
+		workerEnv.TaskNamespace, workerEnv.TaskName, transactionLogFields)
+	return nil
+}
+
+func loadWorkerTools(
+	ctx context.Context,
+	k8sClient client.Client,
+	taskNamespace, taskName string,
+	enabledTools []string,
+	newToolExecutor func() *worker.ToolExecutor,
+) (context.Context, map[string]*corev1alpha1.Tool, error) {
 	customTools, err := loadCustomTools(ctx, k8sClient, taskNamespace, enabledTools)
 	if err != nil {
-		return fmt.Errorf("load custom tools: %w", err)
+		return ctx, nil, fmt.Errorf("load custom tools: %w", err)
 	}
 	connectorBackedToolNames, err = connectorBackedTools(ctx, k8sClient, taskNamespace, customTools)
 	if err != nil {
-		return fmt.Errorf("classify connector-backed tools: %w", err)
+		return ctx, nil, fmt.Errorf("classify connector-backed tools: %w", err)
 	}
 	markConnectorBackedTools(customTools, connectorBackedToolNames)
 	connectorBindings = parseConnectionBindings(os.Getenv(workerenv.ConnectionBindings))
 	ctx, err = prepareNativeRemoteTools(
-		ctx, k8sClient, taskNamespace, taskName, enabledTools, customTools, worker.NewToolExecutor(),
+		ctx, k8sClient, taskNamespace, taskName, enabledTools, customTools, newToolExecutor(),
 	)
 	if err != nil {
-		return fmt.Errorf("prepare remote MCP tools: %w", err)
+		return ctx, nil, fmt.Errorf("prepare remote MCP tools: %w", err)
 	}
+	return ctx, customTools, nil
+}
+
+type workerPrompts struct {
+	system    string
+	task      string
+	plan      string
+	approvals string
+}
+
+func buildWorkerPrompts(
+	ctx context.Context,
+	workerEnv workerenv.AIWorkerEnv,
+	coordinationEnv workerenv.CoordinationEnv,
+	enabledTools []string,
+) (workerPrompts, error) {
+	prompts := workerPrompts{system: workerEnv.SystemPrompt, task: workerEnv.Prompt}
 
 	if skillContent := loadSkillsFromVolume(); skillContent != "" {
-		systemPrompt = skillContent + "\n\n" + systemPrompt
+		prompts.system = skillContent + "\n\n" + prompts.system
 	}
 
-	planPromptContext := ""
-	approvalPromptContext := ""
 	if coordinationEnv.AutonomousMode {
-		iteration := coordinationEnv.AutonomousIteration
-		maxIter := coordinationEnv.AutonomousMaxIterations
-
-		systemPrompt += autonomousSystemPromptSuffix(iteration, maxIter)
-
-		planContext, err := loadPlanContext(ctx)
-		if err != nil {
-			return fmt.Errorf("load prior plan state: %w", err)
+		if err := prompts.addAutonomousContext(ctx, coordinationEnv); err != nil {
+			return workerPrompts{}, err
 		}
-		resolvedApprovals, err := parseResolvedApprovals(os.Getenv(workerenv.ResolvedApprovals))
-		if err != nil {
-			return err
-		}
-		approvalPromptContext = strings.TrimSpace(formatResolvedApprovalsContext(resolvedApprovals))
-		if planContext != "" {
-			planPromptContext = "## Previous Plan State\n\n" + planContext
-		}
-		promptSections := make([]string, 0, 2)
-		if planPromptContext != "" {
-			promptSections = append(promptSections, planPromptContext)
-		}
-		if approvalPromptContext != "" {
-			promptSections = append(promptSections, approvalPromptContext)
-		}
-		promptContext := strings.Join(promptSections, "\n\n")
-		if promptContext != "" {
-			prompt = promptContext + "\n\n## Task\n\n" + prompt
-		}
-
-		fmt.Printf("Autonomous mode: iteration %d\n", iteration)
 	}
 
 	if memoryContext := loadDurableMemoryContext(ctx); memoryContext != "" {
-		systemPrompt = appendSystemPromptSection(systemPrompt, memoryContext)
+		prompts.system = appendSystemPromptSection(prompts.system, memoryContext)
 	}
 	if shouldAppendMemoryReflectionGuidance(enabledTools) {
-		systemPrompt = appendMemoryReflectionGuidance(systemPrompt)
+		prompts.system = appendMemoryReflectionGuidance(prompts.system)
+	}
+	return prompts, nil
+}
+
+func (p *workerPrompts) addAutonomousContext(ctx context.Context, coordinationEnv workerenv.CoordinationEnv) error {
+	iteration := coordinationEnv.AutonomousIteration
+	maxIter := coordinationEnv.AutonomousMaxIterations
+
+	p.system += autonomousSystemPromptSuffix(iteration, maxIter)
+
+	planContext, err := loadPlanContext(ctx)
+	if err != nil {
+		return fmt.Errorf("load prior plan state: %w", err)
+	}
+	resolvedApprovals, err := parseResolvedApprovals(os.Getenv(workerenv.ResolvedApprovals))
+	if err != nil {
+		return err
+	}
+	p.approvals = strings.TrimSpace(formatResolvedApprovalsContext(resolvedApprovals))
+	if planContext != "" {
+		p.plan = "## Previous Plan State\n\n" + planContext
+	}
+	promptSections := make([]string, 0, 2)
+	if p.plan != "" {
+		promptSections = append(promptSections, p.plan)
+	}
+	if p.approvals != "" {
+		promptSections = append(promptSections, p.approvals)
+	}
+	promptContext := strings.Join(promptSections, "\n\n")
+	if promptContext != "" {
+		p.task = promptContext + "\n\n## Task\n\n" + p.task
 	}
 
-	messages := buildInitialMessages(sessionContext, prompt, promptIncluded, planPromptContext, approvalPromptContext)
+	fmt.Printf("Autonomous mode: iteration %d\n", iteration)
+	return nil
+}
 
-	toolExecutor := worker.NewToolExecutor()
-
+func newWorkerToolContext(
+	ctx context.Context,
+	k8sClient client.Client,
+	workerEnv workerenv.AIWorkerEnv,
+) (*tools.ToolContext, error) {
 	baseToolCtx := &tools.ToolContext{
 		Client:    k8sClient,
-		Namespace: taskNamespace,
-		Tenant:    taskNamespace,
-		TaskID:    taskName,
+		Namespace: workerEnv.TaskNamespace,
+		Tenant:    workerEnv.TaskNamespace,
+		TaskID:    workerEnv.TaskName,
 		TaskUID:   workerEnv.TaskUID,
 		AuthorizeSecretRead: workerSecretReadAuthorizer(
 			k8sClient,
-			taskNamespace,
-			taskName,
+			workerEnv.TaskNamespace,
+			workerEnv.TaskName,
 			workerEnv.EnforceTransactionCredentialAuth,
 			workerEnv.TransactionCredentialReadScopes,
 		),
@@ -355,37 +444,38 @@ func run(transcriptPath string) (err error) {
 		SealTaskCreate:                 sealChildTaskViaController,
 	}
 
+	var err error
 	baseToolCtx.GatewayReplySender, err = newNativeGatewayReplySender(
 		ctx, inClusterNativeGatewayReplyTaskReader, workerEnv,
 		workerenv.ServiceAccountTokenFile, nativeGatewayReplyBootstrapTimeout,
 	)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	llmTools := buildLLMTools(enabledTools, customTools, baseToolCtx)
+	return baseToolCtx, nil
+}
 
-	result, err := executeAgentLoopWithEvents(
-		ctx, llmProvider, messages, systemPrompt, model, settings,
-		llmTools, customTools, toolExecutor, eventRecorder, baseToolCtx,
-	)
-	if err != nil {
-		return fmt.Errorf("agent execution failed: %w", err)
-	}
-
+func submitWorkerResult(
+	ctx context.Context,
+	eventRecorder common.EventRecorder,
+	workerEnv workerenv.AIWorkerEnv,
+	result, transactionLogFields string,
+) error {
 	if err := writeResult(ctx, result); err != nil {
 		return fmt.Errorf("failed to write result: %w", err)
 	}
 	common.RecordEvent(ctx, eventRecorder, events.ExecutionEventTypeResultSubmitted,
-		common.WithEventTaskName(taskName),
+		common.WithEventTaskName(workerEnv.TaskName),
 		common.WithEventSummary("AI worker submitted result"),
 		common.WithEventContent(eventContent(map[string]any{logFieldResultLength: len(result)})),
 	)
 
-	if err := uploadAIArtifacts(ctx, eventRecorder, taskName); err != nil {
+	if err := uploadAIArtifacts(ctx, eventRecorder, workerEnv.TaskName); err != nil {
 		return err
 	}
 
-	fmt.Printf("Task %s/%s completed successfully%s\n", taskNamespace, taskName, transactionLogFields)
+	fmt.Printf("Task %s/%s completed successfully%s\n",
+		workerEnv.TaskNamespace, workerEnv.TaskName, transactionLogFields)
 	return nil
 }
 
@@ -468,6 +558,13 @@ func loadCustomTools(
 				return nil, fmt.Errorf("load connector-backed tool %q: %w", name, err)
 			}
 			fmt.Printf("Warning: tool %q not found as built-in or CRD: %v\n", name, err)
+			continue
+		}
+		if err := worker.CheckToolReady(tool); err != nil {
+			if frozen {
+				return nil, fmt.Errorf("load connector-backed tool %q: %w", name, err)
+			}
+			fmt.Printf("Warning: tool %q is not offered: %v\n", name, err)
 			continue
 		}
 		if aitools.IsRemoteMCP(tool) {
@@ -807,6 +904,8 @@ func registerMemoryTools() {
 	tools.DefaultRegistry.Register(tools.NewSearchTranscriptTool())
 }
 
+var durableMemoryRetryBackoff = 250 * time.Millisecond
+
 func loadDurableMemoryContext(ctx context.Context) string {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv(workerenv.MemoryContextEnabled)), "false") {
 		return ""
@@ -823,35 +922,53 @@ func loadDurableMemoryContext(ctx context.Context) string {
 	values.Set("limit", strconv.Itoa(limit))
 	endpoint := fmt.Sprintf("%s/internal/v1/memories/%s?%s", controllerURL, url.PathEscape(namespace), values.Encode())
 
+	backoff := durableMemoryRetryBackoff
+	for attempt := 0; ; attempt++ {
+		memories, status, err := fetchDurableMemories(ctx, endpoint)
+		if status == http.StatusServiceUnavailable && attempt < durableMemoryUnavailableRetries {
+			select {
+			case <-ctx.Done():
+				fmt.Printf("Warning: %v\n", err)
+				return ""
+			case <-time.After(backoff):
+			}
+			backoff *= 2
+			continue
+		}
+		if err != nil {
+			fmt.Printf("Warning: %v\n", err)
+			return ""
+		}
+		return formatDurableMemoryContextWithLimit(memories, limit, memoryContextMaxChars())
+	}
+}
+
+func fetchDurableMemories(ctx context.Context, endpoint string) ([]store.Memory, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		fmt.Printf("Warning: failed to create durable memory request: %v\n", err)
-		return ""
+		return nil, 0, fmt.Errorf("failed to create durable memory request: %w", err)
 	}
 	if token := workerServiceAccountToken(); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := workerenv.ControllerHTTPClient(10 * time.Second).Do(req)
 	if err != nil {
-		fmt.Printf("Warning: failed to fetch durable memory: %v\n", err)
-		return ""
+		return nil, 0, fmt.Errorf("failed to fetch durable memory: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		fmt.Printf("Warning: durable memory fetch returned HTTP %d: %s\n", resp.StatusCode, strings.TrimSpace(string(body)))
-		return ""
+		return nil, resp.StatusCode, fmt.Errorf("durable memory fetch returned HTTP %d: %s",
+			resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
 	var memories []store.Memory
 	if err := json.NewDecoder(io.LimitReader(resp.Body, memoryContextResponseBodyLimit)).Decode(&memories); err != nil {
-		fmt.Printf("Warning: failed to decode durable memory context: %v\n", err)
-		return ""
+		return nil, resp.StatusCode, fmt.Errorf("failed to decode durable memory context: %w", err)
 	}
-
-	return formatDurableMemoryContextWithLimit(memories, limit, memoryContextMaxChars())
+	return memories, resp.StatusCode, nil
 }
 
 func workerServiceAccountToken() string {
@@ -1232,7 +1349,7 @@ func loadPlanContext(ctx context.Context) (string, error) {
 		req.Header.Set("Authorization", "Bearer "+saToken)
 	}
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
+	httpClient := workerenv.ControllerHTTPClient(30 * time.Second)
 	var resp *http.Response
 	for {
 		resp, err = httpClient.Do(req)
@@ -1306,6 +1423,17 @@ func executeAgentLoopWithEvents(
 		return "", err
 	}
 
+	toolCalls := agentToolCalls{
+		customTools:           customTools,
+		toolExecutor:          toolExecutor,
+		eventRecorder:         eventRecorder,
+		baseToolCtx:           baseToolCtx,
+		approvalGate:          approvalGate,
+		allowed:               allowedToolCalls,
+		deprecatedMemoryTools: deprecatedMemoryTools,
+		replyExecutionID:      replyExecutionID,
+	}
+
 	iterationLimit := maxIterations
 	blankFinalRetried := false
 	finalAnswerRetry := false
@@ -1324,76 +1452,20 @@ func executeAgentLoopWithEvents(
 			TemperatureSet: settings.temperatureSet,
 			Tools:          requestTools,
 		}
-		common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeModelRequestStarted, modelLoopEventTimeout,
-			common.WithEventSummary("model request started"),
-			common.WithEventContent(eventContent(map[string]any{
-				logFieldIteration: iteration + 1,
-				logFieldModel:     model,
-				logFieldProvider:  llm.ProviderTelemetryName(provider),
-				"messageCount":    len(messages),
-				"toolCount":       len(requestTools),
-			})),
-		)
+		recordModelRequestStarted(eventRecorder, provider, model, iteration, len(messages), len(requestTools))
 
-		resp, err := provider.Complete(stepCtx, req)
-		if err != nil && llm.IsContextTooLongErr(err) {
-			tokenEstimate := 0
-			for _, m := range messages {
-				tokenEstimate += len(m.Content) / 4
-			}
-			beforeCount := len(messages)
-			messages = llm.TruncateMessages(messages, tokenEstimate/2)
-			req.Messages = messages
-			common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeContextTruncated, modelLoopEventTimeout,
-				common.WithEventSeverity(events.ExecutionEventSeverityWarning),
-				common.WithEventSummary("model context truncated after provider context limit error"),
-				common.WithEventContent(eventContent(map[string]any{
-					logFieldIteration:    iteration + 1,
-					"messageCountBefore": beforeCount,
-					"messageCountAfter":  len(messages),
-				})),
-			)
-			resp, err = provider.Complete(stepCtx, req)
-		}
+		var resp *llm.CompletionResponse
+		resp, messages, err = completeWithTruncation(stepCtx, provider, req, messages, eventRecorder, iteration)
 		err = completionCallError(resp, err)
 		if err != nil {
 			errType := aiWorkerErrorType(err)
 			tracing.RecordSpanErrorType(stepSpan, errType)
-			common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeModelRequestFailed, modelLoopEventTimeout,
-				common.WithEventSeverity(events.ExecutionEventSeverityError),
-				common.WithEventSummary(err.Error()),
-				common.WithEventContent(eventContent(map[string]any{
-					logFieldIteration: iteration + 1,
-					logFieldModel:     model,
-					logFieldProvider:  llm.ProviderTelemetryName(provider),
-				})),
-			)
+			recordModelRequestFailed(eventRecorder, provider, model, iteration, err)
 			stepSpan.End()
 			return "", fmt.Errorf("completion failed: %w", err)
 		}
 		stepSpan.SetAttributes(attribute.Int("agent.step.tool_call_count", len(resp.ToolCalls)))
-		common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeModelRequestCompleted, modelLoopEventTimeout,
-			common.WithEventSummary("model request completed"),
-			common.WithEventContent(eventContent(map[string]any{
-				logFieldIteration: iteration + 1,
-				logFieldModel:     common.FirstNonBlank(resp.Model, model),
-				logFieldProvider:  common.FirstNonBlank(resp.Provider, llm.ProviderTelemetryName(provider)),
-				"inputTokens":     resp.InputTokens,
-				"outputTokens":    resp.OutputTokens,
-				"stopReason":      resp.StopReason,
-				"toolCalls":       len(resp.ToolCalls),
-			})),
-		)
-		common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeModelMessage, modelLoopEventTimeout,
-			common.WithEventSummary("model returned message"),
-			common.WithEventContent(eventContent(map[string]any{
-				logFieldIteration: iteration + 1,
-				"contentChars":    len([]rune(resp.Content)),
-				"toolCalls":       len(resp.ToolCalls),
-				"stopReason":      resp.StopReason,
-			})),
-			common.WithEventContentText(resp.Content),
-		)
+		recordModelResponse(eventRecorder, provider, model, iteration, resp)
 
 		decision, result, completionErr := evaluateCompletionResponse(resp, finalAnswerRetry, blankFinalRetried)
 		if completionErr != nil {
@@ -1423,13 +1495,8 @@ func executeAgentLoopWithEvents(
 			ToolCalls: resp.ToolCalls,
 		})
 
-		var approvalResult string
-		var done bool
-		var continueLoop bool
-		var approvalErr error
-		messages, approvalResult, done, continueLoop, approvalErr = processApprovalBatch(
+		approvalDecision, approvalErr := processApprovalBatch(
 			stepCtx,
-			messages,
 			resp.ToolCalls,
 			approvalGate,
 			allowedToolCalls,
@@ -1442,130 +1509,278 @@ func executeAgentLoopWithEvents(
 			stepSpan.End()
 			return "", approvalErr
 		}
-		if done {
+		switch approvalDecision := approvalDecision.(type) {
+		case approvalBatchProceed:
+		case approvalBatchParked:
 			stepSpan.End()
-			return approvalResult, nil
-		}
-		if continueLoop {
+			return approvalDecision.result, nil
+		case approvalBatchRejected:
+			messages = append(messages, approvalDecision.toolResults...)
 			stepSpan.End()
 			continue
+		default:
+			stepSpan.End()
+			return "", errors.New("invalid approval batch decision")
 		}
 
 		for _, tc := range resp.ToolCalls {
-			fmt.Printf("Executing tool: %s\n", tc.Name)
-
-			var result string
-			var execErr error
-			toolName := strings.TrimSpace(tc.Name)
-			common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeToolCallStarted, modelLoopEventTimeout,
-				common.WithEventToolName(toolName),
-				common.WithEventToolCallID(tc.ID),
-				common.WithEventSummary("tool call started"),
-				common.WithEventContent(eventContent(map[string]any{
-					logFieldToolName:   toolName,
-					logFieldToolCallID: tc.ID,
-					"argumentBytes":    len(tc.Arguments),
-				})),
-			)
-
-			var execArgs json.RawMessage
-			approvalKey := ""
-			alreadyFired := false
-			customToolForCall := customTools[toolName]
-			if _, ok := allowedToolCalls[toolName]; !ok {
-				execErr = fmt.Errorf("tool %q was not enabled for this task", tc.Name)
-				tools.RecordRejectedToolCall(stepCtx, toolName, tc.ID, "tool_not_enabled")
-			} else {
-				execArgs, approvalKey, alreadyFired, execErr = approvalGate.prepareApprovedCall(
-					stepCtx,
-					toolName,
-					tc.Arguments,
-					customToolForCall,
-				)
-			}
-			if execErr != nil {
-			} else if alreadyFired {
-				result = fmt.Sprintf("already executed approved action for idempotency key %s; skipping duplicate", approvalKey)
-			} else if customToolForCall != nil {
-				customTool := customToolForCall
-				execCtx := worker.WithToolCallID(stepCtx, tc.ID)
-				if approvalKey != "" {
-					execCtx = worker.WithToolIdempotencyKey(execCtx, approvalKey)
-				}
-				if connectorBackedToolNames[toolName] {
-					result, execErr = executeConnectorToolViaController(execCtx, nil, customTool, execArgs, tc.ID, approvalKey)
-				} else {
-					result, execErr = executeNativeCustomTool(execCtx, baseToolCtx, toolExecutor, customTool, execArgs)
-				}
-				if execErr == nil || worker.ToolRequestWasAttempted(execErr) {
-					approvalGate.markFired(approvalKey)
-				}
-			} else {
-				if approvalKey != "" {
-					execArgs, execErr = injectIdempotencyKey(execArgs, approvalKey)
-				}
-				execCtx := stepCtx
-				if baseToolCtx != nil {
-					toolCtxCopy := *baseToolCtx
-					toolCtxCopy.ToolCallID = tc.ID
-					if toolName == aitools.GatewayReplyToolName {
-						toolCtxCopy.OperationID = ""
-						if strings.TrimSpace(tc.ID) != "" {
-							toolCtxCopy.OperationID = fmt.Sprintf("native/%s/%d/%s", replyExecutionID, iteration, tc.ID)
-						}
-					}
-					if toolCtxCopy.Tenant == "" {
-						toolCtxCopy.Tenant = toolCtxCopy.Namespace
-					}
-					execCtx = tools.WithToolContext(stepCtx, &toolCtxCopy)
-				}
-				if execErr == nil && approvalKey != "" {
-					if tool, ok := tools.DefaultRegistry.Get(toolName); ok {
-						_, execErr = tools.NormalizeToolArguments(tool, execArgs)
-						if execErr != nil {
-							tools.RecordRejectedToolCall(execCtx, toolName, tc.ID, "invalid_arguments")
-						}
-					}
-				}
-				if execErr == nil {
-					approvalGate.markFired(approvalKey)
-					warnDeprecatedMemoryTool(toolName, deprecatedMemoryTools)
-					result, execErr = tools.DefaultRegistry.Execute(execCtx, toolName, execArgs)
-				}
-			}
-
-			if execErr != nil {
-				common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeToolCallFailed, modelLoopEventTimeout,
-					common.WithEventSeverity(events.ExecutionEventSeverityError),
-					common.WithEventToolName(toolName),
-					common.WithEventToolCallID(tc.ID),
-					common.WithEventSummary(execErr.Error()),
-				)
-				result = fmt.Sprintf("Error executing tool: %v", execErr)
-			} else {
-				common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeToolCallCompleted, modelLoopEventTimeout,
-					common.WithEventToolName(toolName),
-					common.WithEventToolCallID(tc.ID),
-					common.WithEventSummary("tool call completed"),
-					common.WithEventContent(eventContent(map[string]any{
-						logFieldToolName:     toolName,
-						logFieldToolCallID:   tc.ID,
-						logFieldResultLength: len(result),
-					})),
-				)
-			}
-
-			messages = append(messages, llm.Message{
-				Role:       logFieldTool,
-				Content:    result,
-				ToolCallID: tc.ID,
-				Name:       tc.Name,
-			})
+			messages = append(messages, toolCalls.execute(stepCtx, iteration, tc))
 		}
 		stepSpan.End()
 	}
 
 	return "", fmt.Errorf("max iterations reached without completion")
+}
+
+func recordModelRequestStarted(
+	eventRecorder common.EventRecorder,
+	provider llm.Provider,
+	model string,
+	iteration, messageCount, toolCount int,
+) {
+	common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeModelRequestStarted, modelLoopEventTimeout,
+		common.WithEventSummary("model request started"),
+		common.WithEventContent(eventContent(map[string]any{
+			logFieldIteration: iteration + 1,
+			logFieldModel:     model,
+			logFieldProvider:  llm.ProviderTelemetryName(provider),
+			"messageCount":    messageCount,
+			"toolCount":       toolCount,
+		})),
+	)
+}
+
+func completeWithTruncation(
+	stepCtx context.Context,
+	provider llm.Provider,
+	req *llm.CompletionRequest,
+	messages []llm.Message,
+	eventRecorder common.EventRecorder,
+	iteration int,
+) (*llm.CompletionResponse, []llm.Message, error) {
+	resp, err := provider.Complete(stepCtx, req)
+	if err != nil && llm.IsContextTooLongErr(err) {
+		tokenEstimate := 0
+		for _, m := range messages {
+			tokenEstimate += len(m.Content) / 4
+		}
+		beforeCount := len(messages)
+		messages = llm.TruncateMessages(messages, tokenEstimate/2)
+		req.Messages = messages
+		common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeContextTruncated, modelLoopEventTimeout,
+			common.WithEventSeverity(events.ExecutionEventSeverityWarning),
+			common.WithEventSummary("model context truncated after provider context limit error"),
+			common.WithEventContent(eventContent(map[string]any{
+				logFieldIteration:    iteration + 1,
+				"messageCountBefore": beforeCount,
+				"messageCountAfter":  len(messages),
+			})),
+		)
+		resp, err = provider.Complete(stepCtx, req)
+	}
+	return resp, messages, err
+}
+
+func recordModelRequestFailed(
+	eventRecorder common.EventRecorder,
+	provider llm.Provider,
+	model string,
+	iteration int,
+	err error,
+) {
+	common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeModelRequestFailed, modelLoopEventTimeout,
+		common.WithEventSeverity(events.ExecutionEventSeverityError),
+		common.WithEventSummary(err.Error()),
+		common.WithEventContent(eventContent(map[string]any{
+			logFieldIteration: iteration + 1,
+			logFieldModel:     model,
+			logFieldProvider:  llm.ProviderTelemetryName(provider),
+		})),
+	)
+}
+
+func recordModelResponse(
+	eventRecorder common.EventRecorder,
+	provider llm.Provider,
+	model string,
+	iteration int,
+	resp *llm.CompletionResponse,
+) {
+	common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeModelRequestCompleted, modelLoopEventTimeout,
+		common.WithEventSummary("model request completed"),
+		common.WithEventContent(eventContent(map[string]any{
+			logFieldIteration: iteration + 1,
+			logFieldModel:     common.FirstNonBlank(resp.Model, model),
+			logFieldProvider:  common.FirstNonBlank(resp.Provider, llm.ProviderTelemetryName(provider)),
+			"inputTokens":     resp.InputTokens,
+			"outputTokens":    resp.OutputTokens,
+			"stopReason":      resp.StopReason,
+			"toolCalls":       len(resp.ToolCalls),
+		})),
+	)
+	common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeModelMessage, modelLoopEventTimeout,
+		common.WithEventSummary("model returned message"),
+		common.WithEventContent(eventContent(map[string]any{
+			logFieldIteration: iteration + 1,
+			"contentChars":    len([]rune(resp.Content)),
+			"toolCalls":       len(resp.ToolCalls),
+			"stopReason":      resp.StopReason,
+		})),
+		common.WithEventContentText(resp.Content),
+	)
+}
+
+type agentToolCalls struct {
+	customTools           map[string]*corev1alpha1.Tool
+	toolExecutor          *worker.ToolExecutor
+	eventRecorder         common.EventRecorder
+	baseToolCtx           *tools.ToolContext
+	approvalGate          *approvalGate
+	allowed               map[string]struct{}
+	deprecatedMemoryTools []string
+	replyExecutionID      string
+}
+
+func (c *agentToolCalls) execute(stepCtx context.Context, iteration int, tc llm.ToolCall) llm.Message {
+	fmt.Printf("Executing tool: %s\n", tc.Name)
+
+	toolName := strings.TrimSpace(tc.Name)
+	common.RecordEventWithTimeout(c.eventRecorder, events.ExecutionEventTypeToolCallStarted, modelLoopEventTimeout,
+		common.WithEventToolName(toolName),
+		common.WithEventToolCallID(tc.ID),
+		common.WithEventSummary("tool call started"),
+		common.WithEventContent(eventContent(map[string]any{
+			logFieldToolName:   toolName,
+			logFieldToolCallID: tc.ID,
+			"argumentBytes":    len(tc.Arguments),
+		})),
+	)
+
+	result, execErr := c.dispatch(stepCtx, iteration, toolName, tc)
+	if execErr != nil {
+		common.RecordEventWithTimeout(c.eventRecorder, events.ExecutionEventTypeToolCallFailed, modelLoopEventTimeout,
+			common.WithEventSeverity(events.ExecutionEventSeverityError),
+			common.WithEventToolName(toolName),
+			common.WithEventToolCallID(tc.ID),
+			common.WithEventSummary(execErr.Error()),
+		)
+		result = fmt.Sprintf("Error executing tool: %v", execErr)
+	} else {
+		common.RecordEventWithTimeout(c.eventRecorder, events.ExecutionEventTypeToolCallCompleted, modelLoopEventTimeout,
+			common.WithEventToolName(toolName),
+			common.WithEventToolCallID(tc.ID),
+			common.WithEventSummary("tool call completed"),
+			common.WithEventContent(eventContent(map[string]any{
+				logFieldToolName:     toolName,
+				logFieldToolCallID:   tc.ID,
+				logFieldResultLength: len(result),
+			})),
+		)
+	}
+
+	return llm.Message{
+		Role:       logFieldTool,
+		Content:    result,
+		ToolCallID: tc.ID,
+		Name:       tc.Name,
+	}
+}
+
+func (c *agentToolCalls) dispatch(
+	stepCtx context.Context,
+	iteration int,
+	toolName string,
+	tc llm.ToolCall,
+) (string, error) {
+	customTool := c.customTools[toolName]
+	if _, ok := c.allowed[toolName]; !ok {
+		execErr := fmt.Errorf("tool %q was not enabled for this task", tc.Name)
+		tools.RecordRejectedToolCall(stepCtx, toolName, tc.ID, "tool_not_enabled")
+		return "", execErr
+	}
+	execArgs, approvalKey, alreadyFired, execErr := c.approvalGate.prepareApprovedCall(
+		stepCtx,
+		toolName,
+		tc.Arguments,
+		customTool,
+	)
+	if execErr != nil {
+		return "", execErr
+	}
+	if alreadyFired {
+		return fmt.Sprintf("already executed approved action for idempotency key %s; skipping duplicate", approvalKey), nil
+	}
+	if customTool != nil {
+		return c.executeCustomTool(stepCtx, customTool, toolName, tc.ID, execArgs, approvalKey)
+	}
+	return c.executeRegisteredTool(stepCtx, iteration, toolName, tc.ID, execArgs, approvalKey)
+}
+
+func (c *agentToolCalls) executeCustomTool(
+	stepCtx context.Context,
+	customTool *corev1alpha1.Tool,
+	toolName, callID string,
+	execArgs json.RawMessage,
+	approvalKey string,
+) (string, error) {
+	var result string
+	var execErr error
+	execCtx := worker.WithToolCallID(stepCtx, callID)
+	if approvalKey != "" {
+		execCtx = worker.WithToolIdempotencyKey(execCtx, approvalKey)
+	}
+	if connectorBackedToolNames[toolName] {
+		result, execErr = executeConnectorToolViaController(execCtx, nil, customTool, execArgs, callID, approvalKey)
+	} else {
+		result, execErr = executeNativeCustomTool(execCtx, c.baseToolCtx, c.toolExecutor, customTool, execArgs)
+	}
+	if execErr == nil || worker.ToolRequestWasAttempted(execErr) {
+		c.approvalGate.markFired(approvalKey)
+	}
+	return result, execErr
+}
+
+func (c *agentToolCalls) executeRegisteredTool(
+	stepCtx context.Context,
+	iteration int,
+	toolName, callID string,
+	execArgs json.RawMessage,
+	approvalKey string,
+) (string, error) {
+	var result string
+	var execErr error
+	if approvalKey != "" {
+		execArgs, execErr = injectIdempotencyKey(execArgs, approvalKey)
+	}
+	execCtx := stepCtx
+	if c.baseToolCtx != nil {
+		toolCtxCopy := *c.baseToolCtx
+		toolCtxCopy.ToolCallID = callID
+		if toolName == aitools.GatewayReplyToolName {
+			toolCtxCopy.OperationID = ""
+			if strings.TrimSpace(callID) != "" {
+				toolCtxCopy.OperationID = fmt.Sprintf("native/%s/%d/%s", c.replyExecutionID, iteration, callID)
+			}
+		}
+		if toolCtxCopy.Tenant == "" {
+			toolCtxCopy.Tenant = toolCtxCopy.Namespace
+		}
+		execCtx = tools.WithToolContext(stepCtx, &toolCtxCopy)
+	}
+	if execErr == nil && approvalKey != "" {
+		if tool, ok := tools.DefaultRegistry.Get(toolName); ok {
+			_, execErr = tools.NormalizeToolArguments(tool, execArgs)
+			if execErr != nil {
+				tools.RecordRejectedToolCall(execCtx, toolName, callID, "invalid_arguments")
+			}
+		}
+	}
+	if execErr == nil {
+		c.approvalGate.markFired(approvalKey)
+		warnDeprecatedMemoryTool(toolName, c.deprecatedMemoryTools)
+		result, execErr = tools.DefaultRegistry.Execute(execCtx, toolName, execArgs)
+	}
+	return result, execErr
 }
 
 func optionalToolContext(contexts []*tools.ToolContext) *tools.ToolContext {

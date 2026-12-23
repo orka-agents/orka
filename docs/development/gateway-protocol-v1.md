@@ -16,6 +16,33 @@ The `gateway.orka.ai/v1alpha1` Kubernetes resources and the controller SQLite sc
 
 `GatewayRoute`, standalone `GatewayPolicy`, `GatewayContext`, and approval-created bindings are intentionally outside this V1 adapter contract and remain deferred resource seams.
 
+### Optional checked replies
+
+A [checked Gateway](checked-gateway-chat.md) requires an adapter that advertises
+`capabilities.verifiedAudience: true`. Only advertise this capability on a dedicated
+instance that verifies the complete approved room membership on ingress and before
+each provider send, pins the original conversation and persists send attempts and
+receipts across restarts. An uncertain send must never be repeated. Check membership
+again on every retry after a confirmed rejection.
+
+When membership has changed, return a non-retryable delivery error with a fixed,
+non-sensitive message. If the adapter cannot verify the audience, withhold the
+send. A later attempt after a temporary read failure must verify it again.
+Do not use HTTP authentication errors to report membership changes.
+
+Set `spec.replyGate: Checked` on that Gateway, or `TeammateRoom` for a linked room.
+Orka validates the route and plain text
+before delivery and adds `metadata.orkaReplyGate: checked-v1` to the outbound request.
+The adapter must reject a missing or different marker. The marker is reserved and
+does not replace either direction of bearer authentication. Use a separate endpoint
+and credentials for each approved audience.
+
+Upgrade the CRDs and all controllers before enabling the adapter. Older controllers
+reject the new capability field. Existing adapters should omit the field and continue
+to use an unset reply gate. Drain pending deliveries and retire checked Gateways before
+downgrading. The [operator guide](checked-gateway-chat.md) covers changing the audience,
+delivery limits and recovery.
+
 ## Adapter endpoints
 
 Adapters expose these HTTP API routes relative to their configured HTTPS base URL:

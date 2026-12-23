@@ -76,6 +76,7 @@ type Manifest struct {
 }
 
 type Result struct {
+	MergeEdits     []string
 	Classification Classification
 	Changes        []Change
 	Deletions      []Deletion
@@ -91,6 +92,7 @@ type BuildLimits struct {
 }
 
 type Snapshot struct {
+	merge          *mergeSnapshot
 	version        uint32
 	entries        map[string]entry
 	options        normalizedOptions

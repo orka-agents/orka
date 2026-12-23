@@ -23,6 +23,7 @@ import (
 )
 
 const (
+	prePushMode                     = "prepush"
 	prePushDeltaCapabilityTTL       = artifactcap.MaxCapabilityTTL
 	prePushDeltaPollInterval        = 2 * time.Second
 	prePushDeltaWaitTimeout         = 30 * time.Minute
@@ -129,7 +130,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 				labels.LabelCreatedBy:         repositorySecurityTaskCreator,
 				labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
 				labels.LabelSecurityScanID:    scanRunID,
-				labels.LabelSecurityMode:      "prepush",
+				labels.LabelSecurityMode:      prePushMode,
 				labels.LabelSecurityStage:     security.StagePatchVerify,
 				labels.LabelSecurityFindingID: findingID,
 			},
@@ -223,11 +224,15 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 }
 
 func (r *TaskReconciler) isVerifiedPrePushPatchVerifyTask(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
+	if isPublicationCheck(task) {
+		err := verifyPublicationCheckOwner(ctx, uncachedReader(r.APIReader, r.Client), task, r.ArtifactCapabilitySecret)
+		return err == nil, nil
+	}
 	if !isRepositoryScanPatchVerifyTask(task) {
 		return false, nil
 	}
 	mode := strings.TrimSpace(task.Labels[labels.LabelSecurityMode])
-	if mode != "prepush" && mode != "prepush-base" {
+	if mode != prePushMode && mode != "prepush-base" {
 		return false, nil
 	}
 	owner := metav1.GetControllerOf(task)

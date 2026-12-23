@@ -13,6 +13,7 @@ vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual('@tanstack/react-router')
   return {
     ...actual,
+    Link: ({ children, to, ...props }: any) => <a href={to} {...props}>{children}</a>,
     useNavigate: () => mockNavigate,
   }
 })
@@ -62,8 +63,8 @@ function withDefaultNamespaceAgents() {
 
 async function fillRequiredFields(user: ReturnType<typeof userEvent.setup>, repoURL: string) {
   await user.type(screen.getByLabelText('Name'), 'payments-api')
-  await user.type(screen.getByLabelText('GitHub Repository URL'), repoURL)
-  await user.click(screen.getByRole('combobox', { name: 'Analysis Agent' }))
+  await user.type(screen.getByLabelText('GitHub repository URL'), repoURL)
+  await user.click(screen.getByRole('combobox', { name: 'Analysis agent' }))
   await user.click(await screen.findByRole('option', { name: 'security-agent' }))
 }
 
@@ -103,7 +104,7 @@ describe('RepositoryCreateForm', () => {
 
     expect(screen.getByText(/Showing agents with a runtime from the/i)).toBeInTheDocument()
     expect(screen.getByText(/No agents are available in this namespace/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Register Repository' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Register repository' })).toBeDisabled()
 
     expect(screen.getByText(/1 agent\(s\) with a runtime are available in/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Switch to orka-system' }))
@@ -125,13 +126,13 @@ describe('RepositoryCreateForm', () => {
     const user = userEvent.setup()
     render(<RepositoryCreateForm />)
 
-    await user.click(screen.getByRole('combobox', { name: 'Analysis Agent' }))
+    await user.click(screen.getByRole('combobox', { name: 'Analysis agent' }))
     expect(await screen.findByRole('option', { name: 'claude-scanner' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'external-scanner' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'assistant' })).not.toBeInTheDocument()
     await user.keyboard('{Escape}')
 
-    await user.click(screen.getByRole('combobox', { name: 'Patch Agent' }))
+    await user.click(screen.getByRole('combobox', { name: 'Patch agent' }))
     expect(await screen.findByRole('option', { name: 'external-scanner' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'assistant' })).not.toBeInTheDocument()
   })
@@ -145,19 +146,19 @@ describe('RepositoryCreateForm', () => {
 
     expect(screen.getByText(/None of the 1 agent\(s\) in this namespace has a runtime/)).toBeInTheDocument()
     expect(screen.queryByText(/No agents are available in this namespace/)).not.toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Analysis Agent' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Register Repository' })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: 'Analysis agent' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Register repository' })).toBeDisabled()
   })
 
   it('names every field for assistive technology', () => {
     withDefaultNamespaceAgents()
     render(<RepositoryCreateForm />)
 
-    for (const label of ['Name', 'Branch', 'GitHub Repository URL', 'Schedule', 'Sub-path']) {
+    for (const label of ['Name', 'Branch', 'GitHub repository URL', 'Schedule', 'Sub-path']) {
       expect(screen.getByRole('textbox', { name: label })).toBeInTheDocument()
     }
     expect(screen.getByRole('spinbutton', { name: 'History Window (days)' })).toBeInTheDocument()
-    for (const label of ['Analysis Agent', 'Patch Agent', 'Git Secret', 'Validation Mode']) {
+    for (const label of ['Analysis agent', 'Patch agent', 'Git Secret', 'Validation mode']) {
       expect(screen.getByRole('combobox', { name: label })).toBeInTheDocument()
     }
   })
@@ -171,14 +172,14 @@ describe('RepositoryCreateForm', () => {
     const user = userEvent.setup()
     render(<RepositoryCreateForm />)
 
-    for (const label of ['Analysis Agent', 'Patch Agent']) {
+    for (const label of ['Analysis agent', 'Patch agent']) {
       await user.click(screen.getByRole('combobox', { name: label }))
       await user.click(await screen.findByRole('option', { name: longName }))
       const trigger = screen.getByRole('combobox', { name: label })
       expect(trigger).toHaveClass('w-full', 'max-w-full')
       expect(within(trigger).getByText(longName).closest('span.truncate')).toHaveClass('min-w-0')
     }
-    expect(screen.getByRole('combobox', { name: 'Analysis Agent' }).closest('.grid')).toHaveClass('grid-cols-1', 'md:grid-cols-2')
+    expect(screen.getByRole('combobox', { name: 'Analysis agent' }).closest('.grid')).toHaveClass('grid-cols-1', 'md:grid-cols-2')
   })
 
   it.each([
@@ -191,7 +192,7 @@ describe('RepositoryCreateForm', () => {
     render(<RepositoryCreateForm />)
 
     await fillRequiredFields(user, repoURL)
-    await user.click(screen.getByRole('button', { name: 'Register Repository' }))
+    await user.click(screen.getByRole('button', { name: 'Register repository' }))
 
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('credential-free GitHub repository root'))
     expect(mockMutateAsync).not.toHaveBeenCalled()
@@ -206,7 +207,7 @@ describe('RepositoryCreateForm', () => {
     const schedule = screen.getByLabelText('Schedule')
     await user.clear(schedule)
     await user.type(schedule, 'every 6 hours')
-    await user.click(screen.getByRole('button', { name: 'Register Repository' }))
+    await user.click(screen.getByRole('button', { name: 'Register repository' }))
 
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('five-field cron expression'))
     expect(mockMutateAsync).not.toHaveBeenCalled()
@@ -225,7 +226,7 @@ describe('RepositoryCreateForm', () => {
     const schedule = screen.getByLabelText('Schedule')
     await user.clear(schedule)
     await user.type(schedule, value)
-    await user.click(screen.getByRole('button', { name: 'Register Repository' }))
+    await user.click(screen.getByRole('button', { name: 'Register repository' }))
 
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(message))
     expect(mockMutateAsync).not.toHaveBeenCalled()
@@ -240,7 +241,7 @@ describe('RepositoryCreateForm', () => {
     const schedule = screen.getByLabelText('Schedule')
     await user.clear(schedule)
     await user.type(schedule, '0 */6 * * 7')
-    await user.click(screen.getByRole('button', { name: 'Register Repository' }))
+    await user.click(screen.getByRole('button', { name: 'Register repository' }))
 
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('in-range values'))
     expect(mockMutateAsync).not.toHaveBeenCalled()
@@ -255,7 +256,7 @@ describe('RepositoryCreateForm', () => {
     await fillRequiredFields(user, '  https://github.com/org/repo  ')
     expect(screen.getByText("You can't list Secrets; type the Secret name.")).toBeInTheDocument()
     await user.type(screen.getByRole('textbox', { name: 'Git Secret' }), 'repo-token')
-    await user.click(screen.getByRole('button', { name: 'Register Repository' }))
+    await user.click(screen.getByRole('button', { name: 'Register repository' }))
 
     expect(toast.error).not.toHaveBeenCalled()
     expect(mockMutateAsync).toHaveBeenCalledWith(expect.objectContaining({

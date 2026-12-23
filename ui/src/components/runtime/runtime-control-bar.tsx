@@ -28,7 +28,7 @@ export function RuntimeControlBar({ task, following, onToggleFollow, latestSeq, 
       <Button variant="outline" size="sm" onClick={() => {
         const id = task.metadata.name
         for (const key of [['tasks'], ['task', id], ['taskEvents', id], ['taskEventsPage', id], ['taskTrace', id], ['taskApprovals', id], ['taskArtifacts', id]]) {
-          queryClient.invalidateQueries({ queryKey: key })
+          void queryClient.invalidateQueries({ queryKey: key })
         }
       }}>
         <RefreshCw className="size-3.5" /> Refresh

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -127,7 +128,7 @@ func TestJournalReclaimsEarlierTerminalRecordsAfterOwnerAdvances(t *testing.T) {
 	if err := store.complete(context.Background(), resolveMetadata.OperationID, resolveDigest, 200, []byte(`{"ok":true}`)); err != nil {
 		t.Fatalf("complete resolve: %v", err)
 	}
-	resolvePath := store.recordPath(resolveMetadata.OperationID)
+	resolvePath := store.recordPath(OperationWorkspaceResolve, resolveMetadata.OperationID)
 	if _, err := os.Stat(resolvePath); err != nil {
 		t.Fatalf("resolve record before owner advance: %v", err)
 	}
@@ -154,7 +155,7 @@ func TestJournalReclaimsEarlierTerminalRecordsAfterOwnerAdvances(t *testing.T) {
 	if _, err := os.Stat(resolvePath); !os.IsNotExist(err) {
 		t.Fatalf("resolve record after owner advance err = %v, want not exist", err)
 	}
-	if _, err := os.Stat(store.recordPath(prepareMetadata.OperationID)); err != nil {
+	if _, err := os.Stat(store.recordPath(OperationWorkspacePrepare, prepareMetadata.OperationID)); err != nil {
 		t.Fatalf("active prepare record: %v", err)
 	}
 }
@@ -179,8 +180,52 @@ func TestJournalDoesNotPruneAcrossTaskIncarnations(t *testing.T) {
 	if err := store.complete(context.Background(), newResolve.OperationID, newDigest, 200, []byte(`{"ok":true}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(store.recordPath(newResolve.OperationID)); err != nil {
+	if _, err := os.Stat(store.recordPath(OperationWorkspaceResolve, newResolve.OperationID)); err != nil {
 		t.Fatalf("new incarnation resolve replay was pruned: %v", err)
+	}
+}
+
+func TestJournalIsolatesCommentsAcrossRollback(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := newTestJournalStore(t)
+	q := testCommentRequest()
+	digest := journalTestDigest("c")
+	workspace := OperationMetadata{Namespace: q.Metadata.Namespace, OperationID: "workspace-resolve-before", TaskID: q.Metadata.TaskID}
+	if _, _, err := store.begin(ctx, OperationWorkspaceResolve, workspace, testJournalDigest); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.begin(ctx, OperationPullRequestComment, q.Metadata, digest); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []journalState{journalStarted, journalCompleted} {
+		if state == journalCompleted {
+			if err := store.complete(ctx, q.Metadata.OperationID, digest, 200, []byte(`{"state":"Posted"}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		legacy, err := store.recordsInLocked(store.root)
+		if err != nil || len(legacy) != 1 || legacy[0].record.Operation != OperationWorkspaceResolve || legacy[0].record.Metadata != workspace {
+			t.Fatalf("incompatible workspace journal after %s: %v", state, err)
+		}
+		reopened, err := newJournalStore(store.root, store.comments, store.maxBytes, store.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, found, err := reopened.begin(ctx, OperationPullRequestComment, q.Metadata, digest)
+		if err != nil || !found || got.State != state {
+			t.Fatalf("comment %s lost after restart: %v", state, err)
+		}
+		if _, _, err := reopened.begin(ctx, OperationWorkspaceResolve, q.Metadata, digest); !errors.Is(err, ErrOperationConflict) {
+			t.Fatalf("accepted duplicate operation ID: %v", err)
+		}
+	}
+	workspaceFile, err := os.Stat(store.recordPath(OperationWorkspaceResolve, workspace.OperationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newJournalStore(store.root, store.comments, workspaceFile.Size(), store.now); !errors.Is(err, ErrJournalFull) {
+		t.Fatalf("comment bytes excluded from journal capacity: %v", err)
 	}
 }
 
@@ -191,7 +236,7 @@ func journalTestDigest(hexDigit string) string {
 func newTestJournalStore(t *testing.T) *journalStore {
 	t.Helper()
 	now := time.Date(2026, time.August, 1, 12, 0, 0, 0, time.UTC)
-	store, err := newJournalStore(t.TempDir(), 16<<20, func() time.Time {
+	store, err := newJournalStore(t.TempDir(), t.TempDir(), 16<<20, func() time.Time {
 		now = now.Add(time.Second)
 		return now
 	})

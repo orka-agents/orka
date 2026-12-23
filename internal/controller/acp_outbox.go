@@ -63,6 +63,15 @@ func (d *ACPDispatcher) enqueueTaskTerminalProjection(
 	if err != nil {
 		return err
 	}
+	if acpTeammateEvidence(task) {
+		attemptID, err := promptAttemptIDFromTask(task)
+		if err != nil {
+			return err
+		}
+		if err := d.settleACPTeammateTurn(ctx, task, task.UID, attemptID, fence, payload); err != nil {
+			return err
+		}
+	}
 	return enqueueDurableTaskTerminalProjection(ctx, d.Store, fence, task, payload)
 }
 
@@ -108,7 +117,7 @@ func enqueueDurableTaskTerminalProjectionForUID(
 	}
 	projection := &store.OutboxProjection{
 		ID:            standaloneTaskTerminalProjectionIDForUID(task.Namespace, projectionTaskUID, payload.Attempt),
-		AggregateKind: "Task", AggregateID: string(projectionTaskUID), ProjectionKind: taskTerminalProjectionKind,
+		AggregateKind: taskResourceKind, AggregateID: string(projectionTaskUID), ProjectionKind: taskTerminalProjectionKind,
 		PayloadDigest: store.CanonicalBytesDigest(encoded), Payload: encoded,
 		AvailableAt: projectionTime, CreatedAt: time.Now().UTC(),
 	}

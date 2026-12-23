@@ -3,6 +3,8 @@ import { Search, X, Inbox, FilterX } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
+import { SectionHeader } from '@/components/ui/section-header'
 import { EmptyState } from '@/components/ui/empty-state'
 import { EventRow } from './event-row'
 import {
@@ -93,11 +95,11 @@ export function EventTimeline({
 
   return (
     <div className="space-y-3" data-testid="event-timeline">
+      <SectionHeader
+        title={title}
+        count={`${filtered.length} of ${events.length} event${events.length !== 1 ? 's' : ''}`}
+      />
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <span className="text-xs text-muted-foreground">
-          {filtered.length} of {events.length} event{events.length !== 1 ? 's' : ''}
-        </span>
         {live && (
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-live">
             <span className="inline-block size-1.5 rounded-full bg-live motion-safe:animate-pulse-live" aria-hidden="true" />
@@ -110,7 +112,7 @@ export function EventTimeline({
         {streamStatus === 'unsupported' && (
           <Badge variant="outline" className="text-[10px]">streaming unavailable</Badge>
         )}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {onToggleFollow && streamStatus !== 'unsupported' && (
             <Button variant={following ? 'default' : 'outline'} size="sm" onClick={onToggleFollow}>
               {following ? 'Stop following' : 'Follow live'}
@@ -123,12 +125,12 @@ export function EventTimeline({
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <input
+            <Input
               type="text"
               placeholder="Search summaries…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-8 w-48 rounded-md border bg-background pl-7 pr-7 text-sm"
+              className="h-8 w-48 pl-7 pr-7"
               aria-label="Search events"
             />
             {search && (
@@ -144,7 +146,7 @@ export function EventTimeline({
           <select
             value={severityFilter}
             onChange={(e) => setSeverityFilter(e.target.value as ExecutionEventSeverityLevel | 'all')}
-            className="h-8 rounded-md border bg-background px-2 text-sm"
+            className="h-8 rounded-md border-[1.5px] border-foreground bg-background px-2 text-sm"
             aria-label="Filter by severity"
           >
             {SEVERITY_FILTERS.map((s) => (
@@ -154,7 +156,7 @@ export function EventTimeline({
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value as ExecutionEventCategory | 'all')}
-            className="h-8 rounded-md border bg-background px-2 text-sm"
+            className="h-8 rounded-md border-[1.5px] border-foreground bg-background px-2 text-sm"
             aria-label="Filter by category"
           >
             <option value="all">All categories</option>
@@ -185,7 +187,7 @@ export function EventTimeline({
       )}
 
       {filtered.length > 0 && (
-        <ul className="space-y-2" aria-label="Event timeline">
+        <ul className="border-t border-border" aria-label="Event timeline">
           {filtered.map((event) => (
             <li key={`${event.streamID}:${event.seq}`}>
               <EventRow
@@ -212,7 +214,7 @@ export function EventTimeline({
       {typeof lastSeq === 'number' && lastSeq > 0 && (
         <p className="text-xs text-muted-foreground">
           Latest sequence <span className="font-mono">#{lastSeq}</span>. Resume from the API or CLI with{' '}
-          <code className="rounded bg-muted px-1 py-0.5 font-mono">after={lastSeq}</code>.
+          <code className="rounded bg-well px-1 py-0.5 font-mono">after={lastSeq}</code>.
         </p>
       )}
     </div>

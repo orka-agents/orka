@@ -252,6 +252,27 @@ spec:
                 - Allow
                 - Forbid
                 type: string
+              delegationBudget:
+                properties:
+                  maxChildTasks:
+                    format: int32
+                    maximum: 128
+                    minimum: 0
+                    type: integer
+                  maxChildTurns:
+                    format: int32
+                    maximum: 128000
+                    minimum: 0
+                    type: integer
+                required:
+                - maxChildTasks
+                - maxChildTurns
+                type: object
+                x-kubernetes-validations:
+                - message: delegationBudget must set both limits to zero, or both
+                    positive with maxChildTurns at least maxChildTasks
+                  rule: (self.maxChildTasks == 0 && self.maxChildTurns == 0) || (self.maxChildTasks
+                    > 0 && self.maxChildTurns >= self.maxChildTasks)
               env:
                 description: Env is a list of environment variables to set in the
                   container
@@ -1784,6 +1805,9 @@ spec:
                     description: Branch is the source branch to check out.
                     maxLength: 255
                     type: string
+                    x-kubernetes-validations:
+                    - message: branch must not start with '-'
+                      rule: '!self.startsWith(''-'')'
                   commitAuthorEmail:
                     description: |-
                       CommitAuthorEmail overrides the Git author and committer email on the
@@ -1857,7 +1881,7 @@ spec:
                   forgeCredentialRef:
                     description: |-
                       ForgeCredentialRef references the forge API credential used only for pull
-                      request reconciliation when createPR=true.
+                      request reconciliation when createPR=true and for the publication comment.
                     properties:
                       key:
                         default: token
@@ -1883,6 +1907,9 @@ spec:
                       Credentials must not be embedded in the URL.
                     maxLength: 2048
                     type: string
+                    x-kubernetes-validations:
+                    - message: gitRepo must not start with '-'
+                      rule: '!self.startsWith(''-'')'
                   intent:
                     description: |-
                       Intent declares whether the verified workspace must remain unchanged or may
@@ -1901,9 +1928,26 @@ spec:
                     format: int32
                     minimum: 1
                     type: integer
+                  mergeSHA:
+                    description: |-
+                      MergeSHA opts the publication into a base merge: the base commit the
+                      publisher merges into the head in its clean room and records as the second
+                      parent of the published commit, after the head baseline. It must be
+                      reachable from PRBaseBranch when the publisher checks it before pushing, and
+                      the head update stays a fast-forward under ExpectedRemoteSHA; nothing is
+                      rebased or force-pushed. Requires write workspace intent, ExpectedRemoteSHA
+                      and PRBaseBranch, and must differ from ExpectedRemoteSHA in the same
+                      object format. Omitted keeps single-parent publication. It is supported
+                      only for agent Tasks using the trusted ACP publisher boundary, and a Task
+                      fails before its prompt with PublicationCapabilityUnavailable while the
+                      publisher does not support base-merge publication.
+                    maxLength: 64
+                    pattern: ^([a-f0-9]{40}|[a-f0-9]{64})$
+                    type: string
                   prBaseBranch:
-                    description: PRBaseBranch is the upstream branch targeted when
-                      CreatePR is true.
+                    description: |-
+                      PRBaseBranch is the upstream branch targeted when CreatePR is true, and the
+                      branch MergeSHA must be reachable from.
                     maxLength: 255
                     type: string
                   prBody:
@@ -1931,6 +1975,79 @@ spec:
                     x-kubernetes-validations:
                     - message: prTitle must not be whitespace-only
                       rule: self == '' || self.trim() != ''
+                  publication:
+                    description: |-
+                      Publication configures optional effects the publisher performs after
+                      branch delivery. Omitted keeps branch and pull request delivery unchanged.
+                      It is supported only for agent Tasks using the trusted ACP publisher boundary.
+                    properties:
+                      comment:
+                        description: |-
+                          Comment opts the publication into one pull request comment whose body comes
+                          from a declared Task result field.
+                        properties:
+                          maxBytes:
+                            description: |-
+                              MaxBytes caps the comment body in bytes after redaction; a longer body is
+                              truncated. Omitted uses 65536, the forge's comment size limit.
+                            format: int32
+                            maximum: 65536
+                            minimum: 1
+                            type: integer
+                          pullRequestNumber:
+                            description: |-
+                              PullRequestNumber targets an existing pull request in the source
+                              repository whose head is the publication branch. Exactly one of
+                              PullRequestNumber and CreatePR selects the target pull request.
+                            format: int64
+                            minimum: 1
+                            type: integer
+                          source:
+                            description: |-
+                              Source is the declared Task result field that supplies the comment body.
+                              TaskResult is the Task's stored result.
+                            enum:
+                            - TaskResult
+                            type: string
+                        required:
+                        - source
+                        type: object
+                      validation:
+                        properties:
+                          image:
+                            maxLength: 512
+                            pattern: ^[^\s@]+@sha256:[a-f0-9]{64}$
+                            type: string
+                          publicationCredentialRef:
+                            description: |-
+                              WorkspaceCredentialReference references a Secret in the Task namespace. The
+                              controller freezes the Secret resourceVersion when it reserves an attempt;
+                              Secret contents are never copied to Task status.
+                            properties:
+                              key:
+                                default: token
+                                description: |-
+                                  Key is the Secret data key containing one bearer token or one complete
+                                  Authorization header. It defaults to "token" when omitted.
+                                maxLength: 253
+                                minLength: 1
+                                pattern: ^[A-Za-z0-9._-]+$
+                                type: string
+                              name:
+                                description: Name is the name of the Secret in the
+                                  Task namespace.
+                                maxLength: 253
+                                minLength: 1
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                type: string
+                            required:
+                            - name
+                            type: object
+                        required:
+                        - image
+                        - publicationCredentialRef
+                        type: object
+                    type: object
                   publicationCredentialRef:
                     description: |-
                       PublicationCredentialRef references the target-repository write credential
@@ -1960,6 +2077,9 @@ spec:
                       Credentials must not be embedded in the URL.
                     maxLength: 2048
                     type: string
+                    x-kubernetes-validations:
+                    - message: publicationGitRepo must not start with '-'
+                      rule: '!self.startsWith(''-'')'
                   publicationReadCredentialRef:
                     description: |-
                       PublicationReadCredentialRef references the target-repository read
@@ -2042,6 +2162,9 @@ spec:
                       tag to check out.
                     maxLength: 512
                     type: string
+                    x-kubernetes-validations:
+                    - message: ref must not start with '-'
+                      rule: '!self.startsWith(''-'')'
                   rejectBinaryFiles:
                     description: |-
                       RejectBinaryFiles rejects changed file content that is not valid text. It is
@@ -2094,6 +2217,37 @@ spec:
                     query parameters, or fragments
                   rule: '!has(self.publicationGitRepo) || (!self.publicationGitRepo.matches(''(?i)^[A-Za-z][A-Za-z0-9+.-]*://[^/]*@'')
                     && !self.publicationGitRepo.contains(''?'') && !self.publicationGitRepo.contains(''#''))'
+                - message: mergeSHA requires write workspace intent
+                  rule: '!has(self.mergeSHA) || (has(self.intent) && self.intent ==
+                    ''write'')'
+                - message: mergeSHA requires expectedRemoteSHA and must differ from
+                    it
+                  rule: '!has(self.mergeSHA) || (has(self.expectedRemoteSHA) && self.mergeSHA
+                    != self.expectedRemoteSHA)'
+                - message: mergeSHA and expectedRemoteSHA must use the same object
+                    format
+                  rule: '!has(self.mergeSHA) || !has(self.expectedRemoteSHA) || size(self.mergeSHA)
+                    == size(self.expectedRemoteSHA)'
+                - message: mergeSHA requires prBaseBranch
+                  rule: '!has(self.mergeSHA) || (has(self.prBaseBranch) && self.prBaseBranch.size()
+                    > 0)'
+                - message: publication.comment requires write workspace intent
+                  rule: '!has(self.publication) || !has(self.publication.comment)
+                    || (has(self.intent) && self.intent == ''write'')'
+                - message: 'publication.comment requires exactly one pull request
+                    target: createPR or pullRequestNumber'
+                  rule: '!has(self.publication) || !has(self.publication.comment)
+                    || (has(self.createPR) && self.createPR) != has(self.publication.comment.pullRequestNumber)'
+                - message: publication.comment requires forgeCredentialRef
+                  rule: '!has(self.publication) || !has(self.publication.comment)
+                    || has(self.forgeCredentialRef)'
+                - message: publication.validation requires a write workspace at expectedRemoteSHA
+                    without branch, subPath, comment or a separate publicationCredentialRef
+                  rule: '!has(self.publication) || !has(self.publication.validation)
+                    || (has(self.intent) && self.intent == ''write'' && has(self.ref)
+                    && has(self.expectedRemoteSHA) && self.ref == self.expectedRemoteSHA
+                    && !has(self.publicationCredentialRef) && !has(self.publication.comment)
+                    && !has(self.subPath) && !has(self.branch))'
             required:
             - type
             type: object
@@ -2152,6 +2306,10 @@ spec:
             - message: execution.workspace is only supported for agent Tasks
               rule: '!has(self.execution) || !has(self.execution.workspace) || self.type
                 == ''agent'''
+            - message: workspace.mergeSHA and workspace.publication are only supported
+                for agent Tasks
+              rule: self.type == 'agent' || !has(self.workspace) || (!has(self.workspace.mergeSHA)
+                && !has(self.workspace.publication))
             - message: agentRuntime.permissionDecisions Requester is only supported
                 for agent Tasks
               rule: self.type == 'agent' || !has(self.agentRuntime) || !has(self.agentRuntime.permissionDecisions)
@@ -2166,6 +2324,9 @@ spec:
               rule: (has(self.ai) && has(self.ai.memoryConsolidation)) == (has(oldSelf.ai)
                 && has(oldSelf.ai.memoryConsolidation)) && (!has(self.ai) || !has(self.ai.memoryConsolidation)
                 || self.ai.memoryConsolidation == oldSelf.ai.memoryConsolidation)
+            - message: delegationBudget requires an unscheduled agent Task
+              rule: '!has(self.delegationBudget) || (self.type == ''agent'' && (!has(self.schedule)
+                || size(self.schedule) == 0))'
           status:
             description: |-
               TaskStatus defines the observed state of Task
@@ -2698,6 +2859,25 @@ spec:
                   - uid
                   type: object
                 type: array
+              delegationUsage:
+                properties:
+                  childTasks:
+                    format: int32
+                    maximum: 128
+                    minimum: 1
+                    type: integer
+                  childTurns:
+                    format: int32
+                    maximum: 128000
+                    minimum: 1
+                    type: integer
+                required:
+                - childTasks
+                - childTurns
+                type: object
+                x-kubernetes-validations:
+                - message: delegationUsage.childTurns must be at least childTasks
+                  rule: self.childTurns >= self.childTasks
               delivery:
                 description: Delivery reports trusted workspace validation and publication
                   reconciliation.
@@ -2712,6 +2892,81 @@ spec:
                       prefix.
                     maxLength: 255
                     type: string
+                  comment:
+                    description: Comment is present only when workspace.publication.comment
+                      was requested.
+                    properties:
+                      bodyDigest:
+                        description: BodyDigest is the digest of the redacted, bounded
+                          body last posted.
+                        pattern: ^sha256:[a-f0-9]{64}$
+                        type: string
+                      commentID:
+                        description: CommentID is the provider's durable comment identifier.
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      identity:
+                        description: |-
+                          Identity is the comment's idempotency identity: a digest of the target
+                          repository, the pull request number and the Session UID, or the Task UID
+                          when the Task has no sessionRef. A continuation Task in the same Session
+                          derives the same identity and updates the same comment. The comment's
+                          hidden marker carries this identity.
+                        pattern: ^sha256:[a-f0-9]{64}$
+                        type: string
+                      lastTransitionTime:
+                        description: LastTransitionTime is the last comment delivery
+                          state transition time.
+                        format: date-time
+                        type: string
+                      message:
+                        description: Message contains bounded, sanitized comment delivery
+                          context.
+                        maxLength: 1024
+                        type: string
+                      pullRequestNumber:
+                        description: PullRequestNumber is the pull request the comment
+                          targets.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      reason:
+                        description: Reason is a stable machine-readable explanation
+                          for State.
+                        maxLength: 128
+                        pattern: ^[A-Za-z][A-Za-z0-9._-]{0,127}$
+                        type: string
+                      state:
+                        description: State is the comment delivery state.
+                        enum:
+                        - Posted
+                        - Updated
+                        - Unchanged
+                        - Skipped
+                        - Refused
+                        - OutcomeUnknown
+                        type: string
+                      truncated:
+                        description: Truncated reports that the posted body was cut
+                          to the configured size cap.
+                        type: boolean
+                      url:
+                        description: URL is the canonical user-facing comment URL.
+                          It must not contain credentials.
+                        maxLength: 2048
+                        type: string
+                    required:
+                    - state
+                    type: object
+                    x-kubernetes-validations:
+                    - message: a delivered comment records its commentID, identity
+                        and pullRequestNumber
+                      rule: '!(self.state in [''Posted'', ''Updated'', ''Unchanged''])
+                        || (has(self.commentID) && has(self.identity) && has(self.pullRequestNumber))'
+                    - message: an undelivered comment records a reason
+                      rule: '!(self.state in [''Skipped'', ''Refused'', ''OutcomeUnknown''])
+                        || has(self.reason)'
                   expectedCommitSHA:
                     description: ExpectedCommitSHA is the exact Orka-owned commit
                       prepared for publication.
@@ -3732,10 +3987,27 @@ spec:
             == has(oldSelf.spec.workspace) && (!has(self.spec.workspace) || self.spec.workspace
             == oldSelf.spec.workspace) && has(self.spec.priorTaskRef) == has(oldSelf.spec.priorTaskRef)
             && (!has(self.spec.priorTaskRef) || self.spec.priorTaskRef == oldSelf.spec.priorTaskRef)
-            && has(self.spec.requestedBy) == has(oldSelf.spec.requestedBy) && (!has(self.spec.requestedBy)
-            || self.spec.requestedBy == oldSelf.spec.requestedBy) && has(self.spec.transaction)
-            == has(oldSelf.spec.transaction) && (!has(self.spec.transaction) || self.spec.transaction
-            == oldSelf.spec.transaction))))'
+            && has(self.spec.delegationBudget) == has(oldSelf.spec.delegationBudget)
+            && (!has(self.spec.delegationBudget) || self.spec.delegationBudget ==
+            oldSelf.spec.delegationBudget) && has(self.spec.requestedBy) == has(oldSelf.spec.requestedBy)
+            && (!has(self.spec.requestedBy) || self.spec.requestedBy == oldSelf.spec.requestedBy)
+            && has(self.spec.transaction) == has(oldSelf.spec.transaction) && (!has(self.spec.transaction)
+            || self.spec.transaction == oldSelf.spec.transaction))))'
+        - message: delegationBudget is immutable
+          rule: (has(self.spec) && has(self.spec.delegationBudget)) == (has(oldSelf.spec)
+            && has(oldSelf.spec.delegationBudget)) && (!has(self.spec) || !has(self.spec.delegationBudget)
+            || self.spec.delegationBudget == oldSelf.spec.delegationBudget)
+        - message: delegationUsage requires spec.delegationBudget and must not exceed
+            it
+          rule: '!has(self.status) || !has(self.status.delegationUsage) || (has(self.spec)
+            && has(self.spec.delegationBudget) && self.status.delegationUsage.childTasks
+            <= self.spec.delegationBudget.maxChildTasks && self.status.delegationUsage.childTurns
+            <= self.spec.delegationBudget.maxChildTurns)'
+        - message: delegationUsage cannot be removed or decreased
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.delegationUsage) || (has(self.status)
+            && has(self.status.delegationUsage) && self.status.delegationUsage.childTasks
+            >= oldSelf.status.delegationUsage.childTasks && self.status.delegationUsage.childTurns
+            >= oldSelf.status.delegationUsage.childTurns)'
     selectableFields:
     - jsonPath: .spec.sessionRef.name
     served: true

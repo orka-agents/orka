@@ -120,6 +120,9 @@ func (t *ParkUntilTool) Execute(ctx context.Context, raw json.RawMessage) (strin
 	if string(task.UID) != taskUID {
 		return "", fmt.Errorf("authenticated task identity no longer matches the current Task")
 	}
+	if err := refuseBudgetedTask(ParkUntilToolName, task); err != nil {
+		return "", err
+	}
 	if err := taskwait.Eligibility(task); err != nil {
 		return "", err
 	}

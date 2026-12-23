@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -215,10 +216,22 @@ type MCPApprovalPolicy struct {
 }
 
 const (
-	MCPApprovalWaitTimeout      = 10 * time.Minute
-	MCPApprovalExecutionTimeout = 4 * time.Minute
-	MCPApprovalCallTimeout      = 15 * time.Minute
+	MCPApprovalWaitTimeout         = 10 * time.Minute
+	MCPApprovalExecutionTimeout    = 4 * time.Minute
+	MCPApprovalCallTimeout         = 15 * time.Minute
+	MCPBrokeredWaitTimeout         = 10 * time.Minute
+	MCPBrokeredWaitFallbackTimeout = 30 * time.Second
+	MCPBrokeredWaitClientTimeout   = MCPBrokeredWaitTimeout + time.Minute
 )
+
+func BrokeredWaitTimeoutFor(providerKind string) time.Duration {
+	switch providerKind {
+	case "codex", "claude", "opencode", "agentkit":
+		return MCPBrokeredWaitTimeout
+	default:
+		return MCPBrokeredWaitFallbackTimeout
+	}
+}
 
 func (p MCPApprovalPolicy) Validate(toolPolicy MCPToolPolicy) error {
 	if len(p.RequiredTools) > MaxMCPTools {
@@ -439,6 +452,11 @@ type MCPBrokerCallRequest struct {
 	Lease         PromptLease            `json:"lease"`
 	Authorization PromptMCPAuthorization `json:"authorization"`
 	Call          MCPToolCall            `json:"call"`
+}
+
+func (r MCPBrokerCallRequest) SetPoolHeaders(header http.Header) {
+	header.Set(MCPBrokerPoolNamespaceHeader, r.Namespace)
+	header.Set(MCPBrokerPoolUIDHeader, string(r.Metadata.Fence.RuntimePoolUID))
 }
 
 func (r MCPBrokerCallRequest) ValidateAt(now time.Time) (MCPToolDescriptor, error) {

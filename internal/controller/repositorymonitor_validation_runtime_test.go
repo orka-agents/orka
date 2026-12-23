@@ -24,7 +24,9 @@ import (
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -86,6 +88,61 @@ func TestRepositoryMonitorValidationJobIsReadOnlyAndNetworkGated(t *testing.T) {
 		t.Fatalf("Build() error = %v", err)
 	}
 
+	assertRepositoryMonitorValidationJobConfinement(t, job, task)
+}
+
+func TestRepositoryMonitorValidationJobUsesConfiguredMemory(t *testing.T) {
+	t.Parallel()
+	buildJob := func(resources *corev1alpha1.RepositoryMonitorValidationResources) *batchv1.Job {
+		t.Helper()
+		task := repositoryMonitorValidationRuntimeTask()
+		task.Annotations[labels.AnnotationTransactionTokenSecret] = "injected-token-secret"
+		applyRepositoryMonitorValidationSettings(t, &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{}}}, task,
+			corev1alpha1.RepositoryMonitorValidationSpec{Image: task.Spec.Image, Resources: resources})
+		job, err := setupJobBuilder().Build(context.Background(), task, nil, nil)
+		if err != nil {
+			t.Fatalf("Build() error = %v", err)
+		}
+		assertRepositoryMonitorValidationJobConfinement(t, job, task)
+		return job
+	}
+
+	defaultPod := buildJob(nil).Spec.Template.Spec
+	overriddenPod := buildJob(&corev1alpha1.RepositoryMonitorValidationResources{
+		Requests: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("1Gi"))},
+		Limits:   &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("4Gi"))},
+	}).Spec.Template.Spec
+	defaultResources := defaultPod.Containers[0].Resources.DeepCopy()
+	overriddenResources := overriddenPod.Containers[0].Resources.DeepCopy()
+	for _, check := range []struct {
+		name string
+		list corev1.ResourceList
+		want string
+	}{
+		{name: "default request", list: defaultResources.Requests, want: "512Mi"},
+		{name: "default limit", list: defaultResources.Limits, want: "2Gi"},
+		{name: "overridden request", list: overriddenResources.Requests, want: "1Gi"},
+		{name: "overridden limit", list: overriddenResources.Limits, want: "4Gi"},
+	} {
+		got := check.list[corev1.ResourceMemory]
+		if got.Cmp(resource.MustParse(check.want)) != 0 {
+			t.Errorf("%s memory = %s, want %s", check.name, got.String(), check.want)
+		}
+		delete(check.list, corev1.ResourceMemory)
+	}
+	if !apiequality.Semantic.DeepEqual(defaultResources, overriddenResources) {
+		t.Errorf("validation container resources besides memory changed: default = %v, overridden = %v", defaultResources, overriddenResources)
+	}
+	for index, initContainer := range defaultPod.InitContainers {
+		got := overriddenPod.InitContainers[index].Resources
+		if !apiequality.Semantic.DeepEqual(initContainer.Resources, got) {
+			t.Errorf("init container %q resources changed: default = %v, overridden = %v", initContainer.Name, initContainer.Resources, got)
+		}
+	}
+}
+
+func assertRepositoryMonitorValidationJobConfinement(t *testing.T, job *batchv1.Job, task *corev1alpha1.Task) {
+	t.Helper()
 	assertRepositoryMonitorValidationWorkspaceMount(t, job)
 	gate := assertRepositoryMonitorValidationInitContainers(t, job)
 	assertRepositoryMonitorValidationVolumes(t, job, task)
@@ -496,7 +553,7 @@ func TestRepositoryMonitorValidationClassificationOutageRetriesOrdinaryTaskCompl
 		t.Fatal(err)
 	}
 
-	if _, err := reconciler.completeExecutedTask(ctx, task.DeepCopy(), corev1alpha1.TaskPhaseSucceeded, "completed"); !errors.Is(err, errRepositoryMonitorValidationClassificationUnavailable) {
+	if _, err := reconciler.completeExecutedTask(ctx, task.DeepCopy(), "completed"); !errors.Is(err, errRepositoryMonitorValidationClassificationUnavailable) {
 		t.Fatalf("completeExecutedTask() error = %v, want retryable validation classification error", err)
 	}
 	current := &corev1alpha1.Task{}
@@ -508,7 +565,7 @@ func TestRepositoryMonitorValidationClassificationOutageRetriesOrdinaryTaskCompl
 	}
 
 	reconciler.RepositoryValidationBindings = setupControllerSQLiteStore(t)
-	if _, err := reconciler.completeExecutedTask(ctx, current, corev1alpha1.TaskPhaseSucceeded, "completed"); err != nil {
+	if _, err := reconciler.completeExecutedTask(ctx, current, "completed"); err != nil {
 		t.Fatalf("completeExecutedTask() after recovery error = %v", err)
 	}
 	if err := reconciler.Get(ctx, client.ObjectKeyFromObject(task), current); err != nil {
@@ -884,6 +941,8 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 		workerUnavailable bool
 		workerEvicted     bool
 		workerTimedOut    bool
+		jobTimedOut       bool
+		seenAfterTimeout  bool
 		workerExitCode    int32
 		workerReason      string
 		wantExecutionInfo bool
@@ -901,6 +960,9 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 		{name: "validation SIGKILL without OOMKilled is not reported as OOM", workerFailed: true, workerExitCode: 137, workerReason: "Error", wantExecutionInfo: true, wantExitCode: new(int32(137)), wantReason: "Error", wantMessage: "job failed: container exited with code 137 (reason=Error)"},
 		{name: "unrepresentable termination is omitted", workerFailed: true, workerExitCode: -1, workerReason: "Bad Reason", wantExecutionInfo: true},
 		{name: "validation command timeout records execution", workerTimedOut: true, wantExecutionInfo: true},
+		{name: "OOMKilled worker in a timed out Job keeps its reason", workerFailed: true, jobTimedOut: true, workerExitCode: 137, workerReason: "OOMKilled", wantExecutionInfo: true, wantExitCode: new(int32(137)), wantReason: "OOMKilled", wantMessage: "task timed out"},
+		{name: "OOMKilled worker seen after the timeout keeps its reason", workerFailed: true, seenAfterTimeout: true, workerExitCode: 137, workerReason: "OOMKilled", wantExecutionInfo: true, wantExitCode: new(int32(137)), wantReason: "OOMKilled", wantMessage: "task timed out"},
+		{name: "exit 10 seen after the timeout keeps its code", workerFailed: true, seenAfterTimeout: true, workerExitCode: 10, workerReason: "Error", wantExecutionInfo: true, wantExitCode: new(int32(10)), wantReason: "Error", wantMessage: "task timed out"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -915,7 +977,7 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 			task.Annotations[labels.AnnotationWorkspaceInitContainer] = scheduledRunLabelValue
 			seedRepositoryMonitorValidationBindingForTest(t, ctx, bindingStore, monitor, reviewTask, task, repositoryMonitorValidationTestCommand)
 			commandSecret := repositoryMonitorValidationCommandSecretForTest(reviewTask, task, repositoryMonitorValidationTestCommand)
-			if tt.workerTimedOut {
+			if tt.workerTimedOut || tt.seenAfterTimeout {
 				taskStarted := metav1.NewTime(time.Now().Add(-tools.RepositoryValidationTimeout - time.Minute))
 				task.Status.StartTime = &taskStarted
 			}
@@ -949,6 +1011,9 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 						exitCode = int32(workerenv.RepositoryValidationUnavailableExitCode)
 					}
 					job.Status.Failed = 1
+					if tt.jobTimedOut {
+						job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: batchv1.JobReasonDeadlineExceeded}}
+					}
 					if tt.workerEvicted {
 						pod.Status.Reason = "Evicted"
 					}

@@ -5,6 +5,7 @@ package wire_test
 import (
 	"context"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	"time"
 )
 
 // wireMethods lists every contract method with a wire RPC.
@@ -13,6 +14,30 @@ var wireMethods = []string{
 	"GetArtifact",
 	"ListArtifacts",
 	"SaveArtifact",
+	"BindSessionCleanupIdentity",
+	"CheckTaskDataFence",
+	"CheckTaskJobAuthority",
+	"ClaimOutboxProjectionRecords",
+	"CompleteOutboxProjectionRecord",
+	"CompleteSessionCleanup",
+	"CountUnsettledOutboxProjections",
+	"DeleteTaskJobRevocations",
+	"EnqueueOutboxProjectionRecord",
+	"GetOutboxProjection",
+	"GetSessionCleanupCompletion",
+	"GetSessionCleanupIdentity",
+	"GetSessionCleanupIntent",
+	"GetSessionTurnCleanupReceipt",
+	"HasSessionCleanupFenceForUID",
+	"HasSessionCleanupIntent",
+	"ListSessionCleanupIntents",
+	"ListSessionCleanupTurns",
+	"PrepareSessionCleanup",
+	"RegisterTaskDataFence",
+	"ReleaseTaskDataFence",
+	"ResolveTaskDataFence",
+	"RevokeTaskJob",
+	"SyncControllerEpochMirror",
 	"Describe",
 	"HealthCheck",
 	"AppendExecutionEvent",
@@ -24,11 +49,97 @@ var wireMethods = []string{
 	"GetLatestExecutionEventSeqs",
 	"ListExecutionEvents",
 	"ListSessionExecutionEvents",
+	"CountAgentExecutionSnapshotReferences",
+	"CreateSealedAgentExecutionSnapshot",
+	"DeleteAgentExecutionSnapshot",
+	"DeleteAgentExecutionSnapshots",
+	"GetSealedAgentExecutionSnapshot",
+	"ListAgentExecutionSnapshotMetadataBefore",
+	"ListSealedAgentExecutionSnapshots",
+	"AdmitGatewayEvent",
+	"ClaimNextGatewayDelivery",
+	"ClaimNextGatewayEvent",
+	"CreateGatewayDelivery",
+	"DeferGatewayEventProjection",
+	"DeleteGatewayTaskCleanupReceipt",
+	"EnqueueGatewayMessage",
+	"ExpireGatewayEvent",
+	"ExpireGatewayEventWithDelivery",
+	"FreezeGatewayEventTaskRuntimeAllowedTools",
+	"GetGatewayDelivery",
+	"GetGatewayEvent",
+	"GetGatewayEventDuplicate",
+	"GetGatewayEventForTask",
+	"GetGatewayMessageBudget",
+	"GetGatewayQueueStats",
+	"GetGatewayTaskCleanupReceipt",
+	"HasGatewayTaskTombstone",
+	"ListGatewayDeliveries",
+	"ListGatewayEvents",
+	"ListGatewayEventsForTasks",
+	"ListGatewaySessionCleanupCandidates",
+	"ListGatewayTaskCleanupReceipts",
+	"MaintainGatewayRecords",
+	"MarkExpiredGatewayEventDeadLettered",
+	"MarkGatewayDeliveryDelivered",
+	"MarkGatewayDeliveryTerminal",
+	"MarkGatewayEventTaskCreated",
+	"ProjectGatewayTerminal",
+	"RenewGatewayEventClaim",
+	"RetryGatewayDelivery",
+	"RetryGatewayEvent",
+	"ScheduleGatewayDeliveryRetry",
 	"ConsumeMessages",
 	"DeleteParentMessages",
 	"DeleteTaskMessages",
 	"ListUnreadMessages",
 	"SendMessage",
+	"CancelWorkActions",
+	"CountImplementationJobs",
+	"CreateActionRecord",
+	"CreateCommandEvent",
+	"CreateGitHubMutationRecord",
+	"CreateImplementationJob",
+	"CreateMonitorEvent",
+	"CreateMonitorRun",
+	"CreateRepairJob",
+	"CreateReviewPublishRecord",
+	"CreateReviewRecord",
+	"CreateWorkAction",
+	"DeleteRepositoryMonitor",
+	"GetActionRecord",
+	"GetCommandEvent",
+	"GetGitHubMutationRecord",
+	"GetImplementationJob",
+	"GetMonitorItem",
+	"GetMonitorRun",
+	"GetRepairJob",
+	"GetRepositoryMonitor",
+	"GetReviewPublishRecord",
+	"GetReviewRecord",
+	"GetWorkAction",
+	"ListActionRecords",
+	"ListCommandEvents",
+	"ListGitHubMutationRecords",
+	"ListImplementationJobs",
+	"ListMonitorEvents",
+	"ListMonitorItems",
+	"ListMonitorRuns",
+	"ListRepairJobs",
+	"ListReviewPublishRecords",
+	"ListReviewRecords",
+	"ListWorkActions",
+	"MarkWorkActionRetryPending",
+	"UpdateActionRecord",
+	"UpdateCommandEvent",
+	"UpdateGitHubMutationRecord",
+	"UpdateImplementationJob",
+	"UpdateMonitorRun",
+	"UpdateRepairJob",
+	"UpdateReviewPublishRecord",
+	"UpdateWorkAction",
+	"UpsertMonitorItem",
+	"UpsertRepositoryMonitor",
 	"AdvanceControllerEpoch",
 	"AdvanceWriteWatermark",
 	"BindDataset",
@@ -48,12 +159,77 @@ var wireMethods = []string{
 	"SavePlan",
 	"SavePromptResultReceipt",
 	"SaveResult",
+	"AcquireChatTurn",
+	"AcquireLock",
+	"ActivateSessionTurnProjection",
+	"AppendMessages",
+	"AppendMessagesWithLock",
+	"CommitSealedSessionTurnFinalization",
+	"CommitSessionTurn",
+	"CreateSession",
+	"CreateSessionTurnRecord",
+	"DeleteSession",
+	"EnsureSessionSoulWithLock",
+	"GetSealedNativeSession",
+	"GetSession",
+	"GetSessionCreatedAt",
+	"GetSessionLineage",
+	"GetSessionTurn",
+	"GetSessionType",
+	"IsLocked",
+	"ListSealedNativeSessions",
+	"ListSessions",
+	"ListSessionsPage",
+	"LoadTranscript",
+	"LoadTranscriptThrough",
+	"ProjectSessionLineage",
+	"ReadSessionSoul",
+	"ReadSessionTurnFinalizationBasis",
+	"ReleaseChatTurn",
+	"ReleaseLock",
+	"ReleaseLockWithTokenUsage",
+	"SaveSealedNativeSession",
+	"SearchTranscript",
+	"StageSealedNativeSessionImport",
+	"UpdateTokenCounts",
+	"UpdateTokenCountsWithLock",
+	"LinkUsagePullRequest",
+	"ListTaskCounterObservations",
+	"ListUsagePullRequestLinks",
+	"ListUsageTasksInSessions",
+	"LoadUsage",
+	"PruneUsage",
+	"RecordUsage",
+	"RecordUsagePullRequest",
+	"RegisterUsageTask",
+	"RegisterUsageWork",
 }
 
 // wireWriteBacks lists, for each method that writes back into a record
 // argument, the positions of those arguments after the context.
 var wireWriteBacks = map[string][]int{
-	"SendMessage": {1},
+	"CreateGatewayDelivery":      {1},
+	"SendMessage":                {1},
+	"CreateActionRecord":         {1},
+	"CreateCommandEvent":         {1},
+	"CreateGitHubMutationRecord": {1},
+	"CreateImplementationJob":    {1},
+	"CreateMonitorEvent":         {1},
+	"CreateMonitorRun":           {1},
+	"CreateRepairJob":            {1},
+	"CreateReviewPublishRecord":  {1},
+	"CreateReviewRecord":         {1},
+	"CreateWorkAction":           {1},
+	"UpdateActionRecord":         {1},
+	"UpdateCommandEvent":         {1},
+	"UpdateGitHubMutationRecord": {1},
+	"UpdateImplementationJob":    {1},
+	"UpdateMonitorRun":           {1},
+	"UpdateRepairJob":            {1},
+	"UpdateReviewPublishRecord":  {1},
+	"UpdateWorkAction":           {1},
+	"UpsertMonitorItem":          {1},
+	"UpsertRepositoryMonitor":    {1},
 }
 
 func (p *recordingProvider) DeleteArtifacts(ctx context.Context, owner storagev1.ArtifactOwner) error {
@@ -74,6 +250,134 @@ func (p *recordingProvider) ListArtifacts(ctx context.Context, owner storagev1.A
 
 func (p *recordingProvider) SaveArtifact(ctx context.Context, request storagev1.SaveArtifactRequest) error {
 	results, err := p.called(ctx, "SaveArtifact", request)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) BindSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string, sessionUID string) error {
+	results, err := p.called(ctx, "BindSessionCleanupIdentity", namespace, sessionName, sessionUID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CheckTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	results, err := p.called(ctx, "CheckTaskDataFence", fence)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CheckTaskJobAuthority(ctx context.Context, identity storagev1.TaskJobIdentity) error {
+	results, err := p.called(ctx, "CheckTaskJobAuthority", identity)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ClaimOutboxProjectionRecords(ctx context.Context, request storagev1.ClaimOutboxProjectionsRequest) ([]storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "ClaimOutboxProjectionRecords", request)
+	return resultAs[[]storagev1.OutboxProjection](results, 0), err
+}
+
+func (p *recordingProvider) CompleteOutboxProjectionRecord(ctx context.Context, request storagev1.CompleteOutboxProjectionRequest) (*storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "CompleteOutboxProjectionRecord", request)
+	return resultAs[*storagev1.OutboxProjection](results, 0), err
+}
+
+func (p *recordingProvider) CompleteSessionCleanup(ctx context.Context, request storagev1.CompleteSessionCleanupRequest) error {
+	results, err := p.called(ctx, "CompleteSessionCleanup", request)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CountUnsettledOutboxProjections(ctx context.Context) (int64, error) {
+	results, err := p.called(ctx, "CountUnsettledOutboxProjections")
+	return resultAs[int64](results, 0), err
+}
+
+func (p *recordingProvider) DeleteTaskJobRevocations(ctx context.Context, namespace string, taskName string, taskUID string) error {
+	results, err := p.called(ctx, "DeleteTaskJobRevocations", namespace, taskName, taskUID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) EnqueueOutboxProjectionRecord(ctx context.Context, projection *storagev1.OutboxProjection, fence storagev1.ControllerEpochFence) (*storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "EnqueueOutboxProjectionRecord", projection, fence)
+	return resultAs[*storagev1.OutboxProjection](results, 0), err
+}
+
+func (p *recordingProvider) GetOutboxProjection(ctx context.Context, id string) (*storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "GetOutboxProjection", id)
+	return resultAs[*storagev1.OutboxProjection](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionCleanupCompletion(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupCompletion, error) {
+	results, err := p.called(ctx, "GetSessionCleanupCompletion", namespace, sessionName)
+	return resultAs[*storagev1.SessionCleanupCompletion](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string) (string, error) {
+	results, err := p.called(ctx, "GetSessionCleanupIdentity", namespace, sessionName)
+	return resultAs[string](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupIntent, error) {
+	results, err := p.called(ctx, "GetSessionCleanupIntent", namespace, sessionName)
+	return resultAs[*storagev1.SessionCleanupIntent](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionTurnCleanupReceipt(ctx context.Context, namespace string, sessionName string, promptAttemptID string) (*storagev1.SessionTurnCleanupReceipt, error) {
+	results, err := p.called(ctx, "GetSessionTurnCleanupReceipt", namespace, sessionName, promptAttemptID)
+	return resultAs[*storagev1.SessionTurnCleanupReceipt](results, 0), err
+}
+
+func (p *recordingProvider) HasSessionCleanupFenceForUID(ctx context.Context, sessionUID string) (bool, error) {
+	results, err := p.called(ctx, "HasSessionCleanupFenceForUID", sessionUID)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) HasSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (bool, error) {
+	results, err := p.called(ctx, "HasSessionCleanupIntent", namespace, sessionName)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) ListSessionCleanupIntents(ctx context.Context) ([]storagev1.SessionCleanupIntent, error) {
+	results, err := p.called(ctx, "ListSessionCleanupIntents")
+	return resultAs[[]storagev1.SessionCleanupIntent](results, 0), err
+}
+
+func (p *recordingProvider) ListSessionCleanupTurns(ctx context.Context, intent storagev1.SessionCleanupIntent) ([]storagev1.SessionTurn, error) {
+	results, err := p.called(ctx, "ListSessionCleanupTurns", intent)
+	return resultAs[[]storagev1.SessionTurn](results, 0), err
+}
+
+func (p *recordingProvider) PrepareSessionCleanup(ctx context.Context, intent storagev1.SessionCleanupIntent) (*storagev1.SessionCleanupIntent, error) {
+	results, err := p.called(ctx, "PrepareSessionCleanup", intent)
+	return resultAs[*storagev1.SessionCleanupIntent](results, 0), err
+}
+
+func (p *recordingProvider) RegisterTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	results, err := p.called(ctx, "RegisterTaskDataFence", namespace, taskName)
+	return resultAs[storagev1.TaskDataFence](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) ReleaseTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	results, err := p.called(ctx, "ReleaseTaskDataFence", fence)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ResolveTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	results, err := p.called(ctx, "ResolveTaskDataFence", namespace, taskName)
+	return resultAs[storagev1.TaskDataFence](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) RevokeTaskJob(ctx context.Context, identity storagev1.TaskJobIdentity) error {
+	results, err := p.called(ctx, "RevokeTaskJob", identity)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) SyncControllerEpochMirror(ctx context.Context, epoch storagev1.ControllerEpoch) error {
+	results, err := p.called(ctx, "SyncControllerEpochMirror", epoch)
 	_ = results
 	return err
 }
@@ -135,6 +439,219 @@ func (p *recordingProvider) ListSessionExecutionEvents(ctx context.Context, filt
 	return resultAs[[]storagev1.SessionExecutionEvent](results, 0), resultAs[int64](results, 1), err
 }
 
+func (p *recordingProvider) CountAgentExecutionSnapshotReferences(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (storagev1.AgentExecutionSnapshotReferenceCounts, error) {
+	results, err := p.called(ctx, "CountAgentExecutionSnapshotReferences", key)
+	return resultAs[storagev1.AgentExecutionSnapshotReferenceCounts](results, 0), err
+}
+
+func (p *recordingProvider) CreateSealedAgentExecutionSnapshot(ctx context.Context, snapshot storagev1.SealedAgentExecutionSnapshot) error {
+	results, err := p.called(ctx, "CreateSealedAgentExecutionSnapshot", snapshot)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) DeleteAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) error {
+	results, err := p.called(ctx, "DeleteAgentExecutionSnapshot", key)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) DeleteAgentExecutionSnapshots(ctx context.Context, taskUID string) error {
+	results, err := p.called(ctx, "DeleteAgentExecutionSnapshots", taskUID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) GetSealedAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (*storagev1.SealedAgentExecutionSnapshot, error) {
+	results, err := p.called(ctx, "GetSealedAgentExecutionSnapshot", key)
+	return resultAs[*storagev1.SealedAgentExecutionSnapshot](results, 0), err
+}
+
+func (p *recordingProvider) ListAgentExecutionSnapshotMetadataBefore(ctx context.Context, cutoff time.Time) ([]storagev1.AgentExecutionSnapshotMetadata, error) {
+	results, err := p.called(ctx, "ListAgentExecutionSnapshotMetadataBefore", cutoff)
+	return resultAs[[]storagev1.AgentExecutionSnapshotMetadata](results, 0), err
+}
+
+func (p *recordingProvider) ListSealedAgentExecutionSnapshots(ctx context.Context, cursor string, limit int) (*storagev1.SealedAgentExecutionSnapshotPage, error) {
+	results, err := p.called(ctx, "ListSealedAgentExecutionSnapshots", cursor, limit)
+	return resultAs[*storagev1.SealedAgentExecutionSnapshotPage](results, 0), err
+}
+
+func (p *recordingProvider) AdmitGatewayEvent(ctx context.Context, admission storagev1.GatewayEventAdmission) (*storagev1.GatewayEvent, bool, error) {
+	results, err := p.called(ctx, "AdmitGatewayEvent", admission)
+	return resultAs[*storagev1.GatewayEvent](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) ClaimNextGatewayDelivery(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayDelivery, error) {
+	results, err := p.called(ctx, "ClaimNextGatewayDelivery", namespace, owner, now, lease)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), err
+}
+
+func (p *recordingProvider) ClaimNextGatewayEvent(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "ClaimNextGatewayEvent", namespace, owner, now, lease)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) CreateGatewayDelivery(ctx context.Context, delivery *storagev1.GatewayDelivery) (*storagev1.GatewayDelivery, bool, error) {
+	results, err := p.called(ctx, "CreateGatewayDelivery", delivery)
+	writeBackInto(p.writtenFor("CreateGatewayDelivery"), 0, delivery)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) DeferGatewayEventProjection(ctx context.Context, namespace string, id string, nextAttemptAt time.Time) error {
+	results, err := p.called(ctx, "DeferGatewayEventProjection", namespace, id, nextAttemptAt)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) DeleteGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) error {
+	results, err := p.called(ctx, "DeleteGatewayTaskCleanupReceipt", namespace, taskName, taskUID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) EnqueueGatewayMessage(ctx context.Context, request storagev1.GatewayMessageEnqueue) (*storagev1.GatewayDelivery, bool, error) {
+	results, err := p.called(ctx, "EnqueueGatewayMessage", request)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) ExpireGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, now time.Time) error {
+	results, err := p.called(ctx, "ExpireGatewayEvent", namespace, id, owner, reason, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ExpireGatewayEventWithDelivery(ctx context.Context, projection storagev1.GatewayExpiryProjection) (*storagev1.GatewayDelivery, bool, error) {
+	results, err := p.called(ctx, "ExpireGatewayEventWithDelivery", projection)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) FreezeGatewayEventTaskRuntimeAllowedTools(ctx context.Context, namespace string, id string, owner string, allowedTools []string, now time.Time) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "FreezeGatewayEventTaskRuntimeAllowedTools", namespace, id, owner, allowedTools, now)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayDelivery(ctx context.Context, namespace string, id string) (*storagev1.GatewayDelivery, error) {
+	results, err := p.called(ctx, "GetGatewayDelivery", namespace, id)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayEvent(ctx context.Context, namespace string, id string) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "GetGatewayEvent", namespace, id)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayEventDuplicate(ctx context.Context, candidate *storagev1.GatewayEvent, now time.Time) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "GetGatewayEventDuplicate", candidate, now)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayEventForTask(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "GetGatewayEventForTask", namespace, taskName, taskUID)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayMessageBudget(ctx context.Context, query storagev1.GatewayMessageBudgetQuery) (*storagev1.GatewayMessageBudget, error) {
+	results, err := p.called(ctx, "GetGatewayMessageBudget", query)
+	return resultAs[*storagev1.GatewayMessageBudget](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayQueueStats(ctx context.Context, namespace string) (storagev1.GatewayQueueStats, error) {
+	results, err := p.called(ctx, "GetGatewayQueueStats", namespace)
+	return resultAs[storagev1.GatewayQueueStats](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayTaskCleanupReceipt, error) {
+	results, err := p.called(ctx, "GetGatewayTaskCleanupReceipt", namespace, taskName, taskUID)
+	return resultAs[*storagev1.GatewayTaskCleanupReceipt](results, 0), err
+}
+
+func (p *recordingProvider) HasGatewayTaskTombstone(ctx context.Context, namespace string, taskName string, taskUID string) (bool, error) {
+	results, err := p.called(ctx, "HasGatewayTaskTombstone", namespace, taskName, taskUID)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewayDeliveries(ctx context.Context, filter storagev1.GatewayDeliveryFilter) ([]storagev1.GatewayDelivery, error) {
+	results, err := p.called(ctx, "ListGatewayDeliveries", filter)
+	return resultAs[[]storagev1.GatewayDelivery](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewayEvents(ctx context.Context, filter storagev1.GatewayEventFilter) ([]storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "ListGatewayEvents", filter)
+	return resultAs[[]storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewayEventsForTasks(ctx context.Context, keys []storagev1.GatewayTaskKey) ([]storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "ListGatewayEventsForTasks", keys)
+	return resultAs[[]storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewaySessionCleanupCandidates(ctx context.Context, filter storagev1.GatewaySessionCleanupFilter) (storagev1.GatewaySessionCleanupPage, error) {
+	results, err := p.called(ctx, "ListGatewaySessionCleanupCandidates", filter)
+	return resultAs[storagev1.GatewaySessionCleanupPage](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewayTaskCleanupReceipts(ctx context.Context, filter storagev1.GatewayTaskCleanupReceiptFilter) ([]storagev1.GatewayTaskCleanupReceipt, error) {
+	results, err := p.called(ctx, "ListGatewayTaskCleanupReceipts", filter)
+	return resultAs[[]storagev1.GatewayTaskCleanupReceipt](results, 0), err
+}
+
+func (p *recordingProvider) MaintainGatewayRecords(ctx context.Context, namespace string, now time.Time, terminalCutoff time.Time) (storagev1.GatewayMaintenanceResult, error) {
+	results, err := p.called(ctx, "MaintainGatewayRecords", namespace, now, terminalCutoff)
+	return resultAs[storagev1.GatewayMaintenanceResult](results, 0), err
+}
+
+func (p *recordingProvider) MarkExpiredGatewayEventDeadLettered(ctx context.Context, namespace string, id string, reason string, now time.Time) error {
+	results, err := p.called(ctx, "MarkExpiredGatewayEventDeadLettered", namespace, id, reason, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) MarkGatewayDeliveryDelivered(ctx context.Context, namespace string, id string, owner string, providerMessageID string, now time.Time) error {
+	results, err := p.called(ctx, "MarkGatewayDeliveryDelivered", namespace, id, owner, providerMessageID, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) MarkGatewayDeliveryTerminal(ctx context.Context, namespace string, id string, owner string, state storagev1.GatewayDeliveryState, reason string, now time.Time) error {
+	results, err := p.called(ctx, "MarkGatewayDeliveryTerminal", namespace, id, owner, state, reason, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) MarkGatewayEventTaskCreated(ctx context.Context, namespace string, id string, taskName string, taskUID string, owner string, now time.Time) error {
+	results, err := p.called(ctx, "MarkGatewayEventTaskCreated", namespace, id, taskName, taskUID, owner, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ProjectGatewayTerminal(ctx context.Context, projection storagev1.GatewayTerminalProjection) (*storagev1.GatewayDelivery, bool, error) {
+	results, err := p.called(ctx, "ProjectGatewayTerminal", projection)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) RenewGatewayEventClaim(ctx context.Context, namespace string, id string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "RenewGatewayEventClaim", namespace, id, owner, now, lease)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) RetryGatewayDelivery(ctx context.Context, namespace string, id string, now time.Time, expiresAt time.Time) (*storagev1.GatewayDelivery, error) {
+	results, err := p.called(ctx, "RetryGatewayDelivery", namespace, id, now, expiresAt)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), err
+}
+
+func (p *recordingProvider) RetryGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	results, err := p.called(ctx, "RetryGatewayEvent", namespace, id, owner, reason, nextAttemptAt)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ScheduleGatewayDeliveryRetry(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	results, err := p.called(ctx, "ScheduleGatewayDeliveryRetry", namespace, id, owner, reason, nextAttemptAt)
+	_ = results
+	return err
+}
+
 func (p *recordingProvider) ConsumeMessages(ctx context.Context, request storagev1.ConsumeMessagesRequest) ([]storagev1.Message, error) {
 	results, err := p.called(ctx, "ConsumeMessages", request)
 	return resultAs[[]storagev1.Message](results, 0), err
@@ -160,6 +677,277 @@ func (p *recordingProvider) ListUnreadMessages(ctx context.Context, namespace st
 func (p *recordingProvider) SendMessage(ctx context.Context, msg *storagev1.Message) error {
 	results, err := p.called(ctx, "SendMessage", msg)
 	writeBackInto(p.writtenFor("SendMessage"), 0, msg)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CancelWorkActions(ctx context.Context, namespace string, monitorName string, targetKind string, targetNumber int64, reason string, exceptActionID string) (int, error) {
+	results, err := p.called(ctx, "CancelWorkActions", namespace, monitorName, targetKind, targetNumber, reason, exceptActionID)
+	return resultAs[int](results, 0), err
+}
+
+func (p *recordingProvider) CountImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) (int, error) {
+	results, err := p.called(ctx, "CountImplementationJobs", filter)
+	return resultAs[int](results, 0), err
+}
+
+func (p *recordingProvider) CreateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	results, err := p.called(ctx, "CreateActionRecord", record)
+	writeBackInto(p.writtenFor("CreateActionRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	results, err := p.called(ctx, "CreateCommandEvent", event)
+	writeBackInto(p.writtenFor("CreateCommandEvent"), 0, event)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	results, err := p.called(ctx, "CreateGitHubMutationRecord", record)
+	writeBackInto(p.writtenFor("CreateGitHubMutationRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	results, err := p.called(ctx, "CreateImplementationJob", job)
+	writeBackInto(p.writtenFor("CreateImplementationJob"), 0, job)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateMonitorEvent(ctx context.Context, event *storagev1.MonitorEvent) error {
+	results, err := p.called(ctx, "CreateMonitorEvent", event)
+	writeBackInto(p.writtenFor("CreateMonitorEvent"), 0, event)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	results, err := p.called(ctx, "CreateMonitorRun", run)
+	writeBackInto(p.writtenFor("CreateMonitorRun"), 0, run)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	results, err := p.called(ctx, "CreateRepairJob", job)
+	writeBackInto(p.writtenFor("CreateRepairJob"), 0, job)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	results, err := p.called(ctx, "CreateReviewPublishRecord", record)
+	writeBackInto(p.writtenFor("CreateReviewPublishRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateReviewRecord(ctx context.Context, record *storagev1.ReviewRecord) error {
+	results, err := p.called(ctx, "CreateReviewRecord", record)
+	writeBackInto(p.writtenFor("CreateReviewRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	results, err := p.called(ctx, "CreateWorkAction", action)
+	writeBackInto(p.writtenFor("CreateWorkAction"), 0, action)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) DeleteRepositoryMonitor(ctx context.Context, namespace string, name string) error {
+	results, err := p.called(ctx, "DeleteRepositoryMonitor", namespace, name)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) GetActionRecord(ctx context.Context, namespace string, id string) (*storagev1.ActionRecord, error) {
+	results, err := p.called(ctx, "GetActionRecord", namespace, id)
+	return resultAs[*storagev1.ActionRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetCommandEvent(ctx context.Context, namespace string, id string) (*storagev1.CommandEvent, error) {
+	results, err := p.called(ctx, "GetCommandEvent", namespace, id)
+	return resultAs[*storagev1.CommandEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGitHubMutationRecord(ctx context.Context, namespace string, id string) (*storagev1.GitHubMutationRecord, error) {
+	results, err := p.called(ctx, "GetGitHubMutationRecord", namespace, id)
+	return resultAs[*storagev1.GitHubMutationRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetImplementationJob(ctx context.Context, namespace string, id string) (*storagev1.ImplementationJob, error) {
+	results, err := p.called(ctx, "GetImplementationJob", namespace, id)
+	return resultAs[*storagev1.ImplementationJob](results, 0), err
+}
+
+func (p *recordingProvider) GetMonitorItem(ctx context.Context, namespace string, monitorName string, kind string, itemKey string) (*storagev1.MonitorItem, error) {
+	results, err := p.called(ctx, "GetMonitorItem", namespace, monitorName, kind, itemKey)
+	return resultAs[*storagev1.MonitorItem](results, 0), err
+}
+
+func (p *recordingProvider) GetMonitorRun(ctx context.Context, namespace string, id string) (*storagev1.MonitorRun, error) {
+	results, err := p.called(ctx, "GetMonitorRun", namespace, id)
+	return resultAs[*storagev1.MonitorRun](results, 0), err
+}
+
+func (p *recordingProvider) GetRepairJob(ctx context.Context, namespace string, id string) (*storagev1.RepairJob, error) {
+	results, err := p.called(ctx, "GetRepairJob", namespace, id)
+	return resultAs[*storagev1.RepairJob](results, 0), err
+}
+
+func (p *recordingProvider) GetRepositoryMonitor(ctx context.Context, namespace string, name string) (*storagev1.RepositoryMonitorRecord, error) {
+	results, err := p.called(ctx, "GetRepositoryMonitor", namespace, name)
+	return resultAs[*storagev1.RepositoryMonitorRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetReviewPublishRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewPublishRecord, error) {
+	results, err := p.called(ctx, "GetReviewPublishRecord", namespace, id)
+	return resultAs[*storagev1.ReviewPublishRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetReviewRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewRecord, error) {
+	results, err := p.called(ctx, "GetReviewRecord", namespace, id)
+	return resultAs[*storagev1.ReviewRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetWorkAction(ctx context.Context, namespace string, id string) (*storagev1.WorkAction, error) {
+	results, err := p.called(ctx, "GetWorkAction", namespace, id)
+	return resultAs[*storagev1.WorkAction](results, 0), err
+}
+
+func (p *recordingProvider) ListActionRecords(ctx context.Context, filter storagev1.ActionRecordFilter) ([]storagev1.ActionRecord, string, error) {
+	results, err := p.called(ctx, "ListActionRecords", filter)
+	return resultAs[[]storagev1.ActionRecord](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListCommandEvents(ctx context.Context, filter storagev1.CommandEventFilter) ([]storagev1.CommandEvent, string, error) {
+	results, err := p.called(ctx, "ListCommandEvents", filter)
+	return resultAs[[]storagev1.CommandEvent](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListGitHubMutationRecords(ctx context.Context, filter storagev1.GitHubMutationRecordFilter) ([]storagev1.GitHubMutationRecord, string, error) {
+	results, err := p.called(ctx, "ListGitHubMutationRecords", filter)
+	return resultAs[[]storagev1.GitHubMutationRecord](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) ([]storagev1.ImplementationJob, string, error) {
+	results, err := p.called(ctx, "ListImplementationJobs", filter)
+	return resultAs[[]storagev1.ImplementationJob](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListMonitorEvents(ctx context.Context, filter storagev1.MonitorEventFilter) ([]storagev1.MonitorEvent, string, error) {
+	results, err := p.called(ctx, "ListMonitorEvents", filter)
+	return resultAs[[]storagev1.MonitorEvent](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListMonitorItems(ctx context.Context, filter storagev1.MonitorItemFilter) ([]storagev1.MonitorItem, string, error) {
+	results, err := p.called(ctx, "ListMonitorItems", filter)
+	return resultAs[[]storagev1.MonitorItem](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListMonitorRuns(ctx context.Context, filter storagev1.MonitorRunFilter) ([]storagev1.MonitorRun, string, error) {
+	results, err := p.called(ctx, "ListMonitorRuns", filter)
+	return resultAs[[]storagev1.MonitorRun](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListRepairJobs(ctx context.Context, filter storagev1.RepairJobFilter) ([]storagev1.RepairJob, string, error) {
+	results, err := p.called(ctx, "ListRepairJobs", filter)
+	return resultAs[[]storagev1.RepairJob](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListReviewPublishRecords(ctx context.Context, filter storagev1.ReviewPublishRecordFilter) ([]storagev1.ReviewPublishRecord, string, error) {
+	results, err := p.called(ctx, "ListReviewPublishRecords", filter)
+	return resultAs[[]storagev1.ReviewPublishRecord](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListReviewRecords(ctx context.Context, filter storagev1.ReviewRecordFilter) ([]storagev1.ReviewRecord, string, error) {
+	results, err := p.called(ctx, "ListReviewRecords", filter)
+	return resultAs[[]storagev1.ReviewRecord](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListWorkActions(ctx context.Context, filter storagev1.WorkActionFilter) ([]storagev1.WorkAction, string, error) {
+	results, err := p.called(ctx, "ListWorkActions", filter)
+	return resultAs[[]storagev1.WorkAction](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) MarkWorkActionRetryPending(ctx context.Context, request storagev1.MarkWorkActionRetryPendingRequest) (bool, error) {
+	results, err := p.called(ctx, "MarkWorkActionRetryPending", request)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) UpdateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	results, err := p.called(ctx, "UpdateActionRecord", record)
+	writeBackInto(p.writtenFor("UpdateActionRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	results, err := p.called(ctx, "UpdateCommandEvent", event)
+	writeBackInto(p.writtenFor("UpdateCommandEvent"), 0, event)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	results, err := p.called(ctx, "UpdateGitHubMutationRecord", record)
+	writeBackInto(p.writtenFor("UpdateGitHubMutationRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	results, err := p.called(ctx, "UpdateImplementationJob", job)
+	writeBackInto(p.writtenFor("UpdateImplementationJob"), 0, job)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	results, err := p.called(ctx, "UpdateMonitorRun", run)
+	writeBackInto(p.writtenFor("UpdateMonitorRun"), 0, run)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	results, err := p.called(ctx, "UpdateRepairJob", job)
+	writeBackInto(p.writtenFor("UpdateRepairJob"), 0, job)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	results, err := p.called(ctx, "UpdateReviewPublishRecord", record)
+	writeBackInto(p.writtenFor("UpdateReviewPublishRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	results, err := p.called(ctx, "UpdateWorkAction", action)
+	writeBackInto(p.writtenFor("UpdateWorkAction"), 0, action)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpsertMonitorItem(ctx context.Context, item *storagev1.MonitorItem) error {
+	results, err := p.called(ctx, "UpsertMonitorItem", item)
+	writeBackInto(p.writtenFor("UpsertMonitorItem"), 0, item)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpsertRepositoryMonitor(ctx context.Context, monitor *storagev1.RepositoryMonitorRecord) error {
+	results, err := p.called(ctx, "UpsertRepositoryMonitor", monitor)
+	writeBackInto(p.writtenFor("UpsertRepositoryMonitor"), 0, monitor)
 	_ = results
 	return err
 }
@@ -261,6 +1049,245 @@ func (p *recordingProvider) SavePromptResultReceipt(ctx context.Context, receipt
 
 func (p *recordingProvider) SaveResult(ctx context.Context, namespace string, taskName string, data []byte) error {
 	results, err := p.called(ctx, "SaveResult", namespace, taskName, data)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) AcquireChatTurn(ctx context.Context, request storagev1.AcquireChatTurnRequest) (bool, error) {
+	results, err := p.called(ctx, "AcquireChatTurn", request)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) AcquireLock(ctx context.Context, namespace string, name string, taskName string, taskUID string, now time.Time) error {
+	results, err := p.called(ctx, "AcquireLock", namespace, name, taskName, taskUID, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ActivateSessionTurnProjection(ctx context.Context, request storagev1.ActivateSessionTurnProjectionRequest) (*storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "ActivateSessionTurnProjection", request)
+	return resultAs[*storagev1.OutboxProjection](results, 0), err
+}
+
+func (p *recordingProvider) AppendMessages(ctx context.Context, namespace string, name string, messages []storagev1.SessionMessage) error {
+	results, err := p.called(ctx, "AppendMessages", namespace, name, messages)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) AppendMessagesWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, messages []storagev1.SessionMessage) error {
+	results, err := p.called(ctx, "AppendMessagesWithLock", owner, messages)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CommitSealedSessionTurnFinalization(ctx context.Context, finalization storagev1.SealedSessionTurnFinalization) (*storagev1.SessionTurn, error) {
+	results, err := p.called(ctx, "CommitSealedSessionTurnFinalization", finalization)
+	return resultAs[*storagev1.SessionTurn](results, 0), err
+}
+
+func (p *recordingProvider) CommitSessionTurn(ctx context.Context, request storagev1.CommitSessionTurnRequest) error {
+	results, err := p.called(ctx, "CommitSessionTurn", request)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateSession(ctx context.Context, session *storagev1.SessionRecord) error {
+	results, err := p.called(ctx, "CreateSession", session)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateSessionTurnRecord(ctx context.Context, request storagev1.CreateSessionTurnRecordRequest) (*storagev1.SessionTurn, error) {
+	results, err := p.called(ctx, "CreateSessionTurnRecord", request)
+	return resultAs[*storagev1.SessionTurn](results, 0), err
+}
+
+func (p *recordingProvider) DeleteSession(ctx context.Context, namespace string, name string, now time.Time) error {
+	results, err := p.called(ctx, "DeleteSession", namespace, name, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) EnsureSessionSoulWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, digest string) error {
+	results, err := p.called(ctx, "EnsureSessionSoulWithLock", owner, digest)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) GetSealedNativeSession(ctx context.Context, namespace string, sessionName string, sessionUID string) (*storagev1.SealedNativeSession, error) {
+	results, err := p.called(ctx, "GetSealedNativeSession", namespace, sessionName, sessionUID)
+	return resultAs[*storagev1.SealedNativeSession](results, 0), err
+}
+
+func (p *recordingProvider) GetSession(ctx context.Context, namespace string, name string) (*storagev1.SessionRecord, error) {
+	results, err := p.called(ctx, "GetSession", namespace, name)
+	return resultAs[*storagev1.SessionRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionCreatedAt(ctx context.Context, namespace string, name string) (time.Time, error) {
+	results, err := p.called(ctx, "GetSessionCreatedAt", namespace, name)
+	return resultAs[time.Time](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionLineage(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionLineage, error) {
+	results, err := p.called(ctx, "GetSessionLineage", namespace, sessionName)
+	return resultAs[*storagev1.SessionLineage](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionTurn(ctx context.Context, turnID string) (*storagev1.SessionTurn, error) {
+	results, err := p.called(ctx, "GetSessionTurn", turnID)
+	return resultAs[*storagev1.SessionTurn](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionType(ctx context.Context, namespace string, name string) (string, error) {
+	results, err := p.called(ctx, "GetSessionType", namespace, name)
+	return resultAs[string](results, 0), err
+}
+
+func (p *recordingProvider) IsLocked(ctx context.Context, namespace string, name string, currentTask string, currentTaskUID string, now time.Time) (bool, error) {
+	results, err := p.called(ctx, "IsLocked", namespace, name, currentTask, currentTaskUID, now)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) ListSealedNativeSessions(ctx context.Context, cursor string, limit int) (*storagev1.SealedNativeSessionPage, error) {
+	results, err := p.called(ctx, "ListSealedNativeSessions", cursor, limit)
+	return resultAs[*storagev1.SealedNativeSessionPage](results, 0), err
+}
+
+func (p *recordingProvider) ListSessions(ctx context.Context, namespace string) ([]storagev1.SessionMetadata, error) {
+	results, err := p.called(ctx, "ListSessions", namespace)
+	return resultAs[[]storagev1.SessionMetadata](results, 0), err
+}
+
+func (p *recordingProvider) ListSessionsPage(ctx context.Context, namespace string, after *storagev1.SessionPageCursor, limit int, excludeType string) ([]storagev1.SessionMetadata, bool, error) {
+	results, err := p.called(ctx, "ListSessionsPage", namespace, after, limit, excludeType)
+	return resultAs[[]storagev1.SessionMetadata](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) LoadTranscript(ctx context.Context, namespace string, name string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	results, err := p.called(ctx, "LoadTranscript", namespace, name, maxMessages)
+	return resultAs[[]storagev1.SessionMessage](results, 0), err
+}
+
+func (p *recordingProvider) LoadTranscriptThrough(ctx context.Context, namespace string, name string, throughMessageID string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	results, err := p.called(ctx, "LoadTranscriptThrough", namespace, name, throughMessageID, maxMessages)
+	return resultAs[[]storagev1.SessionMessage](results, 0), err
+}
+
+func (p *recordingProvider) ProjectSessionLineage(ctx context.Context, lineage storagev1.SessionLineage) (*storagev1.SessionLineage, error) {
+	results, err := p.called(ctx, "ProjectSessionLineage", lineage)
+	return resultAs[*storagev1.SessionLineage](results, 0), err
+}
+
+func (p *recordingProvider) ReadSessionSoul(ctx context.Context, namespace string, name string, taskName string, taskUID string) (storagev1.SessionSoulState, error) {
+	results, err := p.called(ctx, "ReadSessionSoul", namespace, name, taskName, taskUID)
+	return resultAs[storagev1.SessionSoulState](results, 0), err
+}
+
+func (p *recordingProvider) ReadSessionTurnFinalizationBasis(ctx context.Context, turnID string, namespace string, sessionName string) (*storagev1.SessionTurnFinalizationBasis, error) {
+	results, err := p.called(ctx, "ReadSessionTurnFinalizationBasis", turnID, namespace, sessionName)
+	return resultAs[*storagev1.SessionTurnFinalizationBasis](results, 0), err
+}
+
+func (p *recordingProvider) ReleaseChatTurn(ctx context.Context, namespace string, name string, turnID string, deleteEmptyCreatedSession bool) error {
+	results, err := p.called(ctx, "ReleaseChatTurn", namespace, name, turnID, deleteEmptyCreatedSession)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ReleaseLock(ctx context.Context, namespace string, name string, taskName string, taskUID string) error {
+	results, err := p.called(ctx, "ReleaseLock", namespace, name, taskName, taskUID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ReleaseLockWithTokenUsage(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	results, err := p.called(ctx, "ReleaseLockWithTokenUsage", owner, inputTokens, outputTokens)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) SaveSealedNativeSession(ctx context.Context, request storagev1.SaveSealedNativeSessionRequest) error {
+	results, err := p.called(ctx, "SaveSealedNativeSession", request)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) SearchTranscript(ctx context.Context, filter storagev1.TranscriptSearchFilter) ([]storagev1.TranscriptSearchResult, error) {
+	results, err := p.called(ctx, "SearchTranscript", filter)
+	return resultAs[[]storagev1.TranscriptSearchResult](results, 0), err
+}
+
+func (p *recordingProvider) StageSealedNativeSessionImport(ctx context.Context, request storagev1.StageSealedNativeSessionImportRequest) (*storagev1.NativeSessionImportReceipt, error) {
+	results, err := p.called(ctx, "StageSealedNativeSessionImport", request)
+	return resultAs[*storagev1.NativeSessionImportReceipt](results, 0), err
+}
+
+func (p *recordingProvider) UpdateTokenCounts(ctx context.Context, namespace string, name string, inputTokens int, outputTokens int) error {
+	results, err := p.called(ctx, "UpdateTokenCounts", namespace, name, inputTokens, outputTokens)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateTokenCountsWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	results, err := p.called(ctx, "UpdateTokenCountsWithLock", owner, inputTokens, outputTokens)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) LinkUsagePullRequest(ctx context.Context, link storagev1.UsagePRLink) error {
+	results, err := p.called(ctx, "LinkUsagePullRequest", link)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ListTaskCounterObservations(ctx context.Context, namespace string, taskUID string) ([]storagev1.UsageObservation, error) {
+	results, err := p.called(ctx, "ListTaskCounterObservations", namespace, taskUID)
+	return resultAs[[]storagev1.UsageObservation](results, 0), err
+}
+
+func (p *recordingProvider) ListUsagePullRequestLinks(ctx context.Context, namespace string, monitorUID string, before time.Time, limit int) ([]storagev1.UsagePRLink, error) {
+	results, err := p.called(ctx, "ListUsagePullRequestLinks", namespace, monitorUID, before, limit)
+	return resultAs[[]storagev1.UsagePRLink](results, 0), err
+}
+
+func (p *recordingProvider) ListUsageTasksInSessions(ctx context.Context, namespace string, namespaceUID string, sessions []string, startedBy time.Time, limit int) ([]storagev1.UsageTask, error) {
+	results, err := p.called(ctx, "ListUsageTasksInSessions", namespace, namespaceUID, sessions, startedBy, limit)
+	return resultAs[[]storagev1.UsageTask](results, 0), err
+}
+
+func (p *recordingProvider) LoadUsage(ctx context.Context, filter storagev1.UsageFilter) (storagev1.UsageData, error) {
+	results, err := p.called(ctx, "LoadUsage", filter)
+	return resultAs[storagev1.UsageData](results, 0), err
+}
+
+func (p *recordingProvider) PruneUsage(ctx context.Context, before time.Time) error {
+	results, err := p.called(ctx, "PruneUsage", before)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) RecordUsage(ctx context.Context, observation storagev1.UsageObservation) error {
+	results, err := p.called(ctx, "RecordUsage", observation)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) RecordUsagePullRequest(ctx context.Context, pullRequest storagev1.UsagePullRequest) error {
+	results, err := p.called(ctx, "RecordUsagePullRequest", pullRequest)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) RegisterUsageTask(ctx context.Context, task storagev1.UsageTask) error {
+	results, err := p.called(ctx, "RegisterUsageTask", task)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) RegisterUsageWork(ctx context.Context, work storagev1.UsageWorkRequest) error {
+	results, err := p.called(ctx, "RegisterUsageWork", work)
 	_ = results
 	return err
 }

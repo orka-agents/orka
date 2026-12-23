@@ -16,7 +16,7 @@ import (
 const responseTextContradiction = "response text contradicts streamed output"
 
 type responseTextPart struct {
-	text string
+	text strings.Builder
 	sent int
 	done bool
 }
@@ -46,7 +46,7 @@ func (o *responseOutputOrder) textItem(index *int64) *responseTextItem {
 	return o.text[key]
 }
 
-func isResponseTextEvent(evt responses.ResponseStreamEventUnion) bool {
+func isResponseTextEvent(evt *responses.ResponseStreamEventUnion) bool {
 	switch evt.Type {
 	case eventTypeResponseOutputTextDelta, eventTypeResponseOutputTextDone:
 		return true
@@ -56,7 +56,7 @@ func isResponseTextEvent(evt responses.ResponseStreamEventUnion) bool {
 	return false
 }
 
-func (o *responseOutputOrder) textEvent(evt responses.ResponseStreamEventUnion, index *int64, send streamSender) bool {
+func (o *responseOutputOrder) textEvent(evt *responses.ResponseStreamEventUnion, index *int64, send streamSender) bool {
 	item := o.textItem(index)
 	partIndex := evt.ContentIndex
 	if !evt.JSON.ContentIndex.Valid() {
@@ -85,7 +85,7 @@ func (o *responseOutputOrder) textEvent(evt responses.ResponseStreamEventUnion, 
 		if evt.Delta != "" && (part.done || item.closed) {
 			return failResponsesStream(send, errors.New(responseTextContradiction))
 		}
-		part.text += evt.Delta
+		part.text.WriteString(evt.Delta)
 	case eventTypeResponseOutputTextDone, eventTypeResponseContentPartDone:
 		text := evt.Text
 		if evt.Type == eventTypeResponseContentPartDone {
@@ -99,21 +99,22 @@ func (o *responseOutputOrder) textEvent(evt responses.ResponseStreamEventUnion, 
 }
 
 func (p *responseTextPart) prefix(text string) bool {
-	if strings.HasPrefix(p.text, text) {
+	if strings.HasPrefix(p.text.String(), text) {
 		return true
 	}
-	if p.done || !strings.HasPrefix(text, p.text) {
+	if p.done || !strings.HasPrefix(text, p.text.String()) {
 		return false
 	}
-	p.text = text
+	p.text.WriteString(text[p.text.Len():])
 	return true
 }
 
 func (p *responseTextPart) snapshot(text string) bool {
-	if !strings.HasPrefix(text, p.text) || (p.done && text != p.text) {
+	if !strings.HasPrefix(text, p.text.String()) || (p.done && len(text) != p.text.Len()) {
 		return false
 	}
-	p.text, p.done = text, true
+	p.text.WriteString(text[p.text.Len():])
+	p.done = true
 	return true
 }
 
@@ -123,11 +124,11 @@ func (item *responseTextItem) drain(index *int64, send streamSender) bool {
 		if part == nil {
 			return true
 		}
-		if part.sent < len(part.text) {
-			if !send(llm.StreamChunk{Content: part.text[part.sent:], OutputIndex: index}) {
+		if part.sent < part.text.Len() {
+			if !send(llm.StreamChunk{Content: part.text.String()[part.sent:], OutputIndex: index}) {
 				return false
 			}
-			part.sent = len(part.text)
+			part.sent = part.text.Len()
 		}
 		if !part.done {
 			return true
@@ -174,7 +175,7 @@ func (o *responseOutputOrder) messageSnapshot(snapshot responses.ResponseOutputI
 func (o *responseOutputOrder) validateTextCompletion(send streamSender) bool {
 	for _, item := range o.text {
 		for i, part := range item.parts {
-			if i > item.next || part.sent != len(part.text) {
+			if i > item.next || part.sent != part.text.Len() {
 				return failResponsesStream(send, errors.New("response content has a missing predecessor"))
 			}
 		}

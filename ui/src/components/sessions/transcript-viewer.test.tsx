@@ -34,6 +34,7 @@ describe('TranscriptViewer', () => {
     const jsonl = [
       JSON.stringify({ role: 'user', content: 'Good line' }),
       'not valid json {{{',
+      'null',
       JSON.stringify({ role: 'assistant', content: 'Also good' }),
     ].join('\n')
 
@@ -49,9 +50,9 @@ describe('TranscriptViewer', () => {
     ].join('\n')
 
     const { container } = render(<TranscriptViewer transcript={jsonl} />)
-    const rows = container.querySelectorAll('.flex.gap-3')
-    expect(rows[0].className).toContain('justify-end')
-    expect(rows[1].className).toContain('justify-start')
+    const rows = container.querySelectorAll('.flex.flex-col.gap-2')
+    expect(rows[0].className).toContain('self-end')
+    expect(rows[1].className).toContain('self-start')
   })
 
   it('pads message bubbles evenly on every side', () => {
@@ -62,10 +63,9 @@ describe('TranscriptViewer', () => {
 
     render(<TranscriptViewer transcript={jsonl} />)
     for (const text of ['User msg', 'Bot msg']) {
-      const bubble = screen.getByText(text).closest('[data-slot="card"]') as HTMLElement
-      expect(bubble).toHaveClass('py-0')
-      expect(bubble).not.toHaveClass('py-6')
-      expect(bubble.querySelector('[data-slot="card-content"]')).toHaveClass('p-3')
+      const bubble = screen.getByText(text).closest('[data-slot="bubble"]') as HTMLElement
+      expect(bubble).toHaveClass('px-4')
+      expect(bubble).toHaveClass('py-3')
     }
   })
 

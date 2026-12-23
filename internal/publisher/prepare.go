@@ -36,18 +36,8 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 		return PreparedPublication{}, err
 	}
 	metadataPath := filepath.Join(publicationDirectory, preparedMetadataName)
-	if _, statErr := os.Stat(metadataPath); statErr == nil {
-		prepared, loadErr := p.loadPrepared(request.PublicationID)
-		if loadErr != nil {
-			return PreparedPublication{}, loadErr
-		}
-		if prepared.RequestDigest != requestDigest {
-			return PreparedPublication{}, operationError(ErrIdempotencyConflict, "prepare publication", "publication ID already has a different prepared request digest", nil)
-		}
-		prepared.OperationID = request.OperationID
-		return prepared, nil
-	} else if !os.IsNotExist(statErr) {
-		return PreparedPublication{}, statErr
+	if prepared, found, err := p.replayPrepared(request, metadataPath, requestDigest); err != nil || found {
+		return prepared, err
 	}
 	delta, err := parseDeltaArtifact(request.DeltaArtifact, request.DeltaArtifactDigest, p.maxDeltaBytes)
 	if err != nil {
@@ -66,118 +56,19 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 	}
 	defer box.Close() //nolint:errcheck
 	repositoryPath := filepath.Join(box.root, "source.git")
-	if err := p.initBare(ctx, box, repositoryPath, request.BaselineOID); err != nil {
-		return PreparedPublication{}, fmt.Errorf("initialize fresh source clone: %w", err)
+	if err := p.fetchVerifiedBaseline(ctx, box, repositoryPath, request); err != nil {
+		return PreparedPublication{}, err
 	}
-	observed, err := p.observeSource(ctx, box, request.Source, request.SourceRef)
-	if err != nil {
-		return PreparedPublication{}, operationError(ErrSourceMoved, "observe source ref", "remote baseline could not be established", err)
-	}
-	if observed.Absent || observed.OID != request.BaselineOID {
-		return PreparedPublication{}, operationError(ErrSourceMoved, "observe source ref", fmt.Sprintf("expected %s, observed %s", request.BaselineOID, formatRemoteRef(observed)), nil)
-	}
-	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "fetch", "--no-tags", "--no-recurse-submodules", "--", request.Source.URL, request.SourceRef+":refs/orka/source"); err != nil {
-		return PreparedPublication{}, operationError(ErrSourceMoved, "fetch exact source baseline", "", err)
-	}
-	fetched, err := p.revParse(ctx, box, repositoryPath, "refs/orka/source^{commit}")
-	if err != nil || fetched != request.BaselineOID {
-		return PreparedPublication{}, operationError(ErrSourceMoved, "verify fetched source baseline", fmt.Sprintf("expected %s, fetched %s", request.BaselineOID, fetched), err)
-	}
-	if err := p.fsckCommit(ctx, box, repositoryPath, request.BaselineOID); err != nil {
-		return PreparedPublication{}, operationError(ErrPreparedArtifactCorrupt, "verify fetched source objects", "strict fsck failed", err)
-	}
-	baselineTreeOID, err := p.revParse(ctx, box, repositoryPath, request.BaselineOID+"^{tree}")
-	if err != nil {
-		return PreparedPublication{}, fmt.Errorf("resolve baseline tree: %w", err)
-	}
-	baseline, err := p.readTree(ctx, box, repositoryPath, request.BaselineOID)
+	treeOID, err := p.writePublicationTree(ctx, box, repositoryPath, delta, request)
 	if err != nil {
 		return PreparedPublication{}, err
 	}
-	if err := validateDeltaAgainstBaseline(delta, baseline); err != nil {
-		return PreparedPublication{}, err
-	}
-	indexPath := filepath.Join(box.root, "publication.index")
-	indexEnv := map[string]string{"GIT_INDEX_FILE": indexPath}
-	if _, err := p.runGit(ctx, box, box.root, indexEnv, nil, "--git-dir="+repositoryPath, "read-tree", request.BaselineOID+"^{tree}"); err != nil {
-		return PreparedPublication{}, fmt.Errorf("seed clean publication index: %w", err)
-	}
-	if err := p.applyDelta(ctx, box, repositoryPath, indexEnv, delta, baseline); err != nil {
-		return PreparedPublication{}, err
-	}
-	written, err := p.runGit(ctx, box, box.root, indexEnv, nil, "--git-dir="+repositoryPath, "write-tree")
-	if err != nil {
-		return PreparedPublication{}, fmt.Errorf("write deterministic publication tree: %w", err)
-	}
-	treeOID := strings.TrimSpace(written.stdout)
-	if err := validateObjectID("prepared tree", treeOID); err != nil {
-		return PreparedPublication{}, err
-	}
-	if treeOID == baselineTreeOID {
-		return PreparedPublication{}, operationError(ErrUnsupportedDelta, "prepare publication", "delta does not change the Git tree (for example, it only changes empty directories)", nil)
-	}
-	authorName, authorEmail, err := ValidateCommitIdentity(request.CommitAuthorName, request.CommitAuthorEmail)
+	commitOID, err := p.createVerifiedCommit(ctx, box, repositoryPath, treeOID, request)
 	if err != nil {
 		return PreparedPublication{}, err
 	}
-	var commitOID string
-	if len(request.SigningKey) > 0 {
-		signer, fingerprint, signErr := ParseSSHSigningKey(request.SigningKey)
-		if signErr != nil {
-			return PreparedPublication{}, signErr
-		}
-		if request.SigningKeyFingerprint != "" && request.SigningKeyFingerprint != fingerprint {
-			return PreparedPublication{}, invalid("commit signing key", "signing key fingerprint does not match private key")
-		}
-		commitDate := gitCommitObjectDate(request.CommitTimestamp)
-		unsignedPayload := buildUnsignedCommitObject(treeOID, request.BaselineOID, authorName, authorEmail, commitDate, request.CommitMessage)
-		armoredSig, signErr := SignGitCommitPayload(signer, unsignedPayload)
-		if signErr != nil {
-			return PreparedPublication{}, fmt.Errorf("sign deterministic Orka commit: %w", signErr)
-		}
-		if verifyErr := VerifyGitCommitSignature(signer.PublicKey(), unsignedPayload, armoredSig); verifyErr != nil {
-			return PreparedPublication{}, operationError(ErrPreparedArtifactCorrupt, "verify prepared commit signature", "", verifyErr)
-		}
-		signedPayload := buildSignedCommitObject(treeOID, request.BaselineOID, authorName, authorEmail, commitDate, armoredSig, request.CommitMessage)
-		committed, hashErr := p.runGit(ctx, box, box.root, nil, signedPayload, "--git-dir="+repositoryPath, "hash-object", "-t", "commit", "-w", "--stdin")
-		if hashErr != nil {
-			return PreparedPublication{}, fmt.Errorf("create signed deterministic Orka commit: %w", hashErr)
-		}
-		commitOID = strings.TrimSpace(committed.stdout)
-	} else {
-		commitEnv := map[string]string{
-			"GIT_AUTHOR_NAME":     authorName,
-			"GIT_AUTHOR_EMAIL":    authorEmail,
-			"GIT_AUTHOR_DATE":     gitDate(request.CommitTimestamp),
-			"GIT_COMMITTER_NAME":  authorName,
-			"GIT_COMMITTER_EMAIL": authorEmail,
-			"GIT_COMMITTER_DATE":  gitDate(request.CommitTimestamp),
-		}
-		committed, commitErr := p.runGit(ctx, box, box.root, commitEnv, []byte(request.CommitMessage), "--git-dir="+repositoryPath, "commit-tree", treeOID, "-p", request.BaselineOID, "-F", "-")
-		if commitErr != nil {
-			return PreparedPublication{}, fmt.Errorf("create deterministic Orka commit: %w", commitErr)
-		}
-		commitOID = strings.TrimSpace(committed.stdout)
-	}
-	if err := validateObjectID("prepared commit", commitOID); err != nil {
-		return PreparedPublication{}, err
-	}
-	if err := p.verifyPreparedCommit(ctx, box, repositoryPath, commitOID, treeOID, authorName, authorEmail, request); err != nil {
-		return PreparedPublication{}, err
-	}
-	bundleRef := "refs/orka/publications/" + strings.TrimPrefix(digestBytes([]byte(request.PublicationID)), DigestPrefix)
-	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "update-ref", bundleRef, commitOID, strings.Repeat("0", len(commitOID))); err != nil {
-		return PreparedPublication{}, fmt.Errorf("create immutable bundle ref: %w", err)
-	}
-	temporaryBundle := filepath.Join(box.root, bundleFileName)
-	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "bundle", "create", "--version=3", temporaryBundle, bundleRef); err != nil {
-		return PreparedPublication{}, fmt.Errorf("create durable Git bundle: %w", err)
-	}
-	bundleBytes, err := readBoundedFile(temporaryBundle, p.maxBundleBytes)
+	bundleRef, bundleBytes, err := p.createVerifiedBundle(ctx, box, repositoryPath, commitOID, request)
 	if err != nil {
-		return PreparedPublication{}, operationError(ErrPreparedArtifactCorrupt, "read prepared Git bundle", "", err)
-	}
-	if err := p.verifyBundle(ctx, box, temporaryBundle, commitOID, bundleRef); err != nil {
 		return PreparedPublication{}, err
 	}
 	bundlePath := filepath.Join(publicationDirectory, bundleFileName)
@@ -188,7 +79,7 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 		PublicationID: request.PublicationID, PublicationGeneration: request.PublicationGeneration,
 		OperationID: request.OperationID, RequestDigest: requestDigest,
 		Source: request.Source, SourceRef: request.SourceRef, Target: request.Target, TargetRef: request.TargetRef,
-		BranchClaimGeneration: request.BranchClaimGeneration, BaselineOID: request.BaselineOID,
+		BranchClaimGeneration: request.BranchClaimGeneration, BaselineOID: request.BaselineOID, Merge: request.Merge,
 		RemoteBefore: request.RemoteBefore, DeltaArtifactDigest: request.DeltaArtifactDigest,
 		RelativeRoot:   request.RelativeRoot,
 		ManifestDigest: delta.manifestDigest, TreeOID: treeOID, CommitOID: commitOID,
@@ -199,6 +90,182 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 		return PreparedPublication{}, fmt.Errorf("persist prepared publication receipt: %w", err)
 	}
 	return prepared, nil
+}
+
+func (p *Publisher) replayPrepared(request PrepareRequest, metadataPath, requestDigest string) (PreparedPublication, bool, error) {
+	if _, statErr := os.Stat(metadataPath); statErr == nil {
+		prepared, loadErr := p.loadPrepared(request.PublicationID)
+		if loadErr != nil {
+			return PreparedPublication{}, false, loadErr
+		}
+		if prepared.RequestDigest != requestDigest {
+			return PreparedPublication{}, false, operationError(ErrIdempotencyConflict, "prepare publication", "publication ID already has a different prepared request digest", nil)
+		}
+		prepared.OperationID = request.OperationID
+		return prepared, true, nil
+	} else if !os.IsNotExist(statErr) {
+		return PreparedPublication{}, false, statErr
+	}
+	return PreparedPublication{}, false, nil
+}
+
+func (p *Publisher) fetchVerifiedBaseline(ctx context.Context, box *sandbox, repositoryPath string, request PrepareRequest) error {
+	if err := p.initBare(ctx, box, repositoryPath, request.BaselineOID); err != nil {
+		return fmt.Errorf("initialize fresh source clone: %w", err)
+	}
+	if request.Merge == nil || request.SourceRef != request.BaselineOID {
+		observed, err := p.observeSource(ctx, box, request.Source, request.SourceRef)
+		if err != nil {
+			return operationError(ErrSourceMoved, "observe source ref", "remote baseline could not be established", err)
+		}
+		if observed.Absent || observed.OID != request.BaselineOID {
+			return operationError(ErrSourceMoved, "observe source ref", fmt.Sprintf("expected %s, observed %s", request.BaselineOID, formatRemoteRef(observed)), nil)
+		}
+	}
+	if err := p.fetchRepository(ctx, box, repositoryPath, request.Merge, request.Source.URL, request.SourceRef+":refs/orka/source"); err != nil {
+		if request.Merge != nil {
+			return fmt.Errorf("fetch merge head: %w", err)
+		}
+		return operationError(ErrSourceMoved, "fetch exact source baseline", "", err)
+	}
+	fetched, err := p.revParse(ctx, box, repositoryPath, "refs/orka/source^{commit}")
+	if request.Merge != nil && err != nil {
+		return fmt.Errorf("verify fetched merge head: %w", err)
+	}
+	if err != nil || fetched != request.BaselineOID {
+		return operationError(ErrSourceMoved, "verify fetched source baseline", fmt.Sprintf("expected %s, fetched %s", request.BaselineOID, fetched), err)
+	}
+	if err := p.fsckCommit(ctx, box, repositoryPath, request.BaselineOID); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if gitExitCode(err) < 1 {
+			return fmt.Errorf("verify fetched source objects: %w", err)
+		}
+		return operationError(ErrPreparedArtifactCorrupt, "verify fetched source objects", "strict fsck failed", err)
+	}
+	return nil
+}
+
+func (p *Publisher) writePublicationTree(ctx context.Context, box *sandbox, repositoryPath string, delta parsedDelta, request PrepareRequest) (string, error) {
+	baselineTreeOID, err := p.revParse(ctx, box, repositoryPath, request.BaselineOID+"^{tree}")
+	if err != nil {
+		return "", fmt.Errorf("resolve baseline tree: %w", err)
+	}
+	baseline, err := p.readTree(ctx, box, repositoryPath, request.BaselineOID)
+	if err != nil {
+		return "", err
+	}
+	if err := validateDeltaAgainstBaseline(delta, baseline); err != nil {
+		return "", err
+	}
+	indexPath := filepath.Join(box.root, "publication.index")
+	indexEnv := map[string]string{"GIT_INDEX_FILE": indexPath}
+	if _, err := p.runGit(ctx, box, box.root, indexEnv, nil, "--git-dir="+repositoryPath, "read-tree", request.BaselineOID+"^{tree}"); err != nil {
+		return "", fmt.Errorf("seed clean publication index: %w", err)
+	}
+	if err := p.applyDelta(ctx, box, repositoryPath, indexEnv, delta, baseline); err != nil {
+		return "", err
+	}
+	written, err := p.runGit(ctx, box, box.root, indexEnv, nil, "--git-dir="+repositoryPath, "write-tree")
+	if err != nil {
+		return "", fmt.Errorf("write deterministic publication tree: %w", err)
+	}
+	treeOID := strings.TrimSpace(written.stdout)
+	if err := validateObjectID("prepared tree", treeOID); err != nil {
+		return "", err
+	}
+	if request.Merge != nil {
+		if err := p.checkMergeTree(ctx, box, repositoryPath, request, treeOID); err != nil {
+			return "", err
+		}
+	} else if treeOID == baselineTreeOID {
+		return "", rejectDelta(ErrUnsupportedDelta, DeltaRejectionNoTreeChange, "prepare publication", "delta does not change the Git tree (for example, it only changes empty directories)", nil)
+	}
+	return treeOID, nil
+}
+
+func (p *Publisher) createVerifiedCommit(ctx context.Context, box *sandbox, repositoryPath, treeOID string, request PrepareRequest) (string, error) {
+	authorName, authorEmail, err := ValidateCommitIdentity(request.CommitAuthorName, request.CommitAuthorEmail)
+	if err != nil {
+		return "", err
+	}
+	var commitOID string
+	if len(request.SigningKey) > 0 {
+		commitOID, err = p.createSignedCommit(ctx, box, repositoryPath, treeOID, authorName, authorEmail, request)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		commitEnv := map[string]string{
+			"GIT_AUTHOR_NAME":     authorName,
+			"GIT_AUTHOR_EMAIL":    authorEmail,
+			"GIT_AUTHOR_DATE":     gitDate(request.CommitTimestamp),
+			"GIT_COMMITTER_NAME":  authorName,
+			"GIT_COMMITTER_EMAIL": authorEmail,
+			"GIT_COMMITTER_DATE":  gitDate(request.CommitTimestamp),
+		}
+		args := []string{"--git-dir=" + repositoryPath, "commit-tree", treeOID}
+		for _, parent := range request.parents() {
+			args = append(args, "-p", parent)
+		}
+		committed, commitErr := p.runGit(ctx, box, box.root, commitEnv, []byte(request.CommitMessage), append(args, "-F", "-")...)
+		if commitErr != nil {
+			return "", fmt.Errorf("create deterministic Orka commit: %w", commitErr)
+		}
+		commitOID = strings.TrimSpace(committed.stdout)
+	}
+	if err := validateObjectID("prepared commit", commitOID); err != nil {
+		return "", err
+	}
+	if err := p.verifyPreparedCommit(ctx, box, repositoryPath, commitOID, treeOID, authorName, authorEmail, request); err != nil {
+		return "", err
+	}
+	return commitOID, nil
+}
+
+func (p *Publisher) createSignedCommit(ctx context.Context, box *sandbox, repositoryPath, treeOID, authorName, authorEmail string, request PrepareRequest) (string, error) {
+	signer, fingerprint, signErr := ParseSSHSigningKey(request.SigningKey)
+	if signErr != nil {
+		return "", signErr
+	}
+	if request.SigningKeyFingerprint != "" && request.SigningKeyFingerprint != fingerprint {
+		return "", invalid("commit signing key", "signing key fingerprint does not match private key")
+	}
+	commitDate := gitCommitObjectDate(request.CommitTimestamp)
+	unsignedPayload := buildUnsignedCommitObject(treeOID, request.parents(), authorName, authorEmail, commitDate, request.CommitMessage)
+	armoredSig, signErr := SignGitCommitPayload(signer, unsignedPayload)
+	if signErr != nil {
+		return "", fmt.Errorf("sign deterministic Orka commit: %w", signErr)
+	}
+	if verifyErr := VerifyGitCommitSignature(signer.PublicKey(), unsignedPayload, armoredSig); verifyErr != nil {
+		return "", operationError(ErrPreparedArtifactCorrupt, "verify prepared commit signature", "", verifyErr)
+	}
+	signedPayload := buildSignedCommitObject(treeOID, request.parents(), authorName, authorEmail, commitDate, armoredSig, request.CommitMessage)
+	committed, hashErr := p.runGit(ctx, box, box.root, nil, signedPayload, "--git-dir="+repositoryPath, "hash-object", "-t", "commit", "-w", "--stdin")
+	if hashErr != nil {
+		return "", fmt.Errorf("create signed deterministic Orka commit: %w", hashErr)
+	}
+	return strings.TrimSpace(committed.stdout), nil
+}
+
+func (p *Publisher) createVerifiedBundle(ctx context.Context, box *sandbox, repositoryPath, commitOID string, request PrepareRequest) (string, []byte, error) {
+	bundleRef := "refs/orka/publications/" + strings.TrimPrefix(digestBytes([]byte(request.PublicationID)), DigestPrefix)
+	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "update-ref", bundleRef, commitOID, strings.Repeat("0", len(commitOID))); err != nil {
+		return "", nil, fmt.Errorf("create immutable bundle ref: %w", err)
+	}
+	temporaryBundle := filepath.Join(box.root, bundleFileName)
+	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "bundle", "create", "--version=3", temporaryBundle, bundleRef); err != nil {
+		return "", nil, fmt.Errorf("create durable Git bundle: %w", err)
+	}
+	bundleBytes, err := readBoundedFile(temporaryBundle, p.maxBundleBytes)
+	if err != nil {
+		return "", nil, operationError(ErrPreparedArtifactCorrupt, "read prepared Git bundle", "", err)
+	}
+	if err := p.verifyBundle(ctx, box, temporaryBundle, commitOID, bundleRef, request.Merge); err != nil {
+		return "", nil, err
+	}
+	return bundleRef, bundleBytes, nil
 }
 
 func validatePrepareRequest(request PrepareRequest) error {
@@ -234,6 +301,9 @@ func validatePrepareRequest(request PrepareRequest) error {
 	}
 	if request.RemoteBefore.OID != "" && len(request.RemoteBefore.OID) != len(request.BaselineOID) {
 		return invalid("remote before", "object format differs from source baseline")
+	}
+	if err := request.validateMerge(); err != nil {
+		return err
 	}
 	if err := validateDigest("workspace delta digest", request.DeltaArtifactDigest); err != nil {
 		return err
@@ -304,6 +374,8 @@ func prepareRequestDigest(request PrepareRequest) (string, error) {
 		TargetRef             string     `json:"targetRef"`
 		BranchClaimGeneration int64      `json:"branchClaimGeneration"`
 		BaselineOID           string     `json:"baselineOid"`
+		Merge                 *BaseMerge `json:"merge,omitempty"`
+		DeliberateEdits       []string   `json:"deliberateEdits,omitempty"`
 		RemoteBefore          RemoteRef  `json:"remoteBefore"`
 		DeltaArtifactDigest   string     `json:"deltaArtifactDigest"`
 		RelativeRoot          string     `json:"relativeRoot,omitempty"`
@@ -316,7 +388,7 @@ func prepareRequestDigest(request PrepareRequest) (string, error) {
 		Domain: "orka.publisher.prepare.v1", PublicationID: request.PublicationID,
 		PublicationGeneration: request.PublicationGeneration, Source: request.Source, SourceRef: request.SourceRef,
 		Target: request.Target, TargetRef: request.TargetRef, BranchClaimGeneration: request.BranchClaimGeneration,
-		BaselineOID: request.BaselineOID, RemoteBefore: request.RemoteBefore,
+		BaselineOID: request.BaselineOID, RemoteBefore: request.RemoteBefore, Merge: request.Merge, DeliberateEdits: request.DeliberateEdits,
 		DeltaArtifactDigest: request.DeltaArtifactDigest, RelativeRoot: request.RelativeRoot, CommitAuthorName: authorName,
 		CommitAuthorEmail: authorEmail, CommitMessage: request.CommitMessage, CommitTimestamp: request.CommitTimestamp,
 		SigningKeyFingerprint: fingerprint,
@@ -343,7 +415,7 @@ func (p *Publisher) readTree(ctx context.Context, box *sandbox, repositoryPath, 
 			return nil, operationError(ErrPreparedArtifactCorrupt, "inspect trusted baseline tree", "malformed ls-tree metadata", nil)
 		}
 		if err := validateWorkspacePath(entryPath); err != nil {
-			return nil, operationError(ErrUnsafeDelta, "validate trusted baseline tree", entryPath, err)
+			return nil, rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineTree, "validate trusted baseline tree", entryPath, err)
 		}
 		var kind workspacedelta.EntryKind
 		switch metadata[0] {
@@ -354,9 +426,9 @@ func (p *Publisher) readTree(ctx context.Context, box *sandbox, repositoryPath, 
 		case "120000":
 			kind = workspacedelta.EntrySymlink
 		case "160000":
-			return nil, operationError(ErrUnsafeDelta, "validate trusted baseline tree", fmt.Sprintf("submodule gitlink %q is forbidden", entryPath), nil)
+			return nil, rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineTree, "validate trusted baseline tree", fmt.Sprintf("submodule gitlink %q is forbidden", entryPath), nil)
 		default:
-			return nil, operationError(ErrUnsafeDelta, "validate trusted baseline tree", fmt.Sprintf("unsupported mode %s for %q", metadata[0], entryPath), nil)
+			return nil, rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineTree, "validate trusted baseline tree", fmt.Sprintf("unsupported mode %s for %q", metadata[0], entryPath), nil)
 		}
 		entries[entryPath] = treeEntry{kind: kind, mode: metadata[0], oid: metadata[2]}
 	}
@@ -368,7 +440,7 @@ func validateDeltaAgainstBaseline(delta parsedDelta, baseline map[string]treeEnt
 	for _, deletion := range delta.deletions {
 		before, ok := baseline[deletion.Path]
 		if !ok || before.kind != deletion.Kind {
-			return operationError(ErrUnsafeDelta, "validate delta deletion", fmt.Sprintf("%q does not match trusted baseline", deletion.Path), nil)
+			return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineDeletion, "validate delta deletion", fmt.Sprintf("%q does not match trusted baseline", deletion.Path), nil)
 		}
 		deletions[deletion.Path] = deletion
 	}
@@ -377,24 +449,24 @@ func validateDeltaAgainstBaseline(delta parsedDelta, baseline map[string]treeEnt
 		switch change.Operation {
 		case workspacedelta.ChangeAdded:
 			if _, deleted := deletions[change.Path]; deleted {
-				return operationError(ErrUnsafeDelta, "validate delta addition", fmt.Sprintf("%q is both added and deleted", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineAddition, "validate delta addition", fmt.Sprintf("%q is both added and deleted", change.Path), nil)
 			}
 			if exists {
-				return operationError(ErrUnsafeDelta, "validate delta addition", fmt.Sprintf("%q already exists in trusted baseline", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineAddition, "validate delta addition", fmt.Sprintf("%q already exists in trusted baseline", change.Path), nil)
 			}
 		case workspacedelta.ChangeModified:
 			if _, deleted := deletions[change.Path]; deleted {
-				return operationError(ErrUnsafeDelta, "validate delta modification", fmt.Sprintf("%q is both modified and deleted", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineModification, "validate delta modification", fmt.Sprintf("%q is both modified and deleted", change.Path), nil)
 			}
 			if !exists || before.kind != change.Kind {
-				return operationError(ErrUnsafeDelta, "validate delta modification", fmt.Sprintf("%q does not match trusted baseline kind", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineModification, "validate delta modification", fmt.Sprintf("%q does not match trusted baseline kind", change.Path), nil)
 			}
 		case workspacedelta.ChangeReplaced:
 			if !exists || before.kind == change.Kind {
-				return operationError(ErrUnsafeDelta, "validate delta replacement", fmt.Sprintf("%q is not a type replacement", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineReplacement, "validate delta replacement", fmt.Sprintf("%q is not a type replacement", change.Path), nil)
 			}
 			if _, ok := deletions[change.Path]; !ok {
-				return operationError(ErrUnsafeDelta, "validate delta replacement", fmt.Sprintf("%q lacks matching deletion metadata", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineReplacement, "validate delta replacement", fmt.Sprintf("%q lacks matching deletion metadata", change.Path), nil)
 			}
 		}
 	}
@@ -408,7 +480,7 @@ func validateDeltaAgainstBaseline(delta parsedDelta, baseline map[string]treeEnt
 				continue
 			}
 			if _, ok := deletions[entryPath]; !ok {
-				return operationError(ErrUnsafeDelta, "validate directory deletion", fmt.Sprintf("%q omits descendant %q", deletionPath, entryPath), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionDirectoryDeletion, "validate directory deletion", fmt.Sprintf("%q omits descendant %q", deletionPath, entryPath), nil)
 			}
 		}
 	}
@@ -463,8 +535,8 @@ func (p *Publisher) verifyPreparedCommit(ctx context.Context, box *sandbox, repo
 		return operationError(ErrPreparedArtifactCorrupt, "verify prepared commit tree", fmt.Sprintf("expected %s, resolved %s", treeOID, resolvedTree), err)
 	}
 	parents, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "show", "-s", "--format=%P", commitOID)
-	if err != nil || strings.TrimSpace(parents.stdout) != request.BaselineOID {
-		return operationError(ErrPreparedArtifactCorrupt, "verify prepared commit parent", fmt.Sprintf("expected %s, resolved %s", request.BaselineOID, strings.TrimSpace(parents.stdout)), err)
+	if err != nil || strings.TrimSpace(parents.stdout) != strings.Join(request.parents(), " ") {
+		return operationError(ErrPreparedArtifactCorrupt, "verify prepared commit parent", fmt.Sprintf("expected %s, resolved %s", strings.Join(request.parents(), " "), strings.TrimSpace(parents.stdout)), err)
 	}
 	identity, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00%at%x00%ct%x00%B", commitOID)
 	if err != nil {
@@ -485,7 +557,7 @@ func (p *Publisher) verifyPreparedCommit(ctx context.Context, box *sandbox, repo
 	return nil
 }
 
-func (p *Publisher) verifyBundle(ctx context.Context, box *sandbox, bundlePath, commitOID, bundleRef string) error {
+func (p *Publisher) verifyBundle(ctx context.Context, box *sandbox, bundlePath, commitOID, bundleRef string, merge *BaseMerge) error {
 	verifyRepository := filepath.Join(box.root, "verify.git")
 	if err := p.initBare(ctx, box, verifyRepository, commitOID); err != nil {
 		return err
@@ -493,7 +565,7 @@ func (p *Publisher) verifyBundle(ctx context.Context, box *sandbox, bundlePath, 
 	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+verifyRepository, "bundle", "verify", bundlePath); err != nil {
 		return operationError(ErrPreparedArtifactCorrupt, "verify prepared Git bundle", "bundle verification failed", err)
 	}
-	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+verifyRepository, "fetch", "--no-tags", "--no-recurse-submodules", "--", bundlePath, bundleRef+":refs/orka/verified"); err != nil {
+	if err := p.fetchRepository(ctx, box, verifyRepository, merge, bundlePath, bundleRef+":refs/orka/verified"); err != nil {
 		return operationError(ErrPreparedArtifactCorrupt, "verify prepared Git bundle", "bundle import failed", err)
 	}
 	resolved, err := p.revParse(ctx, box, verifyRepository, "refs/orka/verified^{commit}")

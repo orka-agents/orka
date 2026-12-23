@@ -27,6 +27,12 @@ rules:
   - apiGroups: [core.orka.ai]
     resources: [connections, connectorproviders]
     verbs: [get]
+  - apiGroups: [""]
+    resources: [serviceaccounts, configmaps]
+    verbs: [get]
+  - apiGroups: [core.orka.ai]
+    resources: [teammates, repositorymonitors, tools]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

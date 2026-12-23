@@ -3,7 +3,7 @@ import { api } from '@/lib/api-client'
 import { pageParams, walkAllPages, type ListResponse } from '@/lib/list-api'
 import { useAuthStore } from '@/stores/auth'
 import { useUIStore } from '@/stores/ui'
-import type { ToolListItem, Tool } from '@/schemas/tool'
+import type { ToolDetail, ToolListItem } from '@/schemas/tool'
 
 export function useToolList() {
   const namespace = useUIStore((s) => s.namespace)
@@ -32,6 +32,6 @@ export function useTool(name: string) {
   const namespace = useUIStore((s) => s.namespace)
   return useQuery({
     queryKey: ['tool', name, namespace],
-    queryFn: () => api.get<Tool>(`/tools/${name}`, { namespace }),
+    queryFn: () => api.get<ToolDetail>(`/tools/${name}`, { namespace }),
   })
 }

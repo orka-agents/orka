@@ -171,14 +171,15 @@ func TestRunExternalEffectRejectsSuccessReturnedAfterCallDeadline(t *testing.T) 
 	identity := store.ExternalEffectIdentity{
 		Kind: "acp-mcp-tool", Namespace: "default", AggregateID: "session-late", OperationID: "mcp-call-late",
 	}
-	result, replayed, err := runExternalEffectWithReplayCallTimeout(
+	result, replayed, err := RunExternalEffect(
 		context.Background(), controlStore, fence, identity, map[string]string{"call": "custom"},
-		time.Millisecond,
+		time.Millisecond, ExternalEffectRetryable,
+
 		func(context.Context) (string, error) {
 			time.Sleep(20 * time.Millisecond)
 			return testBrokeredEffectCommittedResult, nil
-		},
-	)
+		})
+
 	if result != "" || replayed || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("late call result = %q replayed=%v error = %v; want no result and deadline exceeded", result, replayed, err)
 	}
@@ -195,9 +196,10 @@ func TestRunExternalEffectRejectsSuccessReturnedAfterUndeliveredCallDeadline(t *
 	}
 	ctx := undeliveredDeadlineContext{Context: context.Background(), deadline: time.Now().Add(50 * time.Millisecond)}
 
-	result, replayed, err := runExternalEffectWithReplayCallTimeout(
+	result, replayed, err := RunExternalEffect(
 		ctx, controlStore, fence, identity, map[string]string{"call": "custom"},
-		time.Minute,
+		time.Minute, ExternalEffectRetryable,
+
 		func(callCtx context.Context) (string, error) {
 			deadline, ok := callCtx.Deadline()
 			if !ok {
@@ -208,8 +210,8 @@ func TestRunExternalEffectRejectsSuccessReturnedAfterUndeliveredCallDeadline(t *
 				t.Fatalf("call context error = %v; want the deadline to pass without cancellation", err)
 			}
 			return testBrokeredEffectCommittedResult, nil
-		},
-	)
+		})
+
 	if result != "" || replayed || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("late call result = %q replayed=%v error = %v; want no result and deadline exceeded", result, replayed, err)
 	}
@@ -448,17 +450,102 @@ func TestRunExternalEffectOnceNeverRunsAStartedEffectAgain(t *testing.T) {
 	}
 	request := map[string]string{"call": "forwarded-write"}
 	delivered := errors.New("delivered, but the result was lost")
-	if _, _, err := runExternalEffectOnceWithReplay(context.Background(), controlStore, fence, identity, request,
-		func(context.Context) (string, error) { return "", delivered },
-	); !errors.Is(err, delivered) {
+	if _, _, err := RunExternalEffect(context.Background(), controlStore, fence, identity, request, externalEffectCallTimeout(identity), ExternalEffectAtMostOnce,
+		func(context.Context) (string, error) { return "", delivered }); !errors.Is(err, delivered) {
 		t.Fatalf("first delivery error = %v", err)
 	}
 	calls := 0
-	_, _, err := runExternalEffectOnceWithReplay(context.Background(), controlStore, fence, identity, request,
-		func(context.Context) (string, error) { calls++; return testBrokeredEffectCommittedResult, nil },
-	)
+	_, _, err := RunExternalEffect(context.Background(), controlStore, fence, identity, request, externalEffectCallTimeout(identity), ExternalEffectAtMostOnce,
+		func(context.Context) (string, error) { calls++; return testBrokeredEffectCommittedResult, nil })
+
 	if !errors.Is(err, errExternalEffectAlreadyStarted) || calls != 0 {
 		t.Fatalf("redelivery error = %v, calls = %d; want a refusal without a call", err, calls)
 	}
 	assertInFlightExternalEffectWithOneLease(t, controlStore, identity)
+}
+
+func TestRunACPExternalEffectWithRetryHonorsPublisherDelayWithinBudget(t *testing.T) {
+	t.Parallel()
+	control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "comment-retry.db"))
+	defer closeStore()
+	d := &ACPDispatcher{Store: control}
+	identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: "default", AggregateID: "brief", OperationID: "limited"}
+	calls := 0
+	_, err := runACPExternalEffectWithRetryPolicy(t.Context(), d, fence, identity, "request", time.Millisecond, 50*time.Millisecond, func(context.Context) (string, error) {
+		calls++
+		return "", &publisherservice.ClientError{StatusCode: http.StatusTooManyRequests, RetryAfter: time.Hour}
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
+		t.Fatalf("retry budget: calls=%d err=%v", calls, err)
+	}
+	assertInFlightExternalEffectWithOneLease(t, control, identity)
+}
+
+type externalEffectRetryStore struct {
+	store.DurableControlStore
+	getEpoch func(context.Context, string) (*store.ControllerEpoch, error)
+}
+
+func (s externalEffectRetryStore) GetControllerEpoch(ctx context.Context, name string) (*store.ControllerEpoch, error) {
+	return s.getEpoch(ctx, name)
+}
+
+func TestRunACPExternalEffectWithRetryChecksOwnershipAfterBackoff(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		holder     string
+		readErr    error
+		cancelRead bool
+		want       error
+	}{
+		{name: "first call succeeds"},
+		{name: "same holder new epoch", holder: "controller-test", want: store.ErrConflict},
+		{name: "new holder", holder: "successor", want: store.ErrConflict},
+		{name: "read failed", readErr: store.ErrNotReady, want: store.ErrNotReady},
+		{name: "cancelled during read", cancelRead: true, want: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "retry.db"))
+			defer closeStore()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls, reads := 0, 0
+			wrapped := externalEffectRetryStore{DurableControlStore: control, getEpoch: func(ctx context.Context, name string) (*store.ControllerEpoch, error) {
+				reads++
+				if tc.readErr != nil {
+					return nil, tc.readErr
+				}
+				current, err := control.GetControllerEpoch(ctx, name)
+				if tc.cancelRead {
+					cancel()
+				}
+				return current, err
+			}}
+			identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: "default", AggregateID: "task", OperationID: "comment"}
+			_, err := runACPExternalEffectWithRetryPolicy(ctx, &ACPDispatcher{Store: wrapped}, fence, identity, "brief", time.Millisecond, time.Second, func(context.Context) (string, error) {
+				calls++
+				if tc.want == nil || calls > 1 {
+					return "posted", nil
+				}
+				if tc.holder != "" {
+					advanceACPSessionTestEpoch(t, control, tc.holder)
+				}
+				return "", &publisherservice.ClientError{StatusCode: http.StatusTooManyRequests}
+			})
+			if !errors.Is(err, tc.want) || calls != 1 {
+				t.Fatalf("calls = %d, err = %v, want one call and %v", calls, err, tc.want)
+			}
+			if tc.want == nil {
+				if reads != 0 {
+					t.Fatalf("first call added %d epoch reads", reads)
+				}
+				return
+			}
+			if reads != 1 {
+				t.Fatalf("retry used %d epoch reads, want one", reads)
+			}
+			assertInFlightExternalEffectWithOneLease(t, control, identity)
+		})
+	}
 }

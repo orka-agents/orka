@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 	"unicode/utf8"
+
+	"github.com/orka-agents/orka/internal/store"
 )
 
 var timeType = reflect.TypeFor[time.Time]()
@@ -172,11 +174,27 @@ func setReceiptStruct(node any, v reflect.Value) error {
 	}
 	for i := range v.NumField() {
 		name := v.Type().Field(i).Name
-		if err := setReceiptNode(fields[name], v.Field(i)); err != nil {
+		field, recorded := fields[name]
+		if !recorded && receiptFieldAddedLater(v.Type(), name) {
+			v.Field(i).SetZero()
+			continue
+		}
+		if err := setReceiptNode(field, v.Field(i)); err != nil {
 			return fmt.Errorf("%s.%s: %w", v.Type(), name, err)
 		}
 	}
 	return nil
+}
+
+func receiptFieldAddedLater(record reflect.Type, name string) bool {
+	switch record {
+	case reflect.TypeFor[store.GatewayEvent]():
+		return name == "RoomLinkDigest" || name == "ExplicitRepliesOnly"
+	case reflect.TypeFor[store.GitHubMutationRecord]():
+		return name == "ProvenanceJSON"
+	default:
+		return false
+	}
 }
 
 func setReceiptSequence(node any, v reflect.Value) error {

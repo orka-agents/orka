@@ -987,7 +987,7 @@ func codeExecKubernetesImageForScope(language, provider, tenant string) (string,
 	case codeLanguagePython, python3BinaryName:
 		return codeExecScopedEnv(codeExecKubernetesPythonImageEnv, provider, tenant, "python:3.12-alpine"), nil
 	case codeLanguageJavaScript, codeLanguageNode:
-		return codeExecScopedEnv(codeExecKubernetesNodeImageEnv, provider, tenant, "node:22-alpine"), nil
+		return codeExecScopedEnv(codeExecKubernetesNodeImageEnv, provider, tenant, "node:24-alpine"), nil
 	case codeLanguageBash, codeLanguageShell:
 		return codeExecScopedEnv(codeExecKubernetesBashImageEnv, provider, tenant, "bash:5.2"), nil
 	default:
@@ -1200,19 +1200,19 @@ func codeExecKubernetesResourcesForRequest(req CodeExecutionRequest) (corev1.Res
 }
 
 func codeExecKubernetesResourcesForScope(provider, tenant string) (corev1.ResourceRequirements, error) {
-	cpuRequest, err := codeExecQuantityForScope(codeExecKubernetesCPURequestEnv, provider, tenant, "50m")
+	cpuRequest, err := codeExecQuantityForScope(codeExecKubernetesCPURequestEnv, provider, tenant, workerenv.CodeExecKubernetesDefaultCPURequest)
 	if err != nil {
 		return corev1.ResourceRequirements{}, err
 	}
-	cpuLimit, err := codeExecQuantityForScope(codeExecKubernetesCPULimitEnv, provider, tenant, "500m")
+	cpuLimit, err := codeExecQuantityForScope(codeExecKubernetesCPULimitEnv, provider, tenant, workerenv.CodeExecKubernetesDefaultCPULimit)
 	if err != nil {
 		return corev1.ResourceRequirements{}, err
 	}
-	memoryRequest, err := codeExecQuantityForScope(codeExecKubernetesMemoryRequestEnv, provider, tenant, "64Mi")
+	memoryRequest, err := codeExecQuantityForScope(codeExecKubernetesMemoryRequestEnv, provider, tenant, workerenv.CodeExecKubernetesDefaultMemoryRequest)
 	if err != nil {
 		return corev1.ResourceRequirements{}, err
 	}
-	memoryLimit, err := codeExecQuantityForScope(codeExecKubernetesMemoryLimitEnv, provider, tenant, "256Mi")
+	memoryLimit, err := codeExecQuantityForScope(codeExecKubernetesMemoryLimitEnv, provider, tenant, workerenv.CodeExecKubernetesDefaultMemoryLimit)
 	if err != nil {
 		return corev1.ResourceRequirements{}, err
 	}

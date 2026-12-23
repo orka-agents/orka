@@ -244,9 +244,25 @@ func (c *ACPSessionContinuity) validateExistingSession(ctx context.Context, cont
 	return validateTranscriptSession(session, request.SessionType)
 }
 
+var errSessionOwnedByGateway = fmt.Errorf("%w: %s", store.ErrConflict, gatewaySessionMessage)
+
+func missingSessionControlError(ctx context.Context, sessions store.SessionStore, namespace, name string, missing error) error {
+	kind, err := readSessionType(ctx, sessions, namespace, name)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if kind == store.SessionTypeGateway {
+		return errSessionOwnedByGateway
+	}
+	return missing
+}
+
 func validateTranscriptSession(session *store.SessionRecord, expectedType string) error {
 	if session == nil {
 		return fmt.Errorf("transcript session is nil")
+	}
+	if session.SessionType == store.SessionTypeGateway && expectedType == defaultACPSessionType {
+		return errSessionOwnedByGateway
 	}
 	if session.SessionType != expectedType {
 		return fmt.Errorf("%w: transcript session %s/%s has type %q, expected %q", store.ErrConflict,
@@ -788,6 +804,9 @@ func (c *ACPSessionContinuity) publicationBlockReason(ctx context.Context, publi
 			reason = fmt.Sprintf("publication %s remains unresolved", publication.ID)
 		}
 		return reason, nil
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying, store.PublicationCancelledBeforePublish,
+		store.PublicationCredentialBlocked, store.PublicationPreparationFailed:
 	}
 	return "", nil
 }

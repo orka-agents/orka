@@ -363,9 +363,14 @@ func (r *RepositoryMonitorReconciler) holdRepositoryMonitorSettling(ctx context.
 		return err
 	}
 	if len(recent) == 0 || recent[0].ItemSHA != pr.HeadSHA || recent[0].Summary != summary {
+		previousID := ""
+		if len(recent) > 0 {
+			previousID = recent[0].ID
+		}
 		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorEventItemSkipped, summary, map[string]any{
 			eventReasonField: repositoryMonitorSkipReasonSettling,
 			repositoryMonitorSettleEventDeadlineField: state.deadline.UTC().Format(time.RFC3339),
+			repositoryMonitorEventOccurredAtField:     repositoryMonitorShortHash(previousID + "|" + summary + "|" + state.deadline.UTC().Format(time.RFC3339)),
 		}); err != nil {
 			return err
 		}
@@ -429,10 +434,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSettleWaiting(ctx context
 	return state.waiting, nil
 }
 
-func repositoryMonitorRunIsDormantWakeup(run *store.MonitorRun, now time.Time) bool {
-	return run.Trigger == repositoryMonitorRunTriggerSettle && run.StartedAt.After(now)
-}
-
 func (r *RepositoryMonitorReconciler) repositoryMonitorCIWaitDescription(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest) string {
 	if waiting, err := r.repositoryMonitorSettleWaiting(ctx, monitor, pr); err == nil && waiting != "" {
 		return waiting
@@ -480,12 +481,31 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorSettleWakeup(c
 	return true, r.Store.UpdateMonitorRun(ctx, run)
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorSettleWakeupRequeue(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (time.Duration, error) {
-	runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: repositoryMonitorRunPhaseQueued, OldestFirst: true, Limit: 1})
-	if err != nil || len(runs) == 0 || !repositoryMonitorRunIsDormantWakeup(&runs[0], time.Now()) {
-		return 0, err
+func (r *RepositoryMonitorReconciler) repositoryMonitorWakeupRequeue(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, suspended bool) (time.Duration, bool, error) {
+	now := time.Now()
+	filter := store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: repositoryMonitorRunPhaseQueued, OldestFirst: true, Limit: repositoryMonitorRunScanLimit}
+	for {
+		runs, next, err := r.Store.ListMonitorRuns(ctx, filter)
+		if err != nil {
+			return 0, false, err
+		}
+		for _, run := range runs {
+			if suspended && run.Trigger == repositoryMonitorRunTriggerSettle {
+				continue
+			}
+			wakeup, err := store.MonitorRunIsWakeup(ctx, r.Store, run)
+			if err != nil {
+				return 0, false, err
+			}
+			if wakeup {
+				return max(run.StartedAt.Sub(now), time.Second), !run.StartedAt.After(now), nil
+			}
+		}
+		if next == "" {
+			return 0, false, nil
+		}
+		filter.Cursor = next
 	}
-	return max(time.Until(runs[0].StartedAt), time.Second), nil
 }
 
 const repositoryMonitorRunScanLimit = 200
@@ -507,7 +527,11 @@ func (r *RepositoryMonitorReconciler) firstLiveRepositoryMonitorRun(ctx context.
 					continue
 				}
 			}
-			if !repositoryMonitorRunIsDormantWakeup(&run, time.Now()) {
+			dormant, err := store.MonitorRunIsDormantWakeup(ctx, r.Store, run, time.Now())
+			if err != nil {
+				return store.MonitorRun{}, false, err
+			}
+			if !dormant {
 				return run, true, nil
 			}
 		}

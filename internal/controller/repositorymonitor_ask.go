@@ -26,7 +26,8 @@ import (
 )
 
 const (
-	repositoryMonitorCommandIntentAsk = "ask"
+	repositoryMonitorCommandIntentAsk     = "ask"
+	repositoryMonitorCommandSourceComment = "github_comment"
 
 	repositoryMonitorAskMaxActive             = 2
 	repositoryMonitorAskListLimit             = 50
@@ -37,14 +38,17 @@ const (
 	repositoryMonitorAskTaskTimeout           = 15 * time.Minute
 	repositoryMonitorAskTaskPriority          = int32(700)
 
-	repositoryMonitorAnnotationAskCommandID = "orka.ai/monitor-ask-command-id"
-	repositoryMonitorAskPhaseRunning        = "ask_running"
-	repositoryMonitorAskPhaseAnswered       = "answered"
-	repositoryMonitorAskReplyOperation      = "create_comment"
-	repositoryMonitorAskReplyReason         = "comment_ask_reply"
-	repositoryMonitorAskReplyMarkerPrefix   = "<!-- orka-monitor-ask:"
-	repositoryMonitorAskRepoURLField        = "repoURL"
-	repositoryMonitorAskBaseBranchField     = "baseBranch"
+	repositoryMonitorAnnotationAskCommandID   = "orka.ai/monitor-ask-command-id"
+	repositoryMonitorAnnotationAskReplyPolicy = "orka.ai/monitor-ask-reply-policy"
+	repositoryMonitorAskPhaseRunning          = "ask_running"
+	repositoryMonitorAskPhaseRecording        = "recording_reply"
+	repositoryMonitorAskPhaseAnswered         = "answered"
+	repositoryMonitorAskReplyOperation        = "create_comment"
+	repositoryMonitorAskReplyReason           = "comment_ask_reply"
+	repositoryMonitorAskReplyMarkerPrefix     = "<!-- orka-monitor-ask:"
+	repositoryMonitorAskNoAnswerReason        = "ask Task returned no answer"
+	repositoryMonitorAskRepoURLField          = "repoURL"
+	repositoryMonitorAskBaseBranchField       = "baseBranch"
 )
 
 type repositoryMonitorAskTarget struct {
@@ -64,6 +68,56 @@ type repositoryMonitorAskTarget struct {
 type errRepositoryMonitorAskTarget struct{ reason string }
 
 func (e *errRepositoryMonitorAskTarget) Error() string { return e.reason }
+
+func repositoryMonitorAskPullRequestScopeReason(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest) string {
+	if !repositoryMonitorPullRequestAuthorAdmitted(spec, pr) {
+		return "pull request author is not selected"
+	}
+	return "pull request is not in the monitor's scope"
+}
+
+func RepositoryMonitorCommentPermissionAllowed(spec *corev1alpha1.RepositoryMonitorSpec, permission string) bool {
+	if spec == nil {
+		return false
+	}
+	permission = strings.ToLower(strings.TrimSpace(permission))
+	allowed := []string{githubPermissionMaintain, githubPermissionAdmin}
+	switch strings.ToLower(strings.TrimSpace(spec.Triggers.GitHub.Comments.RequireActorPermission)) {
+	case "", githubPermissionMaintain:
+	case githubPermissionAdmin:
+		allowed = []string{githubPermissionAdmin}
+	case githubPermissionWrite:
+		allowed = []string{githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin}
+	default:
+		return false
+	}
+	if !repositoryMonitorPermissionListed(allowed, permission) {
+		return false
+	}
+	policy := spec.Policy.AllowedRepositoryPermissions
+	return len(policy) == 0 || repositoryMonitorPermissionListed(policy, permission)
+}
+
+func (r *RepositoryMonitorReconciler) authorizeRepositoryMonitorAskAuthor(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository, token string) error {
+	if strings.TrimSpace(command.Source) != repositoryMonitorCommandSourceComment {
+		return &errRepositoryMonitorAskTarget{reason: "ask source is not a GitHub comment"}
+	}
+	if !monitor.Spec.Triggers.GitHub.Comments.Enabled {
+		return &errRepositoryMonitorAskTarget{reason: "comment commands are disabled"}
+	}
+	author := strings.TrimSpace(command.Author)
+	if author == "" {
+		return &errRepositoryMonitorAskTarget{reason: "ask has no comment author"}
+	}
+	permission, err := r.repositoryMonitorCollaboratorPermission(ctx, r.repositoryMonitorGitHubBaseURL(), owner, repository, token, author)
+	if err != nil {
+		return errors.New("could not verify the ask author's GitHub permission")
+	}
+	if RepositoryMonitorCommentPermissionAllowed(&monitor.Spec, permission) {
+		return nil
+	}
+	return &errRepositoryMonitorAskTarget{reason: "comment author is no longer authorized for comment commands"}
+}
 
 func (r *RepositoryMonitorReconciler) listAcceptedRepositoryMonitorAsksOldestFirst(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) ([]store.CommandEvent, error) {
 	var commands []store.CommandEvent
@@ -157,8 +211,9 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx 
 			var targetErr *errRepositoryMonitorAskTarget
 			switch {
 			case errors.As(err, &targetErr):
-				if err := r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, targetErr.reason); err != nil {
-					return pending, err
+				if err := r.blockUnadoptedRepositoryMonitorAsk(ctx, monitor, command, action, targetErr.reason); err != nil {
+					logger.Error(err, "failed to block repository monitor ask", commandEventIDField, command.ID)
+					pending = true
 				}
 				continue
 			case err != nil:
@@ -199,12 +254,48 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx 
 				pending = true
 			}
 		default:
-			if err := r.finishRepositoryMonitorAskCommand(ctx, command, nil, "", repositoryMonitorAskSettledReason(action)); err != nil {
-				return pending, err
+			if err := r.settleRepositoryMonitorAsk(ctx, monitor, command, action); err != nil {
+				logger.Error(err, "failed to settle repository monitor ask", commandEventIDField, command.ID)
+				pending = true
 			}
 		}
 	}
 	return pending, nil
+}
+
+func (r *RepositoryMonitorReconciler) blockUnadoptedRepositoryMonitorAsk(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction, reason string) error {
+	if err := r.recordRepositoryMonitorAskOutcome(ctx, action, repositoryMonitorWorkActionStatusBlocked, reason, time.Now()); err != nil {
+		return err
+	}
+	return r.settleRepositoryMonitorAsk(ctx, monitor, command, action)
+}
+
+func (r *RepositoryMonitorReconciler) settleRepositoryMonitorAsk(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction) error {
+	if action.Status == repositoryMonitorWorkActionStatusBlocked && action.TaskName == "" {
+		if err := r.deleteUnadoptedRepositoryMonitorAskTask(ctx, monitor, command); err != nil {
+			return err
+		}
+	}
+	return r.finishRepositoryMonitorAskCommand(ctx, command, nil, "", repositoryMonitorAskSettledReason(action))
+}
+
+func (r *RepositoryMonitorReconciler) deleteUnadoptedRepositoryMonitorAskTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) error {
+	var task corev1alpha1.Task
+	key := types.NamespacedName{Namespace: monitor.Namespace, Name: repositoryMonitorAskTaskName(monitor, command)}
+	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, key, &task); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !metav1.IsControlledBy(&task, monitor) {
+		return nil
+	}
+	return r.deleteRepositoryMonitorAskTask(ctx, &task)
+}
+
+func (r *RepositoryMonitorReconciler) deleteRepositoryMonitorAskTask(ctx context.Context, task *corev1alpha1.Task) error {
+	if task.DeletionTimestamp != nil {
+		return nil
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, task, deleteCurrentObjectPreconditions(task)...))
 }
 
 func repositoryMonitorAskSettledReason(action *store.WorkAction) string {
@@ -217,21 +308,7 @@ func repositoryMonitorAskSettledReason(action *store.WorkAction) string {
 func (r *RepositoryMonitorReconciler) finishRepositoryMonitorAskCommand(ctx context.Context, command *store.CommandEvent, action *store.WorkAction, status, reason string) error {
 	now := time.Now()
 	if action != nil && status != "" {
-		action.Status = status
-		action.CompletedAt = &now
-		switch status {
-		case repositoryMonitorWorkActionStatusSucceeded:
-			action.Phase = repositoryMonitorAskPhaseAnswered
-			action.BlockedReason = ""
-			action.Error = ""
-		case repositoryMonitorWorkActionStatusBlocked:
-			action.Phase = repositoryMonitorWorkActionStatusBlocked
-			action.BlockedReason = reason
-		default:
-			action.Phase = status
-			action.Error = reason
-		}
-		if err := r.Store.UpdateWorkAction(ctx, action); err != nil {
+		if err := r.recordRepositoryMonitorAskOutcome(ctx, action, status, reason, now); err != nil {
 			return err
 		}
 	}
@@ -239,6 +316,25 @@ func (r *RepositoryMonitorReconciler) finishRepositoryMonitorAskCommand(ctx cont
 	command.ProcessedAt = &now
 	command.Error = reason
 	return r.Store.UpdateCommandEvent(ctx, command)
+}
+
+func (r *RepositoryMonitorReconciler) recordRepositoryMonitorAskOutcome(ctx context.Context, action *store.WorkAction, status, reason string, completedAt time.Time) error {
+	action.Status = status
+	action.CompletedAt = &completedAt
+	switch status {
+	case repositoryMonitorWorkActionStatusSucceeded:
+		action.Phase = repositoryMonitorAskPhaseAnswered
+		action.BlockedReason = ""
+		action.Error = ""
+	case repositoryMonitorWorkActionStatusBlocked:
+		action.Phase = repositoryMonitorWorkActionStatusBlocked
+		action.BlockedReason = reason
+		action.Error = ""
+	default:
+		action.Phase = status
+		action.Error = reason
+	}
+	return r.Store.UpdateWorkAction(ctx, action)
 }
 
 func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction, owner, repository string) (bool, error) {
@@ -274,7 +370,13 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Cont
 		target.reviewContext = &reviewContext
 	}
 	task := r.buildRepositoryMonitorAskTask(monitor, command, target, owner, repository, *agent, commandContext)
+	if err := r.checkRepositoryMonitorAskReplyPolicy(ctx, monitor, task); err != nil {
+		return false, err
+	}
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {
+		return false, err
+	}
+	if err := r.authorizeRepositoryMonitorAskAuthor(ctx, monitor, command, owner, repository, token); err != nil {
 		return false, err
 	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, owner+"/"+repository, target.Kind, target.Number)
@@ -326,10 +428,29 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorAskTask(ctx context.
 	return true, nil
 }
 
+func (r *RepositoryMonitorReconciler) authorizeRecoveredAsk(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, task *corev1alpha1.Task, owner, repository string) error {
+	if err := r.checkRepositoryMonitorAskReplyPolicy(ctx, monitor, task); err != nil {
+		if _, refused := errors.AsType[*errRepositoryMonitorAskTarget](err); refused {
+			return &errRepositoryMonitorAskTarget{}
+		}
+		return err
+	}
+	token, err := r.repositoryMonitorGitHubToken(ctx, monitor)
+	if err != nil {
+		return err
+	}
+	return r.authorizeRepositoryMonitorAskAuthor(ctx, monitor, command, owner, repository, token)
+}
+
+func repositoryMonitorAskReplyPolicyReplaced(monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task) bool {
+	pin, pinned := task.Annotations[repositoryMonitorAnnotationAskReplyPolicy]
+	return pinned && (!repositoryMonitorAskReplyGated(monitor) || pin != repositoryMonitorAskPolicyPin(monitor))
+}
+
 func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorAskTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository string) (*corev1alpha1.Task, error) {
 	var existing corev1alpha1.Task
 	name := repositoryMonitorAskTaskName(monitor, command)
-	if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &existing); err != nil {
+	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &existing); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, nil
 		}
@@ -338,18 +459,26 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorAskTask(ctx contex
 	if !metav1.IsControlledBy(&existing, monitor) {
 		return nil, &errRepositoryMonitorAskTarget{reason: "a Task with the ask's name is not owned by this monitor"}
 	}
-	if repositoryMonitorAskTaskKeepsContract(monitor, command, owner, repository, &existing) {
-		return &existing, nil
+	if repositoryMonitorAskReplyPolicyReplaced(monitor, &existing) {
+		return nil, &errRepositoryMonitorAskTarget{}
 	}
-	if existing.DeletionTimestamp == nil {
-		if err := r.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
+	if repositoryMonitorAskTaskKeepsContract(monitor, command, owner, repository, &existing) {
+		if existing.Status.Phase.IsTerminal() {
+			return &existing, nil
+		}
+		if err := r.authorizeRecoveredAsk(ctx, monitor, command, &existing, owner, repository); err != nil {
 			return nil, err
 		}
+		return &existing, nil
+	}
+	if err := r.deleteRepositoryMonitorAskTask(ctx, &existing); err != nil {
+		return nil, err
 	}
 	return nil, fmt.Errorf("ask Task %s/%s does not keep the ask's read-only contract; retrying after it is deleted", existing.Namespace, existing.Name)
 }
 
 var repositoryMonitorAskRuntimeManagedTaskKeys = []string{
+	labels.AnnotationCancelRequested,
 	acpRuntimeTaskPoolLabel,
 	acpExternalRuntimeTaskAnnotation,
 	acpRuntimeQueuedAtAnnotation,
@@ -463,7 +592,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Con
 		case pr.Draft && !monitor.Spec.Targets.PullRequests.IncludeDrafts:
 			return nil, &errRepositoryMonitorAskTarget{reason: "draft pull requests are not monitored"}
 		case !repositoryMonitorPullRequestIncluded(monitor.Spec, *pr):
-			return nil, &errRepositoryMonitorAskTarget{reason: "pull request is not in the monitor's scope"}
+			return nil, &errRepositoryMonitorAskTarget{reason: repositoryMonitorAskPullRequestScopeReason(monitor.Spec, *pr)}
 		case strings.TrimSpace(pr.HeadSHA) == "":
 			return nil, &errRepositoryMonitorAskTarget{reason: "pull request has no head commit"}
 		}
@@ -539,7 +668,7 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorAskTask(monitor *cor
 		workspace.Branch = target.BaseBranch
 		workspace.ReadCredentialRef = workspaceCredentialReference(repositoryMonitorReadCredentialRef(monitor))
 	}
-	return &corev1alpha1.Task{
+	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      repositoryMonitorAskTaskName(monitor, command),
 			Namespace: monitor.Namespace,
@@ -571,6 +700,10 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorAskTask(monitor *cor
 			Workspace:    workspace,
 		},
 	}
+	if repositoryMonitorAskReplyGated(monitor) {
+		task.Annotations[repositoryMonitorAnnotationAskReplyPolicy] = repositoryMonitorAskPolicyPin(monitor)
+	}
+	return task
 }
 
 const (
@@ -608,7 +741,34 @@ func buildRepositoryMonitorAskPrompt(monitor *corev1alpha1.RepositoryMonitor, ow
 	return fmt.Sprintf("%s\n\n%s\n\nInput:\n%s%s\n\nReturn exactly one JSON object matching this schema example:\n%s\n", repositoryMonitorAskInstruction, repositoryMonitorAskGuidance, string(payloadJSON), changeSet, repositoryMonitorAskSchema)
 }
 
+func (r *RepositoryMonitorReconciler) recheckRepositoryMonitorAskTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction, owner, repository, readToken string) error {
+	if _, err := r.repositoryMonitorAskTarget(ctx, monitor, command, owner, repository, readToken); err != nil {
+		return err
+	}
+	if command.Kind != repositoryMonitorPullRequestKind || strings.TrimSpace(action.TargetSHA) == "" {
+		return nil
+	}
+	sensitive, err := r.repositoryMonitorPullRequestHeadReviewedSensitive(ctx, monitor, command.Number, action.TargetSHA)
+	if err != nil {
+		return err
+	}
+	if sensitive {
+		return &errRepositoryMonitorAskTarget{reason: "pull request head is blocked: " + repositoryMonitorReviewVerdictSecuritySensitive}
+	}
+	return nil
+}
+
 func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction, owner, repository string) (bool, error) {
+	mutation, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, repositoryMonitorAskReplyMutationID(command))
+	if err == nil {
+		return r.settleRepositoryMonitorAskReply(ctx, monitor, command, action, mutation)
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	if action.Phase == repositoryMonitorAskPhaseRecording {
+		return r.withholdInterruptedAskReply(ctx, monitor, command, action)
+	}
 	var task corev1alpha1.Task
 	if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: action.TaskName}, &task); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -632,53 +792,77 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	answer, truncated := repositoryMonitorAskAnswer(string(raw))
-	if answer == "" {
-		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusFailed, "ask Task returned no answer")
-	}
-	mutation, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, repositoryMonitorAskReplyMutationID(command))
-	if err == nil {
-		if mutation.Status == repositoryMonitorRunPhaseSucceeded {
-			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusSucceeded, "")
-		}
-		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusFailed, "an earlier reply attempt did not finish; it is not retried")
-	}
-	if !errors.Is(err, store.ErrNotFound) {
-		return false, err
+	rawAnswer := repositoryMonitorAskAnswer(string(raw))
+	answer, truncated := sanitizeRepositoryMonitorUntrustedText(rawAnswer, repositoryMonitorAskAnswerMaxLines, repositoryMonitorAskAnswerMaxBytes)
+	if answer == "" && (strings.TrimSpace(rawAnswer) == "" || !repositoryMonitorAskReplyPolicyRequired(monitor, &task)) {
+		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusFailed, repositoryMonitorAskNoAnswerReason)
 	}
 	readToken, err := r.repositoryMonitorGitHubToken(ctx, monitor)
 	if err != nil {
 		return false, err
 	}
-	if _, err := r.repositoryMonitorAskTarget(ctx, monitor, command, owner, repository, readToken); err != nil {
+	if err := r.recheckRepositoryMonitorAskTarget(ctx, monitor, command, action, owner, repository, readToken); err != nil {
 		if targetErr, ok := errors.AsType[*errRepositoryMonitorAskTarget](err); ok {
 			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, targetErr.reason)
 		}
 		return false, err
 	}
-	if command.Kind == repositoryMonitorPullRequestKind && strings.TrimSpace(action.TargetSHA) != "" {
-		sensitive, err := r.repositoryMonitorPullRequestHeadReviewedSensitive(ctx, monitor, command.Number, action.TargetSHA)
-		if err != nil {
+	body := renderRepositoryMonitorAskReply(r.commentArt(), command, owner, repository, action.TargetSHA, answer, truncated)
+	reply := repositoryMonitorAskReply{
+		monitor: monitor, command: command, action: action, task: &task,
+		owner: owner, repository: repository, token: readToken, raw: rawAnswer, posted: body,
+	}
+	decision, err := r.decideRepositoryMonitorAskReply(ctx, reply)
+	if err != nil {
+		return false, err
+	}
+	if !decision.allowed {
+		if err := r.beginRepositoryMonitorAskDecision(ctx, action); err != nil {
 			return false, err
 		}
-		if sensitive {
-			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, "pull request head is blocked: "+repositoryMonitorReviewVerdictSecuritySensitive)
-		}
+		return r.withholdRepositoryMonitorAskReply(ctx, monitor, command, action, decision.provenance)
 	}
+	if answer == "" {
+		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusFailed, repositoryMonitorAskNoAnswerReason)
+	}
+	return r.publishRepositoryMonitorAskReply(ctx, reply, decision.provenance)
+}
+
+func (r *RepositoryMonitorReconciler) publishRepositoryMonitorAskReply(ctx context.Context, reply repositoryMonitorAskReply, provenance string) (bool, error) {
+	monitor, command, action := reply.monitor, reply.command, reply.action
 	token, err := r.repositoryMonitorForgeToken(ctx, monitor)
 	if err != nil {
 		return false, err
 	}
-	body := renderRepositoryMonitorAskReply(command, owner, repository, action.TargetSHA, answer, truncated)
-	mutation, err = r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{
-		ID: repositoryMonitorAskReplyMutationID(command), CommandEventID: command.ID, Operation: repositoryMonitorAskReplyOperation,
-		TargetKind: command.Kind, TargetNumber: command.Number, TargetSHA: action.TargetSHA, Reason: repositoryMonitorAskReplyReason,
-		RequestDigest: repositoryMonitorCommandContextDigest(body),
-	})
+	if err := r.authorizeRepositoryMonitorAskAuthor(ctx, monitor, command, reply.owner, reply.repository, reply.token); err != nil {
+		if targetErr, ok := errors.AsType[*errRepositoryMonitorAskTarget](err); ok {
+			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, targetErr.reason)
+		}
+		return false, err
+	}
+	if provenance != "" {
+		if err := r.beginRepositoryMonitorAskDecision(ctx, action); err != nil {
+			return false, err
+		}
+	}
+	mutation := newRepositoryMonitorAskReplyMutation(command, action, repositoryMonitorAutomergeStateStarted, provenance)
+	mutation.RequestDigest = repositoryMonitorCommandContextDigest(reply.posted)
+	mutation, err = r.startRepositoryMonitorAskReply(ctx, monitor, mutation)
 	if err != nil {
 		return false, err
 	}
-	commentID, commentURL, postErr := r.postRepositoryMonitorAskReply(ctx, owner, repository, command.Number, token, body)
+	if mutation.Status != repositoryMonitorAutomergeStateStarted {
+		return r.settleRepositoryMonitorAskReply(ctx, monitor, command, action, mutation)
+	}
+	if !r.repositoryMonitorAskApprovalCurrent(ctx, monitor, mutation) {
+		mutation.RequestDigest = ""
+		mutation.Status = repositoryMonitorAutomergeStateBlocked
+		if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
+			return false, err
+		}
+		return r.settleRepositoryMonitorAskReply(ctx, monitor, command, action, mutation)
+	}
+	commentID, commentURL, postErr := r.postRepositoryMonitorAskReply(ctx, reply.owner, reply.repository, command.Number, token, reply.posted)
 	if postErr != nil {
 		mutation.Status = repositoryMonitorRunPhaseFailed
 		mutation.Error = postErr.Error()
@@ -701,30 +885,35 @@ func repositoryMonitorAskReplyMutationID(command *store.CommandEvent) string {
 	return "ghmut-" + repositoryMonitorShortHash(command.ID+"|ask_reply")
 }
 
-func repositoryMonitorAskAnswer(raw string) (string, bool) {
+func repositoryMonitorAskAnswer(raw string) string {
 	object := repositoryMonitorFirstJSONObject(raw)
 	if object == "" {
-		return "", false
+		return ""
 	}
 	var result struct {
 		Answer string `json:"answer"`
 	}
 	if err := json.Unmarshal([]byte(object), &result); err != nil {
-		return "", false
+		return ""
 	}
-	return sanitizeRepositoryMonitorUntrustedText(result.Answer, repositoryMonitorAskAnswerMaxLines, repositoryMonitorAskAnswerMaxBytes)
+	return result.Answer
 }
 
-func renderRepositoryMonitorAskReply(command *store.CommandEvent, owner, repository, targetSHA, answer string, truncated bool) string {
+func renderRepositoryMonitorAskReply(art repositoryMonitorCommentArt, command *store.CommandEvent, owner, repository, targetSHA, answer string, truncated bool) string {
 	fence := strings.Repeat("`", max(3, repositoryMonitorLongestBacktickRun(answer)+1))
 	var b strings.Builder
 	b.WriteString(repositoryMonitorAskReplyMarkerPrefix + command.ID + " -->\n")
-	b.WriteString("**Repository monitor answer**")
-	if commentURL := repositoryMonitorAskCommentURL(command.CommentURL, owner, repository); commentURL != "" {
+	b.WriteString("**Orka's answer**")
+	commentURL := repositoryMonitorAskCommentURL(command.CommentURL, owner, repository)
+	button := art.button(repositoryMonitorButtonQuestion, commentURL)
+	if commentURL != "" && button == "" {
 		b.WriteString(" to " + commentURL)
 	}
 	if isRepositoryMonitorCommitSHA(targetSHA) {
 		b.WriteString(", read at commit `" + targetSHA + "`")
+	}
+	if button != "" {
+		b.WriteString(" " + button)
 	}
 	b.WriteString("\n\n" + fence + "text\n" + answer + "\n" + fence + "\n")
 	if truncated {

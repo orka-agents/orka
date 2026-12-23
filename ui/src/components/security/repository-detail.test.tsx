@@ -116,7 +116,7 @@ describe('RepositoryDetail', () => {
 
     render(<RepositoryDetail repositoryName="payments-main" />)
 
-    const card = (await screen.findByText('Review Slices')).closest('[data-slot="card"]') as HTMLElement
+    const card = (await screen.findByText('Review slices')).closest('[data-slot="stat"]') as HTMLElement
     await waitFor(() => expect(card).toHaveTextContent('—'), { timeout: 10_000 })
   }, 15_000)
 

@@ -63,6 +63,7 @@ func TestSetupStaticFiles_SPARoutes(t *testing.T) {
 
 	spaRoutes := []string{
 		"/login",
+		"/operations",
 		"/tasks",
 		"/tasks/some-task-id",
 		"/sessions",

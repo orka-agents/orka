@@ -124,37 +124,11 @@ func LoadConfigFromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	providerKind := requiredEnv(EnvProvider)
-	model := requiredEnv(EnvModel)
-	intent := harnessv2.WorkspaceIntent(requiredEnv(EnvWorkspaceIntent))
-	modelLimits, err := modelTokenLimitsFromEnv()
+	profile, err := runtimeProfileFromEnv()
 	if err != nil {
 		return Config{}, err
 	}
-	toolboxes, err := toolboxesFromEnv()
-	if err != nil {
-		return Config{}, err
-	}
-	skills, err := skillsFromEnv()
-	if err != nil {
-		return Config{}, err
-	}
-	profile := harnessv2.RuntimeProfile{
-		ACPProfile:               harnessv2.ACPProfileV1,
-		ProviderKind:             providerKind,
-		Model:                    model,
-		ModelLimits:              modelLimits,
-		AgentConfigurationDigest: requiredEnv(EnvAgentConfigurationDigest),
-		ToolPolicyDigest:         requiredEnv(EnvToolPolicyDigest),
-		ApprovalPolicyDigest:     requiredEnv(EnvApprovalPolicyDigest),
-		MCPConfigurationDigest:   requiredEnv(EnvMCPConfigurationDigest),
-		WorkspaceIntent:          intent,
-		ProxyCredentialRole:      requiredEnv(EnvProxyCredentialRole),
-		ProxyCredentialScope:     requiredEnv(EnvProxyCredentialScope),
-		ResourceClass:            envutil.String(EnvResourceClass, "standard"),
-		Toolboxes:                toolboxes,
-		Skills:                   skills,
-	}
+	providerKind, model, intent, modelLimits := profile.ProviderKind, profile.Model, profile.WorkspaceIntent, profile.ModelLimits
 	providerBaseURL := envutil.String(EnvProviderProxyBaseURL, defaultProxyBaseURL())
 	modelOutputLimit := int64(0)
 	if modelLimits != nil {
@@ -173,30 +147,24 @@ func LoadConfigFromEnv() (Config, error) {
 		return Config{}, err
 	}
 	providerCaps := providerCapabilities(providerKind, model)
-	if qualifiedDigest := strings.TrimSpace(os.Getenv(EnvBrokeredToolApprovalProfileDigest)); qualifiedDigest != "" {
-		if providerKind != providerKindAgentKit && providerKind != providerKindFoundry {
-			return Config{}, fmt.Errorf("%s is unsupported for provider %q", EnvBrokeredToolApprovalProfileDigest, providerKind)
-		}
-		if err := harnessv2.ValidateProfileDigest(harnessv2.ProfileDigest(qualifiedDigest)); err != nil {
-			return Config{}, fmt.Errorf("%s: %w", EnvBrokeredToolApprovalProfileDigest, err)
-		}
-		if qualifiedDigest != string(profileDigest) {
-			return Config{}, fmt.Errorf("%s does not match runtime profile digest", EnvBrokeredToolApprovalProfileDigest)
-		}
+	brokeredApprovals, err := profileQualifiedFromEnv(
+		EnvBrokeredToolApprovalProfileDigest, profileDigest, providerKind, providerKindAgentKit, providerKindFoundry,
+	)
+	if err != nil {
+		return Config{}, err
+	}
+	if brokeredApprovals {
 		providerCaps.SupportsBrokeredToolApprovals = true
 	}
-	foundryRecovery := false
-	if qualifiedDigest := strings.TrimSpace(os.Getenv(EnvFoundryRecoveryProfileDigest)); qualifiedDigest != "" {
-		if providerKind != providerKindFoundry {
-			return Config{}, fmt.Errorf("%s is unsupported for provider %q", EnvFoundryRecoveryProfileDigest, providerKind)
-		}
-		if err := harnessv2.ValidateProfileDigest(harnessv2.ProfileDigest(qualifiedDigest)); err != nil {
-			return Config{}, fmt.Errorf("%s: %w", EnvFoundryRecoveryProfileDigest, err)
-		}
-		if qualifiedDigest != string(profileDigest) {
-			return Config{}, fmt.Errorf("%s does not match runtime profile digest", EnvFoundryRecoveryProfileDigest)
-		}
-		foundryRecovery = true
+	foundryRecovery, err := profileQualifiedFromEnv(
+		EnvFoundryRecoveryProfileDigest, profileDigest, providerKind, providerKindFoundry,
+	)
+	if err != nil {
+		return Config{}, err
+	}
+	providerHostedTools, err := providerHostedToolsFromEnv(providerKind, profileDigest)
+	if err != nil {
+		return Config{}, err
 	}
 	limits := defaultProtocolLimits()
 	limits.MaxNativeSessionBytes = nativeSessionMaxBytes
@@ -216,19 +184,7 @@ func LoadConfigFromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	firstUID, err := parsePositiveInt(EnvFirstSessionUID, envutil.String(EnvFirstSessionUID, "20000"))
-	if err != nil {
-		return Config{}, err
-	}
-	lastUID, err := parsePositiveInt(EnvLastSessionUID, envutil.String(EnvLastSessionUID, "29999"))
-	if err != nil {
-		return Config{}, err
-	}
-	firstGID, err := parsePositiveInt(EnvSessionGID, envutil.String(EnvSessionGID, "20000"))
-	if err != nil {
-		return Config{}, err
-	}
-	allocator, err := acp.NewUIDAllocator(firstUID, lastUID, firstGID)
+	allocator, err := sessionUIDAllocatorFromEnv()
 	if err != nil {
 		return Config{}, err
 	}
@@ -240,37 +196,11 @@ func LoadConfigFromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	workspaceMaterializer := EmptyWorkspaceMaterializer()
-	var artifactUploader *RemoteArtifactUploader
-	artifactAPIURL := strings.TrimSpace(os.Getenv(EnvArtifactAPIURL))
-	if artifactAPIURL != "" {
-		authorizationProvider, providerErr := NewBrokerArtifactAuthorizationProvider(
-			artifactAPIURL, requiredEnv(EnvTrustNamespace), controllerToken, []byte(capabilitySecret),
-		)
-		if providerErr != nil {
-			return Config{}, providerErr
-		}
-		maxWorkspaceArtifactBytes, limitErr := workspaceArtifactDownloadLimitFromEnv()
-		if limitErr != nil {
-			return Config{}, limitErr
-		}
-		artifactClient, clientErr := newArtifactClient(
-			artifactAPIURL, nil, authorizationProvider, artifactClientLimits{
-				MaxDownloadBytes: maxWorkspaceArtifactBytes,
-				MaxUploadBytes:   limits.MaxWorkspaceDeltaBytes,
-			},
-		)
-		if clientErr != nil {
-			return Config{}, clientErr
-		}
-		workspaceMaterializer, clientErr = NewRemoteWorkspaceMaterializer(artifactClient)
-		if clientErr != nil {
-			return Config{}, clientErr
-		}
-		artifactUploader, clientErr = NewRemoteArtifactUploader(artifactClient)
-		if clientErr != nil {
-			return Config{}, clientErr
-		}
+	workspaceMaterializer, artifactUploader, err := workspaceArtifactsFromEnv(
+		controllerToken, []byte(capabilitySecret), limits.MaxWorkspaceDeltaBytes,
+	)
+	if err != nil {
+		return Config{}, err
 	}
 	mcpBrokerURL := strings.TrimSpace(os.Getenv(EnvMCPBrokerURL))
 	if mcpBrokerURL == "" {
@@ -301,23 +231,17 @@ func LoadConfigFromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	bootID := strings.TrimSpace(os.Getenv(EnvSupervisorBootID))
-	if bootID == "" {
-		bootID = uuid.NewString()
-	}
-	runtimeInstanceID := strings.TrimSpace(os.Getenv(EnvRuntimeInstanceID))
-	if runtimeInstanceID == "" {
-		podUID := requiredEnv(EnvPodUID)
-		runtimeInstanceID = podUID + "." + bootID
-	}
+	bootID, runtimeInstanceID := supervisorIdentityFromEnv()
 	capabilities := harnessv2.CapabilitiesResponse{
 		Protocol: harnessv2.ProtocolVersion, Transport: "http+ndjson", ACPVersion: harnessv2.ACPProfileV1,
 		RuntimeProfileDigest: profileDigest, ProfileDigestSchemaVersion: harnessv2.ProfileDigestSchemaVersion,
 		AdapterDigests: profile.AdapterDigests, Limits: limits, SupportsDrain: true, SupportsPublicationFinalization: true,
 		SupportsAgentSessionConfiguration: !isExternalACPProvider(providerKind),
 		SupportsNativeSessions:            providerKind == providerKindCodex,
+		SupportsWorkspaceMerge:            true,
 		SupportsFoundryRecovery:           foundryRecovery,
 		SupportsOperatorAccess:            operatorAccessSupported(providerKind, os.Geteuid()),
+		ProviderHostedTools:               providerHostedTools,
 		Provider:                          providerCaps,
 		WorkspaceGovernance:               harnessv2.StrictWorkspaceGovernanceCapabilities(),
 	}
@@ -345,12 +269,13 @@ func LoadConfigFromEnv() (Config, error) {
 		ArtifactUploader:              artifactUploader,
 		E2EPromptWriteFaultRecorder:   e2ePromptWriteFaultRecorder,
 		E2EPromptWriteAmbiguityMarker: e2ePromptWriteAmbiguityMarker,
-		Toolboxes:                     harnessv2.CloneRuntimeToolboxes(toolboxes),
+		Toolboxes:                     harnessv2.CloneRuntimeToolboxes(profile.Toolboxes),
 		ToolboxMountMethod:            strings.TrimSpace(os.Getenv(EnvToolboxMountMethod)),
 		PermissionTimeout:             permissionTimeout,
-		Skills:                        harnessv2.CloneRuntimeSkills(skills),
+		Skills:                        harnessv2.CloneRuntimeSkills(profile.Skills),
 	}
 	cfg.ProviderProxy.ModelOutputLimit = modelOutputLimit
+	cfg.ProviderProxy.DenyProviderHostedTools = !providerHostedTools.IsZero()
 	if providerKind == providerKindFoundry {
 		cfg.CancelGrace = foundryCleanupTimeout
 	}
@@ -358,6 +283,130 @@ func LoadConfigFromEnv() (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func runtimeProfileFromEnv() (harnessv2.RuntimeProfile, error) {
+	providerKind := requiredEnv(EnvProvider)
+	model := requiredEnv(EnvModel)
+	intent := harnessv2.WorkspaceIntent(requiredEnv(EnvWorkspaceIntent))
+	modelLimits, err := modelTokenLimitsFromEnv()
+	if err != nil {
+		return harnessv2.RuntimeProfile{}, err
+	}
+	toolboxes, err := toolboxesFromEnv()
+	if err != nil {
+		return harnessv2.RuntimeProfile{}, err
+	}
+	skills, err := skillsFromEnv()
+	if err != nil {
+		return harnessv2.RuntimeProfile{}, err
+	}
+	return harnessv2.RuntimeProfile{
+		ACPProfile:               harnessv2.ACPProfileV1,
+		ProviderKind:             providerKind,
+		Model:                    model,
+		ModelLimits:              modelLimits,
+		AgentConfigurationDigest: requiredEnv(EnvAgentConfigurationDigest),
+		ToolPolicyDigest:         requiredEnv(EnvToolPolicyDigest),
+		ApprovalPolicyDigest:     requiredEnv(EnvApprovalPolicyDigest),
+		MCPConfigurationDigest:   requiredEnv(EnvMCPConfigurationDigest),
+		WorkspaceIntent:          intent,
+		ProxyCredentialRole:      requiredEnv(EnvProxyCredentialRole),
+		ProxyCredentialScope:     requiredEnv(EnvProxyCredentialScope),
+		ResourceClass:            envutil.String(EnvResourceClass, "standard"),
+		Toolboxes:                toolboxes,
+		Skills:                   skills,
+	}, nil
+}
+
+func profileQualifiedFromEnv(
+	name string,
+	profileDigest harnessv2.ProfileDigest,
+	providerKind string,
+	supportedProviders ...string,
+) (bool, error) {
+	qualifiedDigest := strings.TrimSpace(os.Getenv(name))
+	if qualifiedDigest == "" {
+		return false, nil
+	}
+	if !slices.Contains(supportedProviders, providerKind) {
+		return false, fmt.Errorf("%s is unsupported for provider %q", name, providerKind)
+	}
+	if err := harnessv2.ValidateProfileDigest(harnessv2.ProfileDigest(qualifiedDigest)); err != nil {
+		return false, fmt.Errorf("%s: %w", name, err)
+	}
+	if qualifiedDigest != string(profileDigest) {
+		return false, fmt.Errorf("%s does not match runtime profile digest", name)
+	}
+	return true, nil
+}
+
+func sessionUIDAllocatorFromEnv() (*acp.UIDAllocator, error) {
+	firstUID, err := parsePositiveInt(EnvFirstSessionUID, envutil.String(EnvFirstSessionUID, "20000"))
+	if err != nil {
+		return nil, err
+	}
+	lastUID, err := parsePositiveInt(EnvLastSessionUID, envutil.String(EnvLastSessionUID, "29999"))
+	if err != nil {
+		return nil, err
+	}
+	firstGID, err := parsePositiveInt(EnvSessionGID, envutil.String(EnvSessionGID, "20000"))
+	if err != nil {
+		return nil, err
+	}
+	return acp.NewUIDAllocator(firstUID, lastUID, firstGID)
+}
+
+func workspaceArtifactsFromEnv(
+	controllerToken string,
+	capabilitySecret []byte,
+	maxWorkspaceDeltaBytes int64,
+) (WorkspaceMaterializer, *RemoteArtifactUploader, error) {
+	artifactAPIURL := strings.TrimSpace(os.Getenv(EnvArtifactAPIURL))
+	if artifactAPIURL == "" {
+		return EmptyWorkspaceMaterializer(), nil, nil
+	}
+	authorizationProvider, providerErr := NewBrokerArtifactAuthorizationProvider(
+		artifactAPIURL, requiredEnv(EnvTrustNamespace), controllerToken, capabilitySecret,
+	)
+	if providerErr != nil {
+		return nil, nil, providerErr
+	}
+	maxWorkspaceArtifactBytes, limitErr := workspaceArtifactDownloadLimitFromEnv()
+	if limitErr != nil {
+		return nil, nil, limitErr
+	}
+	artifactClient, clientErr := newArtifactClient(
+		artifactAPIURL, nil, authorizationProvider, artifactClientLimits{
+			MaxDownloadBytes: maxWorkspaceArtifactBytes,
+			MaxUploadBytes:   maxWorkspaceDeltaBytes,
+		},
+	)
+	if clientErr != nil {
+		return nil, nil, clientErr
+	}
+	workspaceMaterializer, clientErr := NewRemoteWorkspaceMaterializer(artifactClient)
+	if clientErr != nil {
+		return nil, nil, clientErr
+	}
+	artifactUploader, clientErr := NewRemoteArtifactUploader(artifactClient)
+	if clientErr != nil {
+		return nil, nil, clientErr
+	}
+	return workspaceMaterializer, artifactUploader, nil
+}
+
+func supervisorIdentityFromEnv() (string, string) {
+	bootID := strings.TrimSpace(os.Getenv(EnvSupervisorBootID))
+	if bootID == "" {
+		bootID = uuid.NewString()
+	}
+	runtimeInstanceID := strings.TrimSpace(os.Getenv(EnvRuntimeInstanceID))
+	if runtimeInstanceID == "" {
+		podUID := requiredEnv(EnvPodUID)
+		runtimeInstanceID = podUID + "." + bootID
+	}
+	return bootID, runtimeInstanceID
 }
 
 func providerAdapterDigests(provider string) map[string]string {
@@ -465,7 +514,7 @@ func providerNativePolicyLists(policy providerNativePolicy) ([]string, []string)
 
 func codexSessionProjection(
 	request harnessv2.CreateRuntimeSessionRequest,
-	_ acp.SessionPaths,
+	paths acp.SessionPaths,
 	proxy ProviderProxyBinding,
 	model string,
 ) (ProviderSessionProjection, error) {
@@ -510,7 +559,50 @@ func codexSessionProjection(
 		projection.Environment["INITIAL_AGENT_MODE"] = codexAgentModeOrkaExternalAsk
 		projection.RequiredModeID = codexAgentModeOrkaExternalAsk
 	}
+	if brokeredWaitAllowed(request) {
+		if err := appendCodexMCPToolTimeout(paths, brokeredWaitCallTimeout(request)); err != nil {
+			return ProviderSessionProjection{}, err
+		}
+		projection.Environment[codexDisableMCPConfigFilteringEnv] = supervisorTelemetryTrueValue
+	}
 	return projection, nil
+}
+
+func brokeredWaitAllowed(request harnessv2.CreateRuntimeSessionRequest) bool {
+	descriptor, ok := request.MCPConfiguration.ToolPolicy.Descriptor(brokeredWaitToolName)
+	return ok && descriptor.Source.Brokered()
+}
+
+func brokeredWaitCallTimeout(request harnessv2.CreateRuntimeSessionRequest) time.Duration {
+	if !brokeredWaitAllowed(request) {
+		return 0
+	}
+	if len(request.MCPConfiguration.ApprovalPolicy.RequiredTools) > 0 {
+		return harnessv2.MCPApprovalCallTimeout
+	}
+	return harnessv2.MCPBrokeredWaitClientTimeout
+}
+
+func appendCodexMCPToolTimeout(paths acp.SessionPaths, timeout time.Duration) error {
+	if strings.TrimSpace(paths.Home) == "" {
+		return fmt.Errorf("codex session home is required")
+	}
+	file, err := os.OpenFile(filepath.Join(paths.Home, ".codex", "config.toml"), os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("open codex session configuration: %w", err)
+	}
+	if _, err := file.WriteString(codexMCPToolTimeoutTOML(timeout)); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("write codex MCP tool timeout: %w", err)
+	}
+	return file.Close()
+}
+
+func codexMCPToolTimeoutTOML(timeout time.Duration) string {
+	return fmt.Sprintf(
+		"[mcp_servers.%s]\nurl = %q\ntool_timeout_sec = %d\n",
+		supervisorMCPServerName, codexMCPPlaceholderURL, int(timeout/time.Second),
+	)
 }
 
 func codexBaseConfig(model, baseURL string) map[string]any {
@@ -522,7 +614,13 @@ func codexBaseConfig(model, baseURL string) map[string]any {
 	}
 }
 
-const codexProviderID = "orka"
+const (
+	codexProviderID                   = "orka"
+	codexDisableMCPConfigFilteringEnv = "DISABLE_MCP_CONFIG_FILTERING"
+	codexMCPPlaceholderURL            = "http://127.0.0.1:1/"
+	brokeredWaitToolName              = "wait_for_tasks"
+	claudeMCPToolTimeoutEnv           = "MCP_TOOL_TIMEOUT"
+)
 
 func codexProviderDefinition(baseURL string) map[string]any {
 	return map[string]any{
@@ -758,14 +856,18 @@ func providerProfile(
 			ProjectSession: func(request harnessv2.CreateRuntimeSessionRequest, paths acp.SessionPaths, proxy ProviderProxyBinding) (ProviderSessionProjection, error) {
 				return claudeSessionProjection(request, paths, proxy, model)
 			},
-			EnvironmentForSession: func(_ harnessv2.CreateRuntimeSessionRequest, paths acp.SessionPaths, proxy ProviderProxyBinding) (map[string]string, error) {
-				return map[string]string{
+			EnvironmentForSession: func(request harnessv2.CreateRuntimeSessionRequest, paths acp.SessionPaths, proxy ProviderProxyBinding) (map[string]string, error) {
+				environment := map[string]string{
 					"CLAUDE_CONFIG_DIR": filepath.Join(paths.Home, ".claude"), "CLAUDE_CODE_EXECUTABLE": "/opt/claude/bin/claude",
 					noBrowserEnv: "1", "DISABLE_UPDATES": "1", "DISABLE_AUTOUPDATER": "1", "DISABLE_INSTALLATION_CHECKS": "1",
 					"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
 					"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
 					"ANTHROPIC_BASE_URL": proxy.BaseURL, "ANTHROPIC_API_KEY": proxy.Credential, "ANTHROPIC_MODEL": model,
-				}, nil
+				}
+				if timeout := brokeredWaitCallTimeout(request); timeout > 0 {
+					environment[claudeMCPToolTimeoutEnv] = strconv.FormatInt(timeout.Milliseconds(), 10)
+				}
+				return environment, nil
 			},
 		}, nil
 	case providerKindCopilot:
@@ -1096,7 +1198,7 @@ func openCodeSessionConfig(
 	if request.AgentConfiguration != nil && request.AgentConfiguration.SystemPrompt != "" {
 		instructions = append(instructions, filepath.Join(paths.Home, ".orka", "agent-instructions.md"))
 	}
-	return json.Marshal(map[string]any{
+	config := map[string]any{
 		"agent":             map[string]any{"title": map[string]bool{"disable": true}},
 		"$schema":           "https://opencode.ai/config.json",
 		"autoupdate":        false,
@@ -1132,7 +1234,11 @@ func openCodeSessionConfig(
 				},
 			},
 		},
-	})
+	}
+	if timeout := brokeredWaitCallTimeout(request); timeout > 0 {
+		config["experimental"] = map[string]any{"mcp_timeout": timeout.Milliseconds()}
+	}
+	return json.Marshal(config)
 }
 
 func openCodeBrokeredPermissions(policy harnessv2.MCPToolPolicy) (map[string]bool, error) {

@@ -11,6 +11,7 @@ import (
 	"github.com/orka-agents/orka/internal/gateway/protocol"
 	"github.com/orka-agents/orka/internal/storageclient/storageclienttest"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/store/sqlite"
 )
 
 func (r *recordingStore) AdmitGatewayEvent(ctx context.Context, admission store.GatewayEventAdmission) (*store.GatewayEvent, bool, error) {
@@ -145,6 +146,65 @@ func TestProviderReceivesOnlySanitizedGatewayText(t *testing.T) {
 	require.Equal(t, "api_key=[REDACTED]", stored.Metadata["note"])
 }
 
+type replyPolicyStore struct {
+	*sqlite.Store
+	admitted  store.GatewayEventAdmission
+	candidate store.GatewayEvent
+	projected store.GatewayTerminalProjection
+}
+
+func (s *replyPolicyStore) AdmitGatewayEvent(_ context.Context, admission store.GatewayEventAdmission) (*store.GatewayEvent, bool, error) {
+	s.admitted = admission
+	return &admission.Event, true, nil
+}
+
+func (s *replyPolicyStore) GetGatewayEventDuplicate(_ context.Context, candidate *store.GatewayEvent, _ time.Time) (*store.GatewayEvent, error) {
+	s.candidate = *candidate
+	return candidate, nil
+}
+
+func (s *replyPolicyStore) ProjectGatewayTerminal(_ context.Context, projection store.GatewayTerminalProjection) (*store.GatewayDelivery, bool, error) {
+	s.projected = projection
+	return nil, false, nil
+}
+
+func TestClientKeepsTheGatewayReplyPolicy(t *testing.T) {
+	provider := &replyPolicyStore{Store: openSQLite(t)}
+	client := storageclienttest.NewEmbedded(t, provider)
+	secret := protectedSecrets()["GitHub token"]
+	event := store.GatewayEvent{
+		ID: "gwe-1", Namespace: "tenant", SenderDisplayName: "token is " + secret,
+		ExplicitRepliesOnly: true, RoomLinkDigest: "sha256:" + strings.Repeat("a", 64),
+	}
+	requirePins := func(got store.GatewayEvent) {
+		t.Helper()
+		require.True(t, got.ExplicitRepliesOnly)
+		require.Equal(t, event.RoomLinkDigest, got.RoomLinkDigest)
+		require.Equal(t, "token is [REDACTED]", got.SenderDisplayName, "the event is still sanitized")
+	}
+
+	admitted, _, err := client.AdmitGatewayEvent(t.Context(), store.GatewayEventAdmission{Event: event})
+	require.NoError(t, err)
+	requirePins(provider.admitted.Event)
+	requirePins(*admitted)
+
+	duplicate, err := client.GetGatewayEventDuplicate(t.Context(), &event, time.Now())
+	require.NoError(t, err)
+	requirePins(provider.candidate)
+	requirePins(*duplicate)
+
+	for _, suppress := range []bool{false, true} {
+		delivery, _, err := client.ProjectGatewayTerminal(t.Context(), store.GatewayTerminalProjection{
+			EventID: event.ID, SuppressDelivery: suppress,
+			Message:  store.SessionMessage{ID: "message", Role: "assistant", Content: "done"},
+			Delivery: store.GatewayDelivery{Namespace: "tenant", EventID: event.ID},
+		})
+		require.NoError(t, err)
+		require.Nil(t, delivery, "a missing delivery passes through")
+		require.Equal(t, suppress, provider.projected.SuppressDelivery)
+	}
+}
+
 func TestClientRefusesInvalidGatewayMessageText(t *testing.T) {
 	recorder := newRecordingStore(t)
 	client := storageclienttest.NewEmbedded(t, recorder)
@@ -174,4 +234,21 @@ func TestClientRefusesInvalidGatewayMessageText(t *testing.T) {
 		}
 	}
 	require.Contains(t, received, redacted, "text the service already redacted is unchanged")
+}
+
+func TestClientReplacesU0000InGatewayMessageText(t *testing.T) {
+	recorder := newRecordingStore(t)
+	client := storageclienttest.NewEmbedded(t, recorder)
+	now := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
+	_, _, _ = client.EnqueueGatewayMessage(t.Context(), store.GatewayMessageEnqueue{
+		Namespace: "tenant", NamespaceUID: "tenant-uid", EventID: "gwe-1", TaskName: "task", TaskUID: "task-uid",
+		RequestID: "request", Text: "progress\x00done", MaxMessages: 10, MaxAttempts: 3, Now: now, ExpiresAt: now.Add(time.Hour),
+	})
+	var received []string
+	for _, text := range recorder.texts {
+		if text.method == "EnqueueGatewayMessage" {
+			received = append(received, text.value)
+		}
+	}
+	require.Contains(t, received, "progress\uFFFDdone")
 }

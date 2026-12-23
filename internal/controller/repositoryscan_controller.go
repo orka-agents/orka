@@ -369,12 +369,7 @@ func isScanPipelineStage(stage string) bool {
 }
 
 func isActiveTaskPhase(phase corev1alpha1.TaskPhase) bool {
-	switch phase {
-	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseScheduled:
-		return true
-	default:
-		return false
-	}
+	return phase == corev1alpha1.TaskPhaseScheduled || (phase != "" && phase.IsActiveOrUnset())
 }
 
 func isFailedScanTaskPhase(phase corev1alpha1.TaskPhase) bool {
@@ -2092,9 +2087,14 @@ func terminalScannerPolicyLoadError(err error) bool {
 			metav1.StatusReasonBadRequest,
 			metav1.StatusReasonForbidden:
 			return true
-		default:
-			return false
+		case metav1.StatusReasonUnknown, metav1.StatusReasonUnauthorized, metav1.StatusReasonAlreadyExists,
+			metav1.StatusReasonConflict, metav1.StatusReasonGone, metav1.StatusReasonServerTimeout,
+			metav1.StatusReasonStoreReadError, metav1.StatusReasonTimeout, metav1.StatusReasonTooManyRequests,
+			metav1.StatusReasonMethodNotAllowed, metav1.StatusReasonNotAcceptable,
+			metav1.StatusReasonRequestEntityTooLarge, metav1.StatusReasonUnsupportedMediaType,
+			metav1.StatusReasonInternalError, metav1.StatusReasonExpired, metav1.StatusReasonServiceUnavailable:
 		}
+		return false
 	}
 	message := err.Error()
 	return containsAnyPolicyLoadError(message,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -18,11 +19,13 @@ import (
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
 	workspaceprovider "github.com/orka-agents/orka-workspace/sdk"
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/workspace/statusrules"
 )
@@ -53,62 +56,57 @@ const (
 const (
 	DefaultACPQueueAgingInterval = 30 * time.Second
 	DefaultACPQueueMaximumWait   = 5 * time.Minute
+	acpQueuedTaskRecheckInterval = 5 * time.Second
+
+	acpWatchedQueuedTaskRecheckInterval = 30 * time.Second
 )
 
 var errACPWorkspaceRecoveryPending = fmt.Errorf("execution workspace recovery is pending: %w", store.ErrNotReady)
+
+type acpQueueTarget struct {
+	plan            ACPRuntimePlan
+	external        bool
+	runtime         *corev1alpha1.AgentRuntime
+	pool            *corev1alpha1.RuntimePool
+	poolPreexisting bool
+}
+
+type acpQueueAttempt struct {
+	number        int32
+	promptID      string
+	requestDigest string
+	epoch         int64
+	credentials   acpCredentialVersions
+	queuedAt      time.Time
+}
 
 //nolint:gocyclo // ACP queueing keeps durable planning, recovery, and binding gates auditable together.
 func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1alpha1.Task, _ *corev1alpha1.Agent) (ctrl.Result, error) {
 	if task == nil || task.Status.AgentExecutionBinding == nil {
 		return ctrl.Result{}, errors.New("immutable v2 execution binding is required before ACP queueing")
 	}
-	if task.Status.Execution == nil || taskExecutionStateTerminal(task.Status.Execution.State) {
-		pending, orphaned, err := r.continuationLinkPending(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if orphaned {
-			return ctrl.Result{}, r.cancelUnlinkedContinuation(ctx, task)
-		}
-		if pending {
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
+	if handled, result, err := r.gateACPQueueContinuation(ctx, task); handled {
+		return result, err
 	}
-	bound, err := r.loadVerifiedBoundExecution(ctx, task, task.Status.AgentExecutionBinding)
+	bound, err := r.boundExecutionForQueuePass(ctx, task)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("verify immutable v2 execution before ACP queueing: %w", err)
 	}
-	frozenTask := bound.frozenTask
-	externalRuntime := bound.externalRuntime
-	externalDispatch := bound.binding.Backend == corev1alpha1.AgentExecutionBackendExternalEndpoint
-	if externalDispatch && externalRuntime == nil {
+	target := acpQueueTarget{
+		plan: bound.plan, external: bound.binding.Backend == corev1alpha1.AgentExecutionBackendExternalEndpoint, runtime: bound.externalRuntime,
+	}
+	if target.external && target.runtime == nil {
 		return ctrl.Result{}, errors.New("verified external v2 execution is missing its AgentRuntime target")
 	}
 	if reason := r.frozenWorkspaceDispatchDisabledReason(bound.plan.Workspace); reason != "" {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("WorkspaceUnsupported"), reason)
 	}
-	hasDurableControl := r.DurableControlStore != nil && r.ControllerEpochManager != nil
-	if hasDurableControl {
-		if handled, result, err := r.reconcileDurableACPPlanningFailure(ctx, task); handled || err != nil {
-			return result, err
-		}
+	attempt, handled, result, err := r.admitACPQueueAttempt(ctx, task, bound)
+	if handled {
+		return result, err
 	}
-	if err := checkBoundRuntimeServedByProviderProxy(r.ACPProviderProxyEntraIdentity, bound.binding); err != nil {
-		return r.failACPPlanningTask(ctx, task, acpInvalidRuntimeProfileReason, err.Error())
-	}
-	if err := r.ACPAdmissionGate.Check(); err != nil {
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
-	}
-	if !hasDurableControl {
-		return r.failTask(ctx, task, "durable ACP control store and controller epoch manager are required")
-	}
-	attempt, err := r.queuedACPPromptAttempt(ctx, task)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	plan := bound.plan
 	var delivery acpRuntimeDeliverySelection
-	if !externalDispatch {
+	if !target.external {
 		delivery, err = r.acpRuntimeDeliveryPlanForTaskAttempt(ctx, task, bound.plan, attempt)
 		if err != nil {
 			return r.failACPPlanningTask(
@@ -118,106 +116,252 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 				fmt.Sprintf("resolve current ACP runtime delivery plan: %v", err),
 			)
 		}
-		plan = delivery.plan
+		target.plan = delivery.plan
 	}
-	if err := validateACPWorkspacePreflight(frozenTask); err != nil {
-		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), err.Error())
+	if handled, result, err := r.preflightACPQueuePublication(ctx, task, bound.frozenTask, target.external); handled {
+		return result, err
 	}
-	reader := uncachedReader(r.APIReader, r.Client)
-	var pool *corev1alpha1.RuntimePool
-	poolPreexisting := false
-	if !externalDispatch {
-		workspaceName, workspaceReady, err := r.ensureACPClassWorkspace(ctx, task, plan)
-		if err != nil {
-			if errors.Is(err, errACPWorkspaceBindingConflict) {
-				return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), err.Error())
-			}
-			if errors.Is(err, errACPWorkspaceTerminalFailure) {
-				return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("WorkspaceFailed"), err.Error())
-			}
-			return ctrl.Result{}, err
+	if !target.external {
+		if handled, result, err := r.demandACPQueuePool(ctx, task, attempt, delivery, &target); handled {
+			return result, err
 		}
-		allowCreate, requiredUID, poolPolicyFailure := acpRuntimePoolDemandPolicy(task, attempt, delivery, plan)
-		if !workspaceReady {
-			if poolPolicyFailure == "" {
-				r.startACPWorkspaceSpeculativeRuntime(ctx, task, plan, allowCreate, requiredUID)
-			}
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
-		if workspaceName != "" {
-			acpPreDispatch.mark(task, acpPreDispatchWorkspaceReady)
-		}
-		if poolPolicyFailure != "" {
-			return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), poolPolicyFailure)
-		}
-		pool, poolPreexisting, err = r.ensureACPRuntimePoolWithPolicy(
-			ctx, task.Namespace, plan, workspaceName,
-			task.Annotations[acpExecutionWorkspaceUIDAnnotation], string(task.UID),
-			allowCreate, requiredUID,
-		)
-		if err != nil {
-			if errors.Is(err, store.ErrNotReady) {
-				return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-			}
-
-			if errors.Is(err, store.ErrValidation) {
-				return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), err.Error())
-			}
-			return ctrl.Result{}, err
-		}
-		acpPreDispatch.mark(task, acpPreDispatchRuntimePoolReady)
 	}
 	if task.Status.Execution != nil && !taskExecutionStateTerminal(task.Status.Execution.State) {
-		if !externalDispatch && (task.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued ||
-			task.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved) {
-			rebound, rebindErr := r.rebindQueuedACPRuntimeTask(ctx, task, bound, pool)
-			if rebindErr != nil {
-				return ctrl.Result{}, rebindErr
-			}
-			if rebound && r.Recorder != nil {
-				r.Recorder.Eventf(task, corev1.EventTypeNormal, "ACPRuntimePoolRebound", "Rebound pre-submission attempt %d to replacement RuntimePool %s", task.Status.Execution.Attempt, pool.Name)
-			}
-		}
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+		return r.recheckACPQueueExecution(ctx, task, bound, target)
 	}
 	if task.UID == "" {
 		return r.failTask(ctx, task, "Task UID is required for ACP prompt identity")
 	}
+	queued, handled, result, err := r.persistACPQueueAttempt(ctx, task, bound)
+	if handled {
+		return result, err
+	}
+	if err := r.patchACPQueueMetadata(ctx, task, target, queued.queuedAt); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.patchACPQueueStatus(ctx, task, target, queued); err != nil {
+		return ctrl.Result{}, err
+	}
+	r.recordACPQueueEvent(task, target, queued.number)
+	return ctrl.Result{RequeueAfter: time.Second}, nil
+}
+
+func handledACPQueuePass(result ctrl.Result, err error) (bool, ctrl.Result, error) {
+	return true, result, err
+}
+
+func (r *TaskReconciler) gateACPQueueContinuation(ctx context.Context, task *corev1alpha1.Task) (bool, ctrl.Result, error) {
+	if task.Status.Execution != nil && !taskExecutionStateTerminal(task.Status.Execution.State) {
+		return false, ctrl.Result{}, nil
+	}
+	pending, orphaned, err := r.continuationLinkPending(ctx, task)
+	if err != nil {
+		return true, ctrl.Result{}, err
+	}
+	if orphaned {
+		return true, ctrl.Result{}, r.cancelUnlinkedContinuation(ctx, task)
+	}
+	if pending {
+		return true, ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
+	return false, ctrl.Result{}, nil
+}
+
+func (r *TaskReconciler) admitACPQueueAttempt(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	bound *verifiedAgentExecution,
+) (*store.PromptAttempt, bool, ctrl.Result, error) {
+	hasDurableControl := r.DurableControlStore != nil && r.ControllerEpochManager != nil
+	var attempt *store.PromptAttempt
+	var attemptErr error
+	if hasDurableControl {
+		attempt, attemptErr = r.queuedACPPromptAttempt(ctx, task)
+		if attemptErr != nil && !errors.Is(attemptErr, store.ErrNotFound) {
+			return nil, true, ctrl.Result{}, attemptErr
+		}
+		if handled, result, err := r.projectDurableACPPlanningFailure(ctx, task, attempt); handled || err != nil {
+			return nil, true, result, err
+		}
+	}
+	if err := checkBoundRuntimeServedByProviderProxy(r.ACPProviderProxyEntraIdentity, bound.binding); err != nil {
+		result, err := r.failACPPlanningTask(ctx, task, acpInvalidRuntimeProfileReason, err.Error())
+		return nil, true, result, err
+	}
+	if err := r.ACPAdmissionGate.Check(); err != nil {
+		return nil, true, ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+	if !hasDurableControl {
+		result, err := r.failTask(ctx, task, "durable ACP control store and controller epoch manager are required")
+		return nil, true, result, err
+	}
+	if attemptErr != nil {
+		return nil, true, ctrl.Result{}, attemptErr
+	}
+	if attempt != nil && !queuedPromptAttemptMatchesTask(attempt, task) {
+		return nil, true, ctrl.Result{}, fmt.Errorf("%w: ACP PromptAttempt does not match the queued Task", store.ErrConflict)
+	}
+	if bound.body.Teammate != nil {
+		if result, err, handled := r.admitQueuedACPTeammateTurn(ctx, task, bound, attempt); handled {
+			return nil, true, result, err
+		}
+	}
+	return attempt, false, ctrl.Result{}, nil
+}
+
+func (r *TaskReconciler) preflightACPQueuePublication(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	frozenTask *corev1alpha1.Task,
+	external bool,
+) (bool, ctrl.Result, error) {
+	if err := validateACPWorkspacePreflight(frozenTask); err != nil {
+		return handledACPQueuePass(r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), err.Error()))
+	}
+	if message, capabilityErr := r.unavailableACPPublicationCapability(ctx, frozenTask, task); capabilityErr != nil {
+		return true, ctrl.Result{}, capabilityErr
+	} else if message != "" {
+		return handledACPQueuePass(r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, message))
+	}
+	if workspaceBaseMerge(frozenTask.Spec.Workspace) != nil {
+		if external {
+			return handledACPQueuePass(r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, "workspace.mergeSHA requires a built-in runtime"))
+		}
+		if ok, err := r.monitorMergeTaskRecorded(ctx, task); err != nil {
+			return true, ctrl.Result{}, err
+		} else if !ok {
+			if !task.CreationTimestamp.IsZero() && time.Since(task.CreationTimestamp.Time) < 5*time.Minute {
+				return true, ctrl.Result{RequeueAfter: time.Second}, nil
+			}
+			return handledACPQueuePass(r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, "workspace.mergeSHA requires a recorded monitor repair Task UID"))
+		}
+	}
+	return false, ctrl.Result{}, nil
+}
+
+func (r *TaskReconciler) demandACPQueuePool(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+	delivery acpRuntimeDeliverySelection,
+	target *acpQueueTarget,
+) (bool, ctrl.Result, error) {
+	plan := target.plan
+	workspaceName, workspaceReady, err := r.ensureACPClassWorkspace(ctx, task, plan)
+	if err != nil {
+		if errors.Is(err, errACPWorkspaceBindingConflict) {
+			return handledACPQueuePass(r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), err.Error()))
+		}
+		if errors.Is(err, errACPWorkspaceTerminalFailure) {
+			return handledACPQueuePass(r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("WorkspaceFailed"), err.Error()))
+		}
+		return true, ctrl.Result{}, err
+	}
+	allowCreate, requiredUID, poolPolicyFailure := acpRuntimePoolDemandPolicy(task, attempt, delivery, plan)
+	if !workspaceReady {
+		if poolPolicyFailure == "" {
+			r.startACPWorkspaceSpeculativeRuntime(ctx, task, plan, allowCreate, requiredUID)
+		}
+		return true, ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
+	if workspaceName != "" {
+		acpPreDispatch.mark(task, acpPreDispatchWorkspaceReady)
+	}
+	if poolPolicyFailure != "" {
+		return handledACPQueuePass(r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), poolPolicyFailure))
+	}
+	target.pool, target.poolPreexisting, err = r.ensureACPRuntimePoolWithPolicy(
+		ctx, task.Namespace, plan, workspaceName,
+		task.Annotations[acpExecutionWorkspaceUIDAnnotation], string(task.UID),
+		allowCreate, requiredUID,
+	)
+	if err != nil {
+		if errors.Is(err, store.ErrNotReady) {
+			return true, ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+		}
+		if errors.Is(err, store.ErrValidation) {
+			return handledACPQueuePass(r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), err.Error()))
+		}
+		return true, ctrl.Result{}, err
+	}
+	acpPreDispatch.mark(task, acpPreDispatchRuntimePoolReady)
+	return false, ctrl.Result{}, nil
+}
+
+func (r *TaskReconciler) recheckACPQueueExecution(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	bound *verifiedAgentExecution,
+	target acpQueueTarget,
+) (ctrl.Result, error) {
+	if !target.external && (task.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued ||
+		task.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved) {
+		rebound, rebindErr := r.rebindQueuedACPRuntimeTask(ctx, task, bound, target.pool)
+		if rebindErr != nil {
+			return ctrl.Result{}, rebindErr
+		}
+		if rebound && r.Recorder != nil {
+			r.Recorder.Eventf(task, corev1.EventTypeNormal, "ACPRuntimePoolRebound", "Rebound pre-submission attempt %d to replacement RuntimePool %s", task.Status.Execution.Attempt, target.pool.Name)
+		}
+	}
+	return acpBackgroundRecheck(acpWaitingTaskRecheckInterval(task, target.plan, target.external)), nil
+}
+
+func (r *TaskReconciler) persistACPQueueAttempt(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	bound *verifiedAgentExecution,
+) (acpQueueAttempt, bool, ctrl.Result, error) {
 	fence, err := r.ControllerEpochManager.CurrentFence(ctx)
 	if err != nil {
-		return ctrl.Result{}, err
+		return acpQueueAttempt{}, true, ctrl.Result{}, err
 	}
 	attemptNumber := task.Status.Attempts + 1
 	queuedAt := time.Now().UTC()
 	promptID := fmt.Sprintf("prompt-%s-%d", task.UID, attemptNumber)
 	requestDigest, err := acpBoundTaskRequestDigest(bound, attemptNumber, promptID)
 	if err != nil {
-		return ctrl.Result{}, err
+		return acpQueueAttempt{}, true, ctrl.Result{}, err
 	}
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: int64(attemptNumber), PromptID: promptID}
 	attemptID, err := key.CanonicalID()
 	if err != nil {
-		return ctrl.Result{}, err
+		return acpQueueAttempt{}, true, ctrl.Result{}, err
 	}
-	credentialBindings, credentialVersions, err := resolvePromptCredentialBindings(ctx, reader, frozenTask)
+	credentialBindings, credentialVersions, adopted, err := persistedPromptCredentialBindings(
+		ctx, r.DurableControlStore, attemptID, bound.frozenTask,
+	)
 	if err != nil {
-		credentialErr := fmt.Errorf("freeze ACP credential bindings: %w", err)
-		if !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, credentialErr
-		}
-		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), credentialErr.Error())
+		return acpQueueAttempt{}, true, ctrl.Result{}, err
 	}
-	attempt, err = r.DurableControlStore.CreatePromptAttempt(ctx, &store.PromptAttempt{
-		ID: attemptID, Key: key, RequestDigest: requestDigest,
+	if !adopted {
+		credentialBindings, credentialVersions, err = resolvePromptCredentialBindings(ctx, uncachedReader(r.APIReader, r.Client), bound.frozenTask, r.WorkspaceCredentialFingerprintKey)
+		if err != nil {
+			credentialErr := fmt.Errorf("freeze ACP credential bindings: %w", err)
+			if !apierrors.IsNotFound(err) && !errors.Is(err, errReservedACPWorkspaceCredentialKey) {
+				return acpQueueAttempt{}, true, ctrl.Result{}, credentialErr
+			}
+			result, err := r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), credentialErr.Error())
+			return acpQueueAttempt{}, true, result, err
+		}
+	}
+	attempt, err := r.DurableControlStore.CreatePromptAttempt(ctx, &store.PromptAttempt{
+		ID: attemptID, Key: key, OwnerTaskName: task.Name, RequestDigest: requestDigest,
 		BindingDigest: bound.binding.BindingDigest, SnapshotDigest: bound.snapshot.Digest,
 		CredentialBindings: credentialBindings,
 		ExecutionState:     store.PromptExecutionQueued, DeliveryState: store.PromptDeliveryNotRequested, CreatedAt: queuedAt,
 	}, fence)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("persist ACP prompt attempt: %w", err)
+		return acpQueueAttempt{}, true, ctrl.Result{}, fmt.Errorf("persist ACP prompt attempt: %w", err)
 	}
 	acpPreDispatch.mark(task, acpPreDispatchAttemptPersisted)
+	return acpQueueAttempt{
+		number: attemptNumber, promptID: promptID, requestDigest: attempt.RequestDigest,
+		epoch: fence.Epoch, credentials: credentialVersions, queuedAt: queuedAt,
+	}, false, ctrl.Result{}, nil
+}
 
+func (r *TaskReconciler) patchACPQueueMetadata(ctx context.Context, task *corev1alpha1.Task, target acpQueueTarget, queuedAt time.Time) error {
 	metadataBase := task.DeepCopy()
 	if task.Labels == nil {
 		task.Labels = make(map[string]string)
@@ -225,68 +369,70 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if task.Annotations == nil {
 		task.Annotations = make(map[string]string)
 	}
-	if externalDispatch {
-		task.Annotations[acpExternalRuntimeTaskAnnotation] = externalRuntime.Name
+	if target.external {
+		task.Annotations[acpExternalRuntimeTaskAnnotation] = target.runtime.Name
 		delete(task.Labels, acpExternalRuntimeTaskAnnotation)
 		delete(task.Labels, acpRuntimeTaskPoolLabel)
 	} else {
-		task.Labels[acpRuntimeTaskPoolLabel] = pool.Name
+		task.Labels[acpRuntimeTaskPoolLabel] = target.pool.Name
 		delete(task.Labels, acpExternalRuntimeTaskAnnotation)
 		delete(task.Annotations, acpExternalRuntimeTaskAnnotation)
 	}
 	task.Annotations[acpRuntimeQueuedAtAnnotation] = queuedAt.Format(time.RFC3339Nano)
-	if err := r.Patch(ctx, task, client.MergeFrom(metadataBase)); err != nil {
-		return ctrl.Result{}, err
-	}
+	return r.Patch(ctx, task, client.MergeFrom(metadataBase))
+}
+
+func (r *TaskReconciler) patchACPQueueStatus(ctx context.Context, task *corev1alpha1.Task, target acpQueueTarget, queued acpQueueAttempt) error {
 	statusBase := task.DeepCopy()
-	now := metav1.NewTime(queuedAt)
-	task.Status.Attempts = attemptNumber
+	now := metav1.NewTime(queued.queuedAt)
+	task.Status.Attempts = queued.number
 	execution := &corev1alpha1.TaskExecutionStatus{
-		State: corev1alpha1.TaskExecutionStateQueued, Attempt: attemptNumber, PromptID: promptID,
-		ControllerEpoch:                          fence.Epoch,
-		RequestDigest:                            attempt.RequestDigest,
-		ReadCredentialResourceVersion:            credentialVersions.SourceRead,
-		PublicationReadCredentialResourceVersion: credentialVersions.TargetRead,
-		PublicationCredentialResourceVersion:     credentialVersions.TargetWrite,
-		ForgeCredentialResourceVersion:           credentialVersions.Forge,
-		CommitSigningCredentialResourceVersion:   credentialVersions.CommitSign,
+		State: corev1alpha1.TaskExecutionStateQueued, Attempt: queued.number, PromptID: queued.promptID,
+		ControllerEpoch:                          queued.epoch,
+		RequestDigest:                            queued.requestDigest,
+		ReadCredentialResourceVersion:            queued.credentials.SourceRead,
+		PublicationReadCredentialResourceVersion: queued.credentials.TargetRead,
+		PublicationCredentialResourceVersion:     queued.credentials.TargetWrite,
+		ForgeCredentialResourceVersion:           queued.credentials.Forge,
+		CommitSigningCredentialResourceVersion:   queued.credentials.CommitSign,
 		LastTransitionTime:                       &now,
 	}
-	if externalDispatch {
-		execution.AgentRuntimeName = externalRuntime.Name
-		execution.AgentRuntimeUID = string(externalRuntime.UID)
+	if target.external {
+		execution.AgentRuntimeName = target.runtime.Name
+		execution.AgentRuntimeUID = string(target.runtime.UID)
 	} else {
-		execution.RuntimePoolName = pool.Name
-		execution.RuntimePoolUID = string(pool.UID)
+		execution.RuntimePoolName = target.pool.Name
+		execution.RuntimePoolUID = string(target.pool.UID)
 	}
 	task.Status.Execution = execution
 	task.Status.Delivery = &corev1alpha1.TaskDeliveryStatus{
 		State: corev1alpha1.TaskDeliveryStateNotRequested, Outcome: corev1alpha1.TaskDeliveryOutcomeNotRequested, LastTransitionTime: &now,
 	}
-	if plan.Workspace != nil {
+	if target.plan.Workspace != nil {
 		task.Status.ExecutionWorkspace = statusrules.Update{
-			Provider:      plan.Workspace.Provider,
+			Provider:      target.plan.Workspace.Provider,
 			Phase:         corev1alpha1.ExecutionWorkspacePhasePending,
 			Reason:        corev1alpha1.ExecutionWorkspaceReasonPending,
-			ReusePolicy:   plan.Workspace.ReusePolicy,
-			CleanupPolicy: plan.Workspace.CleanupPolicy,
-			Reused:        acpWorkspaceRuntimePoolReused(pool, poolPreexisting),
+			ReusePolicy:   target.plan.Workspace.ReusePolicy,
+			CleanupPolicy: target.plan.Workspace.CleanupPolicy,
+			Reused:        acpWorkspaceRuntimePoolReused(target.pool, target.poolPreexisting),
 			Message:       "RuntimeSession is queued for a workspace-provider-backed RuntimePool",
 			ObservedAt:    &now,
 		}.Status()
 	}
 	acpPreDispatch.markQueueWriteIssued(task)
-	if err := r.Status().Patch(ctx, task, client.MergeFrom(statusBase)); err != nil {
-		return ctrl.Result{}, err
+	return r.Status().Patch(ctx, task, client.MergeFrom(statusBase))
+}
+
+func (r *TaskReconciler) recordACPQueueEvent(task *corev1alpha1.Task, target acpQueueTarget, attemptNumber int32) {
+	if r.Recorder == nil {
+		return
 	}
-	if r.Recorder != nil {
-		if externalDispatch {
-			r.Recorder.Eventf(task, corev1.EventTypeNormal, "ACPTaskQueued", "Queued attempt %d for external AgentRuntime %s", attemptNumber, externalRuntime.Name)
-		} else {
-			r.Recorder.Eventf(task, corev1.EventTypeNormal, "ACPTaskQueued", "Queued attempt %d for RuntimePool %s", attemptNumber, pool.Name)
-		}
+	if target.external {
+		r.Recorder.Eventf(task, corev1.EventTypeNormal, "ACPTaskQueued", "Queued attempt %d for external AgentRuntime %s", attemptNumber, target.runtime.Name)
+	} else {
+		r.Recorder.Eventf(task, corev1.EventTypeNormal, "ACPTaskQueued", "Queued attempt %d for RuntimePool %s", attemptNumber, target.pool.Name)
 	}
-	return ctrl.Result{RequeueAfter: time.Second}, nil
 }
 
 func acpWorkspaceRuntimePoolReused(pool *corev1alpha1.RuntimePool, preexisting bool) bool {
@@ -463,6 +609,25 @@ func taskExecutionHasRuntimeOrSessionBinding(status *corev1alpha1.TaskExecutionS
 		strings.TrimSpace(status.RuntimeSessionWorkspaceDigest) != "" || status.RuntimeSessionRecreationPending)
 }
 
+func acpBackgroundRecheck(after time.Duration) ctrl.Result {
+	return ctrl.Result{RequeueAfter: after, Priority: new(handler.LowPriority)}
+}
+
+func acpWaitingTaskRecheckInterval(task *corev1alpha1.Task, plan ACPRuntimePlan, external bool) time.Duration {
+	if external {
+		return time.Second
+	}
+	state := task.Status.Execution.State
+	if state != corev1alpha1.TaskExecutionStateQueued && state != corev1alpha1.TaskExecutionStateReserved {
+		return time.Second
+	}
+	if state == corev1alpha1.TaskExecutionStateQueued && plan.Workspace == nil &&
+		labels.ParentTaskName(task.Labels, task.Annotations) == "" {
+		return acpWatchedQueuedTaskRecheckInterval
+	}
+	return acpQueuedTaskRecheckInterval
+}
+
 func (r *TaskReconciler) queuedACPPromptAttempt(
 	ctx context.Context,
 	task *corev1alpha1.Task,
@@ -478,10 +643,7 @@ func (r *TaskReconciler) queuedACPPromptAttempt(
 	}
 	attempt, err := r.DurableControlStore.GetPromptAttempt(ctx, attemptID)
 	if err != nil {
-		return nil, fmt.Errorf("load ACP PromptAttempt before delivery-plan selection: %w", err)
-	}
-	if !queuedPromptAttemptMatchesTask(attempt, task) {
-		return nil, fmt.Errorf("%w: ACP PromptAttempt does not match the queued Task", store.ErrConflict)
+		return nil, fmt.Errorf("load ACP PromptAttempt of the queued Task: %w", err)
 	}
 	return attempt, nil
 }
@@ -604,19 +766,19 @@ func acpRuntimeDeliveryPlanForSelectedPool(
 			return ACPRuntimePlan{}, errors.New("selected workspace RuntimePool identity or image does not match the immutable execution snapshot")
 		}
 	} else {
-		identity, err := acpDomainDigest("runtime-pool-identity", map[string]string{
-			acpRuntimePoolIdentityProfileDigestKey: string(plan.Digest),
-			acpRuntimePoolIdentityRuntimeImageKey:  strings.TrimSpace(pool.Spec.Runtime.Image),
-		})
+		selected, err := acpRuntimePlanWithImage(plan, pool.Spec.Runtime.Image)
 		if err != nil {
 			return ACPRuntimePlan{}, err
 		}
-		if pool.Name != acpRuntimePoolName(plan.Profile.ProviderKind, harnessv2.ProfileDigest(identity)) {
+		if pool.Name != selected.PoolName {
 			return ACPRuntimePlan{}, errors.New("selected ACP RuntimePool name does not match its immutable image and profile")
 		}
 	}
 	plan.PoolName = pool.Name
 	plan.Image = strings.TrimSpace(pool.Spec.Runtime.Image)
+	if err := requireACPRuntimePoolTrustDomain(pool, plan); err != nil {
+		return ACPRuntimePlan{}, fmt.Errorf("validate selected ACP RuntimePool trust domain: %w", err)
+	}
 	return plan, nil
 }
 
@@ -882,6 +1044,12 @@ func (r *TaskReconciler) settleUnprojectedACPAttempt(
 	case store.PromptExecutionCancelled:
 		return attempt, nil
 	case store.PromptExecutionQueued:
+	case store.PromptExecutionReserved, store.PromptExecutionSessionStarting,
+		store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling, store.PromptExecutionSucceeded, store.PromptExecutionFailed,
+		store.PromptExecutionOutcomeUnknown:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("prompt attempt %q is %s while Task execution status is empty", attempt.ID, attempt.ExecutionState)
 	}
@@ -965,28 +1133,24 @@ func (r *TaskReconciler) reconcileDurableACPPlanningFailure(
 	ctx context.Context,
 	task *corev1alpha1.Task,
 ) (bool, ctrl.Result, error) {
-	if task == nil || task.Status.Execution == nil || task.Status.Execution.Attempt < 1 ||
-		(task.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued &&
-			task.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved) {
-		return false, ctrl.Result{}, nil
-	}
-	attemptID, err := promptAttemptIDFromTask(task)
-	if err != nil {
+	attempt, err := r.queuedACPPromptAttempt(ctx, task)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return false, ctrl.Result{}, err
 	}
-	attempt, err := r.DurableControlStore.GetPromptAttempt(ctx, attemptID)
-	if errors.Is(err, store.ErrNotFound) {
-		return false, ctrl.Result{}, nil
-	}
-	if err != nil {
-		return false, ctrl.Result{}, err
-	}
-	if attempt.ExecutionState != store.PromptExecutionFailed || promptAttemptHasRuntimeOrSessionBinding(attempt) {
+	return r.projectDurableACPPlanningFailure(ctx, task, attempt)
+}
+
+func (r *TaskReconciler) projectDurableACPPlanningFailure(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+) (bool, ctrl.Result, error) {
+	if attempt == nil || attempt.ExecutionState != store.PromptExecutionFailed || promptAttemptHasRuntimeOrSessionBinding(attempt) {
 		return false, ctrl.Result{}, nil
 	}
 	reason := corev1alpha1.TaskExecutionReason(attempt.TerminalReason)
 	if reason != acpInvalidRuntimeProfileReason &&
-		reason != corev1alpha1.TaskExecutionReason("InvalidWorkspace") {
+		reason != corev1alpha1.TaskExecutionReason("InvalidWorkspace") && !acpTeammateRefusalReason(reason) {
 		return false, ctrl.Result{}, nil
 	}
 	message := strings.TrimSpace(attempt.OutcomeMarker)
@@ -1274,7 +1438,33 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 		}
 		return nil
 	}
+	if merge := workspaceBaseMerge(workspace); merge != nil {
+		if err := merge.Validate(workspace.ExpectedRemoteSHA); err != nil {
+			return fmt.Errorf("workspace.mergeSHA: %w", err)
+		}
+		source, err := workspaceRepository(workspace)
+		if err != nil {
+			return err
+		}
+		target, err := workspacePublicationRepository(workspace)
+		if err != nil {
+			return err
+		}
+		head, err := canonicalWorkspaceBranchRef(workspace.PushBranch)
+		if err != nil || strings.TrimSpace(workspace.PushBranch) == "" {
+			return fmt.Errorf("workspace.mergeSHA requires an explicit pushBranch")
+		}
+		if source != target || intent != corev1alpha1.WorkspaceIntentWrite || (workspace.SubPath != "" && workspace.SubPath != ".") || head == merge.Ref {
+			return fmt.Errorf("workspace.mergeSHA requires a same-repository root write workspace and distinct head and base branches")
+		}
+	}
+	if err := validatePublicationCheck(task); err != nil {
+		return err
+	}
 	if err := validateTaskPullRequestText(task); err != nil {
+		return err
+	}
+	if err := validateCommentSpec(task); err != nil {
 		return err
 	}
 	if strings.TrimSpace(workspace.GitRepo) == "" {
@@ -1301,14 +1491,8 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 	if workspace.MaxChangedFiles != nil && *workspace.MaxChangedFiles <= 0 {
 		return fmt.Errorf("maxChangedFiles must be positive when configured")
 	}
-	for _, pattern := range workspace.AllowedPaths {
-		cleaned := strings.TrimPrefix(strings.TrimSpace(pattern), "./")
-		if cleaned == "" || len(cleaned) > 1024 || strings.ContainsAny(cleaned, "\\\x00") || strings.HasPrefix(cleaned, "/") || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
-			return fmt.Errorf("allowedPaths contains an invalid pattern")
-		}
-		if _, err := path.Match(cleaned, ""); err != nil {
-			return fmt.Errorf("allowedPaths contains an invalid pattern: %w", err)
-		}
+	if err := validateACPWorkspaceAllowedPaths(workspace); err != nil {
+		return err
 	}
 	if intent != corev1alpha1.WorkspaceIntentWrite {
 		switch {
@@ -1318,7 +1502,7 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 			return fmt.Errorf("publicationRepository requires write workspace intent")
 		case workspace.PublicationReadCredentialRef != nil:
 			return fmt.Errorf("publicationReadCredentialRef requires write workspace intent")
-		case workspace.PublicationCredentialRef != nil:
+		case workspace.PublicationWriteCredential() != nil:
 			return fmt.Errorf("publicationCredentialRef requires write workspace intent")
 		case workspace.ForgeCredentialRef != nil:
 			return fmt.Errorf("forgeCredentialRef requires write workspace intent")
@@ -1334,7 +1518,7 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 		}
 		return nil
 	}
-	if workspace.PublicationCredentialRef == nil || strings.TrimSpace(workspace.PublicationCredentialRef.Name) == "" {
+	if workspace.PublicationWriteCredential() == nil || strings.TrimSpace(workspace.PublicationWriteCredential().Name) == "" {
 		return fmt.Errorf("write workspace intent requires publicationCredentialRef before prompt execution")
 	}
 	if strings.TrimSpace(workspace.GitRepo) == "" {
@@ -1358,6 +1542,65 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 	}
 	if workspace.CreatePR && (workspace.ForgeCredentialRef == nil || strings.TrimSpace(workspace.ForgeCredentialRef.Name) == "") {
 		return fmt.Errorf("createPR requires forgeCredentialRef before prompt execution")
+	}
+	return nil
+}
+
+func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context, frozen, live *corev1alpha1.Task) (string, error) {
+	merge := workspaceBaseMerge(frozen.Spec.Workspace)
+	current := workspaceBaseMerge(live.Spec.Workspace)
+	if (current == nil) != (merge == nil) || merge != nil && *merge != *current {
+		return "workspace.mergeSHA differs from the frozen Task", nil
+	}
+	if !reflect.DeepEqual(publicationValidation(frozen), publicationValidation(live)) {
+		return "workspace.publication.validation differs from the frozen Task", nil
+	}
+	spec := publicationComment(frozen)
+	if !reflect.DeepEqual(spec, publicationComment(live)) {
+		return "workspace.publication.comment differs from the frozen Task", nil
+	}
+	admitted := live.Status.Execution != nil && (live.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued ||
+		live.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved)
+	if admitted || merge == nil && spec == nil {
+		return "", nil
+	}
+	mergeSupported, commentSupported, err := r.Publisher.PublicationSupport(ctx)
+	if err != nil {
+		return "", err
+	}
+	if reason := missingPublicationCapability(frozen, mergeSupported, commentSupported); reason != "" {
+		return reason, nil
+	}
+	return missingPublicationCapability(live, mergeSupported, commentSupported), nil
+}
+
+func unavailableACPPublicationCapability(task *corev1alpha1.Task) string {
+	return missingPublicationCapability(task, false, false)
+}
+
+func missingPublicationCapability(task *corev1alpha1.Task, mergeSupported, commentSupported bool) string {
+	if task == nil || task.Spec.Workspace == nil {
+		return ""
+	}
+	workspace := task.Spec.Workspace
+	if !mergeSupported && workspace.MergeSHA != "" {
+		return "workspace.mergeSHA requires publisher support for base merges"
+	}
+	if !commentSupported && publicationComment(task) != nil {
+		return "workspace.publication.comment requires publisher support for pull request comments"
+	}
+	return ""
+}
+
+func validateACPWorkspaceAllowedPaths(workspace *corev1alpha1.WorkspaceConfig) error {
+	for _, pattern := range workspace.AllowedPaths {
+		cleaned := strings.TrimPrefix(strings.TrimSpace(pattern), "./")
+		if cleaned == "" || len(cleaned) > 1024 || strings.ContainsAny(cleaned, "\\\x00") || strings.HasPrefix(cleaned, "/") || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+			return fmt.Errorf("allowedPaths contains an invalid pattern")
+		}
+		if _, err := path.Match(cleaned, ""); err != nil {
+			return fmt.Errorf("allowedPaths contains an invalid pattern: %w", err)
+		}
 	}
 	return nil
 }
@@ -1410,6 +1653,13 @@ func (r *TaskReconciler) ensureACPRuntimePoolWithPolicy(
 	)
 }
 
+type acpPoolDemandWorkspace struct {
+	name             string
+	uid              string
+	runtimeNamespace string
+	requiredFeatures []workspacev1alpha1.ExecutionWorkspaceFeature
+}
+
 //nolint:gocyclo // Pool creation, immutable identity checks, and activation form one optimistic state transition.
 func (r *TaskReconciler) ensureACPRuntimePoolDemand(
 	ctx context.Context,
@@ -1425,147 +1675,214 @@ func (r *TaskReconciler) ensureACPRuntimePoolDemand(
 	if plan.Workspace != nil && (plan.Workspace.Class == nil || plan.Workspace.Class.ControllerName == "") {
 		return nil, false, store.ValidationErrorf("new workspace RuntimePools require an external provider class; legacy bindings are cleanup-only")
 	}
+	trustIdentity, err := acpRuntimePoolTrustIdentity(namespace, plan)
+	if err != nil {
+		return nil, false, store.ValidationErrorf("plan RuntimePool %s trust domain: %v", plan.PoolName, err)
+	}
+	poolReader := r.acpRuntimePoolReader(plan)
 	pool := &corev1alpha1.RuntimePool{}
 	key := types.NamespacedName{Namespace: namespace, Name: plan.PoolName}
 	poolPreexisting := true
-	err := r.Get(ctx, key, pool)
+	err = poolReader.Get(ctx, key, pool)
 	if apierrors.IsNotFound(err) {
-
 		if !allowCreate {
 			return nil, false, store.ValidationErrorf(
 				"the already-bound RuntimePool %s for the frozen ACP runtime profile no longer exists; create a new Task for the upgraded runtime",
 				plan.PoolName,
 			)
 		}
-		poolRuntimeNamespace := strings.TrimSpace(r.ACPRuntimeNamespace)
-		var workspaceRequiredFeatures []workspacev1alpha1.ExecutionWorkspaceFeature
-		if plan.Workspace != nil && workspaceName != "" {
-			reader := client.Reader(r.Client)
-			if r.APIReader != nil {
-				reader = r.APIReader
-			}
-			workspace := &workspacev1alpha1.ExecutionWorkspace{}
-			if getErr := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: workspaceName}, workspace); getErr != nil {
-				return nil, false, fmt.Errorf("resolve the linked workspace's frozen runtime namespace: %w", getErr)
-			}
-			if workspaceUID == "" || string(workspace.UID) != workspaceUID {
-				return nil, false, fmt.Errorf("linked workspace no longer matches the frozen incarnation")
-			}
-			workspaceRequiredFeatures, err = r.acpWorkspacePoolRequiredFeatures(ctx, reader, plan, workspace)
-			if err != nil {
-				return nil, false, err
-			}
-			if frozen := strings.TrimSpace(workspace.Annotations[acpWorkspaceRuntimeNamespaceAnnotation]); frozen != "" {
-				poolRuntimeNamespace = frozen
-			}
+		linked, linkErr := r.resolveACPPoolDemandWorkspace(ctx, namespace, plan, workspaceName, workspaceUID)
+		if linkErr != nil {
+			return nil, false, linkErr
 		}
-		if plan.Workspace != nil && len(workspaceRequiredFeatures) == 0 {
-			return nil, false, fmt.Errorf("new workspace RuntimePools require exact frozen workspace requirements")
-		}
-
-		capacity := r.acpRuntimePoolCapacity()
-		labels := map[string]string{
-			acpRuntimePoolLabel: booleanTrueValue, acpRuntimeTrustLabel: namespace,
-			acpRuntimeProfileLabel: strings.TrimPrefix(string(plan.Digest), "sha256:")[:16],
-		}
-		annotations := map[string]string{acpRuntimeLastDemandAnnotation: time.Now().UTC().Format(time.RFC3339Nano)}
-		var executionWorkspace *corev1alpha1.RuntimePoolExecutionWorkspaceSpec
-		if plan.Workspace != nil {
-			capacity = &corev1alpha1.RuntimePoolCapacitySpec{MaxResidentSessions: 1, MaxRunningPrompts: 1}
-			labels[acpRuntimeWorkspaceProviderLabel] = string(plan.Workspace.Provider)
-			if workspaceName != "" {
-				labels[acpExecutionWorkspaceLinkLabel] = workspaceName
-				if workspaceUID != "" {
-					annotations[acpExecutionWorkspaceUIDAnnotation] = workspaceUID
-				}
-			}
-			executionWorkspace = &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{
-				Provider:      plan.Workspace.Provider,
-				BindingDigest: plan.Workspace.BindingDigest,
-			}
-			if class := plan.Workspace.Class; class != nil && class.ControllerName != "" {
-				executionWorkspace.WorkspaceRef = &workspacev1alpha1.ObjectIdentityReference{Name: workspaceName, UID: types.UID(workspaceUID)}
-				executionWorkspace.ParametersRef = class.ParametersRef.DeepCopy()
-				executionWorkspace.ParametersBinding = class.ParametersBinding.DeepCopy()
-				if ref := plan.Workspace.RestoreFrom; ref != nil {
-					executionWorkspace.RestoreFrom = &workspacev1alpha1.WorkloadCheckpointReference{Name: ref.Name, UID: types.UID(ref.UID), Digest: ref.Digest}
-				}
-				executionWorkspace.Workload = &corev1alpha1.RuntimePoolWorkspaceWorkloadSpec{ContractVersion: workspacev1alpha1.LifecycleContractV1, ProtocolVersion: corev1alpha1.RuntimePoolProtocolHarnessV2, RequiredFeatures: workspaceRequiredFeatures}
-			}
-
-		}
-		pool = &corev1alpha1.RuntimePool{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: namespace, Name: plan.PoolName,
-				Annotations: annotations,
-				Labels:      labels,
-			},
-			Spec: corev1alpha1.RuntimePoolSpec{
-				TrustDomain:             corev1alpha1.RuntimePoolTrustDomain{Namespace: namespace, Identity: "namespace:" + namespace},
-				RuntimeNamespace:        poolRuntimeNamespace,
-				Runtime:                 corev1alpha1.RuntimePoolRuntimeSpec{Image: plan.Image, Profile: RuntimePoolProfileFromPlan(plan)},
-				ExecutionWorkspace:      executionWorkspace,
-				DesiredReplicas:         1,
-				Capacity:                capacity,
-				ColdStartTimeoutSeconds: corev1alpha1.DefaultRuntimePoolColdStartTimeoutSeconds,
-			},
-		}
-		createErr := r.Create(ctx, pool)
-		if createErr != nil {
-			if !apierrors.IsAlreadyExists(createErr) {
-				return nil, false, fmt.Errorf("create RuntimePool: %w", createErr)
-			}
-			if getErr := r.Get(ctx, key, pool); getErr != nil {
-				return nil, false, getErr
-			}
-			err = nil
-		} else {
-			poolPreexisting = false
-			err = nil
-		}
+		pool = r.buildACPPoolDemand(namespace, plan, trustIdentity, linked)
+		poolPreexisting, err = r.createOrAdoptACPPoolDemand(ctx, poolReader, key, pool)
 	}
 	if err != nil {
 		return nil, false, err
 	}
+	if err := verifyACPPoolDemandReplacement(pool, plan, allowCreate, requiredUID); err != nil {
+		return nil, false, err
+	}
+	if err := verifyACPPoolDemandIdentity(pool, plan, workspaceName, workspaceUID); err != nil {
+		return nil, false, err
+	}
+	if err := r.activateACPPoolDemand(ctx, pool); err != nil {
+		return nil, false, err
+	}
+	if !handshake {
+		return pool, poolPreexisting, nil
+	}
+	if handshakeErr := r.verifyACPWorkspaceReadyForPool(
+		ctx, pool, workspaceName, workspaceUID, workspaceTaskUID,
+	); handshakeErr != nil {
+		return nil, false, handshakeErr
+	}
+	if err := r.recordACPRuntimePoolImageProvenance(ctx, pool); err != nil {
+		return nil, false, err
+	}
+	return pool, poolPreexisting, nil
+}
+
+func (r *TaskReconciler) resolveACPPoolDemandWorkspace(
+	ctx context.Context,
+	namespace string,
+	plan ACPRuntimePlan,
+	workspaceName string,
+	workspaceUID string,
+) (acpPoolDemandWorkspace, error) {
+	linked := acpPoolDemandWorkspace{
+		name: workspaceName, uid: workspaceUID, runtimeNamespace: strings.TrimSpace(r.ACPRuntimeNamespace),
+	}
+	if plan.Workspace != nil && workspaceName != "" {
+		reader := client.Reader(r.Client)
+		if r.APIReader != nil {
+			reader = r.APIReader
+		}
+		workspace := &workspacev1alpha1.ExecutionWorkspace{}
+		if getErr := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: workspaceName}, workspace); getErr != nil {
+			return acpPoolDemandWorkspace{}, fmt.Errorf("resolve the linked workspace's frozen runtime namespace: %w", getErr)
+		}
+		if workspaceUID == "" || string(workspace.UID) != workspaceUID {
+			return acpPoolDemandWorkspace{}, fmt.Errorf("linked workspace no longer matches the frozen incarnation")
+		}
+		var err error
+		linked.requiredFeatures, err = r.acpWorkspacePoolRequiredFeatures(ctx, reader, plan, workspace)
+		if err != nil {
+			return acpPoolDemandWorkspace{}, err
+		}
+		if frozen := strings.TrimSpace(workspace.Annotations[acpWorkspaceRuntimeNamespaceAnnotation]); frozen != "" {
+			linked.runtimeNamespace = frozen
+		}
+	}
+	if plan.Workspace != nil && len(linked.requiredFeatures) == 0 {
+		return acpPoolDemandWorkspace{}, fmt.Errorf("new workspace RuntimePools require exact frozen workspace requirements")
+	}
+	return linked, nil
+}
+
+func (r *TaskReconciler) buildACPPoolDemand(
+	namespace string,
+	plan ACPRuntimePlan,
+	trustIdentity string,
+	linked acpPoolDemandWorkspace,
+) *corev1alpha1.RuntimePool {
+	capacity := r.acpRuntimePoolCapacity()
+	poolLabels := map[string]string{
+		acpRuntimePoolLabel: booleanTrueValue, acpRuntimeTrustLabel: namespace,
+		acpRuntimeProfileLabel: strings.TrimPrefix(string(plan.Digest), "sha256:")[:16],
+	}
+	annotations := map[string]string{acpRuntimeLastDemandAnnotation: time.Now().UTC().Format(time.RFC3339Nano)}
+	var executionWorkspace *corev1alpha1.RuntimePoolExecutionWorkspaceSpec
+	if plan.Workspace != nil {
+		capacity = &corev1alpha1.RuntimePoolCapacitySpec{MaxResidentSessions: 1, MaxRunningPrompts: 1}
+		poolLabels[acpRuntimeWorkspaceProviderLabel] = string(plan.Workspace.Provider)
+		if linked.name != "" {
+			poolLabels[acpExecutionWorkspaceLinkLabel] = linked.name
+			if linked.uid != "" {
+				annotations[acpExecutionWorkspaceUIDAnnotation] = linked.uid
+			}
+		}
+		executionWorkspace = &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{
+			Provider:      plan.Workspace.Provider,
+			BindingDigest: plan.Workspace.BindingDigest,
+		}
+		if class := plan.Workspace.Class; class != nil && class.ControllerName != "" {
+			executionWorkspace.WorkspaceRef = &workspacev1alpha1.ObjectIdentityReference{Name: linked.name, UID: types.UID(linked.uid)}
+			executionWorkspace.ParametersRef = class.ParametersRef.DeepCopy()
+			executionWorkspace.ParametersBinding = class.ParametersBinding.DeepCopy()
+			if ref := plan.Workspace.RestoreFrom; ref != nil {
+				executionWorkspace.RestoreFrom = &workspacev1alpha1.WorkloadCheckpointReference{Name: ref.Name, UID: types.UID(ref.UID), Digest: ref.Digest}
+			}
+			executionWorkspace.Workload = &corev1alpha1.RuntimePoolWorkspaceWorkloadSpec{ContractVersion: workspacev1alpha1.LifecycleContractV1, ProtocolVersion: corev1alpha1.RuntimePoolProtocolHarnessV2, RequiredFeatures: linked.requiredFeatures}
+		}
+	}
+	return &corev1alpha1.RuntimePool{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: plan.PoolName,
+			Annotations:     annotations,
+			Labels:          poolLabels,
+			OwnerReferences: acpRuntimePoolOwnerReferences(plan),
+		},
+		Spec: corev1alpha1.RuntimePoolSpec{
+			TrustDomain:             corev1alpha1.RuntimePoolTrustDomain{Namespace: namespace, Identity: trustIdentity},
+			RuntimeNamespace:        linked.runtimeNamespace,
+			Runtime:                 corev1alpha1.RuntimePoolRuntimeSpec{Image: plan.Image, Profile: RuntimePoolProfileFromPlan(plan)},
+			ExecutionWorkspace:      executionWorkspace,
+			DesiredReplicas:         1,
+			Capacity:                capacity,
+			ColdStartTimeoutSeconds: corev1alpha1.DefaultRuntimePoolColdStartTimeoutSeconds,
+		},
+	}
+}
+
+func (r *TaskReconciler) createOrAdoptACPPoolDemand(
+	ctx context.Context,
+	poolReader client.Reader,
+	key types.NamespacedName,
+	pool *corev1alpha1.RuntimePool,
+) (bool, error) {
+	createErr := r.Create(ctx, pool)
+	if createErr == nil {
+		return false, nil
+	}
+	if !apierrors.IsAlreadyExists(createErr) {
+		return false, fmt.Errorf("create RuntimePool: %w", createErr)
+	}
+	return true, poolReader.Get(ctx, key, pool)
+}
+
+func verifyACPPoolDemandReplacement(pool *corev1alpha1.RuntimePool, plan ACPRuntimePlan, allowCreate bool, requiredUID types.UID) error {
 	if !allowCreate && !pool.DeletionTimestamp.IsZero() {
-		return nil, false, store.ValidationErrorf(
+		return store.ValidationErrorf(
 			"the already-bound RuntimePool %s is deleting; create a new Task for the upgraded runtime",
 			plan.PoolName,
 		)
 	}
 	if requiredUID != "" && pool.UID != requiredUID {
-		return nil, false, store.ValidationErrorf(
+		return store.ValidationErrorf(
 			"the already-bound RuntimePool %s was replaced with a different object; create a new Task for the upgraded runtime",
 			plan.PoolName,
 		)
 	}
+	return nil
+}
+
+func verifyACPPoolDemandIdentity(pool *corev1alpha1.RuntimePool, plan ACPRuntimePlan, workspaceName, workspaceUID string) error {
+	if err := requireACPRuntimePoolTrustDomain(pool, plan); err != nil {
+		return store.ValidationErrorf("RuntimePool %s cannot serve the queued Task: %v", pool.Name, err)
+	}
 	if !acpRuntimePoolWorkspaceMatchesPlan(pool, plan) {
 		if plan.Workspace != nil && plan.Workspace.ReusePolicy == corev1alpha1.WorkspaceReusePolicySession {
-			return nil, false, store.ValidationErrorf(
+			return store.ValidationErrorf(
 				"execution workspace reusePolicy session cannot change the workspace provider, template, cleanup policy, or slot without replacing the physical workspace; create a new Session or keep the original workspace configuration",
 			)
 		}
-		return nil, false, fmt.Errorf("RuntimePool %s execution workspace binding does not match queued Task", pool.Name)
+		return fmt.Errorf("RuntimePool %s execution workspace binding does not match queued Task", pool.Name)
 	}
 	if workspaceName != "" && pool.Labels[acpExecutionWorkspaceLinkLabel] != workspaceName {
-		return nil, false, fmt.Errorf(
+		return fmt.Errorf(
 			"RuntimePool %s is not linked to controller-first execution workspace %s", pool.Name, workspaceName,
 		)
 	}
 	if workspaceName != "" && workspaceUID != "" &&
 		pool.Annotations[acpExecutionWorkspaceUIDAnnotation] != workspaceUID {
-		return nil, false, fmt.Errorf(
+		return fmt.Errorf(
 			"RuntimePool %s is not pinned to the exact execution workspace incarnation", pool.Name,
 		)
 	}
 	if pool.Spec.Runtime.Image != plan.Image || pool.Spec.Runtime.Profile.Digest != string(plan.Digest) {
 		if plan.Workspace != nil && plan.Workspace.ReusePolicy == corev1alpha1.WorkspaceReusePolicySession {
-			return nil, false, store.ValidationErrorf(
+			return store.ValidationErrorf(
 				"execution workspace reusePolicy session cannot rotate the runtime image or profile without replacing the physical workspace; create a new Session or keep the original runtime configuration",
 			)
 		}
-		return nil, false, fmt.Errorf("RuntimePool %s profile does not match queued Task", pool.Name)
+		return fmt.Errorf("RuntimePool %s profile does not match queued Task", pool.Name)
 	}
+	return nil
+}
+
+func (r *TaskReconciler) activateACPPoolDemand(ctx context.Context, pool *corev1alpha1.RuntimePool) error {
 	base := pool.DeepCopy()
 	changed := false
 	if pool.Spec.DesiredReplicas == 0 {
@@ -1580,23 +1897,10 @@ func (r *TaskReconciler) ensureACPRuntimePoolDemand(
 		pool.Annotations[acpRuntimeLastDemandAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
 		changed = true
 	}
-	if changed {
-		if err := r.Patch(ctx, pool, client.MergeFrom(base)); err != nil {
-			return nil, false, err
-		}
+	if !changed {
+		return nil
 	}
-	if !handshake {
-		return pool, poolPreexisting, nil
-	}
-	if handshakeErr := r.verifyACPWorkspaceReadyForPool(
-		ctx, pool, workspaceName, workspaceUID, workspaceTaskUID,
-	); handshakeErr != nil {
-		return nil, false, handshakeErr
-	}
-	if err := r.recordACPRuntimePoolImageProvenance(ctx, pool); err != nil {
-		return nil, false, err
-	}
-	return pool, poolPreexisting, nil
+	return r.Patch(ctx, pool, client.MergeFrom(base))
 }
 
 func (r *TaskReconciler) acpWorkspacePoolRequiredFeatures(ctx context.Context, reader client.Reader, plan ACPRuntimePlan, workspace *workspacev1alpha1.ExecutionWorkspace) ([]workspacev1alpha1.ExecutionWorkspaceFeature, error) {
@@ -1912,9 +2216,13 @@ func taskExecutionStateTerminal(state corev1alpha1.TaskExecutionState) bool {
 	case corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionStateFailed,
 		corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionStateOutcomeUnknown:
 		return true
-	default:
-		return false
+	case corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved,
+		corev1alpha1.TaskExecutionStateSessionStarting, corev1alpha1.TaskExecutionStatePlanned,
+		corev1alpha1.TaskExecutionStateSubmitting, corev1alpha1.TaskExecutionStateSubmittedUnknown,
+		corev1alpha1.TaskExecutionStateAccepted, corev1alpha1.TaskExecutionStateRunning,
+		corev1alpha1.TaskExecutionStateSettling:
 	}
+	return false
 }
 
 func taskManagedByACP(task *corev1alpha1.Task) bool {

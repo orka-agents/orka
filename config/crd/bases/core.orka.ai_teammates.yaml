@@ -1,0 +1,555 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.0
+  name: teammates.core.orka.ai
+spec:
+  group: core.orka.ai
+  names:
+    kind: Teammate
+    listKind: TeammateList
+    plural: teammates
+    singular: teammate
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.owner.username
+      name: Owner
+      type: string
+    - jsonPath: .spec.agentRef.name
+      name: Agent
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Suspended")].status
+      name: Suspended
+      type: string
+    - jsonPath: .status.queued
+      name: Queued
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Teammate is a long-lived agent with one verified human owner and one private
+          conversation.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: TeammateSpec defines one person's private, read-only Teammate.
+            properties:
+              accountableFor:
+                description: AccountableFor is reserved and must not be set.
+                type: object
+              agentRef:
+                description: AgentRef names the dedicated Agent that answers. It is
+                  immutable.
+                properties:
+                  name:
+                    description: Name is the Agent name.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
+              autonomy:
+                description: Autonomy is reserved and must not be set.
+                type: object
+              channels:
+                default: {}
+                description: Channels bounds accepted messages.
+                properties:
+                  delegates:
+                    description: Delegates is reserved and must not be set.
+                    type: object
+                  home:
+                    description: Home is reserved and must not be set.
+                    type: object
+                  maxMessagesPerSenderPerHour:
+                    default: 30
+                    description: |-
+                      MaxMessagesPerSenderPerHour limits new messages accepted from one sender
+                      in an hour. Defaults to 30.
+                    format: int32
+                    maximum: 1000
+                    minimum: 1
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: channels.home is reserved and must not be set
+                  rule: '!has(self.home)'
+                - message: channels.delegates is reserved and must not be set
+                  rule: '!has(self.delegates)'
+              charter:
+                description: Charter pins the Teammate's instructions.
+                properties:
+                  configMapRef:
+                    description: ConfigMapRef selects the charter text.
+                    properties:
+                      key:
+                        description: Key is the ConfigMap key that holds the charter.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[-._a-zA-Z0-9]+$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: key must be a valid ConfigMap key
+                          rule: self != '.' && !self.startsWith('..')
+                      name:
+                        description: Name is the ConfigMap name.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
+                  digest:
+                    description: |-
+                      Digest is the SHA-256 digest of the referenced bytes. A mismatch blocks
+                      new turns.
+                    maxLength: 71
+                    pattern: ^sha256:[a-f0-9]{64}$
+                    type: string
+                required:
+                - configMapRef
+                - digest
+                type: object
+              continuity:
+                default: {}
+                description: Continuity controls conversation rotation and retention.
+                properties:
+                  maxAge:
+                    default: 168h
+                    description: |-
+                      MaxAge starts a new epoch when the current one reaches this age.
+                      Defaults to 168h; between 1h and 8760h.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: maxAge must be between 1h and 8760h
+                      rule: duration(self) >= duration('1h') && duration(self) <=
+                        duration('8760h')
+                  retainEpochs:
+                    default: 4
+                    description: |-
+                      RetainEpochs is how many prior epochs keep their text. Defaults to 4.
+                      Zero purges an epoch's text once it is no longer needed.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
+                  rotateAtMessages:
+                    default: 40
+                    description: |-
+                      RotateAtMessages starts a new epoch after this many messages. Defaults
+                      to 40.
+                    format: int32
+                    maximum: 1000
+                    minimum: 2
+                    type: integer
+                type: object
+              digest:
+                description: Digest is reserved and must not be set.
+                type: object
+              displayName:
+                description: DisplayName is the name shown to people.
+                maxLength: 128
+                type: string
+              identity:
+                description: Identity is reserved and must not be set.
+                type: object
+              notify:
+                description: Notify is reserved and must not be set.
+                type: object
+              owner:
+                description: Owner is the one person who may send and read messages.
+                  It is immutable.
+                properties:
+                  issuer:
+                    description: Issuer is the identity issuer that verifies the owner.
+                    maxLength: 512
+                    minLength: 1
+                    pattern: ^[^\s]+$
+                    type: string
+                  subject:
+                    description: Subject is the issuer-scoped stable subject identifier.
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  username:
+                    description: Username is shown to people. It never establishes
+                      ownership.
+                    maxLength: 256
+                    type: string
+                required:
+                - issuer
+                - subject
+                type: object
+              purview:
+                description: Purview bounds what a turn may read.
+                properties:
+                  commitAuthor:
+                    description: CommitAuthor is reserved and must not be set.
+                    type: object
+                  maxActiveTasks:
+                    description: MaxActiveTasks is reserved and must not be set.
+                    type: object
+                  monitors:
+                    description: |-
+                      Monitors lists the RepositoryMonitors in the same namespace that a turn
+                      may read.
+                    items:
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-type: set
+                  taskTemplates:
+                    description: TaskTemplates is reserved and must not be set.
+                    type: object
+                  tools:
+                    description: Tools lists the brokered Tools classified read that
+                      a turn may call.
+                    items:
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                  turnWorkspace:
+                    description: TurnWorkspace selects the one checkout a turn may
+                      read files from.
+                    properties:
+                      monitor:
+                        description: |-
+                          Monitor names the RepositoryMonitor whose repository is checked out. It
+                          must also be listed in spec.purview.monitors.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - monitor
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: turnWorkspace.monitor must be listed in monitors
+                  rule: '!has(self.turnWorkspace) || (has(self.monitors) && self.turnWorkspace.monitor
+                    in self.monitors)'
+                - message: purview.taskTemplates is reserved and must not be set
+                  rule: '!has(self.taskTemplates)'
+                - message: purview.maxActiveTasks is reserved and must not be set
+                  rule: '!has(self.maxActiveTasks)'
+                - message: purview.commitAuthor is reserved and must not be set
+                  rule: '!has(self.commitAuthor)'
+              serviceAccountName:
+                description: |-
+                  ServiceAccountName names the dedicated ServiceAccount whose permissions
+                  bound monitor reads. It is immutable.
+                maxLength: 253
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                type: string
+              suspend:
+                default: false
+                description: Suspend stops new turns, settles active work and drops
+                  pending wakes.
+                type: boolean
+              wake:
+                default: {}
+                description: Wake configures scheduled wakes, event wakes and turn
+                  limits.
+                properties:
+                  events:
+                    description: |-
+                      Events lists the events that may wake the Teammate. When omitted, no
+                      event wakes it.
+                    items:
+                      description: |-
+                        TeammateEventSubscription approves one ServiceAccount to wake a Teammate with
+                        one type of event. The event is a private signal and carries no content.
+                      properties:
+                        activeUntil:
+                          description: |-
+                            ActiveUntil is when the subscription stops accepting events. A past time
+                            disables it.
+                          format: date-time
+                          type: string
+                        name:
+                          description: |-
+                            Name identifies the subscription. It is the only part of the event that
+                            the Teammate sees.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        serviceAccountName:
+                          description: |-
+                            ServiceAccountName names the ServiceAccount in the Teammate's namespace
+                            that may send the event. It also needs permission to create
+                            teammates/events for this Teammate, and it must differ from
+                            spec.serviceAccountName.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                        source:
+                          description: Source is the exact event source to accept,
+                            as a lowercase DNS subdomain.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                        type:
+                          description: Type is the exact event type to accept, as
+                            a lowercase DNS subdomain.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                      required:
+                      - activeUntil
+                      - name
+                      - serviceAccountName
+                      - source
+                      - type
+                      type: object
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                    x-kubernetes-validations:
+                    - message: events must not repeat a serviceAccountName, source
+                        and type
+                      rule: self.all(a, self.exists_one(b, b.serviceAccountName ==
+                        a.serviceAccountName && b.source == a.source && b.type ==
+                        a.type))
+                  maxTurnsPerDay:
+                    default: 48
+                    description: |-
+                      MaxTurnsPerDay limits scheduled wakes, event wakes and handover turns in
+                      a day. Defaults to 48, which is also the most allowed.
+                    format: int32
+                    maximum: 48
+                    minimum: 1
+                    type: integer
+                  maxTurnsPerHour:
+                    default: 6
+                    description: |-
+                      MaxTurnsPerHour limits scheduled wakes, event wakes and handover turns in
+                      an hour. Defaults to 6, which is also the most allowed.
+                    format: int32
+                    maximum: 6
+                    minimum: 1
+                    type: integer
+                  schedule:
+                    description: |-
+                      Schedule is a five-field cron expression for scheduled wakes. When
+                      omitted, only messages and subscribed events wake the Teammate.
+                    maxLength: 128
+                    pattern: ^[0-9A-Za-z*/,?-]+( +[0-9A-Za-z*/,?-]+){4}$
+                    type: string
+                  timeZone:
+                    default: UTC
+                    description: TimeZone is the IANA time zone for the schedule.
+                      Defaults to UTC.
+                    maxLength: 64
+                    pattern: ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: timeZone must name an IANA time zone
+                      rule: self != 'Local'
+                  turnTimeout:
+                    default: 15m
+                    description: TurnTimeout bounds one turn. Defaults to 15m; at
+                      most 1h.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: turnTimeout must be positive and at most 1h
+                      rule: duration(self) > duration('0s') && duration(self) <= duration('1h')
+                type: object
+            required:
+            - agentRef
+            - charter
+            - owner
+            - serviceAccountName
+            type: object
+            x-kubernetes-validations:
+            - message: owner is immutable; create a new Teammate for a different owner
+              rule: self.owner == oldSelf.owner
+            - message: agentRef is immutable
+              rule: self.agentRef == oldSelf.agentRef
+            - message: serviceAccountName is immutable
+              rule: self.serviceAccountName == oldSelf.serviceAccountName
+            - message: wake.events must not name the Teammate's own serviceAccountName
+              rule: '!has(self.wake) || !has(self.wake.events) || self.wake.events.all(e,
+                e.serviceAccountName != self.serviceAccountName)'
+            - message: autonomy is reserved and must not be set
+              rule: '!has(self.autonomy)'
+            - message: accountableFor is reserved and must not be set
+              rule: '!has(self.accountableFor)'
+            - message: identity is reserved and must not be set
+              rule: '!has(self.identity)'
+            - message: notify is reserved and must not be set
+              rule: '!has(self.notify)'
+            - message: digest is reserved and must not be set
+              rule: '!has(self.digest)'
+          status:
+            description: |-
+              TeammateStatus reports observed state. It never authorizes a read, claim or
+              write, and it never carries message text.
+            properties:
+              activeEntryID:
+                description: ActiveEntryID identifies the entry whose turn is running.
+                maxLength: 253
+                type: string
+              agentUID:
+                description: AgentUID is the UID of the claimed Agent.
+                maxLength: 128
+                type: string
+              claimGeneration:
+                description: ClaimGeneration is the generation of the exclusive resource
+                  claim.
+                format: int64
+                minimum: 0
+                type: integer
+              conditions:
+                description: |-
+                  Conditions describe the Teammate. Ready reports whether it can admit
+                  messages and run turns. Suspended is True once a requested suspension has
+                  drained.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              epoch:
+                description: Epoch is the current conversation epoch number.
+                format: int64
+                minimum: 0
+                type: integer
+              lastWakeTime:
+                description: LastWakeTime is the nominal time of the latest admitted
+                  scheduled wake.
+                format: date-time
+                type: string
+              observedGeneration:
+                description: ObservedGeneration is the latest spec generation reflected
+                  in status.
+                format: int64
+                type: integer
+              queued:
+                description: Queued is the number of entries waiting for a turn.
+                format: int64
+                minimum: 0
+                type: integer
+              serviceAccountUID:
+                description: ServiceAccountUID is the UID of the claimed ServiceAccount.
+                maxLength: 128
+                type: string
+              stopGeneration:
+                description: StopGeneration is the latest durable stop generation.
+                format: int64
+                minimum: 0
+                type: integer
+              teammateUID:
+                description: |-
+                  TeammateUID is the UID that clients send as a precondition with each
+                  message.
+                maxLength: 128
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'metadata.name must be at most 63 characters: it labels every turn
+            Task'
+          rule: self.metadata.name.size() <= 63
+    served: true
+    storage: true
+    subresources:
+      status: {}

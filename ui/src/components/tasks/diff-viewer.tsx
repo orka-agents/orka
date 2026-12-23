@@ -64,7 +64,7 @@ const lineStyles: Record<DiffLine['type'], string> = {
   addition: 'bg-status-succeeded-bg text-status-succeeded',
   deletion: 'bg-status-failed-bg text-status-failed',
   'hunk-header': 'bg-status-running-bg text-status-running',
-  'file-header': 'bg-muted font-semibold',
+  'file-header': 'bg-well font-semibold',
   context: '',
   metadata: '',
 }
@@ -77,7 +77,7 @@ export function DiffViewer({ diff }: DiffViewerProps) {
   const lines = parseDiff(diff)
 
   return (
-    <ScrollArea className="max-h-[500px] rounded-md border">
+    <ScrollArea className="max-h-[500px] rounded-lg border">
       <div className="font-mono text-xs" data-testid="diff-viewer">
         {lines.map((line, i) => (
           <div key={i} className={`flex ${lineStyles[line.type]}`}>

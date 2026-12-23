@@ -30,10 +30,10 @@ function Section({
   children: React.ReactNode
 }) {
   return (
-    <section className="space-y-2">
-      <div className="flex items-center gap-2">
+    <section className="space-y-1">
+      <div className="mb-2 flex items-center gap-2 border-b-2 border-foreground pb-2">
         <Icon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        <h3 className="text-sm font-semibold">{title}</h3>
+        <h3 className="text-base font-extrabold tracking-[-0.01em]">{title}</h3>
         {typeof count === 'number' && (
           <span className="text-xs text-muted-foreground">{count}</span>
         )}
@@ -78,7 +78,7 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
   return (
     <div className="space-y-6" data-testid="task-trace">
       <Section icon={Activity} title="Lifecycle">
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-1 py-3 text-sm">
           <TraceStatusPill status={trace.task.phase} />
           {trace.task.type && <Badge variant="secondary" className="text-[10px]">{trace.task.type}</Badge>}
           {trace.task.agentName && (
@@ -104,11 +104,11 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {errors.length > 0 && (
         <Section icon={CircleAlert} title="Errors" count={errors.length}>
-          <ul className="space-y-1.5">
+          <ul>
             {errors.map((issue, i) => (
               <li
                 key={`err-${i}`}
-                className="flex items-start gap-2 rounded-md border border-status-failed/40 bg-status-failed-bg px-3 py-2 text-sm"
+                className="flex items-start gap-2 border-b border-border px-1 py-3 text-sm"
               >
                 <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-status-failed" aria-hidden="true" />
                 <div className="min-w-0">
@@ -126,9 +126,9 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {modelRequests.length > 0 && (
         <Section icon={Cpu} title="Model requests" count={modelRequests.length}>
-          <ul className="space-y-1.5">
+          <ul>
             {modelRequests.map((m) => (
-              <li key={m.id} className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm">
+              <li key={m.id} className="flex flex-wrap items-center gap-2 border-b border-border px-1 py-3 text-sm">
                 <TraceStatusPill status={m.status} />
                 {(m.model || m.provider) && (
                   <Badge variant="outline" className="text-[10px]">
@@ -148,11 +148,11 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {toolCalls.length > 0 && (
         <Section icon={Wrench} title="Tool calls" count={toolCalls.length}>
-          <ul className="space-y-1.5">
+          <ul>
             {toolCalls.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm">
+              <li key={t.id} className="flex flex-wrap items-center gap-2 border-b border-border px-1 py-3 text-sm">
                 <TraceStatusPill status={t.status} />
-                {t.name && <Badge variant="outline" className="text-[10px]">{t.name}</Badge>}
+                {t.name && <span className="font-mono text-[13px] font-semibold">{t.name}</span>}
                 {t.summary && <span className="min-w-0 break-words text-muted-foreground">{t.summary}</span>}
                 {t.error && <span className="text-status-failed">{t.error}</span>}
                 <span className="ml-auto font-mono text-xs text-muted-foreground">
@@ -166,14 +166,14 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {childTasks.length > 0 && (
         <Section icon={ListTree} title="Child tasks" count={childTasks.length}>
-          <ul className="space-y-1.5">
+          <ul>
             {childTasks.map((c) => (
-              <li key={c.name} className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm">
+              <li key={c.name} className="flex flex-wrap items-center gap-2 border-b border-border px-1 py-3 text-sm">
                 {c.status && <TraceStatusPill status={c.status} />}
                 <Link
                   to="/tasks/$taskId"
                   params={{ taskId: c.name }}
-                  className="font-mono text-xs text-primary hover:underline"
+                  className="font-mono text-xs font-semibold underline-offset-2 hover:underline"
                 >
                   {c.name}
                 </Link>
@@ -187,9 +187,9 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {workspace.length > 0 && (
         <Section icon={FolderGit2} title="Workspace" count={workspace.length}>
-          <ul className="space-y-1.5">
+          <ul>
             {workspace.map((w, i) => (
-              <li key={`ws-${i}`} className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm">
+              <li key={`ws-${i}`} className="flex flex-wrap items-center gap-2 border-b border-border px-1 py-3 text-sm">
                 <TraceStatusPill status={w.status} />
                 {w.summary && <span className="min-w-0 break-words text-muted-foreground">{w.summary}</span>}
                 <span className="ml-auto font-mono text-xs text-muted-foreground">#{w.seq}</span>
@@ -201,11 +201,11 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {artifacts.length > 0 && (
         <Section icon={Package} title="Artifacts" count={artifacts.length}>
-          <ul className="space-y-1.5">
+          <ul>
             {artifacts.map((a, i) => (
-              <li key={`art-${i}`} className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm">
+              <li key={`art-${i}`} className="flex flex-wrap items-center gap-2 border-b border-border px-1 py-3 text-sm">
                 <TraceStatusPill status={a.status} />
-                {a.name && <span className="font-mono text-xs">{a.name}</span>}
+                {a.name && <span className="font-mono text-xs font-semibold">{a.name}</span>}
                 {a.summary && <span className="min-w-0 break-words text-muted-foreground">{a.summary}</span>}
                 <span className="ml-auto font-mono text-xs text-muted-foreground">#{a.seq}</span>
               </li>
@@ -216,7 +216,7 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {approvalEvents.length > 0 && (
         <Section icon={ShieldCheck} title="Approvals" count={approvalEvents.length}>
-          <ul className="space-y-2">
+          <ul>
             {approvalEvents.map((e) => (
               <li key={`ap-${e.seq}`}>
                 <EventRow event={timelineToEvent(e, trace.task.namespace, trace.task.name)} />
@@ -228,7 +228,7 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {forkEvents.length > 0 && (
         <Section icon={GitFork} title="Fork provenance" count={forkEvents.length}>
-          <ul className="space-y-2">
+          <ul>
             {forkEvents.map((e) => (
               <li key={`fork-${e.seq}`}>
                 <EventRow event={timelineToEvent(e, trace.task.namespace, trace.task.name)} />
@@ -240,9 +240,9 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {warnings.length > 0 && (
         <Section icon={TriangleAlert} title="Warnings" count={warnings.length}>
-          <ul className="space-y-1.5">
+          <ul>
             {warnings.map((issue, i) => (
-              <li key={`warn-${i}`} className="flex items-start gap-2 rounded-md border border-status-pending/40 bg-status-pending-bg px-3 py-2 text-sm">
+              <li key={`warn-${i}`} className="flex items-start gap-2 border-b border-border px-1 py-3 text-sm">
                 <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-status-pending" aria-hidden="true" />
                 <span className="min-w-0 break-words">{issue.message}</span>
               </li>
@@ -253,7 +253,7 @@ export function TaskTraceView({ trace }: TaskTraceViewProps) {
 
       {!hasStructured && timeline.length > 0 && (
         <Section icon={Activity} title="Raw timeline" count={timeline.length}>
-          <ul className="space-y-2">
+          <ul>
             {timeline.map((e) => (
               <li key={`tl-${e.seq}`}>
                 <EventRow event={timelineToEvent(e, trace.task.namespace, trace.task.name)} />
