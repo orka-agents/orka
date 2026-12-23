@@ -4202,7 +4202,7 @@ func (r *RepositoryScanReconciler) enqueueAutoValidationTasks(ctx context.Contex
 		if err != nil {
 			return err
 		}
-		if existing != nil && settledFindingValidationStatus(finding.ValidationStatus) {
+		if existing != nil && existing.Status.Phase.IsTerminal() && settledFindingValidationStatus(finding.ValidationStatus) {
 			continue
 		}
 		if existing == nil && !r.shouldAutoValidateFinding(scan, finding, created) {
