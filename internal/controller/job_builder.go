@@ -96,6 +96,8 @@ const (
 	defaultSecretKey    = "api-key"
 	taskWorkspaceVolume = "workspace"
 
+	gitReadCredentialVolume = "git-read-credentials"
+
 	maxJobNameLength = 63
 
 	workspacePreparationInitContainerName = "prepare-workspace"
@@ -2306,7 +2308,7 @@ func (b *JobBuilder) addWorkspaceVolumes(ctx context.Context, job *batchv1.Job, 
 		volume    string
 		reference *corev1alpha1.WorkspaceCredentialReference
 	}{
-		{"git-read-credentials", ws.ReadCredentialRef},
+		{gitReadCredentialVolume, ws.ReadCredentialRef},
 		{"git-publication-credentials", ws.PublicationCredentialRef},
 	} {
 		if credential.reference == nil {
@@ -2384,7 +2386,7 @@ func mainWorkspaceCredentialVolume(task *corev1alpha1.Task, workspace *corev1alp
 		return ""
 	}
 	if workspace.ReadCredentialRef != nil {
-		return "git-read-credentials"
+		return gitReadCredentialVolume
 	}
 	return ""
 }
@@ -2498,7 +2500,7 @@ func (b *JobBuilder) addWorkspaceInitContainer(job *batchv1.Job, task *corev1alp
 	}
 	if workspace := effectiveWorkspace(task); workspace != nil && workspace.ReadCredentialRef != nil {
 		initContainer.VolumeMounts = append(initContainer.VolumeMounts, corev1.VolumeMount{
-			Name:      "git-read-credentials",
+			Name:      gitReadCredentialVolume,
 			MountPath: "/secrets/git",
 			ReadOnly:  true,
 		})
