@@ -46,6 +46,29 @@ func ValidateRestoredProjection(
 	return validateProjection(projection, task, sourceTaskUID, attempt)
 }
 
+func ValidateReclamationProjection(
+	payload []byte,
+	task *corev1alpha1.Task,
+	sourceTaskUID string,
+	attempt *store.PromptAttempt,
+) (requiresCleanupReceipt bool, err error) {
+	projection, err := decodeProjection(payload)
+	if err != nil {
+		return false, err
+	}
+	requiresCleanupReceipt = task != nil && task.Spec.SessionRef == nil &&
+		!task.DeletionTimestamp.IsZero() && task.Status.Phase.IsTerminal() &&
+		task.Status.Execution != nil && runtimeIdentityOmitted(*task.Status.Execution) &&
+		runtimeIdentityOmitted(projection.Execution) && attempt != nil &&
+		(attempt.RuntimeInstanceID != "" || attempt.SessionUID != "" || attempt.SessionLeaseGeneration != 0)
+	_, err = validateProjectionEvidence(projection, task, sourceTaskUID, attempt, requiresCleanupReceipt)
+	return requiresCleanupReceipt && err == nil, err
+}
+
+func runtimeIdentityOmitted(execution corev1alpha1.TaskExecutionStatus) bool {
+	return execution.RuntimeInstanceID == "" && execution.RuntimeSessionUID == "" && execution.RuntimeSessionGeneration == 0
+}
+
 func ValidateFinalizedSessionProjection(
 	payload []byte,
 	task *corev1alpha1.Task,
@@ -75,12 +98,22 @@ func ValidateFinalizedSessionProjection(
 	return validateProjection(projection, task, sourceTaskUID, attempt)
 }
 
-//nolint:gocyclo // Keep the complete fail-closed terminal-payload contract in one auditable boundary.
 func validateProjection(
 	projection *Projection,
 	task *corev1alpha1.Task,
 	sourceTaskUID string,
 	attempt *store.PromptAttempt,
+) (*Projection, error) {
+	return validateProjectionEvidence(projection, task, sourceTaskUID, attempt, false)
+}
+
+//nolint:gocyclo // Keep the complete fail-closed terminal-payload contract in one auditable boundary.
+func validateProjectionEvidence(
+	projection *Projection,
+	task *corev1alpha1.Task,
+	sourceTaskUID string,
+	attempt *store.PromptAttempt,
+	skipAttemptRuntimeIdentity bool,
 ) (*Projection, error) {
 	if task == nil || task.Status.Execution == nil || attempt == nil {
 		return nil, conflict("restored terminal projection evidence is incomplete")
@@ -116,7 +149,7 @@ func validateProjection(
 	if task.Status.Execution.RequestDigest != "" && projection.Execution.RequestDigest != task.Status.Execution.RequestDigest {
 		return nil, conflict("restored terminal projection request digest does not match its Task")
 	}
-	wantState, wantOutcome, ok := terminalExecution(attempt.ExecutionState)
+	wantState, wantOutcome, ok := Execution(attempt.ExecutionState)
 	if !ok || projection.Execution.State != wantState || projection.Execution.Outcome != wantOutcome {
 		return nil, conflict("restored terminal projection execution outcome does not match its source attempt")
 	}
@@ -131,7 +164,7 @@ func validateProjection(
 	if task.Status.Delivery == nil || !equalDeliveryEvidence(task, projection.Delivery, task.Status.Delivery) {
 		return nil, conflict("restored terminal projection delivery evidence does not match its Task")
 	}
-	if err := validateRuntimeIdentity(projection.Execution, *task.Status.Execution, *attempt); err != nil {
+	if err := validateRuntimeIdentity(projection.Execution, *task.Status.Execution, *attempt, skipAttemptRuntimeIdentity); err != nil {
 		return nil, err
 	}
 	projectionRestoreReason := projection.Execution.Reason == restoreIdentityChangedReason
@@ -205,7 +238,7 @@ func decodeProjection(payload []byte) (*Projection, error) {
 	return projection, nil
 }
 
-func terminalExecution(state store.PromptExecutionState) (corev1alpha1.TaskExecutionState, corev1alpha1.TaskExecutionOutcome, bool) {
+func Execution(state store.PromptExecutionState) (corev1alpha1.TaskExecutionState, corev1alpha1.TaskExecutionOutcome, bool) {
 	switch state {
 	case store.PromptExecutionSucceeded:
 		return corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded, true
@@ -215,9 +248,12 @@ func terminalExecution(state store.PromptExecutionState) (corev1alpha1.TaskExecu
 		return corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionOutcomeCancelled, true
 	case store.PromptExecutionOutcomeUnknown:
 		return corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown, true
-	default:
-		return "", "", false
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling:
 	}
+	return "", "", false
 }
 
 func Phase(state corev1alpha1.TaskExecutionState, delivery store.PromptDeliveryState) corev1alpha1.TaskPhase {
@@ -231,6 +267,10 @@ func Phase(state corev1alpha1.TaskExecutionState, delivery store.PromptDeliveryS
 			return corev1alpha1.TaskPhaseSucceeded
 		case store.PromptDeliveryCancelledBeforePublish:
 			return corev1alpha1.TaskPhaseCancelled
+		case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+			store.PromptDeliveryPublishing, store.PromptDeliveryVerifying,
+			store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryConflict,
+			store.PromptDeliveryCredentialBlocked, store.PromptDeliveryPublicationOutcomeUnknown:
 		}
 	}
 	return corev1alpha1.TaskPhaseFailed
@@ -256,7 +296,7 @@ func equalDeliveryEvidence(task *corev1alpha1.Task, left, right *corev1alpha1.Ta
 	return reflect.DeepEqual(leftCopy, rightCopy)
 }
 
-func validateRuntimeIdentity(projected, task corev1alpha1.TaskExecutionStatus, attempt store.PromptAttempt) error {
+func validateRuntimeIdentity(projected, task corev1alpha1.TaskExecutionStatus, attempt store.PromptAttempt, skipAttemptRuntimeIdentity bool) error {
 	if projected.RuntimePoolName != task.RuntimePoolName || projected.RuntimePoolUID != task.RuntimePoolUID ||
 		projected.AgentRuntimeName != task.AgentRuntimeName || projected.AgentRuntimeUID != task.AgentRuntimeUID ||
 		projected.RuntimeInstanceID != task.RuntimeInstanceID || projected.RuntimeSessionUID != task.RuntimeSessionUID ||
@@ -266,6 +306,9 @@ func validateRuntimeIdentity(projected, task corev1alpha1.TaskExecutionStatus, a
 		projected.RuntimeSessionMCPDigest != task.RuntimeSessionMCPDigest ||
 		projected.RuntimeSessionWorkspaceDigest != task.RuntimeSessionWorkspaceDigest {
 		return conflict("restored terminal projection runtime identity does not match its Task")
+	}
+	if skipAttemptRuntimeIdentity {
+		return nil
 	}
 	if attempt.RuntimeInstanceID != "" && projected.RuntimeInstanceID != attempt.RuntimeInstanceID {
 		return conflict("restored terminal projection runtime instance does not match its source attempt")

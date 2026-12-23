@@ -51,7 +51,7 @@ type v2ApprovalAPIFixture struct {
 	server       *Server
 	kube         client.Client
 	store        *storageclient.Client
-	effects      *sqlite.Store
+	effects      *testControlStore
 	task         *corev1alpha1.Task
 	broker       *controller.ACPMCPBroker
 	call         harnessv2.MCPBrokerCallRequest
@@ -79,8 +79,8 @@ func newV2ApprovalAPIFixture(t *testing.T, configure ...func(*harnessv2.MCPBroke
 	db, err := sqlite.NewDB(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	effects := sqlite.NewStore(db, path)
-	f := &v2ApprovalAPIFixture{store: testStorageClient(effects), effects: effects, tokens: map[string]string{}}
+	data := sqlite.NewStore(db, path)
+	f := &v2ApprovalAPIFixture{store: testStorageClient(data), effects: newTestControlStore(t, data), tokens: map[string]string{}}
 	f.call, err = newV2ApprovalAPICall()
 	require.NoError(t, err)
 	for _, change := range configure {

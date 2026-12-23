@@ -513,6 +513,8 @@ func normalizeSessionCleanupIntent(intent *store.SessionCleanupIntent) error {
 			if claim.ExpectedBlockedReason != "" || claim.ExpectedPublicationID != "" {
 				return store.ValidationErrorf("available session cleanup branch claim carries blocked state")
 			}
+		case store.BranchClaimReconciliationBlocked:
+			fallthrough
 		default:
 			return store.ValidationErrorf("session cleanup branch claim has unsupported availability %q", claim.ExpectedAvailability)
 		}

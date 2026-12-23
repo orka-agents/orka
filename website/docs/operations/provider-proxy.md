@@ -56,7 +56,9 @@ request succeeds through it before connecting Orka.
 proxy can resend a direct, streaming Codex inference POST to the exact `/v1/responses`
 endpoint if the auth proxy confirms **HTTP 429** from that route before
 anything is relayed to Codex. Unqualified requests still report the failure;
-they are not replayed or subject to the retry timeout. The original send
+the session proxy does not replay them or apply the retry timeout. With
+[auth proxy retries](#retrying-in-the-auth-proxy-for-a-pass-through-upstream)
+enabled, the auth proxy may resend them instead. The original send
 counts toward a maximum of three. Once a qualified 429 is observed, backoff,
 retry response headers, and reading the final HTTP error body share a
 30-second budget from the first send. If a retry returns 503 and its body
@@ -84,7 +86,8 @@ settles the prompt before Codex acknowledges cancellation, the result is
 compaction, query-bearing requests and tools) and other runtimes do not use
 this policy. No Task, ACP prompt or tool is retried.
 
-The session proxy is the only retry owner in this Orka path. The Codex
+Unless auth proxy retries are enabled, the session proxy is the only retry
+owner in this Orka path. The Codex
 profile disables native HTTP retries, stream reconnects and unbounded
 connection retries; the ACP adapter submits the turn to Codex, and the Orka
 auth proxy forwards the nonempty inference POST without a rewindable body.
@@ -187,6 +190,139 @@ usage nor the model's context window tells a session how much deployment
 capacity remains. Preventing a burst requires bounded, cancellable admission
 before each physical model send, against the same operator-allocated deployment
 budget across callers and replicas. This is not a feature of Vekil v0.14.14.
+
+### Retrying in the auth proxy for a pass-through upstream
+
+Some upstreams relay the provider's own response status unchanged: the
+provider endpoint itself, or a credential proxy that neither retries nor
+rewrites streams. For these, the auth proxy sees the provider's status as the
+provider sent it, so it can retry on its own instead of through a qualified
+Codex route:
+
+```yaml
+providerProxy:
+  upstreamRetry:
+    enabled: true
+    bufferBytes: 33554432
+```
+
+With it enabled, the auth proxy resends a request in three cases, all before
+it has relayed any response header or byte to the runtime:
+
+- The upstream answered with HTTP **429**.
+- The upstream answered with a 2xx event stream that refuses the request for
+  rate limiting before any output. See
+  [A rate limit inside a 200 stream](#a-rate-limit-inside-a-200-stream).
+- The connection failed before the proxy finished trying to write the
+  request, for example when the dial or TLS handshake failed. The provider
+  can't have received it.
+
+It never resends:
+
+- once writing the request has ended, even if it failed partway or no
+  response arrived;
+- once a stream has sent any event other than `response.created` or
+  `response.in_progress`, so a rate limit that follows model output still
+  ends the stream;
+- for a stream error that isn't a rate limit, or for any other status.
+
+Each request gets at most three sends. The proxy waits for the longest
+`Retry-After`, `Retry-After-Ms` or `X-Ms-Retry-After-Ms` hint, or a jittered
+backoff from 500 ms when there is none. Retries stop 60 seconds after the
+first send. If a hint would wait past that, the proxy relays the refusal at
+once with its original status, headers and body, and if a wait ends past it,
+the proxy relays the last refusal instead of sending again. That leaves the last send at least a
+minute of the runtime's two-minute response-header timeout. A request whose
+headers come only after a long non-streaming generation may still time out
+downstream after a late retry. It logs one line per retry with the
+attempt, status and delay, and never the request.
+
+To resend a request, the proxy keeps its body in memory until the response
+starts. It doesn't hold a body larger than 4 MiB, and `bufferBytes` (default
+32 MiB, a quarter of the default memory limit) caps the total held across all
+in-flight requests. A chunked body found to be larger keeps its first 4 MiB
+counted until it has been sent. A request that doesn't fit streams through as
+before, without a retry. Raise `bufferBytes` together with
+`providerProxy.resources.limits.memory`.
+
+A request waiting to retry keeps its slot under `--max-concurrent-requests`
+(`ORKA_PROVIDER_AUTH_PROXY_MAX_CONCURRENT_REQUESTS`, default 32). While the
+provider is throttling, waiting requests can fill every slot, and the proxy
+then answers new requests with its own 429 without sending them. Size the
+limit for the number of concurrent sessions you expect to be throttled.
+
+Requests that carry a qualified Codex challenge are never retried here, so
+the session proxy stays their only retry owner.
+
+The option is off by default for two reasons:
+
+- A gateway upstream can report HTTP 429 after it has accepted the request
+  (see [Vekil and Azure/Foundry](#vekil-and-azurefoundry)). Resending that
+  request repeats work the model already did.
+- Clients that keep their own retries would multiply the sends for each
+  request. Built-in Codex runtimes disable theirs; other runtimes may not.
+
+To turn it off, set `providerProxy.upstreamRetry.enabled: false`, or drop the
+`--upstream-retry` flag (`ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY`).
+
+#### A rate limit inside a 200 stream
+
+An Azure OpenAI deployment over its per-minute token limit can accept a
+streamed Responses call with HTTP 200 and then end the stream with an `error`
+or `response.failed` event whose error code is `rate_limit_exceeded`. With
+`providerProxy.upstreamRetry.enabled: true`, the auth proxy holds the start of
+each 2xx `text/event-stream` response, headers included, until it can tell
+whether the stream is such a refusal:
+
+- If the first event other than `response.created` or `response.in_progress`
+  is an `error` or `response.failed` event whose structured error code is
+  `rate_limit_exceeded` or `429`, or whose error type is `rate_limit_error`,
+  the proxy waits as it would for a 429, then closes that response and
+  resends. Until then it keeps the refused response open, with its held bytes
+  counted against `bufferBytes`, so it can still relay it unchanged if the
+  wait ends past the retry window. The runtime never receives the refused
+  stream. The proxy takes the hint
+  from the response headers only, never from the error message, so it
+  usually waits the backoff.
+- Anything else ends the hold, and the proxy relays the held bytes and the
+  rest of the stream unchanged: any other event, an error with another code
+  or only a message, a failed response that reports output or output tokens,
+  malformed or conflicting JSON, or an event without its closing blank line.
+- The hold also ends, with the stream relayed unchanged, after 10 seconds or
+  when the retry window closes if that is sooner, once 1 MiB is held, or
+  when the runtime disconnects. `response.created` and `response.in_progress`
+  repeat the request's instructions and tools, so a large prelude is normal.
+  A prelude event longer than 4 KiB is recognised by its leading `type`
+  field alone and is not buffered for parsing.
+
+While a stream is held, the runtime sees nothing, so successful streams also
+reach it only once their first output event arrives. Output events are
+relayed as soon as they arrive.
+
+A refused stream counts as a send toward the same three-send, 60-second
+budget as an HTTP 429, and the two can mix. When the budget runs out, the
+proxy relays the last response exactly as the upstream sent it: a refused
+stream stays an HTTP 200 with its events and is never rewritten as a 429.
+Each hold counts a 32 KiB read buffer and every byte it holds against
+`bufferBytes` until the held bytes have been relayed. When the next bytes
+don't fit, the hold ends and the stream is relayed unchanged without a
+retry. The log line for this retry reads
+`status=200 stream=rate_limited`.
+
+### When a rate limit fails a prompt
+
+If a prompt's final inference request was refused for rate limiting, the
+prompt fails with code `provider_rate_limited` instead of
+`provider_upstream_error`. That covers an HTTP 429 and a refusal inside a
+stream before any output, whether or not a proxy retried it first. The
+message says which one it was. It adds the provider's `Retry-After`,
+`Retry-After-Ms` or `X-Ms-Retry-After-Ms` hint when the response had one,
+capped at one hour, and keeps the same sanitized, length-limited provider
+detail as other upstream failures. A rate limit after model output, or any
+other stream error, still fails with `provider_upstream_error`. Orka never
+retries the prompt itself, because tools may already have run. To make these
+failures rarer, raise the deployment's limit, run fewer prompts at once, or
+enable auth proxy retries for a pass-through upstream.
 
 ## Example: Vekil on the same cluster
 
@@ -413,6 +549,7 @@ until the files are valid again.
 | Chart says the upstream Service was not found | Install the gateway before enabling the proxy, or set `providerProxy.egress` explicitly; offline renders cannot look Services up. |
 | Chart asks for `providerProxy.egress` | The upstream is not an in-cluster `<service>.<namespace>.svc` address, or its Service uses a named target port. Write the egress rule by hand. |
 | Agent Task fails with an authentication error | Check the gateway's readiness endpoint and provider credentials first. It fails independently of Orka. |
+| Prompt fails with `provider_rate_limited` | The provider refused the final model call for capacity. See [When a rate limit fails a prompt](#when-a-rate-limit-fails-a-prompt). |
 | Model calls time out | Check gateway readiness, egress rules, and gateway ingress policy. |
 | Model calls return 404 | Check that the model ID is listed by the gateway and that the upstream URL has no extra path. |
 | Requests fail after token rotation | Check the overlap token and its expiry. |

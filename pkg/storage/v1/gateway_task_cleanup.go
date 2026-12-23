@@ -20,7 +20,7 @@ type GatewayTaskCleanupReceipt struct {
 }
 
 type GatewayTaskCleanupReceiptStore interface {
-	GetGatewayTaskCleanupReceipt(context.Context, string, string, string) (*GatewayTaskCleanupReceipt, error)
+	GetGatewayTaskCleanupReceipt(ctx context.Context, namespace, taskName, taskUID string) (*GatewayTaskCleanupReceipt, error)
 }
 
 type GatewayTaskCleanupReceiptFilter struct {
@@ -31,8 +31,8 @@ type GatewayTaskCleanupReceiptFilter struct {
 }
 
 type GatewayTaskCleanupReceiptMaintenanceStore interface {
-	ListGatewayTaskCleanupReceipts(context.Context, GatewayTaskCleanupReceiptFilter) ([]GatewayTaskCleanupReceipt, error)
-	DeleteGatewayTaskCleanupReceipt(context.Context, string, string, string) error
+	ListGatewayTaskCleanupReceipts(ctx context.Context, filter GatewayTaskCleanupReceiptFilter) ([]GatewayTaskCleanupReceipt, error)
+	DeleteGatewayTaskCleanupReceipt(ctx context.Context, namespace, taskName, taskUID string) error
 }
 
 func (receipt *GatewayTaskCleanupReceipt) Validate(namespace, taskName, taskUID string) error {

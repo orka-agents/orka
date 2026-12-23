@@ -26,15 +26,16 @@ const (
 )
 
 type deferredTaskFinalization struct {
-	Phase             corev1alpha1.TaskPhase `json:"phase"`
-	OutcomePhase      corev1alpha1.TaskPhase `json:"outcomePhase"`
-	Message           string                 `json:"message"`
-	RecordOutcome     bool                   `json:"recordOutcome"`
-	ResultChunks      int                    `json:"resultChunks"`
-	ResultBytes       int                    `json:"resultBytes"`
-	ResultDigest      string                 `json:"resultDigest,omitempty"`
-	ResultTooLarge    bool                   `json:"resultTooLarge,omitempty"`
-	ResultLogTooLarge bool                   `json:"resultLogTooLarge,omitempty"`
+	Phase             corev1alpha1.TaskPhase   `json:"phase"`
+	OutcomePhase      corev1alpha1.TaskPhase   `json:"outcomePhase"`
+	Message           string                   `json:"message"`
+	RecordOutcome     bool                     `json:"recordOutcome"`
+	ResultChunks      int                      `json:"resultChunks"`
+	ResultBytes       int                      `json:"resultBytes"`
+	ResultDigest      string                   `json:"resultDigest,omitempty"`
+	ResultTooLarge    bool                     `json:"resultTooLarge,omitempty"`
+	ResultLogTooLarge bool                     `json:"resultLogTooLarge,omitempty"`
+	Termination       *taskWorkloadTermination `json:"termination,omitempty"`
 }
 
 func (r *TaskReconciler) stopTaskAfterUsageRetentionFailure(ctx context.Context, task *corev1alpha1.Task, err error) error {
@@ -130,6 +131,7 @@ func (r *TaskReconciler) loadDeferredTaskFinalization(ctx context.Context, task 
 	intent := &deferredTaskFinalization{}
 	if json.Unmarshal(secret.Data["intent.json"], intent) != nil ||
 		(intent.Phase != corev1alpha1.TaskPhaseCancelled && intent.Phase != corev1alpha1.TaskPhaseFailed) ||
+		(intent.Termination != nil && (!intent.RecordOutcome || !intent.Termination.valid())) ||
 		intent.ResultChunks < 0 || intent.ResultChunks > int(stdoutResultLogLimitBytes)/deferredResultChunkBytes+1 ||
 		intent.ResultBytes < 0 || intent.ResultBytes > int(stdoutResultLogLimitBytes) ||
 		(intent.ResultTooLarge && intent.ResultChunks != 0) ||
@@ -171,9 +173,19 @@ func (r *TaskReconciler) stageDeferredTaskFinalization(ctx context.Context, task
 		return errors.New("cannot defer Task finalization without a Task UID")
 	}
 	validationTask := r.repositoryMonitorValidationSafetyTask(ctx, task)
-	if !validationTask && !taskJobIdentityRejected(task) && r.ResultStore != nil &&
+	if !taskJobIdentityRejected(task) && r.ResultStore != nil &&
 		(task.Status.ResultRef == nil || !task.Status.ResultRef.Available) {
-		result, available, err := r.taskPodResult(ctx, task, true)
+		var result []byte
+		var available bool
+		var err error
+		if validationTask {
+			result, available, err = r.repositoryMonitorValidationOutputTailResult(ctx, task)
+			if err != nil {
+				result, available, err = nil, false, nil
+			}
+		} else {
+			result, available, err = r.taskPodResult(ctx, task, true)
+		}
 		switch {
 		case errors.Is(err, store.ErrTooLarge):
 			intent.ResultTooLarge = true

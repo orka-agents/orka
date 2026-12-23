@@ -162,6 +162,11 @@ func (r *AgentReconciler) validateAgent(ctx context.Context, agent *corev1alpha1
 		return err
 	}
 
+	if agent.Spec.Model != nil && agent.Spec.Model.ToolOutputTokenLimit != nil &&
+		(agent.Spec.Runtime == nil || agent.Spec.Runtime.RuntimeRef != nil) {
+		return fmt.Errorf("spec.model.toolOutputTokenLimit is only supported by built-in ACP runtimes that advertise it")
+	}
+
 	if agent.Spec.Runtime == nil {
 		if agent.Spec.ProviderRef == nil && (agent.Spec.Model == nil || agent.Spec.Model.Provider == "") {
 			return fmt.Errorf("either providerRef or model.provider must be specified")
@@ -281,6 +286,8 @@ func validateAgentRuntimeReasoningEffort(runtimeCfg *corev1alpha1.AgentCLIRuntim
 		}
 	case corev1alpha1.AgentRuntimeCopilot:
 		return fmt.Errorf("copilot runtime does not support defaultReasoningEffort")
+	case corev1alpha1.AgentRuntimeOpencode:
+		fallthrough
 	default:
 		if runtimeCfg.RuntimeRef != nil {
 			return fmt.Errorf("runtimeRef custom runtimes do not support defaultReasoningEffort")

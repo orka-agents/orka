@@ -215,6 +215,22 @@ func (e *workspaceRejectedError) Error() string {
 	return e.publicMessage + ": " + e.detail
 }
 
+func mergeCaptureFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return sessionCreationFailed("merge workspace capture", ctx.Err())
+	}
+	for _, reason := range []error{
+		workspacedelta.ErrIgnoredMergePath, workspacedelta.ErrUnsupportedMergeConflict, workspacedelta.ErrPathTraversal,
+		workspacedelta.ErrReservedPath, workspacedelta.ErrExcludedPathModified, workspacedelta.ErrUnsafeFileType,
+		workspacedelta.ErrHardlinkAmbiguous, workspacedelta.ErrUnsafeSymlink, workspacedelta.ErrLimitExceeded,
+	} {
+		if errors.Is(err, reason) {
+			return sessionCreationRejected(&workspaceRejectedError{publicMessage: acp.WorkspaceValidationFailedMessage, detail: reason.Error()})
+		}
+	}
+	return sessionCreationFailed("merge workspace capture", err)
+}
+
 func sessionCreationRejected(err error) error {
 	if err == nil {
 		return nil
@@ -328,6 +344,8 @@ type promptState struct {
 	permissionRequestIDs     map[harnessv2.PermissionRequestID]struct{}
 	toolCallNames            map[string]string
 	live                     bool
+	partialUsage             bool
+	extendedUsage            bool
 	redactor                 *credentialRedactor
 	assistantRedaction       *redactionStream
 	thoughtRedaction         *redactionStream
@@ -546,7 +564,16 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(OperatorAccessCapabilityHeader) != "1" {
 		capabilities.SupportsOperatorAccess = false
 	}
-	w.Header().Set("Vary", harnessv2.NativeSessionLimitsHeader+", "+OperatorAccessCapabilityHeader)
+	if r.Header.Get(harnessv2.WorkspaceMergeHeader) != "1" {
+		capabilities.SupportsWorkspaceMerge = false
+	}
+	if values := r.Header.Values(harnessv2.ProviderHostedToolsHeader); len(values) != 1 || values[0] != "1" {
+		capabilities.ProviderHostedTools = harnessv2.ProviderHostedTools{}
+	}
+	w.Header().Set("Vary", strings.Join([]string{
+		harnessv2.NativeSessionLimitsHeader, OperatorAccessCapabilityHeader,
+		harnessv2.WorkspaceMergeHeader, harnessv2.ProviderHostedToolsHeader,
+	}, ", "))
 	writeJSON(w, http.StatusOK, capabilities)
 }
 
@@ -775,6 +802,10 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, err.Error(), nil, false)
 		return
 	}
+	if request.Workspace.Merge != nil && !s.cfg.Capabilities.SupportsWorkspaceMerge {
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "workspace merges are not supported", nil, false)
+		return
+	}
 	if request.AgentConfiguration == nil && s.cfg.Capabilities.SupportsAgentSessionConfiguration {
 		writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime is waiting for a controller that supports Agent session configuration", nil, true)
 		return
@@ -788,22 +819,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	r, span := s.traceOperation(r, request.Metadata, "session.create")
 	defer span.End()
-	profileDigest, err := harnessv2.CanonicalProfileDigest(request.Profile)
-	if err != nil || profileDigest != s.cfg.Fence.RuntimeProfileDigest || request.Metadata.Fence.RuntimeProfileDigest != profileDigest {
-		writeError(w, http.StatusGone, harnessv2.ErrorCodeStaleFence, "runtime profile does not match this supervisor instance", nil, false)
-		return
-	}
-	if request.Profile.ProviderKind != s.cfg.Provider.Kind || request.Profile.Model != s.cfg.Provider.Model {
-		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "requested provider profile is not available in this image", nil, false)
-		return
-	}
-	if request.MCPConfiguration.ApprovalPolicy.NeedsRuntimeApprovals(request.MCPConfiguration.ToolPolicy) &&
-		!s.cfg.Capabilities.Provider.SupportsBrokeredToolApprovals {
-		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "provider does not support controller-owned brokered tool approvals", nil, false)
-		return
-	}
-	if request.MCPConfiguration.NativePermissions == harnessv2.NativePermissionsAsk && !s.cfg.Capabilities.Provider.SupportsNativePermissionAsk {
-		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "provider cannot launch a session that asks before each native tool", nil, false)
+	if handled := s.rejectUnsupportedSessionProfile(w, request); handled {
 		return
 	}
 	expected := s.expectedFence(request.Metadata.Fence.RuntimeSessionUID, request.Metadata.Fence.RuntimeSessionGeneration)
@@ -812,86 +828,10 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.Lock()
-	if existing := s.sessions[request.RuntimeSessionID]; existing != nil {
-		classification, classifyErr := harnessv2.ClassifyOperation(expected, request.Metadata, sessionOperationPtrLocked(existing, request.Metadata.OperationID, now), true, now)
-		if classifyErr != nil {
-			s.mu.Unlock()
-			writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, classifyErr.Error(), nil, false)
-			return
-		}
-		if classification.Class == harnessv2.RequestClassificationDuplicate && !existing.creating {
-			replay := existing.nativeInstallUnresolved
-			if replay == nil {
-				replay = existing.createCleanupUnproven
-			}
-			if replay != nil {
-				s.mu.Unlock()
-				writeError(w, replay.statusCode, replay.code, replay.message, nil, replay.retryable)
-				return
-			}
-			response := harnessv2.CreateRuntimeSessionResponse{Protocol: harnessv2.ProtocolVersion, Classification: classification, Session: existing.descriptor}
-			s.mu.Unlock()
-			writeJSON(w, http.StatusOK, response)
-			return
-		}
-		existingState, existingCreating := existing.descriptor.State, existing.creating
-		s.mu.Unlock()
-		slog.Info("ACP runtime session create rejected by replay classification",
-			"runtimeSessionID", request.RuntimeSessionID, "operationID", request.Metadata.OperationID,
-			"classification", classification.Class, "existingPhase", classification.Phase,
-			"sessionState", existingState, "creating", existingCreating)
-		writeClassificationError(w, classification)
+	state, uid, gid := s.admitSessionCreate(w, request, expected, now)
+	if state == nil {
 		return
 	}
-	if handled := s.rejectTombstonedSessionCreateLocked(w, request.Metadata, expected, now); handled {
-		return
-	}
-	if !s.drain.AcceptingNewSessions || s.lifecycle != harnessv2.SupervisorLifecycleReady {
-		s.mu.Unlock()
-		writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is not accepting new sessions", nil, true)
-		return
-	}
-	if len(s.sessions) >= int(s.cfg.Capabilities.Limits.MaxResidentSessions) {
-		s.mu.Unlock()
-		writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is at resident-session capacity", nil, true)
-		return
-	}
-	uid, gid, err := s.cfg.UIDAllocator.AllocateAboveReserve(sessionIdentityExhaustionReserve)
-	if err != nil {
-		s.drain.AcceptingNewSessions = false
-		s.mu.Unlock()
-		if errors.Is(err, acp.ErrUIDReserveReached) || errors.Is(err, acp.ErrUIDRangeExhausted) {
-			writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is rotating before session identity exhaustion", nil, true)
-			return
-		}
-		writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "runtime session identity allocation failed", nil, true)
-		return
-	}
-	state := &sessionState{
-		id:                     request.RuntimeSessionID,
-		creating:               true,
-		supportsNativeSessions: s.cfg.Capabilities.SupportsNativeSessions,
-		descriptor: harnessv2.RuntimeSessionDescriptor{
-			RuntimeSessionID: request.RuntimeSessionID, RuntimeSessionUID: request.Metadata.Fence.RuntimeSessionUID,
-			Generation: request.Metadata.Fence.RuntimeSessionGeneration, RuntimeInstanceID: s.cfg.Fence.RuntimeInstanceID,
-			SupervisorBootID: s.cfg.Fence.SupervisorBootID, RuntimeProfileDigest: s.cfg.Fence.RuntimeProfileDigest,
-			State: harnessv2.RuntimeSessionStateCreating, WorkspaceBaseline: request.Workspace.Baseline,
-			CreatedAt: now, LastTransitionAt: now,
-		},
-		operations:         make(map[harnessv2.OperationID]harnessv2.OperationRecord),
-		operationRetention: make(map[harnessv2.OperationID]time.Time),
-		operationReplays:   make(map[harnessv2.OperationID]*operationReplay),
-		permissions:        make(map[harnessv2.PermissionRequestID]permissionState),
-		deltas:             make(map[harnessv2.WorkspaceDeltaID]harnessv2.CreateWorkspaceDeltaResponse),
-	}
-	delete(s.failedCreates, request.Metadata.Fence.RuntimeSessionUID)
-	recordSessionOperationLocked(state, request.Metadata, harnessv2.OperationPhaseRecorded, "", now)
-	s.sessions[request.RuntimeSessionID] = state
-	if s.sessionIdentityCapacity().RotationRequired() {
-		s.drain.AcceptingNewSessions = false
-	}
-	s.mu.Unlock()
 
 	timings := newSessionStartTimings()
 	runtimeSession, descriptor, paths, baseline, providerProxy, mcpProxy, diagnosticFilter, createErr := s.createSession(r.Context(), request, now, uid, gid, timings)
@@ -910,33 +850,15 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, harnessv2.ErrorCodeCleanupUnproven, createCleanupUnprovenMessage, nil, false)
 			return
 		}
-		statusCode := http.StatusInternalServerError
-		code := harnessv2.ErrorCodeSessionPoisoned
-		retryable := true
-		message := safeError(createErr)
+		failure, replayable := classifyFailedSessionCreate(request.Metadata, createErr)
 		var replay *failedCreateReplay
-		if isSessionCreationResumeLost(createErr) {
-			statusCode = http.StatusConflict
-			code = harnessv2.ErrorCodeWorkspaceResumeLost
-			retryable = false
-			replay = &failedCreateReplay{
-				operationID: request.Metadata.OperationID, requestDigest: request.Metadata.RequestDigest,
-				statusCode: statusCode, code: code, message: message, retryable: retryable,
-			}
-		} else if rejection, rejected := sessionCreationRejection(createErr); rejected {
-			statusCode = http.StatusBadRequest
-			code = harnessv2.ErrorCodeInvalidRequest
-			retryable = false
-			message = rejection
-			replay = &failedCreateReplay{
-				operationID: request.Metadata.OperationID, requestDigest: request.Metadata.RequestDigest,
-				statusCode: statusCode, code: code, message: message, retryable: retryable,
-			}
+		if replayable {
+			replay = &failure
 		}
 		s.mu.Lock()
 		s.tombstoneFailedCreateLocked(request.RuntimeSessionID, request.Metadata, now, replay)
 		s.mu.Unlock()
-		writeError(w, statusCode, code, message, nil, retryable)
+		writeError(w, failure.statusCode, failure.code, failure.message, nil, failure.retryable)
 		return
 	}
 	s.mu.Lock()
@@ -950,6 +872,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	state.workspaceRelativeRoot = strings.TrimSpace(request.Workspace.RelativeRoot)
 	state.providerProxy = providerProxy
 	state.mcpProxy = mcpProxy
+	providerProxy.redactUpstreamDetailWith(s.sessionCredentialRedactor(state))
 	state.profile = request.Profile
 	if request.AgentConfiguration == nil {
 		state.agentConfiguration.MaxTurns = defaultProviderProxyMaxTurns
@@ -976,6 +899,147 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) rejectUnsupportedSessionProfile(w http.ResponseWriter, request harnessv2.CreateRuntimeSessionRequest) bool {
+	profileDigest, err := harnessv2.CanonicalProfileDigest(request.Profile)
+	if err != nil || profileDigest != s.cfg.Fence.RuntimeProfileDigest || request.Metadata.Fence.RuntimeProfileDigest != profileDigest {
+		writeError(w, http.StatusGone, harnessv2.ErrorCodeStaleFence, "runtime profile does not match this supervisor instance", nil, false)
+		return true
+	}
+	if request.Profile.ProviderKind != s.cfg.Provider.Kind || request.Profile.Model != s.cfg.Provider.Model {
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "requested provider profile is not available in this image", nil, false)
+		return true
+	}
+	if request.MCPConfiguration.ApprovalPolicy.NeedsRuntimeApprovals(request.MCPConfiguration.ToolPolicy) &&
+		!s.cfg.Capabilities.Provider.SupportsBrokeredToolApprovals {
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "provider does not support controller-owned brokered tool approvals", nil, false)
+		return true
+	}
+	if request.MCPConfiguration.NativePermissions == harnessv2.NativePermissionsAsk && !s.cfg.Capabilities.Provider.SupportsNativePermissionAsk {
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "provider cannot launch a session that asks before each native tool", nil, false)
+		return true
+	}
+	if err := s.validateProviderHostedToolPolicy(request.MCPConfiguration.ToolPolicy); err != nil {
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, err.Error(), nil, false)
+		return true
+	}
+	return false
+}
+
+func (s *Server) admitSessionCreate(
+	w http.ResponseWriter,
+	request harnessv2.CreateRuntimeSessionRequest,
+	expected harnessv2.Fence,
+	now time.Time,
+) (*sessionState, int, int) {
+	s.mu.Lock()
+	if existing := s.sessions[request.RuntimeSessionID]; existing != nil {
+		classification, classifyErr := harnessv2.ClassifyOperation(expected, request.Metadata, sessionOperationPtrLocked(existing, request.Metadata.OperationID, now), true, now)
+		if classifyErr != nil {
+			s.mu.Unlock()
+			writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, classifyErr.Error(), nil, false)
+			return nil, 0, 0
+		}
+		if classification.Class == harnessv2.RequestClassificationDuplicate && !existing.creating {
+			replay := existing.nativeInstallUnresolved
+			if replay == nil {
+				replay = existing.createCleanupUnproven
+			}
+			if replay != nil {
+				s.mu.Unlock()
+				writeError(w, replay.statusCode, replay.code, replay.message, nil, replay.retryable)
+				return nil, 0, 0
+			}
+			response := harnessv2.CreateRuntimeSessionResponse{Protocol: harnessv2.ProtocolVersion, Classification: classification, Session: existing.descriptor}
+			s.mu.Unlock()
+			writeJSON(w, http.StatusOK, response)
+			return nil, 0, 0
+		}
+		existingState, existingCreating := existing.descriptor.State, existing.creating
+		s.mu.Unlock()
+		slog.Info("ACP runtime session create rejected by replay classification",
+			"runtimeSessionID", request.RuntimeSessionID, "operationID", request.Metadata.OperationID,
+			"classification", classification.Class, "existingPhase", classification.Phase,
+			"sessionState", existingState, "creating", existingCreating)
+		writeClassificationError(w, classification)
+		return nil, 0, 0
+	}
+	if handled := s.rejectTombstonedSessionCreateLocked(w, request.Metadata, expected, now); handled {
+		return nil, 0, 0
+	}
+	if !s.drain.AcceptingNewSessions || s.lifecycle != harnessv2.SupervisorLifecycleReady {
+		s.mu.Unlock()
+		writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is not accepting new sessions", nil, true)
+		return nil, 0, 0
+	}
+	if len(s.sessions) >= int(s.cfg.Capabilities.Limits.MaxResidentSessions) {
+		s.mu.Unlock()
+		writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is at resident-session capacity", nil, true)
+		return nil, 0, 0
+	}
+	uid, gid, err := s.cfg.UIDAllocator.AllocateAboveReserve(sessionIdentityExhaustionReserve)
+	if err != nil {
+		s.drain.AcceptingNewSessions = false
+		s.mu.Unlock()
+		if errors.Is(err, acp.ErrUIDReserveReached) || errors.Is(err, acp.ErrUIDRangeExhausted) {
+			writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is rotating before session identity exhaustion", nil, true)
+			return nil, 0, 0
+		}
+		writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "runtime session identity allocation failed", nil, true)
+		return nil, 0, 0
+	}
+	state := s.newCreatingSessionState(request, now)
+	delete(s.failedCreates, request.Metadata.Fence.RuntimeSessionUID)
+	recordSessionOperationLocked(state, request.Metadata, harnessv2.OperationPhaseRecorded, "", now)
+	s.sessions[request.RuntimeSessionID] = state
+	if s.sessionIdentityCapacity().RotationRequired() {
+		s.drain.AcceptingNewSessions = false
+	}
+	s.mu.Unlock()
+	return state, uid, gid
+}
+
+func (s *Server) newCreatingSessionState(request harnessv2.CreateRuntimeSessionRequest, now time.Time) *sessionState {
+	return &sessionState{
+		id:                     request.RuntimeSessionID,
+		creating:               true,
+		supportsNativeSessions: s.cfg.Capabilities.SupportsNativeSessions,
+		descriptor: harnessv2.RuntimeSessionDescriptor{
+			RuntimeSessionID: request.RuntimeSessionID, RuntimeSessionUID: request.Metadata.Fence.RuntimeSessionUID,
+			Generation: request.Metadata.Fence.RuntimeSessionGeneration, RuntimeInstanceID: s.cfg.Fence.RuntimeInstanceID,
+			SupervisorBootID: s.cfg.Fence.SupervisorBootID, RuntimeProfileDigest: s.cfg.Fence.RuntimeProfileDigest,
+			State: harnessv2.RuntimeSessionStateCreating, WorkspaceBaseline: request.Workspace.Baseline,
+			CreatedAt: now, LastTransitionAt: now,
+		},
+		operations:         make(map[harnessv2.OperationID]harnessv2.OperationRecord),
+		operationRetention: make(map[harnessv2.OperationID]time.Time),
+		operationReplays:   make(map[harnessv2.OperationID]*operationReplay),
+		permissions:        make(map[harnessv2.PermissionRequestID]permissionState),
+		deltas:             make(map[harnessv2.WorkspaceDeltaID]harnessv2.CreateWorkspaceDeltaResponse),
+	}
+}
+
+func classifyFailedSessionCreate(metadata harnessv2.MutationMetadata, createErr error) (failedCreateReplay, bool) {
+	failure := failedCreateReplay{
+		operationID: metadata.OperationID, requestDigest: metadata.RequestDigest,
+		statusCode: http.StatusInternalServerError, code: harnessv2.ErrorCodeSessionPoisoned,
+		message: safeError(createErr), retryable: true,
+	}
+	if isSessionCreationResumeLost(createErr) {
+		failure.statusCode = http.StatusConflict
+		failure.code = harnessv2.ErrorCodeWorkspaceResumeLost
+		failure.retryable = false
+		return failure, true
+	}
+	if rejection, rejected := sessionCreationRejection(createErr); rejected {
+		failure.statusCode = http.StatusBadRequest
+		failure.code = harnessv2.ErrorCodeInvalidRequest
+		failure.retryable = false
+		failure.message = rejection
+		return failure, true
+	}
+	return failure, false
+}
+
 //nolint:gocyclo // Session creation and its resource cleanup paths form one admission transaction.
 func (s *Server) createSession(
 	ctx context.Context,
@@ -999,151 +1063,44 @@ func (s *Server) createSession(
 	}
 	timings.mark("sessionPaths")
 	cleanup := true
-	nativeJournalDir := ""
-	ownsNativeJournal := false
+	journal := nativeInstallJournal{}
 	defer func() {
 		if !cleanup {
 			return
 		}
 		paths.ReleaseWorkspaceIdentity()
-		if nativeJournalDir == "" {
+		if journal.dir == "" {
 			_ = os.RemoveAll(paths.Root)
 			return
 		}
-		if cleanupErr := cleanupFailedNativeCreate(paths, nativeJournalDir, ownsNativeJournal); cleanupErr != nil {
+		if cleanupErr := cleanupFailedNativeCreate(paths, journal.dir, journal.owned); cleanupErr != nil {
 			resultPaths = paths
 			resultErr = sessionCreationFailed("native create filesystem cleanup", &createCleanupUnprovenError{Err: errors.Join(resultErr, cleanupErr)})
 		}
 	}()
-	materialize := true
-	resumedFromCheckpoint := false
 	sessionComponent := s.cfg.DurableWorkspaceKey
 	if sessionComponent == "" {
 		sessionComponent = string(request.Metadata.Fence.RuntimeSessionUID)
 	}
-	if request.Workspace.ExpectDurableResume && s.cfg.DurableWorkspaceDir == "" {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationResumeLost(
-			errors.New("controller expects a committed durable checkpoint, but this runtime has no durable workspace root"))
+	resumedFromCheckpoint, err := s.attachDurableWorkspace(request, sessionComponent, &paths)
+	if err != nil {
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, err
 	}
 	if s.cfg.DurableWorkspaceDir != "" {
-		sessionIdentityHighWater := s.cfg.UIDAllocator.Capacity() - s.cfg.UIDAllocator.Remaining()
-		workspaceDir, committed, durableErr := acp.PrepareDurableSessionWorkspace(
-			s.cfg.DurableWorkspaceDir, sessionComponent, sessionIdentityHighWater,
-		)
-		if durableErr != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil,
-				durableWorkspacePreparationFailed(request.Workspace.ExpectDurableResume, durableErr)
-		}
-		if request.Workspace.ExpectDurableResume && committed == nil {
-			transition, transitionErr := acp.DurableWorkspaceTransitionTarget(s.cfg.DurableWorkspaceDir, sessionComponent)
-			if transitionErr != nil {
-				return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("durable workspace transition record", transitionErr)
-			}
-			if transition == nil || !acp.SameDurableWorkspaceIdentity(
-				acp.StableDurableWorkspaceIdentity(transition.RepositoryIdentity, transition.Revision),
-				acp.StableDurableWorkspaceIdentity(request.Workspace.Baseline.RepositoryIdentity, request.Workspace.Baseline.Revision),
-			) {
-				return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationResumeLost(
-					errors.New("controller expects a committed durable checkpoint for this session, but none exists on the durable volume"))
-			}
-			if transition.SessionGeneration < request.Workspace.ExpectDurableResumeMinGeneration {
-				return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationResumeLost(
-					fmt.Errorf(
-						"authorized durable transition records session generation %d, older than the controller's floor %d; a stale snapshot restore is refused",
-						transition.SessionGeneration, request.Workspace.ExpectDurableResumeMinGeneration))
-			}
-		}
-		paths.Workspace = workspaceDir
-		if committed != nil {
-			if request.Workspace.ExpectDurableResume &&
-				committed.SessionGeneration < request.Workspace.ExpectDurableResumeMinGeneration {
-				return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationResumeLost(
-					fmt.Errorf(
-						"committed durable checkpoint records session generation %d, older than the controller's floor %d; a stale snapshot restore is refused",
-						committed.SessionGeneration, request.Workspace.ExpectDurableResumeMinGeneration))
-			}
-			if acp.SameDurableWorkspaceIdentity(
-				acp.StableDurableWorkspaceIdentity(committed.RepositoryIdentity, committed.Revision),
-				acp.StableDurableWorkspaceIdentity(request.Workspace.Baseline.RepositoryIdentity, request.Workspace.Baseline.Revision),
-			) {
-				if err := acp.ReclaimSessionOwnership(paths.Workspace); err != nil {
-					return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("durable workspace ownership reclaim", err)
-				}
-				materialize = false
-				resumedFromCheckpoint = true
-			} else {
-				if request.Workspace.ExpectDurableResume {
-					if !durableResumeTransitionAuthorized(
-						committed.RepositoryIdentity, committed.Revision, request.Workspace.ExpectDurableResumeFrom,
-					) {
-						return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationResumeLost(
-							errors.New("committed durable checkpoint binds a different repository identity than the resumed lineage; refusing to wipe it"))
-					}
-				}
-				if err := acp.MarkDurableWorkspaceTransitionAuthorized(
-					s.cfg.DurableWorkspaceDir, sessionComponent,
-					acp.DurableWorkspaceBinding{
-						RepositoryIdentity: request.Workspace.Baseline.RepositoryIdentity,
-						Revision:           request.Workspace.Baseline.Revision,
-						SessionIdentityHighWater: s.cfg.UIDAllocator.Capacity() -
-							s.cfg.UIDAllocator.Remaining(),
-						SessionGeneration: request.Metadata.Fence.RuntimeSessionGeneration,
-					},
-				); err != nil {
-					return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("durable workspace transition staging", err)
-				}
-				if err := acp.WipeDurableSessionWorkspace(s.cfg.DurableWorkspaceDir, sessionComponent); err != nil {
-					return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("durable workspace transition", err)
-				}
-				if workspaceDir, _, durableErr = acp.PrepareDurableSessionWorkspace(
-					s.cfg.DurableWorkspaceDir, sessionComponent, sessionIdentityHighWater,
-				); durableErr != nil {
-					return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil,
-						durableWorkspacePreparationFailed(request.Workspace.ExpectDurableResume, durableErr)
-				}
-				paths.Workspace = workspaceDir
-			}
-		}
 		timings.mark("durableWorkspace")
 	}
-	if materialize {
-		if err := s.cfg.WorkspaceMaterializer.Materialize(ctx, request, paths.Workspace); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("workspace materialization", err)
+	if request.Workspace.Merge != nil && resumedFromCheckpoint {
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationRejected(errors.New("base merge requires fresh workspace materialization"))
+	}
+	if !resumedFromCheckpoint {
+		if err := s.materializeSessionWorkspace(ctx, request, paths.Workspace); err != nil {
+			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, err
 		}
 		timings.mark("workspaceMaterialization")
 	}
-	var baseline *workspacedelta.Snapshot
-	readOnly := request.Workspace.Intent == harnessv2.WorkspaceIntentRead
-	if resumedFromCheckpoint {
-		baselineDir := filepath.Join(paths.Root, "baseline-reconstruction")
-		if err = os.MkdirAll(baselineDir, 0o700); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("baseline reconstruction root", err)
-		}
-		if err = s.cfg.WorkspaceMaterializer.Materialize(ctx, request, baselineDir); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("baseline reconstruction materialization", err)
-		}
-		if readOnly {
-			if err = acp.PrepareReadOnlyWorkspaceModes(baselineDir); err != nil {
-				return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("baseline reconstruction read-only modes", err)
-			}
-		}
-		baseline, err = workspacedelta.CaptureContext(ctx, baselineDir, s.baselineCaptureOptions())
-		if err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("baseline reconstruction capture", err)
-		}
-		if err = os.RemoveAll(baselineDir); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("baseline reconstruction cleanup", err)
-		}
-	} else {
-		if readOnly {
-			if err = acp.PrepareReadOnlyWorkspaceModes(paths.Workspace); err != nil {
-				return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("workspace read-only modes", err)
-			}
-		}
-		baseline, err = workspacedelta.CaptureContext(ctx, paths.Workspace, s.baselineCaptureOptions())
-		if err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("workspace baseline capture", err)
-		}
+	baseline, err := s.captureSessionBaseline(ctx, request, paths, resumedFromCheckpoint)
+	if err != nil {
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, err
 	}
 	timings.mark("baselineCapture")
 	if s.cfg.Provider.ValidateWorkspace != nil {
@@ -1184,22 +1141,10 @@ func (s *Server) createSession(
 		}
 	}()
 	timings.mark("proxySetup")
-	projection := ProviderSessionProjection{}
-	if s.cfg.Provider.ProjectSession != nil {
-		projection, err = s.cfg.Provider.ProjectSession(request, paths, proxyBinding)
-		if err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("provider session projection", err)
-		}
+	projection, envValues, err := s.projectProviderSession(request, paths, proxyBinding)
+	if err != nil {
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, err
 	}
-	envValues := cloneStringMap(s.cfg.Provider.Environment)
-	if s.cfg.Provider.EnvironmentForSession != nil {
-		values, envErr := s.cfg.Provider.EnvironmentForSession(request, paths, proxyBinding)
-		if envErr != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("provider environment setup", envErr)
-		}
-		maps.Copy(envValues, values)
-	}
-	maps.Copy(envValues, projection.Environment)
 	if err := writeToolboxLoginProfile(paths.Home, s.cfg.Toolboxes); err != nil {
 		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("toolbox login profile", err)
 	}
@@ -1214,50 +1159,19 @@ func (s *Server) createSession(
 	timings.mark("providerConfiguration")
 	resumeSessionID := ""
 	if request.NativeRestore != nil {
-		snapshot := request.NativeRestore.Snapshot
-		if !s.cfg.Capabilities.SupportsNativeSessions || s.cfg.Provider.Kind != providerKindCodex || snapshot.ProviderVersion != acp.CodexCLIVersion {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("native session compatibility", fmt.Errorf("native session requires the pinned Codex provider"))
+		retainFiles, err := s.restoreNativeSession(ctx, request.NativeRestore.Snapshot, paths, pathID, &journal)
+		if retainFiles {
+			cleanup = false
+			return nil, harnessv2.RuntimeSessionDescriptor{}, paths, nil, nil, nil, nil, err
 		}
-		summary, inspectErr := codexstate.Inspect(ctx, snapshot.Data, s.cfg.Capabilities.Limits.EffectiveMaxNativeSessionBytes())
-		if inspectErr != nil || summary.ThreadID != snapshot.ProviderSessionID || summary.DataDigest != snapshot.DataDigest {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("native session validation", fmt.Errorf("native bundle does not match restore metadata"))
+		if err != nil {
+			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, err
 		}
-		nativeJournalDir = filepath.Join(s.cfg.SessionBaseDir, ".native-install", pathID)
-		_, journalErr := os.Lstat(nativeJournalDir)
-		if journalErr != nil && !errors.Is(journalErr, os.ErrNotExist) {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("native session journal inspection", journalErr)
-		}
-		ownsNativeJournal = errors.Is(journalErr, os.ErrNotExist)
-		if _, installErr := codexstate.Install(ctx, snapshot.Data, filepath.Join(paths.Home, ".codex"), paths.Workspace, nativeJournalDir, s.cfg.Capabilities.Limits.EffectiveMaxNativeSessionBytes()); installErr != nil {
-			if isNativeInstallUnknown(installErr) {
-				cleanup = false
-				return nil, harnessv2.RuntimeSessionDescriptor{}, paths, nil, nil, nil, nil, sessionCreationFailed("native session installation", installErr)
-			}
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("native session installation", installErr)
-		}
-		resumeSessionID = snapshot.ProviderSessionID
+		resumeSessionID = request.NativeRestore.Snapshot.ProviderSessionID
 		timings.mark("nativeRestore")
 	}
-	if err := recordSessionWorkspaceIdentity(&paths); err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("workspace identity", err)
-	}
-	if err := finalizeSessionOwnership(paths.Root, uid, gid); err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("ownership finalization", err)
-	}
-	if projection.Instructions != nil {
-		if err := acp.ProjectInstructions(paths, *projection.Instructions, gid); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("protected instruction projection", err)
-		}
-	}
-	if s.cfg.DurableWorkspaceDir != "" {
-		if err := finalizeSessionOwnership(paths.Workspace, uid, gid); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("durable workspace ownership finalization", err)
-		}
-	}
-	if readOnly {
-		if err := acp.ProtectReadOnlySessionWorkspace(paths, uid, gid); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("read-only workspace protection", err)
-		}
+	if err := s.secureSessionTree(&paths, projection.Instructions, request.Workspace.Intent, uid, gid); err != nil {
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, err
 	}
 	environment, err := acp.BuildChildEnvironment(paths, acp.EnvironmentConfig{
 		PATH: harnessv2.RuntimeToolboxChildPath(acp.DefaultChildPath, s.cfg.Toolboxes), Values: envValues,
@@ -1328,26 +1242,13 @@ func (s *Server) createSession(
 	timings.recordAdapter(runtimeSession.StartupTimings())
 	relaunched = runtimeSession
 	if s.cfg.DurableWorkspaceDir != "" {
-		if commitErr := acp.CommitDurableSessionWorkspace(
-			s.cfg.DurableWorkspaceDir,
-			sessionComponent,
-			acp.DurableWorkspaceBinding{
-				RepositoryIdentity: request.Workspace.Baseline.RepositoryIdentity,
-				Revision:           request.Workspace.Baseline.Revision,
-				SessionIdentityHighWater: s.cfg.UIDAllocator.Capacity() -
-					s.cfg.UIDAllocator.Remaining(),
-				SessionGeneration: request.Metadata.Fence.RuntimeSessionGeneration,
-			},
-		); commitErr != nil {
-			cleanupResult, deleteErr := runtimeSession.Delete(ctx)
-			if deleteErr != nil || !cleanupResult.Proven {
-				if request.NativeRestore != nil {
-					cleanup = false
-					return runtimeSession, harnessv2.RuntimeSessionDescriptor{}, paths, nil, nil, nil, nil, sessionCreationFailed("durable workspace commit", &createCleanupUnprovenError{Err: errors.Join(commitErr, deleteErr)})
-				}
-				s.poisonPool("durable_commit_session_cleanup_unproven")
-			}
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("durable workspace commit", commitErr)
+		retainFiles, err := s.commitDurableWorkspace(ctx, request, sessionComponent, runtimeSession)
+		if retainFiles {
+			cleanup = false
+			return runtimeSession, harnessv2.RuntimeSessionDescriptor{}, paths, nil, nil, nil, nil, err
+		}
+		if err != nil {
+			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, err
 		}
 		timings.mark("durableCommit")
 	}
@@ -1371,6 +1272,305 @@ func (s *Server) createSession(
 		descriptor.NativeRestoration = &harnessv2.NativeSessionRestoration{DataDigest: request.NativeRestore.Snapshot.DataDigest, ProviderSessionID: resumeSessionID, Loaded: true}
 	}
 	return runtimeSession, descriptor, paths, baseline, providerProxy, mcpProxy, projection.AgentDiagnosticFilter, nil
+}
+
+func (s *Server) attachDurableWorkspace(
+	request harnessv2.CreateRuntimeSessionRequest,
+	sessionComponent string,
+	paths *acp.SessionPaths,
+) (bool, error) {
+	if request.Workspace.ExpectDurableResume && s.cfg.DurableWorkspaceDir == "" {
+		return false, sessionCreationResumeLost(
+			errors.New("controller expects a committed durable checkpoint, but this runtime has no durable workspace root"))
+	}
+	if s.cfg.DurableWorkspaceDir == "" {
+		return false, nil
+	}
+	sessionIdentityHighWater := s.cfg.UIDAllocator.Capacity() - s.cfg.UIDAllocator.Remaining()
+	workspaceDir, committed, durableErr := acp.PrepareDurableSessionWorkspace(
+		s.cfg.DurableWorkspaceDir, sessionComponent, sessionIdentityHighWater,
+	)
+	if durableErr != nil {
+		return false, durableWorkspacePreparationFailed(request.Workspace.ExpectDurableResume, durableErr)
+	}
+	if request.Workspace.ExpectDurableResume && committed == nil {
+		if err := s.verifyAuthorizedDurableTransition(request, sessionComponent); err != nil {
+			return false, err
+		}
+	}
+	paths.Workspace = workspaceDir
+	if committed != nil {
+		if request.Workspace.ExpectDurableResume &&
+			committed.SessionGeneration < request.Workspace.ExpectDurableResumeMinGeneration {
+			return false, sessionCreationResumeLost(
+				fmt.Errorf(
+					"committed durable checkpoint records session generation %d, older than the controller's floor %d; a stale snapshot restore is refused",
+					committed.SessionGeneration, request.Workspace.ExpectDurableResumeMinGeneration))
+		}
+		if acp.SameDurableWorkspaceIdentity(
+			acp.StableDurableWorkspaceIdentity(committed.RepositoryIdentity, committed.Revision),
+			acp.StableDurableWorkspaceIdentity(request.Workspace.Baseline.RepositoryIdentity, request.Workspace.Baseline.Revision),
+		) {
+			if err := acp.ReclaimSessionOwnership(paths.Workspace); err != nil {
+				return false, sessionCreationFailed("durable workspace ownership reclaim", err)
+			}
+			return true, nil
+		}
+		if request.Workspace.ExpectDurableResume {
+			if !durableResumeTransitionAuthorized(
+				committed.RepositoryIdentity, committed.Revision, request.Workspace.ExpectDurableResumeFrom,
+			) {
+				return false, sessionCreationResumeLost(
+					errors.New("committed durable checkpoint binds a different repository identity than the resumed lineage; refusing to wipe it"))
+			}
+		}
+		workspaceDir, err := s.replaceDurableWorkspace(request, sessionComponent, sessionIdentityHighWater)
+		if err != nil {
+			return false, err
+		}
+		paths.Workspace = workspaceDir
+	}
+	return false, nil
+}
+
+func (s *Server) verifyAuthorizedDurableTransition(request harnessv2.CreateRuntimeSessionRequest, sessionComponent string) error {
+	transition, transitionErr := acp.DurableWorkspaceTransitionTarget(s.cfg.DurableWorkspaceDir, sessionComponent)
+	if transitionErr != nil {
+		return sessionCreationFailed("durable workspace transition record", transitionErr)
+	}
+	if transition == nil || !acp.SameDurableWorkspaceIdentity(
+		acp.StableDurableWorkspaceIdentity(transition.RepositoryIdentity, transition.Revision),
+		acp.StableDurableWorkspaceIdentity(request.Workspace.Baseline.RepositoryIdentity, request.Workspace.Baseline.Revision),
+	) {
+		return sessionCreationResumeLost(
+			errors.New("controller expects a committed durable checkpoint for this session, but none exists on the durable volume"))
+	}
+	if transition.SessionGeneration < request.Workspace.ExpectDurableResumeMinGeneration {
+		return sessionCreationResumeLost(
+			fmt.Errorf(
+				"authorized durable transition records session generation %d, older than the controller's floor %d; a stale snapshot restore is refused",
+				transition.SessionGeneration, request.Workspace.ExpectDurableResumeMinGeneration))
+	}
+	return nil
+}
+
+func (s *Server) replaceDurableWorkspace(
+	request harnessv2.CreateRuntimeSessionRequest,
+	sessionComponent string,
+	sessionIdentityHighWater int,
+) (string, error) {
+	if err := acp.MarkDurableWorkspaceTransitionAuthorized(
+		s.cfg.DurableWorkspaceDir, sessionComponent,
+		s.durableWorkspaceBinding(request),
+	); err != nil {
+		return "", sessionCreationFailed("durable workspace transition staging", err)
+	}
+	if err := acp.WipeDurableSessionWorkspace(s.cfg.DurableWorkspaceDir, sessionComponent); err != nil {
+		return "", sessionCreationFailed("durable workspace transition", err)
+	}
+	workspaceDir, _, durableErr := acp.PrepareDurableSessionWorkspace(
+		s.cfg.DurableWorkspaceDir, sessionComponent, sessionIdentityHighWater,
+	)
+	if durableErr != nil {
+		return "", durableWorkspacePreparationFailed(request.Workspace.ExpectDurableResume, durableErr)
+	}
+	return workspaceDir, nil
+}
+
+func (s *Server) durableWorkspaceBinding(request harnessv2.CreateRuntimeSessionRequest) acp.DurableWorkspaceBinding {
+	return acp.DurableWorkspaceBinding{
+		RepositoryIdentity: request.Workspace.Baseline.RepositoryIdentity,
+		Revision:           request.Workspace.Baseline.Revision,
+		SessionIdentityHighWater: s.cfg.UIDAllocator.Capacity() -
+			s.cfg.UIDAllocator.Remaining(),
+		SessionGeneration: request.Metadata.Fence.RuntimeSessionGeneration,
+	}
+}
+
+func (s *Server) materializeSessionWorkspace(ctx context.Context, request harnessv2.CreateRuntimeSessionRequest, workspace string) error {
+	materialization := request
+	if merge := request.Workspace.Merge; merge != nil {
+		materialization.Workspace.Merge = nil
+		materialization.Workspace.Baseline.MergeRevision = ""
+		materialization.Workspace.Baseline.Artifact = &merge.Artifact
+		materialization.WorkspaceArtifactAuthorization = request.MergeArtifactAuthorization
+		materialization.MergeArtifactAuthorization = nil
+	}
+	if err := s.cfg.WorkspaceMaterializer.Materialize(ctx, materialization, workspace); err != nil {
+		return sessionCreationFailed("workspace materialization", err)
+	}
+	return nil
+}
+
+func (s *Server) captureSessionBaseline(
+	ctx context.Context,
+	request harnessv2.CreateRuntimeSessionRequest,
+	paths acp.SessionPaths,
+	resumedFromCheckpoint bool,
+) (*workspacedelta.Snapshot, error) {
+	var baseline *workspacedelta.Snapshot
+	var err error
+	if resumedFromCheckpoint || request.Workspace.Merge != nil {
+		baseline, err = s.reconstructSessionBaseline(ctx, request, paths.Root)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if request.Workspace.Intent == harnessv2.WorkspaceIntentRead {
+			if err = acp.PrepareReadOnlyWorkspaceModes(paths.Workspace); err != nil {
+				return nil, sessionCreationFailed("workspace read-only modes", err)
+			}
+		}
+		baseline, err = workspacedelta.CaptureContext(ctx, paths.Workspace, s.baselineCaptureOptions())
+		if err != nil {
+			return nil, sessionCreationFailed("workspace baseline capture", err)
+		}
+	}
+	if merge := request.Workspace.Merge; merge != nil {
+		if err = baseline.CaptureMerge(ctx, paths.Workspace, merge.Conflicts); err != nil {
+			return nil, mergeCaptureFailure(ctx, err)
+		}
+	}
+	return baseline, nil
+}
+
+func (s *Server) reconstructSessionBaseline(
+	ctx context.Context,
+	request harnessv2.CreateRuntimeSessionRequest,
+	sessionRoot string,
+) (*workspacedelta.Snapshot, error) {
+	baselineDir := filepath.Join(sessionRoot, "baseline-reconstruction")
+	if err := os.MkdirAll(baselineDir, 0o700); err != nil {
+		return nil, sessionCreationFailed("baseline reconstruction root", err)
+	}
+	if err := s.cfg.WorkspaceMaterializer.Materialize(ctx, request, baselineDir); err != nil {
+		return nil, sessionCreationFailed("baseline reconstruction materialization", err)
+	}
+	if request.Workspace.Intent == harnessv2.WorkspaceIntentRead {
+		if err := acp.PrepareReadOnlyWorkspaceModes(baselineDir); err != nil {
+			return nil, sessionCreationFailed("baseline reconstruction read-only modes", err)
+		}
+	}
+	baseline, err := workspacedelta.CaptureContext(ctx, baselineDir, s.baselineCaptureOptions())
+	if err != nil {
+		return nil, sessionCreationFailed("baseline reconstruction capture", err)
+	}
+	if err := os.RemoveAll(baselineDir); err != nil {
+		return nil, sessionCreationFailed("baseline reconstruction cleanup", err)
+	}
+	return baseline, nil
+}
+
+func (s *Server) projectProviderSession(
+	request harnessv2.CreateRuntimeSessionRequest,
+	paths acp.SessionPaths,
+	proxyBinding ProviderProxyBinding,
+) (ProviderSessionProjection, map[string]string, error) {
+	projection := ProviderSessionProjection{}
+	if s.cfg.Provider.ProjectSession != nil {
+		var err error
+		projection, err = s.cfg.Provider.ProjectSession(request, paths, proxyBinding)
+		if err != nil {
+			return ProviderSessionProjection{}, nil, sessionCreationFailed("provider session projection", err)
+		}
+	}
+	envValues := cloneStringMap(s.cfg.Provider.Environment)
+	if s.cfg.Provider.EnvironmentForSession != nil {
+		values, envErr := s.cfg.Provider.EnvironmentForSession(request, paths, proxyBinding)
+		if envErr != nil {
+			return ProviderSessionProjection{}, nil, sessionCreationFailed("provider environment setup", envErr)
+		}
+		maps.Copy(envValues, values)
+	}
+	maps.Copy(envValues, projection.Environment)
+	return projection, envValues, nil
+}
+
+type nativeInstallJournal struct {
+	dir   string
+	owned bool
+}
+
+func (s *Server) restoreNativeSession(
+	ctx context.Context,
+	snapshot harnessv2.NativeSessionSnapshot,
+	paths acp.SessionPaths,
+	pathID string,
+	journal *nativeInstallJournal,
+) (retainFiles bool, err error) {
+	if !s.cfg.Capabilities.SupportsNativeSessions || s.cfg.Provider.Kind != providerKindCodex || snapshot.ProviderVersion != acp.CodexCLIVersion {
+		return false, sessionCreationFailed("native session compatibility", fmt.Errorf("native session requires the pinned Codex provider"))
+	}
+	summary, inspectErr := codexstate.Inspect(ctx, snapshot.Data, s.cfg.Capabilities.Limits.EffectiveMaxNativeSessionBytes())
+	if inspectErr != nil || summary.ThreadID != snapshot.ProviderSessionID || summary.DataDigest != snapshot.DataDigest {
+		return false, sessionCreationFailed("native session validation", fmt.Errorf("native bundle does not match restore metadata"))
+	}
+	journal.dir = filepath.Join(s.cfg.SessionBaseDir, ".native-install", pathID)
+	_, journalErr := os.Lstat(journal.dir)
+	if journalErr != nil && !errors.Is(journalErr, os.ErrNotExist) {
+		return false, sessionCreationFailed("native session journal inspection", journalErr)
+	}
+	journal.owned = errors.Is(journalErr, os.ErrNotExist)
+	if _, installErr := codexstate.Install(ctx, snapshot.Data, filepath.Join(paths.Home, ".codex"), paths.Workspace, journal.dir, s.cfg.Capabilities.Limits.EffectiveMaxNativeSessionBytes()); installErr != nil {
+		if isNativeInstallUnknown(installErr) {
+			return true, sessionCreationFailed("native session installation", installErr)
+		}
+		return false, sessionCreationFailed("native session installation", installErr)
+	}
+	return false, nil
+}
+
+func (s *Server) secureSessionTree(
+	paths *acp.SessionPaths,
+	instructions *acp.InstructionProjection,
+	intent harnessv2.WorkspaceIntent,
+	uid, gid int,
+) error {
+	if err := recordSessionWorkspaceIdentity(paths); err != nil {
+		return sessionCreationFailed("workspace identity", err)
+	}
+	if err := finalizeSessionOwnership(paths.Root, uid, gid); err != nil {
+		return sessionCreationFailed("ownership finalization", err)
+	}
+	if instructions != nil {
+		if err := acp.ProjectInstructions(*paths, *instructions, gid); err != nil {
+			return sessionCreationFailed("protected instruction projection", err)
+		}
+	}
+	if s.cfg.DurableWorkspaceDir != "" {
+		if err := finalizeSessionOwnership(paths.Workspace, uid, gid); err != nil {
+			return sessionCreationFailed("durable workspace ownership finalization", err)
+		}
+	}
+	if intent == harnessv2.WorkspaceIntentRead {
+		if err := acp.ProtectReadOnlySessionWorkspace(*paths, uid, gid); err != nil {
+			return sessionCreationFailed("read-only workspace protection", err)
+		}
+	}
+	return nil
+}
+
+func (s *Server) commitDurableWorkspace(
+	ctx context.Context,
+	request harnessv2.CreateRuntimeSessionRequest,
+	sessionComponent string,
+	runtimeSession *acp.RuntimeSession,
+) (retainFiles bool, err error) {
+	if commitErr := acp.CommitDurableSessionWorkspace(
+		s.cfg.DurableWorkspaceDir,
+		sessionComponent,
+		s.durableWorkspaceBinding(request),
+	); commitErr != nil {
+		cleanupResult, deleteErr := runtimeSession.Delete(ctx)
+		if deleteErr != nil || !cleanupResult.Proven {
+			if request.NativeRestore != nil {
+				return true, sessionCreationFailed("durable workspace commit", &createCleanupUnprovenError{Err: errors.Join(commitErr, deleteErr)})
+			}
+			s.poisonPool("durable_commit_session_cleanup_unproven")
+		}
+		return false, sessionCreationFailed("durable workspace commit", commitErr)
+	}
+	return false, nil
 }
 
 func (s *Server) authorizeController(w http.ResponseWriter, r *http.Request) bool {
@@ -1503,6 +1703,7 @@ func writeClassificationError(w http.ResponseWriter, classification harnessv2.Cl
 		code = harnessv2.ErrorCodeSettled
 	case harnessv2.RequestClassificationDuplicate:
 		status = http.StatusConflict
+	case harnessv2.RequestClassificationFresh:
 	}
 	if status == 0 {
 		status = http.StatusConflict
@@ -1614,9 +1815,13 @@ func isDrainCleanupState(state *sessionState) bool {
 		return true
 	case harnessv2.RuntimeSessionStateFinalizing:
 		return state.publicationFinalization != nil
-	default:
-		return false
+	case harnessv2.RuntimeSessionStateCreating, harnessv2.RuntimeSessionStatePromptRunning,
+		harnessv2.RuntimeSessionStateValidating, harnessv2.RuntimeSessionStatePreparingPublication,
+		harnessv2.RuntimeSessionStatePublishing, harnessv2.RuntimeSessionStateVerifying,
+		harnessv2.RuntimeSessionStateCancelling, harnessv2.RuntimeSessionStateDeleting,
+		harnessv2.RuntimeSessionStateDeleted:
 	}
+	return false
 }
 
 func (s *Server) cleanupDrainedSession(sessionID harnessv2.RuntimeSessionID, state *sessionState) {

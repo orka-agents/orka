@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"strings"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -20,6 +21,22 @@ func firstInvalidString(message protoreflect.Message) (string, bool) {
 		return true
 	})
 	return path, found
+}
+
+func firstForbiddenString(message protoreflect.Message) (path, problem string, found bool) {
+	walkFields(message, func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		if field.Kind() != protoreflect.StringKind {
+			return true
+		}
+		switch text := value.String(); {
+		case !utf8.ValidString(text):
+			path, problem, found = string(field.FullName()), "is not valid UTF-8", true
+		case strings.IndexByte(text, 0) >= 0:
+			path, problem, found = string(field.FullName()), "contains U+0000", true
+		}
+		return !found
+	})
+	return path, problem, found
 }
 
 func hasUnknownFields(message protoreflect.Message) bool {

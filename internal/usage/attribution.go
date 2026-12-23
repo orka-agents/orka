@@ -72,6 +72,7 @@ func ExecutionEventObservation(event store.ExecutionEvent, attribution store.Usa
 		Provider      string `json:"provider"`
 		Model         string `json:"model"`
 		Scope         string `json:"usageScope"`
+		Source        string `json:"usageSource"`
 		Reported      bool   `json:"usageReported"`
 		Complete      bool   `json:"usageComplete"`
 		JournalKind   string `json:"journalKind"`
@@ -149,6 +150,9 @@ func ExecutionEventObservation(event store.ExecutionEvent, attribution store.Usa
 				observation.InputTokens, observation.OutputTokens = content.Input, content.Output
 				observation.CachedInputTokens, observation.CacheWriteInputTokens = content.Cached, content.CacheWrite
 				observation.Complete = content.Complete
+				if hasProviderAttemptTotals(content.Source, content.Scope, content.Reported, content.Input, content.Output) {
+					observation.Source = store.UsageSourceProvider
+				}
 			}
 		default:
 			return nil, nil
@@ -167,6 +171,10 @@ func ExecutionEventObservation(event store.ExecutionEvent, attribution store.Usa
 		return nil, err
 	}
 	return &store.ExecutionEventUsage{Observation: observation, KeepFirstObservedAt: keepFirstObservedAt}, nil
+}
+
+func hasProviderAttemptTotals(source, scope string, reported bool, input, output *int64) bool {
+	return source == store.UsageSourceProvider && scope == store.UsageScopeAttempt && reported && input != nil && output != nil
 }
 
 func nonzeroUsage(counts ...*int64) bool {

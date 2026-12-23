@@ -83,35 +83,9 @@ func (r *TaskReconciler) ensureACPClassWorkspace(
 	}
 	binding := plan.Workspace
 	name := acpClassWorkspaceName(task, binding)
-	workspace := &workspacev1alpha1.ExecutionWorkspace{}
-	err := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: name}, workspace)
-	if apierrors.IsNotFound(err) {
-		blocked, fenceErr := r.taskBlockedByACPWorkspaceRetentionFence(ctx, task, binding, name, nil)
-		if fenceErr != nil {
-			return "", false, fenceErr
-		}
-		if blocked {
-			return "", false, nil
-		}
-		workspace, err = r.createACPClassWorkspace(ctx, task, binding, plan.PoolName, name)
-		if err != nil {
-			if apierrors.IsAlreadyExists(err) {
-				return "", false, nil
-			}
-			return "", false, err
-		}
-	} else if err != nil {
+	workspace, err := r.obtainACPClassWorkspace(ctx, task, binding, plan.PoolName, name)
+	if err != nil || workspace == nil {
 		return "", false, err
-	}
-	blocked, fenceErr := r.taskBlockedByACPWorkspaceRetentionFence(ctx, task, binding, name, workspace)
-	if fenceErr != nil {
-		return "", false, fenceErr
-	}
-	if blocked {
-		return "", false, nil
-	}
-	if !workspace.DeletionTimestamp.IsZero() || workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredDeleted {
-		return "", false, nil
 	}
 	if err := verifyACPClassWorkspace(workspace, task, binding, plan.PoolName); err != nil {
 		if queueACPClassWorkspaceBehindPredecessor(workspace, task, binding) {
@@ -119,27 +93,8 @@ func (r *TaskReconciler) ensureACPClassWorkspace(
 		}
 		return "", false, err
 	}
-	tainted := false
-	if workspace.Spec.Attachment == nil || workspace.Spec.Attachment.TaskRef.UID != task.UID {
-		tainted, err = acpWorkspaceOperatorTainted(ctx, uncachedReader(r.APIReader, r.Client), workspace)
-		if err != nil {
-			return "", false, err
-		}
-	}
-	if tainted {
-		if workspace.Spec.Attachment != nil || acpWorkspaceRevocationStampMatchesCurrentEpoch(workspace) {
-			return "", false, nil
-		}
-		return "", false, fmt.Errorf("%w: workspace %s: %w; delete the workspace or start a new Session",
-			errACPWorkspaceTerminalFailure, workspace.Name, operatoraccess.ErrTainted)
-	}
-	if acpWorkspaceRetainedDataLost(workspace) && !acpWorkspaceRevocationStampMatchesCurrentEpoch(workspace) {
-		next := "start a new Session"
-		if strings.TrimSpace(workspace.Annotations[acpWorkspaceDurableSessionCommittedAnnotation]) == "" {
-			next = "retry the Task"
-		}
-		return "", false, fmt.Errorf("%w: workspace %s: its runtime stopped without retained data and cannot be resumed; %s",
-			errACPWorkspaceTerminalFailure, workspace.Name, next)
+	if wait, err := r.refuseUnusableACPClassWorkspace(ctx, workspace, task); err != nil || wait {
+		return "", false, err
 	}
 	if err := r.backfillACPWorkspaceSuspendedCap(ctx, workspace, binding.Class.MaxSuspendedWorkspaces); err != nil {
 		return "", false, err
@@ -151,44 +106,7 @@ func (r *TaskReconciler) ensureACPClassWorkspace(
 		return "", false, err
 	}
 	if workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredSuspended {
-		switch workspace.Status.State {
-		case workspacev1alpha1.ExecutionWorkspaceStateSuspended:
-			now := time.Now()
-			if acpWorkspaceSpeculativeResumePending(workspace, now) {
-				return "", false, nil
-			}
-			deadline, owner, recorded := parseACPWorkspaceSpeculativeStart(workspace.Annotations[acpWorkspaceSpeculativeStartAnnotation])
-			ownExpired := recorded && owner == string(task.UID) && !now.Before(deadline)
-			if !ownExpired && acpWorkspaceSuspendCapable(workspace) && acpWorkspaceRetainedDataAvailable(workspace) {
-				if err := r.requestACPWorkspaceSpeculativeResume(ctx, workspace, task, binding, plan.PoolName, now); err != nil {
-					return "", false, client.IgnoreNotFound(err)
-				}
-				return "", false, nil
-			}
-			if err := r.flipACPWorkspaceForColdResume(ctx, workspace, task, binding.Class.EffectiveOnDetach); err != nil {
-				return "", false, client.IgnoreNotFound(err)
-			}
-			return "", false, nil
-		case workspacev1alpha1.ExecutionWorkspaceStateFailed:
-			return "", false, fmt.Errorf(
-				"%w: workspace %s suspension failed without a preserved data checkpoint; cold resume is impossible",
-				errACPWorkspaceBindingConflict, workspace.Name,
-			)
-		default:
-			if fields := strings.Fields(workspace.Annotations[acpWorkspaceResumeRequestedAnnotation]); len(fields) < 3 ||
-				fields[2] != string(task.UID) {
-				base := workspace.DeepCopy()
-				if workspace.Annotations == nil {
-					workspace.Annotations = map[string]string{}
-				}
-				workspace.Annotations[acpWorkspaceResumeRequestedAnnotation] =
-					time.Now().UTC().Format(time.RFC3339Nano) + " " + task.Name + " " + string(task.UID)
-				if err := r.Patch(ctx, workspace, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-					return "", false, client.IgnoreNotFound(err)
-				}
-			}
-			return "", false, nil
-		}
+		return "", false, r.resumeSuspendedACPClassWorkspace(ctx, workspace, task, binding, plan.PoolName)
 	}
 	if workspace.Status.State == workspacev1alpha1.ExecutionWorkspaceStateFailed {
 		if attachment := workspace.Spec.Attachment; attachment != nil && attachment.TaskRef.UID != task.UID {
@@ -198,23 +116,7 @@ func (r *TaskReconciler) ensureACPClassWorkspace(
 			"%w: workspace %s reported a terminal Failed state", errACPWorkspaceTerminalFailure, workspace.Name)
 	}
 	if !workspaceCurrentlyAdmittedByCore(workspace) {
-		if condition := workspaceprovider.FindCondition(
-			workspace.Status.Conditions, string(workspacev1alpha1.ConditionWorkspaceAdmitted),
-		); condition != nil && condition.Status == metav1.ConditionFalse &&
-			condition.ObservedGeneration == workspace.Generation &&
-			(condition.Reason == "ClassBindingMismatch" || condition.Reason == reasonProviderBindingMismatch ||
-				condition.Reason == "ClassProfileMismatch" || condition.Reason == "ClassPolicyMismatch" ||
-				condition.Reason == "ClassDeleting" || condition.Reason == reasonProviderDeleting ||
-				condition.Reason == reasonProfileDrift ||
-				condition.Reason == "ClassNotFound" || condition.Reason == reasonProviderNotFound ||
-				condition.Reason == "ParametersDeleting" ||
-				condition.Reason == "ParametersNotFound") {
-			return "", false, fmt.Errorf(
-				"%w: workspace %s was denied core admission (%s) and its frozen identity can never be admitted; create a new Task",
-				errACPWorkspaceBindingConflict, workspace.Name, condition.Reason,
-			)
-		}
-		return "", false, nil
+		return "", false, acpClassWorkspaceAdmissionDenial(workspace)
 	}
 	if workspace.Spec.Attachment != nil {
 		if workspace.Spec.Attachment.TaskRef.UID == task.UID {
@@ -249,29 +151,185 @@ func (r *TaskReconciler) ensureACPClassWorkspace(
 	if r.acpWorkspaceAwaitsStagedInstall(ctx, workspace, task, plan.PoolName, time.Now()) {
 		return "", false, nil
 	}
+	return "", false, r.attachACPClassWorkspace(ctx, workspace, task, binding, plan.PoolName)
+}
+
+func (r *TaskReconciler) obtainACPClassWorkspace(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	binding *ACPRuntimeWorkspaceBinding,
+	poolName string,
+	name string,
+) (*workspacev1alpha1.ExecutionWorkspace, error) {
+	workspace := &workspacev1alpha1.ExecutionWorkspace{}
+	err := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: name}, workspace)
+	if apierrors.IsNotFound(err) {
+		blocked, fenceErr := r.taskBlockedByACPWorkspaceRetentionFence(ctx, task, binding, name, nil)
+		if fenceErr != nil {
+			return nil, fenceErr
+		}
+		if blocked {
+			return nil, nil
+		}
+		workspace, err = r.createACPClassWorkspace(ctx, task, binding, poolName, name)
+		if err != nil {
+			if apierrors.IsAlreadyExists(err) {
+				return nil, nil
+			}
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	blocked, fenceErr := r.taskBlockedByACPWorkspaceRetentionFence(ctx, task, binding, name, workspace)
+	if fenceErr != nil {
+		return nil, fenceErr
+	}
+	if blocked {
+		return nil, nil
+	}
+	if !workspace.DeletionTimestamp.IsZero() || workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredDeleted {
+		return nil, nil
+	}
+	return workspace, nil
+}
+
+func (r *TaskReconciler) refuseUnusableACPClassWorkspace(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	task *corev1alpha1.Task,
+) (wait bool, err error) {
+	tainted := false
+	if workspace.Spec.Attachment == nil || workspace.Spec.Attachment.TaskRef.UID != task.UID {
+		tainted, err = acpWorkspaceOperatorTainted(ctx, uncachedReader(r.APIReader, r.Client), workspace)
+		if err != nil {
+			return false, err
+		}
+	}
+	if tainted {
+		if workspace.Spec.Attachment != nil || acpWorkspaceRevocationStampMatchesCurrentEpoch(workspace) {
+			return true, nil
+		}
+		return false, fmt.Errorf("%w: workspace %s: %w; delete the workspace or start a new Session",
+			errACPWorkspaceTerminalFailure, workspace.Name, operatoraccess.ErrTainted)
+	}
+	if acpWorkspaceRetainedDataLost(workspace) && !acpWorkspaceRevocationStampMatchesCurrentEpoch(workspace) {
+		next := "start a new Session"
+		if strings.TrimSpace(workspace.Annotations[acpWorkspaceDurableSessionCommittedAnnotation]) == "" {
+			next = "retry the Task"
+		}
+		return false, fmt.Errorf("%w: workspace %s: its runtime stopped without retained data and cannot be resumed; %s",
+			errACPWorkspaceTerminalFailure, workspace.Name, next)
+	}
+	return false, nil
+}
+
+func (r *TaskReconciler) resumeSuspendedACPClassWorkspace(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	task *corev1alpha1.Task,
+	binding *ACPRuntimeWorkspaceBinding,
+	poolName string,
+) error {
+	switch workspace.Status.State {
+	case workspacev1alpha1.ExecutionWorkspaceStateSuspended:
+		now := time.Now()
+		if acpWorkspaceSpeculativeResumePending(workspace, now) {
+			return nil
+		}
+		deadline, owner, recorded := parseACPWorkspaceSpeculativeStart(workspace.Annotations[acpWorkspaceSpeculativeStartAnnotation])
+		ownExpired := recorded && owner == string(task.UID) && !now.Before(deadline)
+		if !ownExpired && acpWorkspaceSuspendCapable(workspace) && acpWorkspaceRetainedDataAvailable(workspace) {
+			if err := r.requestACPWorkspaceSpeculativeResume(ctx, workspace, task, binding, poolName, now); err != nil {
+				return client.IgnoreNotFound(err)
+			}
+			return nil
+		}
+		if err := r.flipACPWorkspaceForColdResume(ctx, workspace, task, binding.Class.EffectiveOnDetach); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		return nil
+	case workspacev1alpha1.ExecutionWorkspaceStateFailed:
+		return fmt.Errorf(
+			"%w: workspace %s suspension failed without a preserved data checkpoint; cold resume is impossible",
+			errACPWorkspaceBindingConflict, workspace.Name,
+		)
+	case workspacev1alpha1.ExecutionWorkspaceStatePending,
+		workspacev1alpha1.ExecutionWorkspaceStateProvisioning,
+		workspacev1alpha1.ExecutionWorkspaceStateReady, workspacev1alpha1.ExecutionWorkspaceStateAttaching,
+		workspacev1alpha1.ExecutionWorkspaceStateAttached,
+		workspacev1alpha1.ExecutionWorkspaceStateDetaching,
+		workspacev1alpha1.ExecutionWorkspaceStateSuspending,
+		workspacev1alpha1.ExecutionWorkspaceStateDeleting, workspacev1alpha1.ExecutionWorkspaceStateDeleted,
+		workspacev1alpha1.ExecutionWorkspaceStateQuarantined:
+		fallthrough
+	default:
+		if fields := strings.Fields(workspace.Annotations[acpWorkspaceResumeRequestedAnnotation]); len(fields) < 3 ||
+			fields[2] != string(task.UID) {
+			base := workspace.DeepCopy()
+			if workspace.Annotations == nil {
+				workspace.Annotations = map[string]string{}
+			}
+			workspace.Annotations[acpWorkspaceResumeRequestedAnnotation] =
+				time.Now().UTC().Format(time.RFC3339Nano) + " " + task.Name + " " + string(task.UID)
+			if err := r.Patch(ctx, workspace, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+				return client.IgnoreNotFound(err)
+			}
+		}
+		return nil
+	}
+}
+
+func acpClassWorkspaceAdmissionDenial(workspace *workspacev1alpha1.ExecutionWorkspace) error {
+	if condition := workspaceprovider.FindCondition(
+		workspace.Status.Conditions, string(workspacev1alpha1.ConditionWorkspaceAdmitted),
+	); condition != nil && condition.Status == metav1.ConditionFalse &&
+		condition.ObservedGeneration == workspace.Generation &&
+		(condition.Reason == "ClassBindingMismatch" || condition.Reason == reasonProviderBindingMismatch ||
+			condition.Reason == "ClassProfileMismatch" || condition.Reason == "ClassPolicyMismatch" ||
+			condition.Reason == "ClassDeleting" || condition.Reason == reasonProviderDeleting ||
+			condition.Reason == reasonProfileDrift ||
+			condition.Reason == "ClassNotFound" || condition.Reason == reasonProviderNotFound ||
+			condition.Reason == "ParametersDeleting" ||
+			condition.Reason == "ParametersNotFound") {
+		return fmt.Errorf(
+			"%w: workspace %s was denied core admission (%s) and its frozen identity can never be admitted; create a new Task",
+			errACPWorkspaceBindingConflict, workspace.Name, condition.Reason,
+		)
+	}
+	return nil
+}
+
+func (r *TaskReconciler) attachACPClassWorkspace(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	task *corev1alpha1.Task,
+	binding *ACPRuntimeWorkspaceBinding,
+	poolName string,
+) error {
 	manager := WorkspaceAttachmentManager{Client: r.Client, APIReader: r.APIReader, LeaseTTL: acpWorkspaceAttachmentTTL}
 	attachment, err := manager.attach(ctx, workspace, task, map[string]string{
 		acpWorkspaceDetachActionAnnotation: binding.Class.EffectiveOnDetach,
 	}, func(current *workspacev1alpha1.ExecutionWorkspace, candidate *corev1alpha1.Task, now time.Time) error {
-		if err := validateACPClassWorkspaceAttachmentAttempt(current, candidate, binding, plan.PoolName, now); err != nil {
+		if err := validateACPClassWorkspaceAttachmentAttempt(current, candidate, binding, poolName, now); err != nil {
 			return err
 		}
 		return refuseOperatorTaintedACPWorkspaceHandoff(ctx, uncachedReader(r.APIReader, r.Client), current, candidate)
 	})
 	if err != nil {
 		if errors.Is(err, ErrWorkspaceAttachmentLocked) {
-			return "", false, nil
+			return nil
 		}
 		if strings.Contains(err.Error(), "not reusable") || strings.Contains(err.Error(), "revalidate workspace") {
-			return "", false, nil
+			return nil
 		}
-		return "", false, err
+		return err
 	}
 	acpPreDispatch.mark(task, acpPreDispatchWorkspaceAttachRequested)
 	if err := r.markACPTaskAttachmentEpoch(ctx, task, attachment.Epoch); err != nil {
-		return "", false, err
+		return err
 	}
-	return "", false, nil
+	return nil
 }
 
 func refuseOperatorTaintedACPWorkspaceHandoff(
@@ -875,32 +933,12 @@ func (r *TaskReconciler) settleACPClassWorkspace(ctx context.Context, task *core
 	if name == "" {
 		return true, nil
 	}
-	workspace := &workspacev1alpha1.ExecutionWorkspace{}
-	settleReader := client.Reader(r.Client)
-	if r.APIReader != nil {
-		settleReader = r.APIReader
-	}
-	if err := settleReader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: name}, workspace); err != nil {
-		if apierrors.IsNotFound(err) {
-			return true, nil
-		}
+	workspace, err := r.acpWorkspaceForSettle(ctx, task, name)
+	if err != nil {
 		return false, err
 	}
-	if !workspace.DeletionTimestamp.IsZero() || workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredDeleted {
+	if workspace == nil {
 		return true, nil
-	}
-	if !settlementWorkspaceBelongsToTask(workspace, task) {
-		return true, nil
-	}
-	if workspace.Spec.SessionRef != nil {
-		binding, err := r.loadVerifiedACPWorkspaceBindingForSettlement(ctx, task)
-		if err != nil {
-			return false, err
-		}
-		if binding == nil || binding.ReusePolicy != corev1alpha1.WorkspaceReusePolicySession ||
-			strings.TrimSpace(binding.SessionUID) != string(workspace.Spec.SessionRef.UID) {
-			return true, nil
-		}
 	}
 	if task.Annotations[acpTaskWorkspaceSettledAnnotation] != "" {
 		return true, nil
@@ -920,56 +958,15 @@ func (r *TaskReconciler) settleACPClassWorkspace(ctx context.Context, task *core
 	) {
 		return true, r.markACPTaskWorkspaceSettled(ctx, task)
 	}
-	if task.Annotations[acpExecutionWorkspaceUIDAnnotation] != string(workspace.UID) {
-		if strings.TrimSpace(task.Annotations[acpExecutionWorkspaceUIDAnnotation]) != "" ||
-			workspace.Spec.SessionRef == nil ||
-			r.DurableControlStore == nil || r.SessionManager == nil || r.ControllerEpochManager == nil {
-			return true, nil
-		}
-		resolvedUID, resolveErr := r.planACPWorkspaceSessionUID(ctx, task)
-		if resolveErr != nil {
-			return false, resolveErr
-		}
-		if strings.TrimSpace(resolvedUID) != string(workspace.Spec.SessionRef.UID) {
-			return true, nil
-		}
-		if err := r.linkTaskToACPWorkspace(ctx, task, workspace); err != nil {
-			return false, err
-		}
+	linked, err := r.linkTaskForACPWorkspaceSettle(ctx, task, workspace)
+	if err != nil {
+		return false, err
 	}
-	manager := WorkspaceAttachmentManager{Client: r.Client, APIReader: r.APIReader}
-	if attachment := workspace.Spec.Attachment; attachment != nil {
-		if attachment.TaskRef.UID != task.UID {
-			return true, r.markACPTaskWorkspaceSettled(ctx, task)
-		}
-		if err := r.markACPTaskAttachmentEpoch(ctx, task, attachment.Epoch); err != nil {
-			return false, err
-		}
-		if err := r.markACPWorkspaceRevocationStarted(ctx, workspace, task, attachment.Epoch); err != nil {
-			return false, err
-		}
-		if err := manager.BeginRevocation(ctx, workspace, attachment.Epoch); err != nil {
-			return false, err
-		}
-		return false, nil
-	}
-	if workspace.Spec.Attachment == nil && workspace.Spec.AttachmentEpoch > 0 {
-		epoch := workspace.Spec.AttachmentEpoch
-		if workspace.Spec.DesiredState != workspacev1alpha1.ExecutionWorkspaceDesiredSuspended {
-			if err := r.markACPWorkspaceRevocationStarted(ctx, workspace, task, epoch); err != nil {
-				return false, err
-			}
-		}
-		if err := manager.FinalizeRevocation(ctx, workspace, epoch, attachmentSecretName(workspace.Name, epoch)); err != nil {
-			expired, deadlineErr := r.quarantineACPWorkspacePastDetachTimeout(ctx, workspace)
-			if deadlineErr != nil {
-				return false, deadlineErr
-			}
-			return expired, nil
-		}
-	}
-	if workspace.Spec.Attachment != nil {
+	if !linked {
 		return true, nil
+	}
+	if finished, settled, err := r.revokeACPWorkspaceAttachmentForSettle(ctx, workspace, task); finished {
+		return settled, err
 	}
 	if workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredQuarantined {
 		if err := r.deleteACPWorkspaceAttachmentCredentials(ctx, workspace); err != nil {
@@ -978,25 +975,8 @@ func (r *TaskReconciler) settleACPClassWorkspace(ctx context.Context, task *core
 		return true, nil
 	}
 	if taskNeverHeldACPWorkspaceAttachment(task) {
-		taskAction, allowed := effectiveACPWorkspaceDetachAction(task, workspace)
-		if !allowed {
-			return false, fmt.Errorf(
-				"task %s requests a detach action outside workspace %s policy; refusing settlement",
-				task.Name, workspace.Name,
-			)
-		}
-		if workspace.Annotations[acpWorkspaceDetachActionAnnotation] != taskAction {
-			base := workspace.DeepCopy()
-			if workspace.Annotations == nil {
-				workspace.Annotations = map[string]string{}
-			}
-			workspace.Annotations[acpWorkspaceDetachActionAnnotation] = taskAction
-			if err := r.Patch(ctx, workspace, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-				if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
-					return false, nil
-				}
-				return false, err
-			}
+		if recorded, err := r.recordACPWorkspaceSettleDetachAction(ctx, workspace, task); err != nil || !recorded {
+			return false, err
 		}
 	}
 	terminallyFailed := workspace.Status.State == workspacev1alpha1.ExecutionWorkspaceStateFailed
@@ -1018,114 +998,10 @@ func (r *TaskReconciler) settleACPClassWorkspace(ctx context.Context, task *core
 
 	if workspace.Annotations[acpWorkspaceDetachActionAnnotation] == string(workspacev1alpha1.WorkspaceOnDetachSuspend) &&
 		!terminallyFailed && !operatorTainted {
-		if workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredSuspended {
-			taskEpoch := acpTaskRecordedAttachmentEpoch(task)
-			existingUID, existingEpoch, existingOK := parseACPWorkspaceSettlementReceipt(
-				workspace.Annotations[acpWorkspaceLastSettledTaskAnnotation])
-			clearDemand := acpWorkspaceResumeDemandBelongsToTask(
-				workspace.Annotations[acpWorkspaceResumeRequestedAnnotation], string(task.UID))
-			writeReceipt := existingUID != string(task.UID) && (!existingOK || existingEpoch <= taskEpoch)
-			if writeReceipt || clearDemand {
-				base := workspace.DeepCopy()
-				if workspace.Annotations == nil {
-					workspace.Annotations = map[string]string{}
-				}
-				if writeReceipt {
-					workspace.Annotations[acpWorkspaceLastSettledTaskAnnotation] =
-						formatACPWorkspaceSettlementReceipt(string(task.UID), taskEpoch)
-				}
-				if clearDemand {
-					delete(workspace.Annotations, acpWorkspaceResumeRequestedAnnotation)
-				}
-				if err := r.Patch(ctx, workspace, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-					if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
-						return false, nil
-					}
-					return false, err
-				}
-			}
-			return true, r.markACPTaskWorkspaceSettled(ctx, task)
-		}
-		if strings.TrimSpace(workspace.Annotations[acpWorkspaceDurableSessionCommittedAnnotation]) == "" {
-			if err := r.Delete(ctx, workspace, deleteCurrentObjectPreconditions(workspace)...); err != nil &&
-				!apierrors.IsNotFound(err) {
-				if apierrors.IsConflict(err) {
-					return false, nil
-				}
-				return false, err
-			}
-			return true, nil
-		}
-		if applied, retry, warmErr := r.settleACPWorkspaceWarm(ctx, workspace, task, time.Now()); warmErr != nil {
-			return false, warmErr
-		} else if retry {
-			return false, nil
-		} else if applied {
-			return true, r.markACPTaskWorkspaceSettled(ctx, task)
-		}
-		reader := client.Reader(r.Client)
-		if r.APIReader != nil {
-			reader = r.APIReader
-		}
-		err := suspendACPWorkspaceWithinQuota(
-			ctx,
-			r.Client,
-			reader,
-			workspace,
-			time.Now(),
-			taskNeverHeldACPWorkspaceAttachment(task),
-			string(task.UID),
-			acpTaskRecordedAttachmentEpoch(task),
-		)
-		switch {
-		case errors.Is(err, errACPSuspendQuotaExhausted):
-			if clearErr := clearACPWorkspaceSuspendAt(ctx, r.Client, workspace, false, time.Now()); clearErr != nil {
-				if apierrors.IsConflict(clearErr) || apierrors.IsNotFound(clearErr) {
-					return false, nil
-				}
-				return false, clearErr
-			}
-			if deferred, retry, deferErr := r.deferACPSettlementToSuccessor(ctx, workspace, task); deferErr != nil {
-				return false, deferErr
-			} else if retry {
-				return false, nil
-			} else if deferred {
-				return true, nil
-			}
-			if r.Recorder != nil {
-				if limit := acpWorkspaceSuspendedCapFromAnnotation(workspace); limit != nil {
-					r.Recorder.Eventf(workspace, corev1.EventTypeWarning, "SuspendQuotaExhausted",
-						"class retention cap of %d suspended workspaces is exhausted; the frozen Suspend action remains pending", *limit)
-				}
-			}
-			return false, nil
-		case errors.Is(err, errACPSuspendQuotaBusy), apierrors.IsConflict(err), apierrors.IsNotFound(err):
-			return false, nil
-		case err != nil:
-			return false, err
-		}
-		return true, r.markACPTaskWorkspaceSettled(ctx, task)
+		return r.settleACPWorkspaceSuspendAction(ctx, workspace, task)
 	}
-	if action := workspace.Annotations[acpWorkspaceDetachActionAnnotation]; action != "" &&
-		action != string(workspacev1alpha1.WorkspaceOnDetachDelete) {
-		if action != string(workspacev1alpha1.WorkspaceOnDetachSuspend) || (!terminallyFailed && !operatorTainted) {
-			return false, fmt.Errorf(
-				"workspace %s froze detach action %q, which this controller cannot execute; refusing destructive settlement",
-				workspace.Name, action,
-			)
-		}
-	}
-	for _, deletionAction := range []workspacev1alpha1.WorkspaceDeletionAction{
-		workspace.Spec.Lifecycle.DeletionPolicy.ProviderResources,
-		workspace.Spec.Lifecycle.DeletionPolicy.PersistentVolumes,
-		workspace.Spec.Lifecycle.DeletionPolicy.Checkpoints,
-	} {
-		if deletionAction != workspacev1alpha1.WorkspaceDeletionActionDelete {
-			return false, fmt.Errorf(
-				"workspace %s deletion policy retains resources; this controller only executes the all-Delete lifecycle and fails closed",
-				workspace.Name,
-			)
-		}
+	if err := verifyACPWorkspaceSettleDeletion(workspace, terminallyFailed, operatorTainted); err != nil {
+		return false, err
 	}
 	if taskNeverHeldACPWorkspaceAttachment(task) && !operatorTainted {
 		if deferred, retry, deferErr := r.deferACPSettlementToSuccessor(ctx, workspace, task); deferErr != nil {
@@ -1144,6 +1020,275 @@ func (r *TaskReconciler) settleACPClassWorkspace(ctx context.Context, task *core
 		return false, err
 	}
 	return true, nil
+}
+
+func (r *TaskReconciler) acpWorkspaceForSettle(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	name string,
+) (*workspacev1alpha1.ExecutionWorkspace, error) {
+	workspace := &workspacev1alpha1.ExecutionWorkspace{}
+	settleReader := client.Reader(r.Client)
+	if r.APIReader != nil {
+		settleReader = r.APIReader
+	}
+	if err := settleReader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: name}, workspace); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !workspace.DeletionTimestamp.IsZero() || workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredDeleted {
+		return nil, nil
+	}
+	if !settlementWorkspaceBelongsToTask(workspace, task) {
+		return nil, nil
+	}
+	if workspace.Spec.SessionRef != nil {
+		binding, err := r.loadVerifiedACPWorkspaceBindingForSettlement(ctx, task)
+		if err != nil {
+			return nil, err
+		}
+		if binding == nil || binding.ReusePolicy != corev1alpha1.WorkspaceReusePolicySession ||
+			strings.TrimSpace(binding.SessionUID) != string(workspace.Spec.SessionRef.UID) {
+			return nil, nil
+		}
+	}
+	return workspace, nil
+}
+
+func (r *TaskReconciler) linkTaskForACPWorkspaceSettle(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+) (bool, error) {
+	if task.Annotations[acpExecutionWorkspaceUIDAnnotation] == string(workspace.UID) {
+		return true, nil
+	}
+	if strings.TrimSpace(task.Annotations[acpExecutionWorkspaceUIDAnnotation]) != "" ||
+		workspace.Spec.SessionRef == nil ||
+		r.DurableControlStore == nil || r.SessionManager == nil || r.ControllerEpochManager == nil {
+		return false, nil
+	}
+	resolvedUID, resolveErr := r.planACPWorkspaceSessionUID(ctx, task)
+	if resolveErr != nil {
+		return false, resolveErr
+	}
+	if strings.TrimSpace(resolvedUID) != string(workspace.Spec.SessionRef.UID) {
+		return false, nil
+	}
+	if err := r.linkTaskToACPWorkspace(ctx, task, workspace); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (r *TaskReconciler) revokeACPWorkspaceAttachmentForSettle(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	task *corev1alpha1.Task,
+) (finished, settled bool, err error) {
+	manager := WorkspaceAttachmentManager{Client: r.Client, APIReader: r.APIReader}
+	if attachment := workspace.Spec.Attachment; attachment != nil {
+		if attachment.TaskRef.UID != task.UID {
+			return true, true, r.markACPTaskWorkspaceSettled(ctx, task)
+		}
+		if err := r.markACPTaskAttachmentEpoch(ctx, task, attachment.Epoch); err != nil {
+			return true, false, err
+		}
+		if err := r.markACPWorkspaceRevocationStarted(ctx, workspace, task, attachment.Epoch); err != nil {
+			return true, false, err
+		}
+		if err := manager.BeginRevocation(ctx, workspace, attachment.Epoch); err != nil {
+			return true, false, err
+		}
+		return true, false, nil
+	}
+	if workspace.Spec.Attachment == nil && workspace.Spec.AttachmentEpoch > 0 {
+		epoch := workspace.Spec.AttachmentEpoch
+		if workspace.Spec.DesiredState != workspacev1alpha1.ExecutionWorkspaceDesiredSuspended {
+			if err := r.markACPWorkspaceRevocationStarted(ctx, workspace, task, epoch); err != nil {
+				return true, false, err
+			}
+		}
+		if err := manager.FinalizeRevocation(ctx, workspace, epoch, attachmentSecretName(workspace.Name, epoch)); err != nil {
+			expired, deadlineErr := r.quarantineACPWorkspacePastDetachTimeout(ctx, workspace)
+			if deadlineErr != nil {
+				return true, false, deadlineErr
+			}
+			return true, expired, nil
+		}
+	}
+	if workspace.Spec.Attachment != nil {
+		return true, true, nil
+	}
+	return false, false, nil
+}
+
+func (r *TaskReconciler) recordACPWorkspaceSettleDetachAction(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	task *corev1alpha1.Task,
+) (bool, error) {
+	taskAction, allowed := effectiveACPWorkspaceDetachAction(task, workspace)
+	if !allowed {
+		return false, fmt.Errorf(
+			"task %s requests a detach action outside workspace %s policy; refusing settlement",
+			task.Name, workspace.Name,
+		)
+	}
+	if workspace.Annotations[acpWorkspaceDetachActionAnnotation] != taskAction {
+		base := workspace.DeepCopy()
+		if workspace.Annotations == nil {
+			workspace.Annotations = map[string]string{}
+		}
+		workspace.Annotations[acpWorkspaceDetachActionAnnotation] = taskAction
+		if err := r.Patch(ctx, workspace, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (r *TaskReconciler) settleACPWorkspaceSuspendAction(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	task *corev1alpha1.Task,
+) (bool, error) {
+	if workspace.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredSuspended {
+		return r.settleAlreadySuspendedACPWorkspace(ctx, workspace, task)
+	}
+	if strings.TrimSpace(workspace.Annotations[acpWorkspaceDurableSessionCommittedAnnotation]) == "" {
+		if err := r.Delete(ctx, workspace, deleteCurrentObjectPreconditions(workspace)...); err != nil &&
+			!apierrors.IsNotFound(err) {
+			if apierrors.IsConflict(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		return true, nil
+	}
+	if applied, retry, warmErr := r.settleACPWorkspaceWarm(ctx, workspace, task, time.Now()); warmErr != nil {
+		return false, warmErr
+	} else if retry {
+		return false, nil
+	} else if applied {
+		return true, r.markACPTaskWorkspaceSettled(ctx, task)
+	}
+	reader := client.Reader(r.Client)
+	if r.APIReader != nil {
+		reader = r.APIReader
+	}
+	err := suspendACPWorkspaceWithinQuota(
+		ctx,
+		r.Client,
+		reader,
+		workspace,
+		time.Now(),
+		taskNeverHeldACPWorkspaceAttachment(task),
+		string(task.UID),
+		acpTaskRecordedAttachmentEpoch(task),
+	)
+	switch {
+	case errors.Is(err, errACPSuspendQuotaExhausted):
+		return r.settleACPWorkspaceSuspendQuotaExhausted(ctx, workspace, task)
+	case errors.Is(err, errACPSuspendQuotaBusy), apierrors.IsConflict(err), apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, r.markACPTaskWorkspaceSettled(ctx, task)
+}
+
+func (r *TaskReconciler) settleAlreadySuspendedACPWorkspace(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	task *corev1alpha1.Task,
+) (bool, error) {
+	taskEpoch := acpTaskRecordedAttachmentEpoch(task)
+	existingUID, existingEpoch, existingOK := parseACPWorkspaceSettlementReceipt(
+		workspace.Annotations[acpWorkspaceLastSettledTaskAnnotation])
+	clearDemand := acpWorkspaceResumeDemandBelongsToTask(
+		workspace.Annotations[acpWorkspaceResumeRequestedAnnotation], string(task.UID))
+	writeReceipt := existingUID != string(task.UID) && (!existingOK || existingEpoch <= taskEpoch)
+	if writeReceipt || clearDemand {
+		base := workspace.DeepCopy()
+		if workspace.Annotations == nil {
+			workspace.Annotations = map[string]string{}
+		}
+		if writeReceipt {
+			workspace.Annotations[acpWorkspaceLastSettledTaskAnnotation] =
+				formatACPWorkspaceSettlementReceipt(string(task.UID), taskEpoch)
+		}
+		if clearDemand {
+			delete(workspace.Annotations, acpWorkspaceResumeRequestedAnnotation)
+		}
+		if err := r.Patch(ctx, workspace, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	return true, r.markACPTaskWorkspaceSettled(ctx, task)
+}
+
+func (r *TaskReconciler) settleACPWorkspaceSuspendQuotaExhausted(
+	ctx context.Context,
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	task *corev1alpha1.Task,
+) (bool, error) {
+	if clearErr := clearACPWorkspaceSuspendAt(ctx, r.Client, workspace, false, time.Now()); clearErr != nil {
+		if apierrors.IsConflict(clearErr) || apierrors.IsNotFound(clearErr) {
+			return false, nil
+		}
+		return false, clearErr
+	}
+	if deferred, retry, deferErr := r.deferACPSettlementToSuccessor(ctx, workspace, task); deferErr != nil {
+		return false, deferErr
+	} else if retry {
+		return false, nil
+	} else if deferred {
+		return true, nil
+	}
+	if r.Recorder != nil {
+		if limit := acpWorkspaceSuspendedCapFromAnnotation(workspace); limit != nil {
+			r.Recorder.Eventf(workspace, corev1.EventTypeWarning, "SuspendQuotaExhausted",
+				"class retention cap of %d suspended workspaces is exhausted; the frozen Suspend action remains pending", *limit)
+		}
+	}
+	return false, nil
+}
+
+func verifyACPWorkspaceSettleDeletion(
+	workspace *workspacev1alpha1.ExecutionWorkspace,
+	terminallyFailed, operatorTainted bool,
+) error {
+	if action := workspace.Annotations[acpWorkspaceDetachActionAnnotation]; action != "" &&
+		action != string(workspacev1alpha1.WorkspaceOnDetachDelete) {
+		if action != string(workspacev1alpha1.WorkspaceOnDetachSuspend) || (!terminallyFailed && !operatorTainted) {
+			return fmt.Errorf(
+				"workspace %s froze detach action %q, which this controller cannot execute; refusing destructive settlement",
+				workspace.Name, action,
+			)
+		}
+	}
+	for _, deletionAction := range []workspacev1alpha1.WorkspaceDeletionAction{
+		workspace.Spec.Lifecycle.DeletionPolicy.ProviderResources,
+		workspace.Spec.Lifecycle.DeletionPolicy.PersistentVolumes,
+		workspace.Spec.Lifecycle.DeletionPolicy.Checkpoints,
+	} {
+		if deletionAction != workspacev1alpha1.WorkspaceDeletionActionDelete {
+			return fmt.Errorf(
+				"workspace %s deletion policy retains resources; this controller only executes the all-Delete lifecycle and fails closed",
+				workspace.Name,
+			)
+		}
+	}
+	return nil
 }
 
 //nolint:gocyclo // Candidate validation and ordered ownership transfer form one fail-closed handoff.

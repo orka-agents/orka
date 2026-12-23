@@ -646,121 +646,15 @@ func (h *OpenAICompatHandler) handleStreamingCompletion(
 				_ = writeStreamError(w, "provider_error")
 				return
 			}
-			resp, completeErr := capturedProvider.Complete(streamCtx, capturedReq)
-			if completeErr != nil {
-				oaiLog.Error(completeErr, "stream fallback completion failed")
-				_ = writeStreamError(w, "provider_error")
-				return
-			}
-			if resp == nil {
-				_ = writeStreamError(w, "")
-				return
-			}
-			finishReason, ok := mapStreamFinishReason(
-				resp.StopReason,
-				strings.TrimSpace(resp.Content) != "",
-				len(resp.ToolCalls) > 0,
-			)
+			resp, finishReason, ok := completeOpenAIFallbackOrWriteError(streamCtx, w, capturedProvider, capturedReq)
 			if !ok {
-				_ = writeStreamError(w, resp.StopReason)
 				return
 			}
-
-			roleChunk := OAIResponse{
-				ID:      completionID,
-				Object:  oaiChatCompletionChunk,
-				Created: created,
-				Model:   model,
-				Choices: []OAIChoice{{
-					Index: 0,
-					Delta: &OAIMessage{Role: chatRoleAssistant},
-				}},
-			}
-			_ = writeStreamChunk(w, roleChunk)
-
-			if resp.Content != "" {
-				contentChunk := OAIResponse{
-					ID:      completionID,
-					Object:  oaiChatCompletionChunk,
-					Created: created,
-					Model:   model,
-					Choices: []OAIChoice{{
-						Index: 0,
-						Delta: &OAIMessage{Content: resp.Content},
-					}},
-				}
-				_ = writeStreamChunk(w, contentChunk)
-			}
-
-			for i, tc := range resp.ToolCalls {
-				idx := i
-				tcChunk := OAIResponse{
-					ID:      completionID,
-					Object:  oaiChatCompletionChunk,
-					Created: created,
-					Model:   model,
-					Choices: []OAIChoice{{
-						Index: 0,
-						Delta: &OAIMessage{
-							ToolCalls: []OAIToolCall{{
-								Index: &idx,
-								ID:    tc.ID,
-								Type:  oaiToolTypeFunction,
-								Function: OAIFunctionCall{
-									Name:      tc.Name,
-									Arguments: string(tc.Arguments),
-								},
-							}},
-						},
-					}},
-				}
-				_ = writeStreamChunk(w, tcChunk)
-			}
-
-			finishChunk := OAIResponse{
-				ID:      completionID,
-				Object:  oaiChatCompletionChunk,
-				Created: created,
-				Model:   model,
-				Choices: []OAIChoice{{
-					Index:        0,
-					Delta:        &OAIMessage{},
-					FinishReason: &finishReason,
-				}},
-			}
-			_ = writeStreamChunk(w, finishChunk)
-
-			if streamOpts != nil && streamOpts.IncludeUsage {
-				usageChunk := OAIResponse{
-					ID:      completionID,
-					Object:  oaiChatCompletionChunk,
-					Created: created,
-					Model:   model,
-					Choices: []OAIChoice{},
-					Usage: &OAIUsage{
-						PromptTokens:     resp.PromptTokens(),
-						CompletionTokens: resp.OutputTokens,
-						TotalTokens:      resp.PromptTokens() + resp.OutputTokens,
-					},
-				}
-				_ = writeStreamChunk(w, usageChunk)
-			}
-
-			_ = writeStreamDone(w)
+			writeOpenAICompletionAsStream(w, completionID, created, model, resp, finishReason, streamOpts)
 			return
 		}
 
-		roleChunk := OAIResponse{
-			ID:      completionID,
-			Object:  oaiChatCompletionChunk,
-			Created: created,
-			Model:   model,
-			Choices: []OAIChoice{{
-				Index: 0,
-				Delta: &OAIMessage{Role: chatRoleAssistant},
-			}},
-		}
-		_ = writeStreamChunk(w, roleChunk)
+		_ = writeOpenAIRoleChunk(w, completionID, created, model)
 
 		toolCallIndex := 0
 		hasNonBlankContent := false
@@ -774,43 +668,11 @@ func (h *OpenAICompatHandler) handleStreamingCompletion(
 
 			if chunk.Content != "" {
 				hasNonBlankContent = hasNonBlankContent || strings.TrimSpace(chunk.Content) != ""
-				contentChunk := OAIResponse{
-					ID:      completionID,
-					Object:  oaiChatCompletionChunk,
-					Created: created,
-					Model:   model,
-					Choices: []OAIChoice{{
-						Index: 0,
-						Delta: &OAIMessage{Content: chunk.Content},
-					}},
-				}
-				_ = writeStreamChunk(w, contentChunk)
+				_ = writeOpenAIContentChunk(w, completionID, created, model, chunk.Content)
 			}
 
 			if chunk.ToolCall != nil {
-				tc := chunk.ToolCall
-				idx := toolCallIndex
-				tcChunk := OAIResponse{
-					ID:      completionID,
-					Object:  oaiChatCompletionChunk,
-					Created: created,
-					Model:   model,
-					Choices: []OAIChoice{{
-						Index: 0,
-						Delta: &OAIMessage{
-							ToolCalls: []OAIToolCall{{
-								Index: &idx,
-								ID:    tc.ID,
-								Type:  oaiToolTypeFunction,
-								Function: OAIFunctionCall{
-									Name:      tc.Name,
-									Arguments: string(tc.Arguments),
-								},
-							}},
-						},
-					}},
-				}
-				_ = writeStreamChunk(w, tcChunk)
+				_ = writeOpenAIToolCallChunk(w, completionID, created, model, toolCallIndex, *chunk.ToolCall)
 				toolCallIndex++
 			}
 
@@ -824,32 +686,13 @@ func (h *OpenAICompatHandler) handleStreamingCompletion(
 					_ = writeStreamError(w, chunk.StopReason)
 					return
 				}
-				finishChunk := OAIResponse{
-					ID:      completionID,
-					Object:  oaiChatCompletionChunk,
-					Created: created,
-					Model:   model,
-					Choices: []OAIChoice{{
-						Index:        0,
-						Delta:        &OAIMessage{},
-						FinishReason: &finishReason,
-					}},
-				}
-				_ = writeStreamChunk(w, finishChunk)
+				_ = writeOpenAIFinishChunk(w, completionID, created, model, finishReason)
 				if streamOpts != nil && streamOpts.IncludeUsage && (chunk.InputTokens > 0 || chunk.OutputTokens > 0) {
-					usageChunk := OAIResponse{
-						ID:      completionID,
-						Object:  oaiChatCompletionChunk,
-						Created: created,
-						Model:   model,
-						Choices: []OAIChoice{},
-						Usage: &OAIUsage{
-							PromptTokens:     chunk.PromptTokens(),
-							CompletionTokens: chunk.OutputTokens,
-							TotalTokens:      chunk.PromptTokens() + chunk.OutputTokens,
-						},
-					}
-					_ = writeStreamChunk(w, usageChunk)
+					_ = writeOpenAIUsageChunk(w, completionID, created, model, OAIUsage{
+						PromptTokens:     chunk.PromptTokens(),
+						CompletionTokens: chunk.OutputTokens,
+						TotalTokens:      chunk.PromptTokens() + chunk.OutputTokens,
+					})
 				}
 				terminalSeen = true
 				break
@@ -861,6 +704,127 @@ func (h *OpenAICompatHandler) handleStreamingCompletion(
 		}
 
 		_ = writeStreamDone(w)
+	})
+}
+
+func completeOpenAIFallbackOrWriteError(
+	ctx context.Context,
+	w *bufio.Writer,
+	provider llm.Provider,
+	req *llm.CompletionRequest,
+) (*llm.CompletionResponse, string, bool) {
+	resp, completeErr := provider.Complete(ctx, req)
+	if completeErr != nil {
+		oaiLog.Error(completeErr, "stream fallback completion failed")
+		_ = writeStreamError(w, "provider_error")
+		return nil, "", false
+	}
+	if resp == nil {
+		_ = writeStreamError(w, "")
+		return nil, "", false
+	}
+	finishReason, ok := mapStreamFinishReason(
+		resp.StopReason,
+		strings.TrimSpace(resp.Content) != "",
+		len(resp.ToolCalls) > 0,
+	)
+	if !ok {
+		_ = writeStreamError(w, resp.StopReason)
+		return nil, "", false
+	}
+	return resp, finishReason, true
+}
+
+func writeOpenAICompletionAsStream(
+	w *bufio.Writer,
+	completionID string,
+	created int64,
+	model string,
+	resp *llm.CompletionResponse,
+	finishReason string,
+	streamOpts *StreamOptions,
+) {
+	_ = writeOpenAIRoleChunk(w, completionID, created, model)
+
+	if resp.Content != "" {
+		_ = writeOpenAIContentChunk(w, completionID, created, model, resp.Content)
+	}
+
+	for i, tc := range resp.ToolCalls {
+		_ = writeOpenAIToolCallChunk(w, completionID, created, model, i, tc)
+	}
+
+	_ = writeOpenAIFinishChunk(w, completionID, created, model, finishReason)
+
+	if streamOpts != nil && streamOpts.IncludeUsage {
+		_ = writeOpenAIUsageChunk(w, completionID, created, model, OAIUsage{
+			PromptTokens:     resp.PromptTokens(),
+			CompletionTokens: resp.OutputTokens,
+			TotalTokens:      resp.PromptTokens() + resp.OutputTokens,
+		})
+	}
+
+	_ = writeStreamDone(w)
+}
+
+func writeOpenAIRoleChunk(w *bufio.Writer, completionID string, created int64, model string) error {
+	return writeStreamChunk(w, OAIResponse{
+		ID:      completionID,
+		Object:  oaiChatCompletionChunk,
+		Created: created,
+		Model:   model,
+		Choices: []OAIChoice{{
+			Index: 0,
+			Delta: &OAIMessage{Role: chatRoleAssistant},
+		}},
+	})
+}
+
+func writeOpenAIToolCallChunk(w *bufio.Writer, completionID string, created int64, model string, idx int, tc llm.ToolCall) error {
+	return writeStreamChunk(w, OAIResponse{
+		ID:      completionID,
+		Object:  oaiChatCompletionChunk,
+		Created: created,
+		Model:   model,
+		Choices: []OAIChoice{{
+			Index: 0,
+			Delta: &OAIMessage{
+				ToolCalls: []OAIToolCall{{
+					Index: &idx,
+					ID:    tc.ID,
+					Type:  oaiToolTypeFunction,
+					Function: OAIFunctionCall{
+						Name:      tc.Name,
+						Arguments: string(tc.Arguments),
+					},
+				}},
+			},
+		}},
+	})
+}
+
+func writeOpenAIFinishChunk(w *bufio.Writer, completionID string, created int64, model, finishReason string) error {
+	return writeStreamChunk(w, OAIResponse{
+		ID:      completionID,
+		Object:  oaiChatCompletionChunk,
+		Created: created,
+		Model:   model,
+		Choices: []OAIChoice{{
+			Index:        0,
+			Delta:        &OAIMessage{},
+			FinishReason: &finishReason,
+		}},
+	})
+}
+
+func writeOpenAIUsageChunk(w *bufio.Writer, completionID string, created int64, model string, usage OAIUsage) error {
+	return writeStreamChunk(w, OAIResponse{
+		ID:      completionID,
+		Object:  oaiChatCompletionChunk,
+		Created: created,
+		Model:   model,
+		Choices: []OAIChoice{},
+		Usage:   &usage,
 	})
 }
 

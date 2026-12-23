@@ -19,7 +19,7 @@ vi.mock('@tanstack/react-router', async () => {
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
-import { render, screen, waitFor } from '@/test/test-utils'
+import { render, screen, waitFor, within } from '@/test/test-utils'
 import { toast } from 'sonner'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -99,8 +99,9 @@ describe('SessionList', () => {
     await waitFor(() => {
       expect(screen.getByText('sess-abc')).toBeInTheDocument()
     })
-    expect(screen.getByText('12')).toBeInTheDocument()
-    expect(screen.getByText('500 / 800')).toBeInTheDocument()
+    const row = screen.getByText('sess-abc').closest('tr') as HTMLElement
+    expect(within(row).getByText('12')).toBeInTheDocument()
+    expect(within(row).getByText('500 / 800')).toBeInTheDocument()
     expect(screen.getByText('my-task')).toBeInTheDocument()
   })
 
@@ -127,9 +128,9 @@ describe('SessionList', () => {
 
   it('renders table headers', () => {
     render(<SessionList />)
-    expect(screen.getByText('Name')).toBeInTheDocument()
-    expect(screen.getByText('Namespace')).toBeInTheDocument()
-    expect(screen.getByText('Messages')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Session' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Namespace' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Messages' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument()
   })
 

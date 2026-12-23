@@ -4,8 +4,29 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 )
+
+const MaxGatewayTaskKeys = 500
+
+type GatewayTaskKey struct {
+	Namespace string `json:"namespace"`
+	TaskName  string `json:"taskName"`
+	TaskUID   string `json:"taskUid"`
+}
+
+func ValidateGatewayTaskKeys(keys []GatewayTaskKey) error {
+	if len(keys) > MaxGatewayTaskKeys {
+		return ValidationErrorf("at most %d gateway Task keys can be read at once, not %d", MaxGatewayTaskKeys, len(keys))
+	}
+	for _, key := range keys {
+		if strings.TrimSpace(key.Namespace) == "" || strings.TrimSpace(key.TaskName) == "" || strings.TrimSpace(key.TaskUID) == "" {
+			return ValidationErrorf("every gateway Task key needs a namespace, a task name and a task UID")
+		}
+	}
+	return nil
+}
 
 type GatewayEventState string
 
@@ -77,6 +98,9 @@ type GatewayEvent struct {
 	CreatedAt         time.Time         `json:"createdAt"`
 	UpdatedAt         time.Time         `json:"updatedAt"`
 	CompletedAt       *time.Time        `json:"completedAt,omitempty"`
+
+	ExplicitRepliesOnly bool   `json:"-"`
+	RoomLinkDigest      string `json:"-"`
 }
 
 type GatewayEventAdmission struct {
@@ -110,10 +134,11 @@ type GatewayEventFilter struct {
 }
 
 type GatewayTerminalProjection struct {
-	EventID     string
-	Message     SessionMessage
-	Delivery    GatewayDelivery
-	CompletedAt time.Time
+	EventID          string
+	Message          SessionMessage
+	Delivery         GatewayDelivery
+	CompletedAt      time.Time
+	SuppressDelivery bool
 }
 
 type GatewayExpiryProjection struct {

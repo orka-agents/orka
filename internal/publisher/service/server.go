@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -59,7 +61,7 @@ func New(config Config) (*Server, error) {
 			return nil, fmt.Errorf("credential root is missing or unsafe")
 		}
 	}
-	journal, err := newJournalStore(normalized.JournalRoot, normalized.MaxJournalBytes, normalized.Now)
+	journal, err := newJournalStore(normalized.JournalRoot, filepath.Join(normalized.ArtifactRoot, ".comment-journal"), normalized.MaxJournalBytes, normalized.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +124,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST "+PublicationVerifyPath, s.handlePublicationVerify)
 	mux.HandleFunc("POST "+PublicationReclaimPath, s.handlePublicationReclaim)
 	mux.HandleFunc("POST "+PullRequestReconcilePath, s.handlePullRequestReconcile)
+	mux.HandleFunc("POST "+PullRequestCommentPath, s.handlePullRequestComment)
+	mux.HandleFunc("POST "+PullRequestCommentReceiptPath, s.handlePullRequestCommentReceipt)
 	mux.HandleFunc("POST "+BranchRebasePath, s.handleBranchRebase)
 	return securityHeaders(mux)
 }
@@ -147,6 +151,9 @@ func (s *Server) handleCapabilities(writer http.ResponseWriter, request *http.Re
 	credentialKinds := []CredentialKind{CredentialHTTPExtraHeader, CredentialSSHSigningKey}
 	if s.config.PRFactory != nil {
 		operations = append(operations, OperationPullRequestReconcile)
+		if _, ok := s.config.PRFactory.(*GitHubPRReconcilerFactory); ok {
+			operations = append(operations, OperationPullRequestComment)
+		}
 		credentialKinds = append(credentialKinds, CredentialForgeToken)
 	}
 	response := CapabilitiesResponse{
@@ -155,7 +162,8 @@ func (s *Server) handleCapabilities(writer http.ResponseWriter, request *http.Re
 		CredentialKinds: append([]CredentialKind(nil), credentialKinds...),
 		SCMSchemes:      []string{schemeHTTPS}, GitVersion: s.gitVersion, RedirectsAllowed: false,
 		ProviderOrMCPAccess: false, PullRequestReconciliation: s.config.PRFactory != nil,
-		PullRequestPresentation: s.config.PRFactory != nil && request.URL.Query().Get("features") == PullRequestPresentationFeature,
+		BaseMerge:               slices.Contains(request.URL.Query()["features"], BaseMergeFeature),
+		PullRequestPresentation: s.config.PRFactory != nil && slices.Contains(request.URL.Query()["features"], PullRequestPresentationFeature),
 		Limits: CapabilityLimits{
 			MaxConcurrentOperations: s.config.MaxConcurrentOperations,
 			MaxRequestBytes:         s.config.MaxRequestBytes, MaxResponseBytes: s.config.MaxResponseBytes,
@@ -176,7 +184,7 @@ func (s *Server) handleCapabilities(writer http.ResponseWriter, request *http.Re
 type operationDecoder func([]byte) (OperationMetadata, any, error)
 type operationExecutor func(context.Context, OperationMetadata, string, journalRecord, any) (int, any, error)
 
-func (s *Server) serveOperation(writer http.ResponseWriter, request *http.Request, operation Operation, decode operationDecoder, execute operationExecutor) {
+func (s *Server) withOperation(writer http.ResponseWriter, request *http.Request, operation Operation, decode operationDecoder, run func(OperationMetadata, string, any)) {
 	if !s.authenticateBearer(request) {
 		response := ErrorResponse{Code: "unauthorized", Message: "authorization failed", Retryable: false}
 		s.logOperationFailure(operation, OperationMetadata{}, http.StatusUnauthorized, response)
@@ -225,6 +233,16 @@ func (s *Server) serveOperation(writer http.ResponseWriter, request *http.Reques
 	lock := s.operationLock(metadata.OperationID)
 	lock.Lock()
 	defer lock.Unlock()
+	run(metadata, requestDigest, value)
+}
+
+func (s *Server) serveOperation(writer http.ResponseWriter, request *http.Request, operation Operation, decode operationDecoder, execute operationExecutor) {
+	s.withOperation(writer, request, operation, decode, func(metadata OperationMetadata, requestDigest string, value any) {
+		s.executeJournaledOperation(writer, request, operation, execute, metadata, requestDigest, value)
+	})
+}
+
+func (s *Server) executeJournaledOperation(writer http.ResponseWriter, request *http.Request, operation Operation, execute operationExecutor, metadata OperationMetadata, requestDigest string, value any) {
 	record, _, err := s.journal.begin(request.Context(), operation, metadata, requestDigest)
 	if err != nil {
 		s.writeOperationError(writer, operation, metadata, requestDigest, err)
@@ -304,20 +322,28 @@ func (s *Server) writeAndJournalError(writer http.ResponseWriter, operation Oper
 	if terminal && metadata.OperationID != "" && requestDigest != "" {
 		_ = s.journal.fail(context.Background(), metadata.OperationID, requestDigest, status, data)
 	}
+	setDeltaRejectionStageHeader(writer, response.Stage)
 	s.writeBytes(writer, status, data)
 }
 
 func (s *Server) writeOperationError(writer http.ResponseWriter, operation Operation, metadata OperationMetadata, requestDigest string, err error) {
 	status, response, _ := errorResponse(classifyPublisherError(err), metadata, requestDigest)
 	s.logOperationFailure(operation, metadata, status, response)
+	setDeltaRejectionStageHeader(writer, response.Stage)
 	s.writePublicJSON(writer, status, response)
+}
+
+func setDeltaRejectionStageHeader(writer http.ResponseWriter, stage string) {
+	if _, known := publisher.ParseDeltaRejectionStage(stage); known {
+		writer.Header().Set(DeltaRejectionStageHeader, stage)
+	}
 }
 
 func (s *Server) logOperationFailure(operation Operation, metadata OperationMetadata, status int, response ErrorResponse) {
 	s.config.Logger.Warn("workspace publisher operation failed",
 		"operation", operation, "namespace", metadata.Namespace, "operationId", metadata.OperationID,
 		"taskId", metadata.TaskID, "publicationId", metadata.PublicationID,
-		"status", status, "code", response.Code, "message", response.Message, "retryable", response.Retryable)
+		"status", status, "code", response.Code, "stage", response.Stage, "message", response.Message, "retryable", response.Retryable)
 }
 
 func (s *Server) writePublicJSON(writer http.ResponseWriter, status int, value any) {
@@ -378,7 +404,9 @@ func classifyPublisherError(err error) error {
 		errors.Is(err, publisher.ErrInvalidRef), errors.Is(err, publisher.ErrInvalidObjectID):
 		return apiError(ErrInvalidRequest, "invalid_request", "publisher request is invalid", 400, false, err)
 	case errors.Is(err, publisher.ErrUnsafeDelta), errors.Is(err, publisher.ErrUnsupportedDelta):
-		return apiError(ErrInvalidRequest, "unsafe_delta", "workspace delta is unsafe or unsupported", 422, false, err)
+		rejected := &operationError{kind: ErrInvalidRequest, code: "unsafe_delta", message: "workspace delta is unsafe or unsupported", status: 422, cause: err}
+		rejected.stage = publisher.DeltaRejectionStageOf(err)
+		return rejected
 	case errors.Is(err, publisher.ErrRebaseRefused):
 		return apiError(nil, "rebase_refused", "automated rebase was refused due to conflicts or non-linear history", 422, false, err)
 	case errors.Is(err, publisher.ErrSourceMoved):

@@ -1,9 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@/test/test-utils'
+import { act, render, screen, waitFor, within } from '@/test/test-utils'
+import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import { render as rawRender } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { server } from '@/test/mocks/server'
+import { serveTasks, type TaskListRequestLog } from '@/test/mocks/task-list'
+import { queryTaskList } from '@/demo/task-list-query'
+import type { Task } from '@/schemas/task'
 
 vi.mock('zustand/middleware', () => ({
   persist: (fn: unknown) => fn,
@@ -21,7 +25,7 @@ vi.mock('@tanstack/react-router', async () => {
 
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { KanbanBoard } from './kanban-board'
+import { KanbanBoard, doneLanePageSize, phaseColumnPageSize } from './kanban-board'
 
 describe('KanbanBoard', () => {
   beforeEach(() => {
@@ -29,75 +33,47 @@ describe('KanbanBoard', () => {
     useAuthStore.setState({ token: 'test-token' })
   })
 
+  function boardTask(name: string, phase: string, minute = 0, extra: Record<string, unknown> = {}): Task {
+    return {
+      metadata: { name, namespace: 'default', uid: `uid-${name}`, creationTimestamp: new Date(Date.parse('2026-01-01T00:00:00Z') + minute * 60_000).toISOString() },
+      spec: { type: 'container' },
+      status: { phase, ...extra },
+    } as Task
+  }
+
+  function phaseColumn(label: string) {
+    return screen.getByRole('heading', { name: label }).closest('.bg-bar') as HTMLElement
+  }
+
+  function phaseChip(label: string) {
+    return screen.getByRole('heading', { name: label }).parentElement!.querySelector('span:last-child')!
+  }
+
   it('has a column for every task phase and buckets Scheduled/Cancelled in their own columns', async () => {
-    server.use(
-      http.get('/api/v1/tasks', () =>
-        HttpResponse.json({
-          items: [
-            {
-              metadata: { name: 'sched-task', namespace: 'default', uid: 's1', creationTimestamp: new Date().toISOString() },
-              spec: { type: 'container' },
-              status: { phase: 'Scheduled' },
-            },
-            {
-              metadata: { name: 'cancel-task', namespace: 'default', uid: 'c1', creationTimestamp: new Date().toISOString() },
-              spec: { type: 'container' },
-              status: { phase: 'Cancelled' },
-            },
-          ],
-          metadata: {},
-        }),
-      ),
-    )
-    render(<KanbanBoard />)
+    server.use(serveTasks([boardTask('sched-task', 'Scheduled'), boardTask('cancel-task', 'Cancelled')]))
+    render(<KanbanBoard view="phase" />)
     await waitFor(() => expect(screen.getByText('sched-task')).toBeInTheDocument())
-    expect(screen.getByText('cancel-task')).toBeInTheDocument()
-    expect(screen.getByText('Scheduled')).toBeInTheDocument()
-    expect(screen.getByText('Cancelled')).toBeInTheDocument()
-    expect(screen.getByText('No pending tasks')).toBeInTheDocument()
+    expect(await screen.findByText('cancel-task')).toBeInTheDocument()
+    expect(within(phaseColumn('Scheduled')).getByText('sched-task')).toBeInTheDocument()
+    expect(within(phaseColumn('Cancelled')).getByText('cancel-task')).toBeInTheDocument()
+    expect(await screen.findByText('No pending tasks')).toBeInTheDocument()
   })
 
   it('populated board shows tasks in correct columns', async () => {
-    server.use(
-      http.get('/api/v1/tasks', () =>
-        HttpResponse.json({
-          items: [
-            {
-              metadata: { name: 'pending-task', namespace: 'default', uid: 'u1', creationTimestamp: new Date().toISOString() },
-              spec: { type: 'container' },
-              status: { phase: 'Pending' },
-            },
-            {
-              metadata: { name: 'running-task', namespace: 'default', uid: 'u2', creationTimestamp: new Date().toISOString() },
-              spec: { type: 'ai' },
-              status: { phase: 'Running', startTime: new Date(Date.now() - 120_000).toISOString() },
-            },
-            {
-              metadata: { name: 'done-task', namespace: 'prod', uid: 'u3', creationTimestamp: new Date().toISOString() },
-              spec: { type: 'agent', agentRef: { name: 'my-agent' } },
-              status: { phase: 'Succeeded' },
-            },
-            {
-              metadata: { name: 'fail-task', namespace: 'default', uid: 'u4', creationTimestamp: new Date().toISOString() },
-              spec: { type: 'container' },
-              status: { phase: 'Failed' },
-            },
-          ],
-          metadata: {},
-        }),
-      ),
-    )
-    render(<KanbanBoard />)
-    await waitFor(() => {
-      expect(screen.getByText('pending-task')).toBeInTheDocument()
-    })
-    expect(screen.getByText('running-task')).toBeInTheDocument()
-    expect(screen.getByText('done-task')).toBeInTheDocument()
-    expect(screen.getByText('fail-task')).toBeInTheDocument()
+    server.use(serveTasks([
+      boardTask('pending-task', 'Pending'),
+      boardTask('running-task', 'Running', 1, { startTime: new Date(Date.now() - 120_000).toISOString() }),
+      boardTask('done-task', 'Succeeded', 2),
+      boardTask('fail-task', 'Failed', 3),
+    ]))
+    render(<KanbanBoard view="phase" />)
+    for (const [label, name] of [['Pending', 'pending-task'], ['Running', 'running-task'], ['Succeeded', 'done-task'], ['Failed', 'fail-task']]) {
+      await waitFor(() => expect(within(phaseColumn(label)).getByText(name)).toBeInTheDocument())
+    }
   })
 
   it('column headers show correct titles', async () => {
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     await waitFor(() => {
       expect(screen.getByText('Pending')).toBeInTheDocument()
     })
@@ -107,47 +83,28 @@ describe('KanbanBoard', () => {
   })
 
   it('page title is Board', async () => {
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     expect(screen.getByText('Board')).toBeInTheDocument()
   })
 
-  it('each column has a phase-keyed top rail from the token system', async () => {
-    render(<KanbanBoard />)
+  it('every column is a neutral bar-surface box with a line border', async () => {
+    render(<KanbanBoard view="phase" />)
     await waitFor(() => {
       expect(screen.getByText('Pending')).toBeInTheDocument()
     })
-    const rails: Record<string, string> = {
-      Pending: 'border-status-pending',
-      Running: 'border-status-running',
-      Succeeded: 'border-status-succeeded',
-      Failed: 'border-status-failed',
-    }
-    for (const [label, railClass] of Object.entries(rails)) {
-      const column = screen.getByText(label).closest('.border-t-2')
+    for (const label of ['Pending', 'Running', 'Succeeded', 'Failed']) {
+      const column = screen.getByText(label).closest('.border')
       expect(column).not.toBeNull()
-      expect(column).toHaveClass(railClass)
+      expect(column).toHaveClass('bg-bar', 'border-border')
+      expect(column!.className).not.toMatch(/status/)
     }
   })
 
   it('count chips use the status text token on the card surface, not pastels', async () => {
-    server.use(
-      http.get('/api/v1/tasks', () =>
-        HttpResponse.json({
-          items: [
-            {
-              metadata: { name: 'r1', namespace: 'default', uid: 'r1', creationTimestamp: new Date().toISOString() },
-              spec: { type: 'ai' },
-              status: { phase: 'Running' },
-            },
-          ],
-          metadata: {},
-        }),
-      ),
-    )
-    render(<KanbanBoard />)
-    const runningHeader = await screen.findByText('Running')
-    const header = runningHeader.parentElement!
-    const chip = header.querySelector('span:last-child')!
+    server.use(serveTasks([boardTask('r1', 'Running')]))
+    render(<KanbanBoard view="phase" />)
+    await screen.findByText('r1')
+    const chip = phaseChip('Running')
     await waitFor(() => {
       expect(chip).toHaveTextContent('1')
     })
@@ -158,7 +115,7 @@ describe('KanbanBoard', () => {
   })
 
   it('shows a live pulse indicator ONLY on the Running column (liveness scarcity)', async () => {
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     await waitFor(() => {
       expect(screen.getByText('Running')).toBeInTheDocument()
     })
@@ -174,28 +131,48 @@ describe('KanbanBoard', () => {
     }
   })
 
-  it('follows continue tokens so tasks past the first page are counted', async () => {
-    server.use(
-      http.get('/api/v1/tasks', ({ request }) => {
-        const url = new URL(request.url)
-        if (url.searchParams.get('continue') === 'page-2') {
-          return HttpResponse.json({
-            items: [{ metadata: { name: 'second-page-task', namespace: 'default', uid: 'p2' }, spec: { type: 'ai' }, status: { phase: 'Running' } }],
-            metadata: {},
-          })
-        }
-        return HttpResponse.json({
-          items: [{ metadata: { name: 'first-page-task', namespace: 'default', uid: 'p1' }, spec: { type: 'ai' }, status: { phase: 'Running' } }],
-          metadata: { continue: 'page-2' },
-        })
-      }),
-    )
-    render(<KanbanBoard />)
-    expect(await screen.findByText('second-page-task')).toBeInTheDocument()
-    expect(screen.getByText('first-page-task')).toBeInTheDocument()
-    const chip = screen.getByText('Running').parentElement!.querySelector('span:last-child')!
-    expect(chip).toHaveTextContent('2')
+  it('counts every task in a column while loading only its newest page', async () => {
+    const requests: TaskListRequestLog = []
+    const tasks = [
+      ...Array.from({ length: 1234 }, (_, i) => boardTask(`done-${String(i).padStart(4, '0')}`, 'Succeeded', i)),
+      ...Array.from({ length: 45 }, (_, i) => boardTask(`run-${String(i).padStart(2, '0')}`, 'Running', 2000 + i)),
+    ]
+    server.use(serveTasks(tasks, requests))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const user = userEvent.setup()
+    rawRender(<QueryClientProvider client={client}><KanbanBoard view="phase" /></QueryClientProvider>)
+
+    await waitFor(() => expect(phaseChip('Succeeded')).toHaveTextContent('1,234'))
+    expect(phaseChip('Running')).toHaveTextContent('45')
+    expect(phaseChip('Pending')).toHaveTextContent('0')
+    const running = phaseColumn('Running')
+    await within(running).findByText('run-44')
+    expect(within(running).getAllByRole('link')).toHaveLength(phaseColumnPageSize)
+    expect(within(running).queryByText('run-24')).not.toBeInTheDocument()
+    expect(within(phaseColumn('Succeeded')).getAllByRole('link')).toHaveLength(phaseColumnPageSize)
     expect(screen.queryByText(/More tasks exist/)).not.toBeInTheDocument()
+
+    expect(requests).toHaveLength(8)
+    expect(requests.filter((params) => params.get('view') === 'counts')).toHaveLength(1)
+    expect(requests.filter((params) => params.get('view') === 'summary').map((params) => params.get('phase')).sort())
+      .toEqual(['Cancelled', 'Failed', 'Finalizing', 'Pending', 'Running', 'Scheduled', 'Succeeded'])
+    expect(requests.every((params) => params.get('view') === 'counts' || params.get('limit') === String(phaseColumnPageSize))).toBe(true)
+    expect(requests.every((params) => !params.get('continue'))).toBe(true)
+
+    await act(() => client.refetchQueries({ queryKey: ['tasks'], type: 'active' }))
+    expect(requests).toHaveLength(16)
+
+    await user.click(within(running).getByRole('button', { name: 'Show more running tasks' }))
+    await within(running).findByText('run-05')
+    expect(within(running).getAllByRole('link')).toHaveLength(2 * phaseColumnPageSize)
+    expect(requests).toHaveLength(17)
+    expect(requests[16].get('limit')).toBe(String(2 * phaseColumnPageSize))
+
+    await user.click(within(running).getByRole('button', { name: 'Show more running tasks' }))
+    await within(running).findByText('run-00')
+    expect(within(running).getAllByRole('link')).toHaveLength(45)
+    expect(within(running).queryByRole('button', { name: 'Show more running tasks' })).not.toBeInTheDocument()
+    expect(within(phaseColumn('Succeeded')).getByRole('button', { name: 'Show more succeeded tasks' })).toBeInTheDocument()
   })
 
   it('shows a not-authorized panel instead of empty columns on 403', async () => {
@@ -204,7 +181,7 @@ describe('KanbanBoard', () => {
         HttpResponse.json({ error: { code: 403, message: 'not authorized' } }, { status: 403 }),
       ),
     )
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     expect(await screen.findByText('Not authorized to view tasks')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('not authorized')
     expect(screen.queryByText('No pending tasks')).not.toBeInTheDocument()
@@ -218,28 +195,75 @@ describe('KanbanBoard', () => {
       ),
     )
     const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0, gcTime: 0 } } })
-    rawRender(<QueryClientProvider client={client}><KanbanBoard /></QueryClientProvider>)
+    rawRender(<QueryClientProvider client={client}><KanbanBoard view="phase" /></QueryClientProvider>)
     expect(await screen.findByText('Could not load tasks')).toBeInTheDocument()
     expect(screen.getByText('etcd unavailable')).toBeInTheDocument()
     expect(screen.queryByText('No pending tasks')).not.toBeInTheDocument()
   })
 
-  it('says the counts are partial when the bounded walk stops early', async () => {
-    let page = 0
-    server.use(
-      http.get('/api/v1/tasks', () => {
-        page += 1
-        return HttpResponse.json({
-          items: [{ metadata: { name: `task-${page}`, namespace: 'default', uid: `u-${page}` }, spec: { type: 'ai' }, status: { phase: 'Succeeded' } }],
-          metadata: { continue: `page-${page + 1}` },
-        })
-      }),
-    )
-    render(<KanbanBoard />)
-    expect(await screen.findByText('Column counts use 20 loaded tasks in resource-key order. More tasks exist.')).toBeInTheDocument()
+  it('keeps the other columns when one column fails to load', async () => {
+    const tasks = [boardTask('ok-run', 'Running'), boardTask('lost', 'Failed')]
+    server.use(http.get('/api/v1/tasks', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      if (params.get('phase') === 'Failed') {
+        return HttpResponse.json({ error: { code: 500, message: 'store unavailable' } }, { status: 500 })
+      }
+      const result = queryTaskList(tasks, params)
+      return result.status === 200 ? HttpResponse.json(result.body) : HttpResponse.json({}, { status: result.status })
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0, gcTime: 0 } } })
+    rawRender(<QueryClientProvider client={client}><KanbanBoard view="phase" /></QueryClientProvider>)
+    expect(await screen.findByText('ok-run')).toBeInTheDocument()
+    expect(await within(phaseColumn('Failed')).findByRole('alert')).toHaveTextContent('Could not load tasks (store unavailable)')
+    expect(phaseChip('Failed')).toHaveTextContent('1')
+    expect(within(phaseColumn('Failed')).queryByText('No failed tasks')).not.toBeInTheDocument()
   })
 
-  it('attention view groups Tasks into Needs you, Agent working and Done', async () => {
+  it('attention view reads active tasks and a bounded page of settled ones', async () => {
+    const now = new Date().toISOString()
+    const requests: TaskListRequestLog = []
+    const tasks = [
+      ...Array.from({ length: 180 }, (_, i) => boardTask(`settled-${String(i).padStart(3, '0')}`, 'Succeeded', i)),
+      boardTask('busy', 'Running', 500),
+      boardTask('queued', 'Pending', 501),
+      boardTask('timer', 'Succeeded', 502, { wait: { kind: 'Timer', state: 'Waiting' } }),
+    ]
+    server.use(
+      serveTasks(tasks, requests),
+      http.get('/api/v1/attention', () =>
+        HttpResponse.json({
+          namespace: 'default', generatedAt: now, total: 0, counts: {}, incomplete: false,
+          sources: { approvals: 'included', monitors: 'included' }, metadata: {}, items: [],
+        }),
+      ),
+    )
+    const user = userEvent.setup()
+    render(<KanbanBoard view="attention" />)
+
+    const working = await screen.findByRole('region', { name: 'Agents working' })
+    await within(working).findByText('busy')
+    expect(within(working).getByText('queued')).toBeInTheDocument()
+    expect(within(working).getByText('timer')).toBeInTheDocument()
+    expect(within(working).getAllByRole('link')).toHaveLength(3)
+    const done = screen.getByRole('region', { name: 'Done' })
+    await within(done).findByText('settled-179')
+    expect(within(done).getAllByRole('link')).toHaveLength(doneLanePageSize)
+    expect(within(done).queryByText('timer')).not.toBeInTheDocument()
+    expect(within(done).getByRole('heading', { name: 'Done' }).parentElement).toHaveTextContent(`${doneLanePageSize}+`)
+    expect(screen.queryByText(/More exist/)).not.toBeInTheDocument()
+
+    expect(requests.map((params) => `${params.get('active')}:${params.get('limit')}`).sort())
+      .toEqual([`false:${doneLanePageSize}`, 'true:500'])
+    expect(requests.every((params) => params.get('view') === 'summary' && params.get('sort') === 'newest')).toBe(true)
+
+    await user.click(within(done).getByRole('button', { name: 'Show more done tasks' }))
+    await within(done).findByText('settled-080')
+    expect(within(done).getAllByRole('link')).toHaveLength(2 * doneLanePageSize)
+    expect(requests).toHaveLength(3)
+    expect(requests[2].get('limit')).toBe(String(2 * doneLanePageSize))
+  })
+
+  it('attention view groups Tasks into Needs you, Agents working and Done', async () => {
     const now = new Date().toISOString()
     server.use(
       http.get('/api/v1/tasks', () =>
@@ -269,7 +293,7 @@ describe('KanbanBoard', () => {
     render(<KanbanBoard view="attention" />)
     const needsYou = await screen.findByRole('region', { name: 'Needs you' })
     await waitFor(() => expect(needsYou).toHaveTextContent('Approval requested for github'))
-    const working = screen.getByRole('region', { name: 'Agent working' })
+    const working = screen.getByRole('region', { name: 'Agents working' })
     const done = screen.getByRole('region', { name: 'Done' })
     await waitFor(() => expect(working).toHaveTextContent('busy'))
     expect(working).toHaveTextContent('capacity')
@@ -292,19 +316,27 @@ describe('KanbanBoard', () => {
     expect(await screen.findByText(/may be incomplete: too many Tasks were waiting for approval/)).toBeInTheDocument()
   })
 
+  it('opens on the attention lanes by default', async () => {
+    render(<KanbanBoard />)
+    expect(await screen.findByRole('region', { name: 'Needs you' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Agents working' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Done' })).toBeInTheDocument()
+  })
+
   it('offers both board views', async () => {
     render(<KanbanBoard view="phase" />)
-    const nav = screen.getByRole('navigation', { name: 'Board view' })
-    expect(nav).toHaveTextContent('Needs you')
+    const nav = screen.getByRole('group', { name: 'Board view' })
+    expect(nav).toHaveTextContent('By who acts next')
     expect(nav).toHaveTextContent('By phase')
   })
 
-  it('attention view walks later attention pages before placing Tasks in Done', async () => {
+  it('attention view asks for the whole board in one request before placing Tasks in Done', async () => {
     const now = new Date().toISOString()
     const failed = (name: string) => ({
       id: `failed:u-${name}`, kind: 'failed', rank: 3, since: now, summary: 'Task failed',
       task: { namespace: 'default', name, uid: `u-${name}`, phase: 'Failed' },
     })
+    const requests: string[] = []
     server.use(
       http.get('/api/v1/tasks', () =>
         HttpResponse.json({
@@ -313,11 +345,10 @@ describe('KanbanBoard', () => {
         }),
       ),
       http.get('/api/v1/attention', ({ request }) => {
-        const second = new URL(request.url).searchParams.get('continue') === 'next'
+        requests.push(new URL(request.url).search)
         return HttpResponse.json({
           namespace: 'default', generatedAt: now, total: 2, counts: { failed: 2 }, incomplete: false,
-          sources: { approvals: 'included', monitors: 'included' },
-          metadata: second ? {} : { continue: 'next' }, items: [failed(second ? 'failed-b' : 'failed-a')],
+          sources: { approvals: 'included', monitors: 'included' }, metadata: {}, items: [failed('failed-a'), failed('failed-b')],
         })
       }),
     )
@@ -326,52 +357,25 @@ describe('KanbanBoard', () => {
     await waitFor(() => expect(needsYou).toHaveTextContent('failed-b'))
     expect(needsYou).toHaveTextContent('failed-a')
     expect(screen.getByRole('region', { name: 'Done' })).not.toHaveTextContent('failed-b')
+    expect(requests).toEqual(['?namespace=default&board=true'])
   })
 
-  it('attention view keeps the latest copy of an item a later page repeats', async () => {
+  it('attention view flags Tasks it could not classify past the board limit', async () => {
     const now = new Date().toISOString()
-    const blocked = (summary: string) => ({
-      id: 'monitor:repo:a1', kind: 'monitorBlocked', rank: 5, since: now, summary, monitor: { name: 'repo', actionID: 'a1' },
-    })
-    server.use(
-      http.get('/api/v1/tasks', () => HttpResponse.json({ items: [], metadata: {} })),
-      http.get('/api/v1/attention', ({ request }) => {
-        const second = new URL(request.url).searchParams.get('continue') === 'next'
-        return HttpResponse.json({
-          namespace: 'default', generatedAt: now, total: 2, counts: { monitorBlocked: 2 }, incomplete: false,
-          sources: { approvals: 'included', monitors: 'included' }, metadata: second ? {} : { continue: 'next' },
-          items: second
-            ? [{ ...blocked('Monitor review blocked on pull_request #8'), id: 'monitor:repo:a2', monitor: { name: 'repo', actionID: 'a2' } }, blocked('Monitor review blocked again')]
-            : [blocked('Monitor review blocked first')],
-        })
-      }),
-    )
-    const errors = vi.spyOn(console, 'error')
-    render(<KanbanBoard view="attention" />)
-    const needsYou = await screen.findByRole('region', { name: 'Needs you' })
-    await waitFor(() => expect(needsYou).toHaveTextContent('Monitor review blocked again'))
-    expect(needsYou).not.toHaveTextContent('Monitor review blocked first')
-    expect(within(needsYou).getAllByRole('link')).toHaveLength(2)
-    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/)
-    errors.mockRestore()
-  })
-
-  it('attention view flags Tasks it could not classify past the walk bound', async () => {
-    const now = new Date().toISOString()
-    let page = 0
+    let requests = 0
     server.use(
       http.get('/api/v1/attention', () => {
-        page += 1
+        requests += 1
         return HttpResponse.json({
           namespace: 'default', generatedAt: now, total: 5000, counts: { failed: 5000 }, incomplete: false,
-          sources: { approvals: 'included', monitors: 'included' }, metadata: { continue: `page-${page}` },
-          items: [{ id: `failed:${page}`, kind: 'failed', rank: 3, since: now, summary: 'Task failed', task: { namespace: 'default', name: `t-${page}`, uid: `u-${page}` } }],
+          sources: { approvals: 'included', monitors: 'included' }, metadata: { continue: 'more' },
+          items: [{ id: 'failed:1', kind: 'failed', rank: 3, since: now, summary: 'Task failed', task: { namespace: 'default', name: 't-1', uid: 'u-1' } }],
         })
       }),
     )
     render(<KanbanBoard view="attention" />)
-    expect(await screen.findByText(/Agent working and Done may include Tasks that need you/)).toBeInTheDocument()
-    expect(page).toBe(10)
+    expect(await screen.findByText(/Agents working and Done may include Tasks that need you/)).toBeInTheDocument()
+    expect(requests).toBe(1)
   })
 
   describe('attention view classification', () => {
@@ -405,7 +409,7 @@ describe('KanbanBoard', () => {
       server.use(tasks(), http.get('/api/v1/attention', async () => { await delay('infinite'); return ranking() }))
       render(<KanbanBoard view="attention" />)
       const done = await screen.findByRole('region', { name: 'Done' })
-      const working = screen.getByRole('region', { name: 'Agent working' })
+      const working = screen.getByRole('region', { name: 'Agents working' })
       await waitFor(() => expect(tasksServed).toBe(true))
       await new Promise((r) => setTimeout(r, 50))
       for (const lane of [done, working]) {
@@ -423,7 +427,7 @@ describe('KanbanBoard', () => {
       rawRender(<QueryClientProvider client={client}><KanbanBoard view="attention" /></QueryClientProvider>)
       const needsYou = await screen.findByRole('region', { name: 'Needs you' })
       await waitFor(() => expect(needsYou).toHaveTextContent('Could not load attention items'))
-      for (const name of ['Agent working', 'Done']) {
+      for (const name of ['Agents working', 'Done']) {
         const lane = screen.getByRole('region', { name })
         expect(lane).toHaveTextContent('Not sorted: the attention ranking could not be loaded')
         expect(lane).not.toHaveTextContent('parked-signoff')
@@ -437,14 +441,14 @@ describe('KanbanBoard', () => {
       rawRender(<QueryClientProvider client={client}><KanbanBoard view="attention" /></QueryClientProvider>)
       const needsYou = await screen.findByRole('region', { name: 'Needs you' })
       await waitFor(() => expect(needsYou).toHaveTextContent('Agent sign-off requested'))
-      await waitFor(() => expect(screen.getByRole('region', { name: 'Agent working' })).toHaveTextContent('busy'))
+      await waitFor(() => expect(screen.getByRole('region', { name: 'Agents working' })).toHaveTextContent('busy'))
 
       server.use(http.get('/api/v1/attention', () => HttpResponse.json({ error: { code: 403, message: 'denied' } }, { status: 403 })))
       await client.refetchQueries({ queryKey: ['attention'] })
 
       await waitFor(() => expect(needsYou).toHaveTextContent('Not authorized to view attention items'))
       expect(needsYou).not.toHaveTextContent('Agent sign-off requested')
-      expect(screen.getByRole('region', { name: 'Agent working' })).not.toHaveTextContent('busy')
+      expect(screen.getByRole('region', { name: 'Agents working' })).not.toHaveTextContent('busy')
       expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('Not sorted')
     })
 
@@ -454,14 +458,14 @@ describe('KanbanBoard', () => {
       rawRender(<QueryClientProvider client={client}><KanbanBoard view="attention" /></QueryClientProvider>)
       const needsYou = await screen.findByRole('region', { name: 'Needs you' })
       await waitFor(() => expect(needsYou).toHaveTextContent('Agent sign-off requested'))
-      await waitFor(() => expect(screen.getByRole('region', { name: 'Agent working' })).toHaveTextContent('busy'))
+      await waitFor(() => expect(screen.getByRole('region', { name: 'Agents working' })).toHaveTextContent('busy'))
 
       server.use(http.get('/api/v1/attention', () => HttpResponse.json({ error: { code: 500, message: 'scan failed' } }, { status: 500 })))
       await client.refetchQueries({ queryKey: ['attention'] })
 
       expect(await screen.findByText(/Couldn't refresh the attention ranking \(scan failed\)/)).toBeInTheDocument()
       expect(needsYou).toHaveTextContent('Agent sign-off requested')
-      for (const name of ['Agent working', 'Done']) {
+      for (const name of ['Agents working', 'Done']) {
         const lane = screen.getByRole('region', { name })
         expect(lane).toHaveTextContent('Not sorted')
         expect(lane).not.toHaveTextContent('busy')
@@ -508,7 +512,7 @@ describe('KanbanBoard', () => {
         )
         const { unmount } = render(<KanbanBoard view="attention" />)
         const needsYou = await screen.findByRole('region', { name: 'Needs you' })
-        const working = screen.getByRole('region', { name: 'Agent working' })
+        const working = screen.getByRole('region', { name: 'Agents working' })
         const done = screen.getByRole('region', { name: 'Done' })
         await waitFor(() => expect(working).toHaveTextContent('busy'))
         for (const name of ['parked-signoff', 'worker-wait']) {

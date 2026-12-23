@@ -62,32 +62,9 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	state := s.sessions[sessionID]
-	if state == nil {
-		unaccepted, mismatch := s.drainCleanedPromptUnacceptedLocked(sessionID, request.Metadata)
-		if mismatch != harnessv2.FenceMatch {
-			s.mu.Unlock()
-			writeClassificationError(w, harnessv2.Classification{Class: harnessv2.RequestClassificationStaleFence, FenceMismatch: mismatch})
-			return
-		}
-		if unaccepted {
-			s.mu.Unlock()
-			writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is draining", nil, true)
-			return
-		}
-	}
-	if state == nil || state.creating {
+	if rejection := s.promptSessionRejectionLocked(sessionID, state, request); rejection != nil {
 		s.mu.Unlock()
-		writeError(w, http.StatusNotFound, harnessv2.ErrorCodeInvalidRequest, "runtime session not found", nil, false)
-		return
-	}
-	if mismatch := s.sessionFenceMismatch(state, request.Metadata); mismatch != harnessv2.FenceMatch {
-		s.mu.Unlock()
-		writeClassificationError(w, harnessv2.Classification{Class: harnessv2.RequestClassificationStaleFence, FenceMismatch: mismatch})
-		return
-	}
-	if err := request.MCPAuthorization.ValidateProfile(state.profile); err != nil {
-		s.mu.Unlock()
-		writeError(w, http.StatusGone, harnessv2.ErrorCodeStaleFence, err.Error(), nil, false)
+		rejection.write(w)
 		return
 	}
 	classification, err := harnessv2.ClassifyOperation(
@@ -112,19 +89,9 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 		writeClassificationError(w, classification)
 		return
 	}
-	if s.drain.Requested || state.drainCleanupScheduled {
+	if rejection := s.promptReadinessRejectionLocked(state); rejection != nil {
 		s.mu.Unlock()
-		writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is draining", nil, true)
-		return
-	}
-	if state.descriptor.State != harnessv2.RuntimeSessionStateIdle || (state.prompt != nil && state.prompt.settlement == nil) {
-		s.mu.Unlock()
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeAlreadyAccepted, "runtime session is not idle", nil, false)
-		return
-	}
-	if err := ensureSessionOperationCapacityLocked(state, sessionDeletionOperationReserve); err != nil {
-		s.mu.Unlock()
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, err.Error(), nil, false)
+		rejection.write(w)
 		return
 	}
 	content, err := promptContentToACP(request.Input.Content)
@@ -156,19 +123,7 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is at prompt capacity", nil, true)
 		return
 	}
-	redactor := s.sessionCredentialRedactor(state)
-	prompt := &promptState{
-		request:              request,
-		operation:            operationRecord(request.Metadata, harnessv2.OperationPhaseRecorded, "", now),
-		lease:                request.Lease,
-		startedAt:            now,
-		permissionRequestIDs: make(map[harnessv2.PermissionRequestID]struct{}),
-		live:                 r.Header.Get(harnessv2.LiveUpdatesHeader) == "1",
-		redactor:             redactor,
-		assistantRedaction:   redactor.stream(),
-		thoughtRedaction:     redactor.stream(),
-		rawInputs:            make(map[string]string),
-	}
+	prompt := newPromptState(request, r.Header, s.sessionCredentialRedactor(state), now)
 	state.prompt = prompt
 	recordSessionOperationLocked(state, request.Metadata, harnessv2.OperationPhaseRecorded, "", now)
 	runtimeSession := state.runtime
@@ -218,20 +173,7 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 
 	first, ok := <-run.Events
 	if !ok {
-		result := providerTurnLimitResult(state, prompt, <-run.Result)
-		result = s.settleRemoteProvider(state, prompt, result)
-		s.finishPrompt(state, prompt, result, time.Now().UTC())
-		if result.Accepted {
-			writeError(
-				w, http.StatusInternalServerError, harnessv2.ErrorCodeOutcomeUnknown,
-				"accepted ACP prompt settled without an event stream", nil, false,
-			)
-		} else {
-			writeError(
-				w, http.StatusBadGateway, harnessv2.ErrorCodeSessionPoisoned,
-				"ACP prompt failed before acceptance", nil, true,
-			)
-		}
+		s.settlePromptWithoutEvents(w, state, prompt, <-run.Result)
 		return
 	}
 
@@ -246,77 +188,205 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
-	streamBroken := false
-	markStreamBroken := func(stage, eventType, updateKind string, sequence int64, err error) {
-		if streamBroken {
-			return
-		}
-		streamBroken = true
-		slog.Error(
-			"ACP prompt stream broken",
-			"stage", stage,
-			"promptID", request.Metadata.PromptID,
-			"eventType", eventType,
-			"updateKind", updateKind,
-			"sequence", sequence,
-			"errorClass", promptStreamErrorClass(err),
-			"validationClass", promptStreamMalformedValidationClass(err),
-			"errorDetail", promptStreamErrorDetail(err),
-		)
-	}
-	encodeEvent := func(event harnessv2.Event) {
-		if streamBroken {
-			return
-		}
-		err := prompt.redactor.scrubEvent(&event)
-		if err == nil {
-			err = encoder.Encode(event)
-		}
-		if err != nil {
-			updateKind := ""
-			if event.Update != nil {
-				updateKind = string(event.Update.Kind)
-			}
-			markStreamBroken("event-encode", string(event.Type), updateKind, int64(event.Identity.Sequence), err)
-			deactivatePromptCapabilities(state, request.Metadata.PromptID, harnessv2.RuntimeSessionStateCancelling)
-			cancelCtx, cancel := context.WithTimeout(
-				context.Background(), defaultDuration(s.cfg.CancelGrace, acp.DefaultStopGrace)*2,
-			)
-			defer cancel()
-			_, _ = runtimeSession.CancelPrompt(cancelCtx, string(request.Metadata.PromptID))
-			return
-		}
-		if flusher != nil {
-			flusher.Flush()
-		}
+	stream := &promptStream{
+		server: s, state: state, prompt: prompt, promptID: request.Metadata.PromptID,
+		runtimeSession: runtimeSession, encoder: encoder, flusher: flusher,
 	}
 	if first.Type != acp.PromptEventAccepted {
-		markStreamBroken("first-event", string(first.Type), "", first.Sequence, nil)
+		stream.markBroken("first-event", string(first.Type), "", first.Sequence, nil)
 		deactivatePromptCapabilities(state, request.Metadata.PromptID, harnessv2.RuntimeSessionStateCancelling)
 		_, _ = runtimeSession.CancelPrompt(context.Background(), string(request.Metadata.PromptID))
 	}
-	mapAndEncode := func(event acp.PromptEvent) {
-		mapped, mapErr := s.mapRuntimeEvents(state, prompt, event)
-		if mapErr != nil {
-			markStreamBroken("event-map", string(event.Type), "", event.Sequence, mapErr)
-			deactivatePromptCapabilities(state, request.Metadata.PromptID, harnessv2.RuntimeSessionStateCancelling)
-			_, _ = runtimeSession.CancelPrompt(context.Background(), string(request.Metadata.PromptID))
-			return
-		}
-		for _, event := range mapped {
-			encodeEvent(event)
-		}
-	}
-	mapAndEncode(first)
+	stream.mapAndEncode(first)
 	compactor := newAssistantMessageCompactor()
 	defer compactor.close()
+	stream.relay(run, compactor)
+	for _, held := range s.flushTextRedaction(state, prompt) {
+		stream.encode(held)
+	}
+	result := <-run.Result
+	logPromptExecutionFailure(result)
+	result = s.settlePromptProviders(state, prompt, result)
+	terminal, settledResult, terminalErr := s.terminalEvent(state, prompt, result)
+	logPromptSettledFailure(settledResult)
+	stream.finish(terminal, terminalErr)
+	s.finishPrompt(state, prompt, settledResult, terminal.Identity.Timestamp)
+	slotHeld = false
+	<-s.promptSlots
+}
+
+type promptRejection struct {
+	statusCode     int
+	code           harnessv2.ErrorCode
+	message        string
+	retryable      bool
+	classification *harnessv2.Classification
+}
+
+func (p *promptRejection) write(w http.ResponseWriter) {
+	if p.classification != nil {
+		writeClassificationError(w, *p.classification)
+		return
+	}
+	writeError(w, p.statusCode, p.code, p.message, nil, p.retryable)
+}
+
+func stalePromptFence(mismatch harnessv2.FenceMismatch) *promptRejection {
+	return &promptRejection{classification: &harnessv2.Classification{
+		Class: harnessv2.RequestClassificationStaleFence, FenceMismatch: mismatch,
+	}}
+}
+
+func (s *Server) promptSessionRejectionLocked(
+	sessionID harnessv2.RuntimeSessionID,
+	state *sessionState,
+	request harnessv2.StartPromptRequest,
+) *promptRejection {
+	if state == nil {
+		unaccepted, mismatch := s.drainCleanedPromptUnacceptedLocked(sessionID, request.Metadata)
+		if mismatch != harnessv2.FenceMatch {
+			return stalePromptFence(mismatch)
+		}
+		if unaccepted {
+			return &promptRejection{statusCode: http.StatusTooManyRequests, code: harnessv2.ErrorCodeRateLimited, message: "runtime pool is draining", retryable: true}
+		}
+	}
+	if state == nil || state.creating {
+		return &promptRejection{statusCode: http.StatusNotFound, code: harnessv2.ErrorCodeInvalidRequest, message: "runtime session not found"}
+	}
+	if mismatch := s.sessionFenceMismatch(state, request.Metadata); mismatch != harnessv2.FenceMatch {
+		return stalePromptFence(mismatch)
+	}
+	if err := request.MCPAuthorization.ValidateProfile(state.profile); err != nil {
+		return &promptRejection{statusCode: http.StatusGone, code: harnessv2.ErrorCodeStaleFence, message: err.Error()}
+	}
+	return nil
+}
+
+func (s *Server) promptReadinessRejectionLocked(state *sessionState) *promptRejection {
+	if s.drain.Requested || state.drainCleanupScheduled {
+		return &promptRejection{statusCode: http.StatusTooManyRequests, code: harnessv2.ErrorCodeRateLimited, message: "runtime pool is draining", retryable: true}
+	}
+	if state.descriptor.State != harnessv2.RuntimeSessionStateIdle || (state.prompt != nil && state.prompt.settlement == nil) {
+		return &promptRejection{statusCode: http.StatusConflict, code: harnessv2.ErrorCodeAlreadyAccepted, message: "runtime session is not idle"}
+	}
+	if err := ensureSessionOperationCapacityLocked(state, sessionDeletionOperationReserve); err != nil {
+		return &promptRejection{statusCode: http.StatusConflict, code: harnessv2.ErrorCodeSessionPoisoned, message: err.Error()}
+	}
+	return nil
+}
+
+func newPromptState(request harnessv2.StartPromptRequest, header http.Header, redactor *credentialRedactor, now time.Time) *promptState {
+	return &promptState{
+		request:              request,
+		operation:            operationRecord(request.Metadata, harnessv2.OperationPhaseRecorded, "", now),
+		lease:                request.Lease,
+		startedAt:            now,
+		permissionRequestIDs: make(map[harnessv2.PermissionRequestID]struct{}),
+		live:                 header.Get(harnessv2.LiveUpdatesHeader) == "1",
+		partialUsage:         header.Get(harnessv2.PartialUsageHeader) == "1",
+		extendedUsage:        header.Get(harnessv2.TerminalUsageHeader) == "1",
+		redactor:             redactor,
+		assistantRedaction:   redactor.stream(),
+		thoughtRedaction:     redactor.stream(),
+		rawInputs:            make(map[string]string),
+	}
+}
+
+func (s *Server) settlePromptWithoutEvents(w http.ResponseWriter, state *sessionState, prompt *promptState, result acp.PromptResult) {
+	result = providerTurnLimitResult(state, prompt, result)
+	result = s.settleRemoteProvider(state, prompt, result)
+	s.finishPrompt(state, prompt, result, time.Now().UTC())
+	if result.Accepted {
+		writeError(
+			w, http.StatusInternalServerError, harnessv2.ErrorCodeOutcomeUnknown,
+			"accepted ACP prompt settled without an event stream", nil, false,
+		)
+	} else {
+		writeError(
+			w, http.StatusBadGateway, harnessv2.ErrorCodeSessionPoisoned,
+			"ACP prompt failed before acceptance", nil, true,
+		)
+	}
+}
+
+type promptStream struct {
+	server         *Server
+	state          *sessionState
+	prompt         *promptState
+	promptID       harnessv2.PromptID
+	runtimeSession *acp.RuntimeSession
+	encoder        *harnessv2.EventEncoder
+	flusher        http.Flusher
+	broken         bool
+}
+
+func (p *promptStream) markBroken(stage, eventType, updateKind string, sequence int64, err error) {
+	if p.broken {
+		return
+	}
+	p.broken = true
+	slog.Error(
+		"ACP prompt stream broken",
+		"stage", stage,
+		"promptID", p.promptID,
+		"eventType", eventType,
+		"updateKind", updateKind,
+		"sequence", sequence,
+		"errorClass", promptStreamErrorClass(err),
+		"validationClass", promptStreamMalformedValidationClass(err),
+		"errorDetail", promptStreamErrorDetail(err),
+	)
+}
+
+func (p *promptStream) encode(event harnessv2.Event) {
+	if p.broken {
+		return
+	}
+	err := p.prompt.redactor.scrubEvent(&event)
+	if err == nil {
+		err = p.encoder.Encode(event)
+	}
+	if err != nil {
+		updateKind := ""
+		if event.Update != nil {
+			updateKind = string(event.Update.Kind)
+		}
+		p.markBroken("event-encode", string(event.Type), updateKind, int64(event.Identity.Sequence), err)
+		deactivatePromptCapabilities(p.state, p.promptID, harnessv2.RuntimeSessionStateCancelling)
+		cancelCtx, cancel := context.WithTimeout(
+			context.Background(), defaultDuration(p.server.cfg.CancelGrace, acp.DefaultStopGrace)*2,
+		)
+		defer cancel()
+		_, _ = p.runtimeSession.CancelPrompt(cancelCtx, string(p.promptID))
+		return
+	}
+	if p.flusher != nil {
+		p.flusher.Flush()
+	}
+}
+
+func (p *promptStream) mapAndEncode(event acp.PromptEvent) {
+	mapped, mapErr := p.server.mapRuntimeEvents(p.state, p.prompt, event)
+	if mapErr != nil {
+		p.markBroken("event-map", string(event.Type), "", event.Sequence, mapErr)
+		deactivatePromptCapabilities(p.state, p.promptID, harnessv2.RuntimeSessionStateCancelling)
+		_, _ = p.runtimeSession.CancelPrompt(context.Background(), string(p.promptID))
+		return
+	}
+	for _, event := range mapped {
+		p.encode(event)
+	}
+}
+
+func (p *promptStream) relay(run acp.PromptRun, compactor *assistantMessageCompactor) {
 	events := run.Events
 	for events != nil {
 		select {
 		case event, ok := <-events:
 			if !ok {
 				for _, pending := range compactor.flushPending() {
-					mapAndEncode(pending)
+					p.mapAndEncode(pending)
 				}
 				events = nil
 				continue
@@ -324,77 +394,86 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 			if run.Release != nil {
 				run.Release(event)
 			}
-			if withholdAgentDiagnostic(state, prompt, event) {
+			if withholdAgentDiagnostic(p.state, p.prompt, event) {
 				continue
 			}
 			for _, ready := range compactor.push(event, time.Now()) {
-				mapAndEncode(ready)
+				p.mapAndEncode(ready)
 			}
 		case <-compactor.timerChannel():
 			for _, pending := range compactor.flushPending() {
-				mapAndEncode(pending)
+				p.mapAndEncode(pending)
 			}
 		}
 	}
-	for _, held := range s.flushTextRedaction(state, prompt) {
-		encodeEvent(held)
+}
+
+func logPromptExecutionFailure(result acp.PromptResult) {
+	if result.Err == nil {
+		return
 	}
-	result := <-run.Result
-	prompt.genai.setUsage(result.Usage)
-	if result.Err != nil {
-		stage, rpcCode, rpcService, rpcErrorName := promptExecutionDiagnostic(result.Err)
-		slog.Error(
-			"ACP prompt execution failed",
-			"stage", stage,
-			"rpcCode", rpcCode,
-			"rpcService", rpcService,
-			"rpcErrorName", rpcErrorName,
-			"accepted", result.Accepted,
-			"resultOutcome", string(result.Outcome),
-			"resultStopReason", string(result.StopReason),
-			"errorType", fmt.Sprintf("%T", result.Err),
-			"errorDetail", redactedPromptErrorDetail(result.Err),
-		)
-	}
+	stage, rpcCode, rpcService, rpcErrorName := promptExecutionDiagnostic(result.Err)
+	slog.Error(
+		"ACP prompt execution failed",
+		"stage", stage,
+		"rpcCode", rpcCode,
+		"rpcService", rpcService,
+		"rpcErrorName", rpcErrorName,
+		"accepted", result.Accepted,
+		"resultOutcome", string(result.Outcome),
+		"resultStopReason", string(result.StopReason),
+		"errorType", fmt.Sprintf("%T", result.Err),
+		"errorDetail", redactedPromptErrorDetail(result.Err),
+	)
+}
+
+func (s *Server) settlePromptProviders(state *sessionState, prompt *promptState, result acp.PromptResult) acp.PromptResult {
+	promptID := prompt.request.Metadata.PromptID
 	if state.mcpProxy != nil {
-		state.mcpProxy.deactivate(request.Metadata.PromptID, harnessv2.RuntimeSessionStateCancelling)
+		state.mcpProxy.deactivate(promptID, harnessv2.RuntimeSessionStateCancelling)
 	}
 	if state.providerProxy != nil {
-		state.providerProxy.closeAdmission(string(request.Metadata.PromptID))
+		state.providerProxy.closeAdmission(string(promptID))
 	}
 	s.waitProviderProxyDrained(state, prompt)
 	result = s.settleRemoteProvider(state, prompt, result)
 	if state.providerProxy != nil {
-		state.providerProxy.deactivate(string(request.Metadata.PromptID))
+		result.Usage = state.providerProxy.promptUsage(string(promptID), result.Usage)
+		state.providerProxy.deactivate(string(promptID))
 	}
-	terminal, settledResult, terminalErr := s.terminalEvent(state, prompt, result)
-	if settledResult.Outcome == acp.PromptOutcomeFailed {
-		outcome, stopReason := promptTerminalDiagnostic(settledResult)
-		slog.Error(
-			"ACP prompt settled failed",
-			"outcome", outcome,
-			"stopReason", stopReason,
-			"accepted", settledResult.Accepted,
-			"errorPresent", settledResult.Err != nil,
-		)
+	prompt.genai.setUsage(result.Usage)
+	return result
+}
+
+func logPromptSettledFailure(settledResult acp.PromptResult) {
+	if settledResult.Outcome != acp.PromptOutcomeFailed {
+		return
 	}
+	outcome, stopReason := promptTerminalDiagnostic(settledResult)
+	slog.Error(
+		"ACP prompt settled failed",
+		"outcome", outcome,
+		"stopReason", stopReason,
+		"accepted", settledResult.Accepted,
+		"errorPresent", settledResult.Err != nil,
+	)
+}
+
+func (p *promptStream) finish(terminal harnessv2.Event, terminalErr error) {
 	if terminalErr != nil {
-		markStreamBroken("terminal-build", string(terminal.Type), "", int64(terminal.Identity.Sequence), terminalErr)
+		p.markBroken("terminal-build", string(terminal.Type), "", int64(terminal.Identity.Sequence), terminalErr)
 	} else {
-		encodeEvent(terminal)
+		p.encode(terminal)
 	}
-	if !streamBroken {
-		if err := encoder.Close(); err != nil {
+	if !p.broken {
+		if err := p.encoder.Close(); err != nil {
 			slog.Error(
 				"ACP prompt stream close failed",
-				"promptID", request.Metadata.PromptID,
+				"promptID", p.promptID,
 				"errorClass", promptStreamErrorClass(err),
 			)
 		}
 	}
-	s.finishPrompt(state, prompt, settledResult, terminal.Identity.Timestamp)
-	slotHeld = false
-	<-s.promptSlots
 }
 
 func promptContainsE2EWriteAmbiguityMarker(input harnessv2.PromptInput, marker string) bool {
@@ -1577,68 +1656,11 @@ func workspaceDeltaChangedPaths(result workspacedelta.Result) []string {
 	return resultPaths
 }
 
-func workspaceDeltaPathAllowed(changedPath string, patterns []string) bool {
-	if len(patterns) == 0 {
-		return true
-	}
-	for _, patternValue := range patterns {
-		patternValue = strings.TrimPrefix(strings.TrimSpace(patternValue), "./")
-		if strings.HasSuffix(patternValue, "/**") && strings.HasPrefix(changedPath, strings.TrimSuffix(patternValue, "**")) {
-			return true
-		}
-		if workspaceDeltaPatternMatches(patternValue, changedPath) {
-			return true
-		}
-		if strings.TrimSuffix(patternValue, "/") == strings.TrimSuffix(changedPath, "/") {
-			return true
-		}
-	}
-	return false
-}
-
-func workspaceDeltaPatternMatches(patternValue, changedPath string) bool {
-	if !strings.Contains(patternValue, "**") {
-		matched, err := path.Match(patternValue, changedPath)
-		return err == nil && matched
-	}
-	return workspaceDeltaSegmentsMatch(strings.Split(patternValue, "/"), strings.Split(changedPath, "/"))
-}
-
-func workspaceDeltaSegmentsMatch(patternSegments, pathSegments []string) bool {
-	patternIndex, pathIndex := 0, 0
-	starPattern, starPath := -1, 0
-	for pathIndex < len(pathSegments) {
-		switch {
-		case patternIndex < len(patternSegments) && patternSegments[patternIndex] == "**":
-			starPattern, starPath = patternIndex, pathIndex
-			patternIndex++
-		case patternIndex < len(patternSegments) && workspaceDeltaSegmentMatches(patternSegments[patternIndex], pathSegments[pathIndex]):
-			patternIndex++
-			pathIndex++
-		case starPattern >= 0:
-			starPath++
-			pathIndex = starPath
-			patternIndex = starPattern + 1
-		default:
-			return false
-		}
-	}
-	for patternIndex < len(patternSegments) && patternSegments[patternIndex] == "**" {
-		patternIndex++
-	}
-	return patternIndex == len(patternSegments)
-}
-
-func workspaceDeltaSegmentMatches(pattern, segment string) bool {
-	matched, err := path.Match(pattern, segment)
-	return err == nil && matched
-}
-
 func workspaceDeltaPathViolation(workspaceRelativeRoot, changedPath string, limits harnessv2.WorkspaceDeltaLimits) string {
 	if limits.DenyRepositoryControlPaths && workspaceDeltaRepositoryControlPathForWorkspace(workspaceRelativeRoot, changedPath) {
 		return harnessv2.WorkspaceDeltaRepositoryControlPathMessage
 	}
-	if !workspaceDeltaPathAllowed(changedPath, limits.AllowedPaths) {
+	if !harnessv2.WorkspaceDeltaPathAllowed(changedPath, limits.AllowedPaths) {
 		return harnessv2.WorkspaceDeltaDisallowedPathMessage
 	}
 	return ""
@@ -1814,68 +1836,11 @@ func (s *Server) handleWorkspaceDelta(w http.ResponseWriter, r *http.Request) {
 	r, span := s.traceOperation(r, request.Metadata, "workspace.delta")
 	defer span.End()
 	sessionID := harnessv2.RuntimeSessionID(r.PathValue("sessionID"))
-	s.mu.Lock()
-	state := s.sessions[sessionID]
-	if state == nil {
-		s.mu.Unlock()
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "runtime session not found", nil, false)
+	target := s.admitWorkspaceDelta(w, sessionID, request, now)
+	if target == nil {
 		return
 	}
-	if mismatch := s.sessionFenceMismatch(state, request.Metadata); mismatch != harnessv2.FenceMatch {
-		s.mu.Unlock()
-		writeClassificationError(w, harnessv2.Classification{Class: harnessv2.RequestClassificationStaleFence, FenceMismatch: mismatch})
-		return
-	}
-	classification, err := harnessv2.ClassifyOperation(s.expectedFence(state.descriptor.RuntimeSessionUID, state.descriptor.Generation), request.Metadata, sessionOperationPtrLocked(state, request.Metadata.OperationID, now), true, now)
-	if err != nil {
-		s.mu.Unlock()
-		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, err.Error(), nil, false)
-		return
-	}
-	if classification.Class != harnessv2.RequestClassificationFresh {
-		response, ok := state.deltas[request.DeltaID]
-		s.mu.Unlock()
-		if classification.Class == harnessv2.RequestClassificationDuplicate && ok {
-			response.Classification = classification
-			writeJSON(w, http.StatusOK, response)
-		} else {
-			writeClassificationError(w, classification)
-		}
-		return
-	}
-	if state.prompt == nil || state.prompt.settlement == nil {
-		s.mu.Unlock()
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "prompt has not settled", nil, false)
-		return
-	}
-	if !promptMetadataMatches(request.Metadata, state.prompt.request.Metadata) {
-		s.mu.Unlock()
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeDigestConflict, "workspace delta prompt identity does not match the settled prompt", nil, false)
-		return
-	}
-	if state.descriptor.State != harnessv2.RuntimeSessionStateValidating {
-		s.mu.Unlock()
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "runtime session is not awaiting workspace validation", nil, false)
-		return
-	}
-	if state.prompt.settlementDigest == "" || request.PromptSettlementDigest != state.prompt.settlementDigest {
-		s.mu.Unlock()
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeDigestConflict, "prompt settlement digest does not match", nil, false)
-		return
-	}
-	if request.Intent != state.workspaceIntent || !reflect.DeepEqual(request.VerifiedBaseline, state.descriptor.WorkspaceBaseline) {
-		s.mu.Unlock()
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeDigestConflict, "workspace intent or verified baseline does not match the runtime session", nil, false)
-		return
-	}
-	if err := ensureSessionOperationCapacityLocked(state, sessionDeletionOperationReserve); err != nil {
-		s.mu.Unlock()
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, err.Error(), nil, false)
-		return
-	}
-	recordSessionOperationLocked(state, request.Metadata, harnessv2.OperationPhaseRecorded, "", now)
-	runtimeSession, baseline, paths := state.runtime, state.baseline, state.paths
-	s.mu.Unlock()
+	state, runtimeSession, paths := target.state, target.runtime, target.paths
 
 	freezeCtx, cancel := context.WithTimeout(r.Context(), defaultDuration(s.cfg.CancelGrace, acp.DefaultStopGrace))
 	defer cancel()
@@ -1909,29 +1874,9 @@ func (s *Server) handleWorkspaceDelta(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, buildErr := buildWorkspaceDeltaContext(r.Context(), baseline, paths.Workspace, intent, request.Limits)
-	for _, root := range ownershipRoots {
-		if err := acp.FinalizeSessionOwnership(root, uid, gid); err != nil {
-			slog.Error("ACP workspace validation failed", "stage", "ownership restore")
-			s.poisonSession(state, "workspace ownership restore failed")
-			writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "workspace ownership restore failed", nil, false)
-			return
-		}
-	}
-	if projection := nativeInstructionProjection(state.agentConfiguration.ProviderKind, state.agentConfiguration.SystemPrompt); projection != nil {
-		if err := acp.RestoreInstructions(paths, *projection, gid); err != nil {
-			s.poisonSession(state, "instruction protection restore failed")
-			writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "instruction protection restore failed", nil, false)
-			return
-		}
-	}
-	if request.Intent == harnessv2.WorkspaceIntentRead {
-		if err := acp.ProtectReadOnlySessionWorkspace(paths, uid, gid); err != nil {
-			slog.Error("ACP workspace validation failed", "stage", "read-only workspace protection")
-			s.poisonSession(state, "read-only workspace protection failed")
-			writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "read-only workspace protection failed", nil, false)
-			return
-		}
+	result, buildErr := buildWorkspaceDeltaContext(r.Context(), target.baseline, paths.Workspace, intent, request.Limits)
+	if restored := s.restoreWorkspaceProtection(w, target, ownershipRoots, request.Intent, uid, gid); !restored {
+		return
 	}
 	if buildErr != nil {
 		slog.Error("ACP workspace validation failed", "stage", "delta construction")
@@ -1945,36 +1890,7 @@ func (s *Server) handleWorkspaceDelta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	entryCount := len(result.Changes) + len(result.Deletions)
-	changedPaths := workspaceDeltaChangedPaths(result)
-	if request.Limits.MaxChangedFiles > 0 && len(changedPaths) > int(request.Limits.MaxChangedFiles) {
-		s.poisonSession(state, "workspace delta exceeds changed-file limit")
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "workspace delta exceeds changed-file limit", nil, false)
-		return
-	}
-	for _, changedPath := range changedPaths {
-		if message := workspaceDeltaPathViolation(state.workspaceRelativeRoot, changedPath, request.Limits); message != "" {
-			s.poisonSession(state, message)
-			writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, message, nil, false)
-			return
-		}
-	}
-	if request.Limits.RejectSecretLikeContent && security.LooksLikeSecret(strings.Join(changedPaths, "\n")) {
-		s.poisonSession(state, "workspace delta path looks secret-like")
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "workspace delta path looks secret-like", nil, false)
-		return
-	}
-	if workspaceDeltaContainsSessionCredential(result.Artifact, state) {
-		s.poisonSession(state, "workspace delta contains a session credential")
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "workspace delta contains a session credential", nil, false)
-		return
-	}
-	if violation, policyErr := workspaceDeltaContentPolicyViolationContext(r.Context(), result.Artifact, request.Limits, func(changedPath string, content []byte) bool {
-		return workspaceDeltaBaselineExempts(state.baseline, changedPath, content)
-	}); policyErr != nil {
-		s.poisonSession(state, "workspace delta content policy could not be verified")
-		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "workspace delta content policy could not be verified", nil, false)
-		return
-	} else if violation != "" {
+	if violation := workspaceDeltaPolicyViolation(r.Context(), state, request, result); violation != "" {
 		s.poisonSession(state, violation)
 		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, violation, nil, false)
 		return
@@ -1983,49 +1899,10 @@ func (s *Server) handleWorkspaceDelta(w http.ResponseWriter, r *http.Request) {
 		s.rejectWorkspaceDeltaLimit(w, state)
 		return
 	}
-	descriptor := harnessv2.WorkspaceDeltaDescriptor{
-		DeltaID: request.DeltaID, RuntimeSessionUID: state.descriptor.RuntimeSessionUID, SessionGeneration: state.descriptor.Generation,
-		Intent: request.Intent, VerifiedBaseline: request.VerifiedBaseline, RelativeRoot: state.workspaceRelativeRoot,
-		EntryCount:        uint32(entryCount),
-		DeletedEntryCount: uint32(len(result.Deletions)), SymlinkEntryCount: uint32(len(result.Symlinks)),
-		NoFollowVerified: true, FrozenAt: frozenAt,
-	}
-	for _, change := range result.Changes {
-		if change.Kind == workspacedelta.EntryFile {
-			descriptor.ChangedFileCount++
-		}
-	}
-	switch result.Classification {
-	case workspacedelta.ClassificationNoChange:
-		descriptor.State = harnessv2.WorkspaceDeltaNoChange
-		descriptor.PublicationSafe = true
-		if err := runtimeSession.Thaw(); err != nil {
-			s.poisonSession(state, "workspace thaw failed")
-			writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "workspace thaw failed", nil, false)
-			return
-		}
-	case workspacedelta.ClassificationReadOnlyModified:
-		descriptor.State = harnessv2.WorkspaceDeltaReadOnlyModified
-		descriptor.PublicationSafe = false
-	case workspacedelta.ClassificationWriteDelta:
-		if s.cfg.ArtifactUploader == nil {
-			s.poisonSession(state, "durable workspace artifact upload is unavailable")
-			writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "durable workspace artifact upload is unavailable", nil, false)
-			return
-		}
-		artifact, err := s.cfg.ArtifactUploader.UploadWorkspaceDelta(r.Context(), request, result.Artifact, result.ArtifactDigest)
-		if err != nil || artifact.Digest != result.ArtifactDigest || artifact.SizeBytes != int64(len(result.Artifact)) {
-			s.poisonSession(state, "workspace artifact persistence failed")
-			writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "workspace artifact persistence failed", nil, false)
-			return
-		}
-		descriptor.State = harnessv2.WorkspaceDeltaPrepared
-		descriptor.ManifestDigest = result.ManifestDigest
-		descriptor.Artifact = &artifact
-		descriptor.PublicationSafe = true
-	default:
-		s.poisonSession(state, "unsupported workspace delta classification")
-		writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "unsupported workspace delta classification", nil, false)
+	descriptor := newWorkspaceDeltaDescriptor(state, request, result, frozenAt)
+	if failure := s.completeWorkspaceDelta(r.Context(), runtimeSession, request, result, &descriptor); failure != "" {
+		s.poisonSession(state, failure)
+		writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, failure, nil, false)
 		return
 	}
 	response := harnessv2.CreateWorkspaceDeltaResponse{Protocol: harnessv2.ProtocolVersion, Classification: harnessv2.Classification{Class: harnessv2.RequestClassificationFresh}, Delta: descriptor}
@@ -2062,6 +1939,209 @@ func (s *Server) handleWorkspaceDelta(w http.ResponseWriter, r *http.Request) {
 	if sessionCleanup {
 		go s.cleanupDrainedSession(sessionID, state)
 	}
+}
+
+type workspaceDeltaTarget struct {
+	state    *sessionState
+	runtime  *acp.RuntimeSession
+	baseline *workspacedelta.Snapshot
+	paths    acp.SessionPaths
+}
+
+func (s *Server) admitWorkspaceDelta(
+	w http.ResponseWriter,
+	sessionID harnessv2.RuntimeSessionID,
+	request harnessv2.CreateWorkspaceDeltaRequest,
+	now time.Time,
+) *workspaceDeltaTarget {
+	s.mu.Lock()
+	state := s.sessions[sessionID]
+	if state == nil {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "runtime session not found", nil, false)
+		return nil
+	}
+	if mismatch := s.sessionFenceMismatch(state, request.Metadata); mismatch != harnessv2.FenceMatch {
+		s.mu.Unlock()
+		writeClassificationError(w, harnessv2.Classification{Class: harnessv2.RequestClassificationStaleFence, FenceMismatch: mismatch})
+		return nil
+	}
+	classification, err := harnessv2.ClassifyOperation(s.expectedFence(state.descriptor.RuntimeSessionUID, state.descriptor.Generation), request.Metadata, sessionOperationPtrLocked(state, request.Metadata.OperationID, now), true, now)
+	if err != nil {
+		s.mu.Unlock()
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, err.Error(), nil, false)
+		return nil
+	}
+	if classification.Class != harnessv2.RequestClassificationFresh {
+		response, ok := state.deltas[request.DeltaID]
+		s.mu.Unlock()
+		if classification.Class == harnessv2.RequestClassificationDuplicate && ok {
+			response.Classification = classification
+			writeJSON(w, http.StatusOK, response)
+		} else {
+			writeClassificationError(w, classification)
+		}
+		return nil
+	}
+	if state.prompt == nil || state.prompt.settlement == nil {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "prompt has not settled", nil, false)
+		return nil
+	}
+	if !promptMetadataMatches(request.Metadata, state.prompt.request.Metadata) {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, harnessv2.ErrorCodeDigestConflict, "workspace delta prompt identity does not match the settled prompt", nil, false)
+		return nil
+	}
+	if state.descriptor.State != harnessv2.RuntimeSessionStateValidating {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "runtime session is not awaiting workspace validation", nil, false)
+		return nil
+	}
+	if state.prompt.settlementDigest == "" || request.PromptSettlementDigest != state.prompt.settlementDigest {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, harnessv2.ErrorCodeDigestConflict, "prompt settlement digest does not match", nil, false)
+		return nil
+	}
+	if request.Intent != state.workspaceIntent || !reflect.DeepEqual(request.VerifiedBaseline, state.descriptor.WorkspaceBaseline) {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, harnessv2.ErrorCodeDigestConflict, "workspace intent or verified baseline does not match the runtime session", nil, false)
+		return nil
+	}
+	if err := ensureSessionOperationCapacityLocked(state, sessionDeletionOperationReserve); err != nil {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, err.Error(), nil, false)
+		return nil
+	}
+	recordSessionOperationLocked(state, request.Metadata, harnessv2.OperationPhaseRecorded, "", now)
+	target := &workspaceDeltaTarget{state: state, runtime: state.runtime, baseline: state.baseline, paths: state.paths}
+	s.mu.Unlock()
+	return target
+}
+
+func (s *Server) restoreWorkspaceProtection(
+	w http.ResponseWriter,
+	target *workspaceDeltaTarget,
+	ownershipRoots []string,
+	workspaceIntent harnessv2.WorkspaceIntent,
+	uid, gid int,
+) bool {
+	state, paths := target.state, target.paths
+	for _, root := range ownershipRoots {
+		if err := acp.FinalizeSessionOwnership(root, uid, gid); err != nil {
+			slog.Error("ACP workspace validation failed", "stage", "ownership restore")
+			s.poisonSession(state, "workspace ownership restore failed")
+			writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "workspace ownership restore failed", nil, false)
+			return false
+		}
+	}
+	if projection := nativeInstructionProjection(state.agentConfiguration.ProviderKind, state.agentConfiguration.SystemPrompt); projection != nil {
+		if err := acp.RestoreInstructions(paths, *projection, gid); err != nil {
+			s.poisonSession(state, "instruction protection restore failed")
+			writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "instruction protection restore failed", nil, false)
+			return false
+		}
+	}
+	if workspaceIntent == harnessv2.WorkspaceIntentRead {
+		if err := acp.ProtectReadOnlySessionWorkspace(paths, uid, gid); err != nil {
+			slog.Error("ACP workspace validation failed", "stage", "read-only workspace protection")
+			s.poisonSession(state, "read-only workspace protection failed")
+			writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "read-only workspace protection failed", nil, false)
+			return false
+		}
+	}
+	return true
+}
+
+func workspaceDeltaPolicyViolation(
+	ctx context.Context,
+	state *sessionState,
+	request harnessv2.CreateWorkspaceDeltaRequest,
+	result workspacedelta.Result,
+) string {
+	changedPaths := workspaceDeltaChangedPaths(result)
+	if request.Limits.MaxChangedFiles > 0 && len(changedPaths) > int(request.Limits.MaxChangedFiles) {
+		return "workspace delta exceeds changed-file limit"
+	}
+	policyPaths := changedPaths
+	if request.VerifiedBaseline.MergeRevision != "" {
+		policyPaths = result.MergeEdits
+	}
+	for _, changedPath := range policyPaths {
+		if message := workspaceDeltaPathViolation(state.workspaceRelativeRoot, changedPath, request.Limits); message != "" {
+			return message
+		}
+	}
+	if request.Limits.RejectSecretLikeContent && security.LooksLikeSecret(strings.Join(changedPaths, "\n")) {
+		return "workspace delta path looks secret-like"
+	}
+	if workspaceDeltaContainsSessionCredential(result.Artifact, state) {
+		return "workspace delta contains a session credential"
+	}
+	if violation, policyErr := workspaceDeltaContentPolicyViolationContext(ctx, result.Artifact, request.Limits, func(changedPath string, content []byte) bool {
+		return workspaceDeltaBaselineExempts(state.baseline, changedPath, content)
+	}); policyErr != nil {
+		return "workspace delta content policy could not be verified"
+	} else if violation != "" {
+		return violation
+	}
+	return ""
+}
+
+func newWorkspaceDeltaDescriptor(
+	state *sessionState,
+	request harnessv2.CreateWorkspaceDeltaRequest,
+	result workspacedelta.Result,
+	frozenAt time.Time,
+) harnessv2.WorkspaceDeltaDescriptor {
+	descriptor := harnessv2.WorkspaceDeltaDescriptor{
+		DeltaID: request.DeltaID, RuntimeSessionUID: state.descriptor.RuntimeSessionUID, SessionGeneration: state.descriptor.Generation,
+		Intent: request.Intent, VerifiedBaseline: request.VerifiedBaseline, RelativeRoot: state.workspaceRelativeRoot,
+		EntryCount:        uint32(len(result.Changes) + len(result.Deletions)),
+		DeletedEntryCount: uint32(len(result.Deletions)), SymlinkEntryCount: uint32(len(result.Symlinks)),
+		NoFollowVerified: true, FrozenAt: frozenAt,
+	}
+	for _, change := range result.Changes {
+		if change.Kind == workspacedelta.EntryFile {
+			descriptor.ChangedFileCount++
+		}
+	}
+	return descriptor
+}
+
+func (s *Server) completeWorkspaceDelta(
+	ctx context.Context,
+	runtimeSession *acp.RuntimeSession,
+	request harnessv2.CreateWorkspaceDeltaRequest,
+	result workspacedelta.Result,
+	descriptor *harnessv2.WorkspaceDeltaDescriptor,
+) string {
+	switch result.Classification {
+	case workspacedelta.ClassificationNoChange:
+		descriptor.State = harnessv2.WorkspaceDeltaNoChange
+		descriptor.PublicationSafe = true
+		if err := runtimeSession.Thaw(); err != nil {
+			return "workspace thaw failed"
+		}
+	case workspacedelta.ClassificationReadOnlyModified:
+		descriptor.State = harnessv2.WorkspaceDeltaReadOnlyModified
+		descriptor.PublicationSafe = false
+	case workspacedelta.ClassificationWriteDelta:
+		if s.cfg.ArtifactUploader == nil {
+			return "durable workspace artifact upload is unavailable"
+		}
+		artifact, err := s.cfg.ArtifactUploader.UploadWorkspaceDelta(ctx, request, result.Artifact, result.ArtifactDigest)
+		if err != nil || artifact.Digest != result.ArtifactDigest || artifact.SizeBytes != int64(len(result.Artifact)) {
+			return "workspace artifact persistence failed"
+		}
+		descriptor.State = harnessv2.WorkspaceDeltaPrepared
+		descriptor.ManifestDigest = result.ManifestDigest
+		descriptor.Artifact = &artifact
+		descriptor.PublicationSafe = true
+	default:
+		return "unsupported workspace delta classification"
+	}
+	return ""
 }
 
 func (s *Server) rejectWorkspaceDeltaLimit(w http.ResponseWriter, state *sessionState) {
@@ -2217,6 +2297,7 @@ func (s *Server) terminalEvent(
 	if prompt.settlement != nil {
 		effective = promptResultFromSettlement(*prompt.settlement)
 		effective.Err = prompt.cancelInferenceFailure
+		effective.Usage = result.Usage
 	} else {
 		effective = providerTurnLimitResult(state, prompt, effective)
 		effective = providerDrainFailureResult(prompt, effective)
@@ -2234,8 +2315,17 @@ func (s *Server) terminalEvent(
 	event := s.buildTerminalEventLocked(state, prompt, effective, now)
 	limit := s.cfg.Capabilities.Limits.MaxTerminalResultBytes
 	_, overflow := prompt.terminalResultText()
-	if (!overflow || effective.Outcome != acp.PromptOutcomeCompleted) && serializedEventWithinLimit(event, limit) {
-		return event, effective, nil
+	if !overflow || effective.Outcome != acp.PromptOutcomeCompleted {
+		if serializedEventWithinLimit(event, limit) {
+			attachFailureUsage(&event, prompt, result.Usage, limit)
+			return event, effective, nil
+		}
+		if event.Completed != nil && event.Completed.Result.Usage != (harnessv2.UsageUpdate{}) {
+			event.Completed.Result.Usage = harnessv2.UsageUpdate{}
+			if serializedEventWithinLimit(event, limit) {
+				return event, effective, nil
+			}
+		}
 	}
 
 	effective = acp.PromptResult{
@@ -2256,7 +2346,32 @@ func (s *Server) terminalEvent(
 	if !serializedEventWithinLimit(event, limit) {
 		return event, effective, fmt.Errorf("bounded terminal failure event exceeds %d bytes", limit)
 	}
+	attachFailureUsage(&event, prompt, result.Usage, limit)
 	return event, effective, nil
+}
+
+func attachFailureUsage(event *harnessv2.Event, prompt *promptState, reported *acp.PromptUsage, limit int) {
+	if !prompt.extendedUsage || reported == nil {
+		return
+	}
+	var target **harnessv2.UsageUpdate
+	switch {
+	case event.Failed != nil:
+		target = &event.Failed.Usage
+	case event.Cancelled != nil:
+		target = &event.Cancelled.Usage
+	default:
+		return
+	}
+	usage := prompt.terminalUsageUpdate(reported)
+	if !usage.Reported {
+		return
+	}
+	usage.Complete = false
+	*target = &usage
+	if !serializedEventWithinLimit(*event, limit) {
+		*target = nil
+	}
 }
 
 func (s *Server) buildTerminalEventLocked(
@@ -2282,6 +2397,7 @@ func (s *Server) buildTerminalEventLocked(
 			Result: harnessv2.PromptResult{
 				Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: text}},
 				Model:   s.cfg.Provider.Model,
+				Usage:   prompt.terminalUsageUpdate(result.Usage),
 			},
 		}
 	case acp.PromptOutcomeCancelled:
@@ -2290,6 +2406,8 @@ func (s *Server) buildTerminalEventLocked(
 	case acp.PromptOutcomeOutcomeUnknown:
 		event.Type = harnessv2.EventOutcomeUnknown
 		event.OutcomeUnknown = &harnessv2.OutcomeUnknownEvent{Code: "acp_settlement_unproven", Message: "ACP prompt outcome could not be proven", Retryable: false}
+	case acp.PromptOutcomeFailed:
+		fallthrough
 	default:
 		event.Type = harnessv2.EventFailed
 		code, message := "acp_prompt_failed", "ACP prompt failed"
@@ -2297,7 +2415,7 @@ func (s *Server) buildTerminalEventLocked(
 			code = "turn_limit"
 			message = "ACP prompt exceeded maximum provider inference requests"
 		} else if upstreamFailure, ok := errors.AsType[*providerUpstreamFailureError](result.Err); ok {
-			code = providerUpstreamErrorCode
+			code = upstreamFailure.code()
 			message = promptStreamErrorDetail(upstreamFailure)
 		} else if drainFailure, ok := errors.AsType[*providerDrainTimeoutError](result.Err); ok {
 			code = providerUpstreamErrorCode
@@ -2313,6 +2431,82 @@ func (s *Server) buildTerminalEventLocked(
 		}
 	}
 	return event
+}
+
+func (p *promptState) terminalUsageUpdate(usage *acp.PromptUsage) harnessv2.UsageUpdate {
+	if usage == nil {
+		return harnessv2.UsageUpdate{}
+	}
+	count := func(value *int64) *uint64 {
+		if value == nil || *value < 0 {
+			return nil
+		}
+		converted := uint64(*value)
+		return &converted
+	}
+	input, output := count(usage.InputTokens), count(usage.OutputTokens)
+	update := harnessv2.UsageUpdate{
+		InputTokens:           valueOrZero(input),
+		OutputTokens:          valueOrZero(output),
+		MissingInputTokens:    input == nil,
+		MissingOutputTokens:   output == nil,
+		CachedInputTokens:     count(usage.CachedReadTokens),
+		CacheWriteInputTokens: count(usage.CachedWriteTokens),
+		Scope:                 "attempt",
+		Reported:              true,
+		ProviderReported:      p.extendedUsage && usage.ProviderReported,
+	}
+	if total := count(usage.TotalTokens); input != nil && output != nil && total != nil &&
+		!reconcileTerminalUsage(&update, *total, valueOrZero(count(usage.ThoughtTokens))) {
+		slog.Warn("ACP agent reported inconsistent or ambiguous token totals; usage omitted from the terminal event")
+		return harnessv2.UsageUpdate{}
+	}
+	if update.MissingOutputTokens && terminalCacheTokens(&update) > update.InputTokens {
+		update.InputTokens = 0
+		update.MissingInputTokens = true
+	}
+	if update.MissingInputTokens && update.MissingOutputTokens && update.CachedInputTokens == nil && update.CacheWriteInputTokens == nil {
+		return harnessv2.UsageUpdate{}
+	}
+	if !p.partialUsage && (update.MissingInputTokens || update.MissingOutputTokens) {
+		return harnessv2.UsageUpdate{}
+	}
+	if update.Validate() != nil {
+		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the terminal event")
+		return harnessv2.UsageUpdate{}
+	}
+	update.Complete = !usage.Incomplete && !update.MissingInputTokens && !update.MissingOutputTokens
+	return update
+}
+
+func reconcileTerminalUsage(usage *harnessv2.UsageUpdate, total, thought uint64) bool {
+	if total < usage.InputTokens || total-usage.InputTokens < usage.OutputTokens {
+		return false
+	}
+	extra := total - usage.InputTokens - usage.OutputTokens
+	cache := terminalCacheTokens(usage)
+	cacheIncluded := cache <= usage.InputTokens && (extra == 0 || extra == thought)
+	cacheExcluded := cache > 0 && extra >= cache && (extra == cache || extra-cache == thought)
+	if cacheIncluded == cacheExcluded {
+		return false
+	}
+	if cacheExcluded {
+		usage.InputTokens += cache
+		extra -= cache
+	}
+	usage.OutputTokens += extra
+	return true
+}
+
+func terminalCacheTokens(usage *harnessv2.UsageUpdate) uint64 {
+	return valueOrZero(usage.CachedInputTokens) + valueOrZero(usage.CacheWriteInputTokens)
+}
+
+func valueOrZero(value *uint64) uint64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 func (p *promptState) appendAssistantText(text, phase, messageID string, limit int) {
@@ -2372,15 +2566,38 @@ func providerTurnLimitResult(state *sessionState, prompt *promptState, result ac
 	return result
 }
 
-const providerUpstreamErrorCode = "provider_upstream_error"
+const (
+	providerUpstreamErrorCode = "provider_upstream_error"
+	providerRateLimitedCode   = "provider_rate_limited"
+)
 
 type providerUpstreamFailureError struct {
-	Status int
-	Detail string
+	InferenceSeq uint64
+	Status       int
+	Detail       string
+	RateLimit    providerRateLimit
+}
+
+func (e providerUpstreamFailureError) code() string {
+	if e.RateLimit.limited {
+		return providerRateLimitedCode
+	}
+	return providerUpstreamErrorCode
 }
 
 func (e providerUpstreamFailureError) Error() string {
-	message := fmt.Sprintf("provider upstream returned HTTP %d for the final inference request", e.Status)
+	var message string
+	switch {
+	case !e.RateLimit.limited:
+		message = fmt.Sprintf("provider upstream returned HTTP %d for the final inference request", e.Status)
+	case e.RateLimit.inStream:
+		message = fmt.Sprintf("provider rate limited the final inference request inside its HTTP %d response stream", e.RateLimit.status)
+	default:
+		message = fmt.Sprintf("provider rate limited the final inference request with HTTP %d", e.RateLimit.status)
+	}
+	if e.RateLimit.hinted {
+		message += fmt.Sprintf(" (retry after %s)", e.RateLimit.retryAfter)
+	}
 	if detail := sanitizeProviderUpstreamDetail(e.Detail); detail != "" {
 		message += ": " + detail
 	}
@@ -2410,18 +2627,27 @@ func providerUpstreamFailureResult(state *sessionState, prompt *promptState, res
 		return result
 	}
 	promptID := string(prompt.request.Metadata.PromptID)
-	failed, status, detail := state.providerProxy.upstreamFailureUnrecovered(promptID)
+	failure, failed := state.providerProxy.upstreamFailureUnrecovered(promptID)
 	if !failed {
 		return result
 	}
-	slog.Error(
-		"ACP prompt settled as failed: the final provider inference request failed upstream",
-		"promptID", promptID, "upstreamStatus", status,
-	)
+	if failure.RateLimit.limited {
+		attributes := []any{"promptID", promptID, "inferenceSeq", failure.InferenceSeq, "upstreamStatus", failure.RateLimit.status, "inStream", failure.RateLimit.inStream, "failureCategory", "provider_inference_failed"}
+		if failure.RateLimit.hinted {
+			attributes = append(attributes, "retryAfter", failure.RateLimit.retryAfter.String())
+		}
+		slog.Error("ACP prompt settled as failed: the provider rate limited the final inference request", attributes...)
+	} else {
+		slog.Error(
+			"ACP prompt settled as failed: the final provider inference request failed upstream",
+			"promptID", promptID, "inferenceSeq", failure.InferenceSeq, "upstreamStatus", failure.Status,
+			"failureCategory", "provider_inference_failed",
+		)
+	}
 	result.Outcome = acp.PromptOutcomeFailed
 	result.StopReason = acp.StopReasonRefusal
 	result.Accepted = true
-	result.Err = &providerUpstreamFailureError{Status: status, Detail: detail}
+	result.Err = &failure
 	return result
 }
 
@@ -2449,9 +2675,9 @@ func failedEventStopReason(reason acp.StopReason) harnessv2.ACPStopReason {
 	switch reason {
 	case acp.StopReasonEndTurn, acp.StopReasonCancelled:
 		return harnessv2.ACPStopReasonRefusal
-	default:
-		return harnessv2.ACPStopReason(reason)
+	case acp.StopReasonMaxTokens, acp.StopReasonMaxTurnRequests, acp.StopReasonRefusal:
 	}
+	return harnessv2.ACPStopReason(reason)
 }
 
 func serializedEventWithinLimit(event harnessv2.Event, limit int) bool {
@@ -2470,6 +2696,9 @@ func promptResultFromSettlement(settlement harnessv2.PromptSettlement) acp.Promp
 		result.StopReason = acp.StopReasonCancelled
 	case harnessv2.EventOutcomeUnknown:
 		result.Outcome = acp.PromptOutcomeOutcomeUnknown
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
+		harnessv2.EventFailed:
+		fallthrough
 	default:
 		result.Outcome = acp.PromptOutcomeFailed
 		if result.StopReason == "" {
@@ -2511,6 +2740,12 @@ func recordPromptSettlementLocked(state *sessionState, prompt *promptState, sett
 			return settlement
 		}
 	case harnessv2.RuntimeSessionStatePromptRunning, harnessv2.RuntimeSessionStateCancelling:
+	case harnessv2.RuntimeSessionStateCreating, harnessv2.RuntimeSessionStateValidating,
+		harnessv2.RuntimeSessionStatePreparingPublication, harnessv2.RuntimeSessionStatePublicationPrepared,
+		harnessv2.RuntimeSessionStatePublishing, harnessv2.RuntimeSessionStateVerifying,
+		harnessv2.RuntimeSessionStateFinalizing, harnessv2.RuntimeSessionStatePoisoned,
+		harnessv2.RuntimeSessionStateDeleting, harnessv2.RuntimeSessionStateDeleted:
+		fallthrough
 	default:
 		return settlement
 	}
@@ -2737,6 +2972,8 @@ func settlementFromResult(result acp.PromptResult, at time.Time) harnessv2.Promp
 		settlement.TerminalEvent, settlement.Outcome, settlement.StopReason = harnessv2.EventCancelled, harnessv2.PromptOutcomeCancelled, harnessv2.ACPStopReasonCancelled
 	case acp.PromptOutcomeOutcomeUnknown:
 		settlement.TerminalEvent, settlement.Outcome = harnessv2.EventOutcomeUnknown, harnessv2.PromptOutcomeUnknown
+	case acp.PromptOutcomeFailed:
+		fallthrough
 	default:
 		mapping := harnessv2.MapACPStopReason(harnessv2.ACPStopReason(result.StopReason), true)
 		settlement.TerminalEvent, settlement.Outcome, settlement.StopReason = mapping.EventType, mapping.Outcome, harnessv2.ACPStopReason(result.StopReason)

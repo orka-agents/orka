@@ -58,7 +58,8 @@ func completeViaStream(ctx context.Context, provider llm.Provider, req *llm.Comp
 	if req.ResponsesInput {
 		resp.OutputItems = []llm.AssistantOutputItem{}
 	}
-	textItemOpen := false
+	var content strings.Builder
+	textItemStart := -1
 	terminalSeen := false
 	for chunk := range streamCh {
 		if chunk.Error != nil {
@@ -68,13 +69,14 @@ func completeViaStream(ctx context.Context, provider llm.Provider, req *llm.Comp
 			return nil, fmt.Errorf("stream chunk: %w", chunk.Error)
 		}
 		if chunk.Content != "" {
-			resp.Content += chunk.Content
-			if req.ResponsesInput {
-				if !textItemOpen {
-					resp.OutputItems = append(resp.OutputItems, llm.AssistantOutputItem{})
-				}
-				resp.OutputItems[len(resp.OutputItems)-1].Content += chunk.Content
-				textItemOpen = true
+			if req.ResponsesInput && textItemStart < 0 {
+				textItemStart = content.Len()
+				resp.OutputItems = append(resp.OutputItems, llm.AssistantOutputItem{})
+			}
+			content.WriteString(chunk.Content)
+			resp.Content = content.String()
+			if textItemStart >= 0 {
+				resp.OutputItems[len(resp.OutputItems)-1].Content = resp.Content[textItemStart:]
 			}
 		}
 		if chunk.ToolCall != nil {
@@ -82,14 +84,14 @@ func completeViaStream(ctx context.Context, provider llm.Provider, req *llm.Comp
 			if req.ResponsesInput {
 				call := *chunk.ToolCall
 				resp.OutputItems = append(resp.OutputItems, llm.AssistantOutputItem{ToolCall: &call})
-				textItemOpen = false
+				textItemStart = -1
 			}
 		}
 		if chunk.OutputItemDone {
-			if req.ResponsesInput && textItemOpen {
+			if textItemStart >= 0 {
 				resp.OutputItems[len(resp.OutputItems)-1].Status = chunk.OutputItemStatus
 			}
-			textItemOpen = false
+			textItemStart = -1
 		}
 		retainStreamUsage(resp, chunk)
 		if chunk.Model != "" {
@@ -132,6 +134,8 @@ func validateToolLoopCompletion(resp *llm.CompletionResponse, options ...toolLoo
 			return fmt.Errorf("LLM returned %s completion outcome with truncated tool calls (stop reason %q)", outcome, reason)
 		}
 		return fmt.Errorf("LLM returned %s completion outcome with stop reason %q", outcome, reason)
+	case llm.CompletionOutcomeFailed, llm.CompletionOutcomeUnknown:
+		fallthrough
 	default:
 		reason := ""
 		if resp != nil {
@@ -700,7 +704,6 @@ func runToolLoopWithObserver(
 	observer *toolLoopObserver,
 	options ...toolLoopOptions,
 ) (*llm.CompletionResponse, error) {
-	requireFinalCompletion := len(options) > 0 && options[0].requireFinalCompletion
 	repetitionTracker := make(map[string]int)
 	exposedToolNames := completionToolNameSet(req.Tools)
 	messages := make([]llm.Message, len(req.Messages))
@@ -721,41 +724,10 @@ func runToolLoopWithObserver(
 		}
 
 		if iteration >= config.MaxIterations {
-			messages = append(messages, llm.Message{
-				Role:    chatRoleUser,
-				Content: "[System: You have reached the maximum number of iterations. Please provide a final summary of what you accomplished.]",
-			})
-			finalReq := *req
-			finalReq.Model = model
-			finalReq.Messages = messages
-			if config.MaxSessionSize > 0 {
-				finalReq.Messages = llm.TruncateMessages(messages, config.MaxSessionSize/4)
-			}
-			finalReq.Tools = nil
-			resp, err := provider.Complete(ctx, &finalReq)
-			if err != nil && isStreamingRequiredErr(err) {
-				resp, err = completeViaStream(ctx, provider, &finalReq, options...)
-			}
+			finalReq := iterationLimitRequest(req, model, messages, config.MaxSessionSize)
+			resp, err := completeAtIterationLimit(ctx, provider, finalReq, responsesUsage, options...)
 			if err != nil {
-				if requireFinalCompletion || llm.IsUsagePersistenceError(err) {
-					return nil, fmt.Errorf("final LLM completion after iteration limit failed: %w", err)
-				}
-				resp := &llm.CompletionResponse{
-					Content:    "Reached iteration limit.",
-					StopReason: oaiStopReasonEndTurn,
-				}
-				observer.finalContent(resp.Content)
-				return resp, nil
-			}
-			if err := validateToolLoopCompletion(resp, options...); err != nil {
 				return nil, err
-			}
-			if requireFinalCompletion && len(resp.ToolCalls) != 0 {
-				return nil, fmt.Errorf("tools-free final completion returned tool calls")
-			}
-			if req.ResponsesInput {
-				responsesUsage = addResponsesToolLoopUsage(responsesUsage, resp)
-				resp = responsesUsage
 			}
 			observer.finalContent(resp.Content)
 			return resp, nil
@@ -771,23 +743,8 @@ func runToolLoopWithObserver(
 		compReq.Model = model
 		compReq.Messages = sent
 
-		resp, err := provider.Complete(ctx, compReq)
-		if err != nil && isStreamingRequiredErr(err) {
-			anthropicLog.Info("upstream refused non-streaming, retrying via Stream and aggregating")
-			resp, err = completeViaStream(ctx, provider, compReq, options...)
-		}
-		if err != nil && llm.IsContextTooLongErr(err) {
-			tokenEstimate := 0
-			for _, m := range sent {
-				tokenEstimate += len(m.Content) / 4
-			}
-			messages = llm.TruncateMessages(sent, tokenEstimate/2)
-			compReq.Messages = messages
-			resp, err = provider.Complete(ctx, compReq)
-			if err != nil && isStreamingRequiredErr(err) {
-				resp, err = completeViaStream(ctx, provider, compReq, options...)
-			}
-		}
+		resp, remaining, err := completeTurnShorteningHistory(ctx, provider, compReq, messages, options...)
+		messages = remaining
 		if err != nil {
 			return nil, fmt.Errorf("LLM completion failed: %w", err)
 		}
@@ -795,12 +752,8 @@ func runToolLoopWithObserver(
 			return nil, err
 		}
 		if req.ResponsesInput {
-			seenCalls := make(map[string]bool, len(resp.ToolCalls))
-			for _, call := range resp.ToolCalls {
-				if !validResponsesFunction(call) || seenCalls[call.ID] {
-					return nil, fmt.Errorf("provider returned an invalid function call")
-				}
-				seenCalls[call.ID] = true
+			if err := validateResponsesFunctionCalls(resp.ToolCalls); err != nil {
+				return nil, err
 			}
 			responsesUsage = addResponsesToolLoopUsage(responsesUsage, resp)
 			resp = responsesUsage
@@ -835,18 +788,7 @@ func runToolLoopWithObserver(
 				"content_prefix", truncateForLog(resp.Content, 120),
 			)
 			observer.prematureEndRetry()
-			messages = append(messages, llm.Message{
-				Role:        chatRoleAssistant,
-				Content:     resp.Content,
-				OutputItems: resp.OutputItems,
-			})
-			messages = append(messages, llm.Message{
-				Role: chatRoleUser,
-				Content: fmt.Sprintf(
-					"[System: You emitted text but did not include the literal %q sentinel that marks GOAL STATE A or GOAL STATE B. The workflow is not done — child Tasks you created are still in flight or pending follow-up. Per the TURN-ENDING INVARIANT, your next response MUST contain a tool_use (not text). Look at the POSTCONDITION TABLE and call the correct next tool. Do NOT emit any text until you are ready to write your final report that begins with %q on its own line.]",
-					goalStateSentinel, goalStateSentinel,
-				),
-			})
+			messages = append(messages, toolLoopPrematureEndMessages(resp)...)
 			continue
 		}
 
@@ -922,5 +864,111 @@ func runToolLoopWithObserver(
 				}
 			}
 		}
+	}
+}
+
+func iterationLimitRequest(req *llm.CompletionRequest, model string, messages []llm.Message, maxSessionSize int) *llm.CompletionRequest {
+	messages = append(messages, llm.Message{
+		Role:    chatRoleUser,
+		Content: "[System: You have reached the maximum number of iterations. Please provide a final summary of what you accomplished.]",
+	})
+	finalReq := *req
+	finalReq.Model = model
+	finalReq.Messages = messages
+	if maxSessionSize > 0 {
+		finalReq.Messages = llm.TruncateMessages(messages, maxSessionSize/4)
+	}
+	finalReq.Tools = nil
+	return &finalReq
+}
+
+func completeAtIterationLimit(
+	ctx context.Context,
+	provider llm.Provider,
+	finalReq *llm.CompletionRequest,
+	responsesUsage *llm.CompletionResponse,
+	options ...toolLoopOptions,
+) (*llm.CompletionResponse, error) {
+	requireFinalCompletion := len(options) > 0 && options[0].requireFinalCompletion
+	resp, err := provider.Complete(ctx, finalReq)
+	if err != nil && isStreamingRequiredErr(err) {
+		resp, err = completeViaStream(ctx, provider, finalReq, options...)
+	}
+	if err != nil {
+		if requireFinalCompletion || llm.IsUsagePersistenceError(err) {
+			return nil, fmt.Errorf("final LLM completion after iteration limit failed: %w", err)
+		}
+		resp := &llm.CompletionResponse{
+			Content:    "Reached iteration limit.",
+			StopReason: oaiStopReasonEndTurn,
+		}
+		return resp, nil
+	}
+	if err := validateToolLoopCompletion(resp, options...); err != nil {
+		return nil, err
+	}
+	if requireFinalCompletion && len(resp.ToolCalls) != 0 {
+		return nil, fmt.Errorf("tools-free final completion returned tool calls")
+	}
+	if finalReq.ResponsesInput {
+		responsesUsage = addResponsesToolLoopUsage(responsesUsage, resp)
+		resp = responsesUsage
+	}
+	return resp, nil
+}
+
+func completeTurnShorteningHistory(
+	ctx context.Context,
+	provider llm.Provider,
+	compReq *llm.CompletionRequest,
+	messages []llm.Message,
+	options ...toolLoopOptions,
+) (*llm.CompletionResponse, []llm.Message, error) {
+	sent := compReq.Messages
+	resp, err := provider.Complete(ctx, compReq)
+	if err != nil && isStreamingRequiredErr(err) {
+		anthropicLog.Info("upstream refused non-streaming, retrying via Stream and aggregating")
+		resp, err = completeViaStream(ctx, provider, compReq, options...)
+	}
+	if err != nil && llm.IsContextTooLongErr(err) {
+		tokenEstimate := 0
+		for _, m := range sent {
+			tokenEstimate += len(m.Content) / 4
+		}
+		messages = llm.TruncateMessages(sent, tokenEstimate/2)
+		compReq.Messages = messages
+		resp, err = provider.Complete(ctx, compReq)
+		if err != nil && isStreamingRequiredErr(err) {
+			resp, err = completeViaStream(ctx, provider, compReq, options...)
+		}
+	}
+	return resp, messages, err
+}
+
+func validateResponsesFunctionCalls(calls []llm.ToolCall) error {
+	seenCalls := make(map[string]bool, len(calls))
+	for _, call := range calls {
+		if !validResponsesFunction(call) || seenCalls[call.ID] {
+			return fmt.Errorf("provider returned an invalid function call")
+		}
+		seenCalls[call.ID] = true
+	}
+	return nil
+}
+
+func toolLoopPrematureEndMessages(resp *llm.CompletionResponse) []llm.Message {
+	return []llm.Message{
+		{
+			Role:        chatRoleAssistant,
+			Content:     resp.Content,
+			OutputItems: resp.OutputItems,
+		},
+		{
+			Role: chatRoleUser,
+			Content: fmt.Sprintf(
+				"[System: You emitted text but did not include the literal %q sentinel that marks GOAL STATE A or GOAL STATE B. The workflow is not done — child Tasks you created are still in flight or pending follow-up. Per the TURN-ENDING INVARIANT, your next response MUST contain a tool_use (not text). Look at the POSTCONDITION TABLE and call the correct next tool. Do NOT emit any text until you are ready to write your final report that begins with %q on its own line.]",
+				goalStateSentinel, goalStateSentinel,
+			),
+		},
 	}
 }

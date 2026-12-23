@@ -24,11 +24,11 @@ describe('TaskYaml', () => {
     const region = await screen.findByRole('region', { name: 'Task YAML' })
     expect(region).toHaveTextContent('kind: Task')
     expect(region.textContent).not.toContain('sk-live')
-    expect(tokenOf(region, 'kind')).toBe('text-primary')
+    expect(tokenOf(region, 'kind')).toBe('text-code-foreground')
     expect(tokenOf(region, 'Task')).toBe('text-status-succeeded')
     expect(tokenOf(region, '500')).toBe('text-status-pending')
     expect(tokenOf(region, '      Then look for duplicates.')).toBe('text-status-succeeded')
-    expect(tokenOf(region, 'env')).toBe('text-primary')
+    expect(tokenOf(region, 'env')).toBe('text-code-foreground')
   })
 
   it('colors an indented multi-line value as text, not as fields', async () => {

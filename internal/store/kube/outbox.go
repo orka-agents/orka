@@ -10,11 +10,12 @@ func (s *Store) EnqueueOutboxProjection(ctx context.Context, projection *store.O
 	if s.outbox == nil {
 		return nil, ErrOutboxStoreNotConfigured
 	}
-	normalized, snapshot, err := s.requireControllerEpoch(ctx, fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, fence)
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	normalized := snapshot.fence()
 	return s.outbox.EnqueueOutboxProjectionRecord(ctx, projection, normalized)
 }
 
@@ -29,11 +30,12 @@ func (s *Store) ClaimOutboxProjections(ctx context.Context, request store.ClaimO
 	if s.outbox == nil {
 		return nil, ErrOutboxStoreNotConfigured
 	}
-	normalized, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	normalized := snapshot.fence()
 	request.Fence = normalized
 	return s.outbox.ClaimOutboxProjectionRecords(ctx, request)
 }
@@ -42,11 +44,12 @@ func (s *Store) CompleteOutboxProjection(ctx context.Context, request store.Comp
 	if s.outbox == nil {
 		return nil, ErrOutboxStoreNotConfigured
 	}
-	normalized, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	normalized := snapshot.fence()
 	request.Fence = normalized
 	return s.outbox.CompleteOutboxProjectionRecord(ctx, request)
 }

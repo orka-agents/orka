@@ -556,6 +556,9 @@ func runGenAITelemetryPrompt(t *testing.T, server *Server, cfg Config, profile h
 			if text := event.Completed.Result.Content[0].Text; !strings.Contains(text, "model=200") {
 				t.Fatalf("provider proxy call did not succeed: %q", text)
 			}
+			if usage := event.Completed.Result.Usage; usage.InputTokens != 120 || usage.OutputTokens != 30 || !usage.Reported {
+				t.Fatalf("streamed completed usage = %#v, want the agent-reported 120 input and 30 output", usage)
+			}
 		}
 	}
 	if !completed {

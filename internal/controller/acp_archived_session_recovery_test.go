@@ -17,6 +17,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
 	storekube "github.com/orka-agents/orka/internal/store/kube"
+	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -27,7 +28,9 @@ func TestACPDispatcherRestartPreservesArchivedSessionEvidence(t *testing.T) {
 	before := captureArchivedSessionEvidence(t, fixture, cleanup, tasks)
 	for _, epoch := range []int64{2, 3} {
 		dispatcher := archivedSessionRecoveryDispatcher(fixture, cleanup, epoch)
-		runArchivedSessionRecovery(t, dispatcher, fixture.ctx)
+		if err := runArchivedRecoveryRestart(fixture.ctx, dispatcher); err != nil {
+			t.Fatalf("dispatcher restart at epoch %d: %v", epoch, err)
+		}
 		for _, task := range tasks {
 			current := &corev1alpha1.Task{}
 			if err := fixture.client.Get(fixture.ctx, client.ObjectKeyFromObject(task), current); err != nil {
@@ -66,7 +69,11 @@ func TestACPDispatcherRestartIsolatesAndRetriesBlockedArchives(t *testing.T) {
 				DurableControlStore: cleanup, receipts: cleanup, attemptID: attemptID, err: test.err,
 			}
 			dispatcher := archivedSessionRecoveryDispatcher(fixture, broken, 2)
-			runArchivedSessionRecovery(t, dispatcher, fixture.ctx)
+			retried := make(chan struct{}, 1)
+			broken.readStarted = retried
+			if err := runArchivedRecoveryUntil(fixture.ctx, dispatcher, retried); err != nil {
+				t.Fatalf("dispatcher stopped before retry: %v", err)
+			}
 			for i, task := range tasks {
 				current := &corev1alpha1.Task{}
 				if err := fixture.client.Get(fixture.ctx, client.ObjectKeyFromObject(task), current); err != nil {
@@ -126,43 +133,69 @@ func TestACPDispatcherBlockedArchiveDoesNotStarveNewWork(t *testing.T) {
 	dispatcher := archivedSessionRecoveryDispatcher(fixture, broken, 1)
 	dispatcher.Epochs = fixture.epochs
 	dispatcher.Sessions = fixture.dispatcher.Sessions
-	ctx, cancel := context.WithCancel(fixture.ctx)
+	dispatcher.Interval = DefaultACPDispatchInterval
+	dispatcher.sem = make(chan struct{}, 1)
+	dispatcher.sem <- struct{}{}
+	releaseSlot := sync.OnceFunc(func() { <-dispatcher.sem })
+	ctx, cancel := context.WithTimeout(fixture.ctx, 5*time.Second)
+	defer cancel()
+	watchClient, ok := fixture.client.(client.WithWatch)
+	if !ok {
+		t.Fatal("fixture client lacks watches")
+	}
+	events, err := watchClient.Watch(ctx, &corev1alpha1.TaskList{}, client.InNamespace(queued.Namespace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Stop()
 	done := make(chan error, 1)
-	go func() { done <- dispatcher.Start(ctx) }()
+	go func() { done <- runArchivedRecoveryAndWaitForWorkers(ctx, dispatcher) }()
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
+		releaseSlot()
+		err := <-done
+		if err != nil {
 			t.Errorf("stop dispatcher: %v", err)
 		}
 	}()
-	deadline := time.After(5 * time.Second)
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
 	select {
 	case <-entered:
-	case <-deadline:
+		releaseSlot()
+		dispatcher.Wake()
+	case <-ctx.Done():
 		t.Fatal("periodic recovery did not reach the deliberately blocked read")
 	}
-	for {
-		current := &corev1alpha1.Task{}
-		if err := fixture.client.Get(ctx, client.ObjectKeyFromObject(queued), current); err != nil {
-			t.Fatal(err)
-		}
-		if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded && runtimeSessionCleanupCompleteForUID(current, current.UID) {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatalf("independent Task did not finish while an archive was missing: %#v", current.Status.Execution)
-		case <-tick.C:
-		}
-	}
+	waitForIndependentArchiveTask(t, ctx, events.ResultChan(), queued)
+
 	current := &corev1alpha1.Task{}
 	if err := fixture.client.Get(ctx, client.ObjectKeyFromObject(blocked), current); err != nil {
 		t.Fatal(err)
 	}
-	if current.Status.Execution.ControllerEpoch != 0 || broken.calls.Load() < 2 {
+	if current.Status.Execution.ControllerEpoch != 0 || broken.calls.Load() != 2 {
 		t.Fatal("independent work bypassed the blocked Task's recovery barrier or stopped retries")
+	}
+}
+
+func waitForIndependentArchiveTask(t *testing.T, ctx context.Context, events <-chan watch.Event, task *corev1alpha1.Task) {
+	t.Helper()
+	last := task
+	for {
+		select {
+		case event, open := <-events:
+			if !open || event.Type == watch.Error {
+				t.Fatal("task watch ended before the independent task completed")
+			}
+			current, ok := event.Object.(*corev1alpha1.Task)
+			if !ok || current.UID != task.UID {
+				continue
+			}
+			last = current
+			if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded && runtimeSessionCleanupCompleteForUID(current, current.UID) && ctx.Err() == nil {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatalf("independent task failed to complete while an archive was missing, last phase %s", last.Status.Phase)
+		}
 	}
 }
 
@@ -221,7 +254,7 @@ func TestACPDispatcherStartWaitsForAnInstallationHold(t *testing.T) {
 	var startErr error
 	returned := make(chan struct{})
 	go func() {
-		startErr = dispatcher.Start(ctx)
+		startErr = runArchivedRecoveryAndWaitForWorkers(ctx, dispatcher)
 		close(returned)
 	}()
 	defer func() {
@@ -276,22 +309,26 @@ func TestACPDispatcherWaitsQuietlyForAHoldRaisedWhileItRuns(t *testing.T) {
 		t.Fatal("fixture client lacks watches")
 	}
 	const queuedName = "queued-before-hold"
-	var hideQueued atomic.Bool
+	const (
+		tasksHidden int32 = iota
+		tasksVisible
+		tasksHeld
+	)
+	var taskVisibility atomic.Int32
 	var heldScans atomic.Int32
-	hideQueued.Store(true)
 	dispatcher := archivedSessionRecoveryDispatcher(fixture, fixture.controlStore, 1)
 	dispatcher.Client = interceptor.NewClient(watchClient, interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			if err := c.List(ctx, list, opts...); err != nil {
 				return err
 			}
-			tasks, ok := list.(*corev1alpha1.TaskList)
-			switch {
-			case !ok:
-			case hideQueued.Load():
-				tasks.Items = slices.DeleteFunc(tasks.Items, func(task corev1alpha1.Task) bool { return task.Name == queuedName })
-			default:
-				heldScans.Add(1)
+			if tasks, ok := list.(*corev1alpha1.TaskList); ok {
+				switch taskVisibility.Load() {
+				case tasksHidden:
+					tasks.Items = nil
+				case tasksHeld:
+					heldScans.Add(1)
+				}
 			}
 			return nil
 		},
@@ -317,7 +354,7 @@ func TestACPDispatcherWaitsQuietlyForAHoldRaisedWhileItRuns(t *testing.T) {
 	var startErr error
 	returned := make(chan struct{})
 	go func() {
-		startErr = dispatcher.Start(ctx)
+		startErr = runArchivedRecoveryAndWaitForWorkers(ctx, dispatcher)
 		close(returned)
 	}()
 	defer func() {
@@ -346,15 +383,18 @@ func TestACPDispatcherWaitsQuietlyForAHoldRaisedWhileItRuns(t *testing.T) {
 			}
 		}
 	}
-	waitForTask(fixture.queueTask(t, "dispatched-before-hold", "dispatched-before-hold-uid", "prompt dispatched before the hold", nil), "before the hold")
+	first := fixture.queueTask(t, "dispatched-before-hold", "dispatched-before-hold-uid", "prompt dispatched before the hold", nil)
+	taskVisibility.Store(tasksVisible)
+	waitForTask(first, "before the hold")
 	created := fixture.createCalls.Load()
 
+	taskVisibility.Store(tasksHidden)
 	queued := fixture.queueTask(t, queuedName, "queued-before-hold-uid", "prompt queued before the hold", nil)
 	fixture.epochs.setHold(store.StorageRecoveryHold{
 		ID: "hold-b", Reason: store.StorageRecoveryUnsafeSwitch, Message: "the dataset switched unsafely", RaisedAt: time.Now().UTC(),
 	})
 	t.Cleanup(fixture.epochs.clearHold)
-	hideQueued.Store(false)
+	taskVisibility.Store(tasksHeld)
 	held := func() []string {
 		logMu.Lock()
 		defer logMu.Unlock()
@@ -385,6 +425,7 @@ func TestACPDispatcherWaitsQuietlyForAHoldRaisedWhileItRuns(t *testing.T) {
 		t.Fatalf("hold log lines = %q, want one naming hold-b", lines)
 	}
 
+	taskVisibility.Store(tasksVisible)
 	fixture.epochs.clearHold()
 	waitForTask(queued, "after the hold was released")
 	cancel()
@@ -473,11 +514,13 @@ type archivedSessionRecoveryStore struct {
 func (s *archivedSessionRecoveryStore) GetSessionTurnCleanupReceipt(ctx context.Context, namespace, sessionName, attemptID string) (*store.SessionTurnCleanupReceipt, error) {
 	if attemptID == s.attemptID {
 		calls := s.calls.Add(1)
-		if calls > 1 && s.readBarrier != nil {
+		if calls > 1 && s.readStarted != nil {
 			select {
 			case s.readStarted <- struct{}{}:
 			default:
 			}
+		}
+		if calls > 1 && s.readBarrier != nil {
 			select {
 			case <-s.readBarrier:
 			case <-ctx.Done():
@@ -522,13 +565,12 @@ func archivedSessionRecoveryDispatcher(fixture *externalACPDispatchFixture, cont
 	}
 }
 
-func runArchivedSessionRecovery(t *testing.T, dispatcher *ACPDispatcher, parent context.Context) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(parent, 100*time.Millisecond)
-	defer cancel()
-	if err := dispatcher.Start(ctx); err != nil {
-		t.Fatalf("dispatcher restart: %v", err)
+func runArchivedRecoveryAndWaitForWorkers(ctx context.Context, dispatcher *ACPDispatcher) error {
+	err := dispatcher.Start(ctx)
+	for range cap(dispatcher.sem) {
+		dispatcher.sem <- struct{}{}
 	}
+	return err
 }
 
 func captureArchivedSessionEvidence(t *testing.T, fixture *externalACPDispatchFixture, receipts store.SessionTurnCleanupReceiptStore, tasks []*corev1alpha1.Task) map[string][]byte {

@@ -1020,3 +1020,33 @@ func TestSessionManagerDefersGatewayTranscriptAndLockFinalization(t *testing.T) 
 		t.Fatalf("gateway transcript was generically finalized: %#v", session.Messages)
 	}
 }
+
+func TestOrdinaryTaskRejectsBusyGatewaySession(t *testing.T) {
+	ctx := t.Context()
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "ordinary", Namespace: "default", UID: "ordinary-uid"},
+		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, SessionRef: &corev1alpha1.SessionReference{Name: "owned", Append: true}},
+	}
+	r := newUnitReconciler(newTestScheme(), task)
+	ss := r.ResultStore.(*sqlite.Store)
+	admitOwnershipTestSession(t, ss, task.Namespace, "owned")
+	require.ErrorIs(t, r.SessionManager.AcquireLock(ctx, task), store.ErrValidation)
+	now := time.Now().UTC()
+	event, err := ss.ClaimNextGatewayEvent(ctx, task.Namespace, "dispatcher", now, time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, event)
+	require.NoError(t, ss.MarkGatewayEventTaskCreated(ctx, task.Namespace, event.ID, event.TaskName, "gateway-task-uid", "dispatcher", now))
+	require.NoError(t, ss.AcquireLock(ctx, task.Namespace, event.SessionName, event.TaskName, "gateway-task-uid", now))
+	result, err, handled := r.acquireSessionLock(ctx, task)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Equal(t, time.Second, result.RequeueAfter)
+	current := &corev1alpha1.Task{}
+	require.NoError(t, r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, current))
+	require.Equal(t, corev1alpha1.TaskPhaseFailed, current.Status.Phase)
+	require.Contains(t, current.Status.Message, "Gateway binding")
+	session, err := ss.GetSession(ctx, task.Namespace, event.SessionName)
+	require.NoError(t, err)
+	require.Equal(t, event.TaskName, session.ActiveTask)
+	require.Len(t, session.Messages, 1)
+}

@@ -20,10 +20,9 @@ vi.mock('zustand/middleware', () => ({
   persist: (fn: unknown) => fn,
 }))
 
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
-  })
+function createWrapper(queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+})) {
   return ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   )
@@ -227,7 +226,7 @@ describe('use-execution-events hooks', () => {
         })
       }),
     )
-    const { result } = renderHook(() => useTaskApprovals('tk', true, 50), { wrapper: createWrapper() })
+    const { result } = renderHook(() => useTaskApprovals('tk', { pollIntervalMs: 50 }), { wrapper: createWrapper() })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     const afterFirst = calls
     await new Promise((r) => setTimeout(r, 250))
@@ -243,7 +242,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result } = renderHook(
-      () => useTaskApprovals('tk', true, 50, true),
+      () => useTaskApprovals('tk', { pollIntervalMs: 50, taskRunning: true }),
       { wrapper: createWrapper() },
     )
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -262,7 +261,7 @@ describe('use-execution-events hooks', () => {
         })
       }),
     )
-    const { result } = renderHook(() => useTaskApprovals('tk', true, 50), { wrapper: createWrapper() })
+    const { result } = renderHook(() => useTaskApprovals('tk', { pollIntervalMs: 50 }), { wrapper: createWrapper() })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     await waitFor(() => expect(calls).toBeGreaterThan(1), { timeout: 1000 })
   })
@@ -280,7 +279,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result } = renderHook(
-      () => useTaskApprovals('tk', true, 50, false, true),
+      () => useTaskApprovals('tk', { pollIntervalMs: 50, taskTerminal: true }),
       { wrapper: createWrapper() },
     )
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -310,7 +309,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result } = renderHook(
-      () => useTaskApprovals('tk', true, 20, false, true, 'uid-v2'),
+      () => useTaskApprovals('tk', { pollIntervalMs: 20, taskTerminal: true, taskUid: 'uid-v2' }),
       { wrapper: createWrapper() },
     )
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -336,7 +335,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result, rerender } = renderHook(
-      ({ terminal }) => useTaskApprovals('tk', true, 20, !terminal, terminal, 'uid-v2'),
+      ({ terminal }) => useTaskApprovals('tk', { pollIntervalMs: 20, taskRunning: !terminal, taskTerminal: terminal, taskUid: 'uid-v2' }),
       { wrapper: createWrapper(), initialProps: { terminal: false } },
     )
     await waitFor(() => expect(result.current.data?.approvals[0].executionOutcome).toBe('running'))
@@ -364,7 +363,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result } = renderHook(
-      () => useTaskApprovals('tk', true, 20, false, true, 'uid-unsupported'),
+      () => useTaskApprovals('tk', { pollIntervalMs: 20, taskTerminal: true, taskUid: 'uid-unsupported' }),
       { wrapper: createWrapper() },
     )
     await waitFor(() => expect(result.current.error).toBeTruthy())
@@ -392,6 +391,18 @@ describe('use-execution-events hooks', () => {
     await result.current.mutateAsync({ approvalId: 'ap-1', decision: 'approve', reason: 'ok' })
     expect(capturedPath).toBe('/api/v1/tasks/tk/approvals/ap-1/decision')
     expect(capturedBody).toEqual({ decision: 'approve', reason: 'ok' })
+  })
+
+  it.each([200, 409])('refreshes approval and attention queries after a decision returning %i', async (status) => {
+    const client = new QueryClient()
+    const keys = [['approvals', 'pending', 'default'], ['attention', 'all', 'default'], ['taskApprovals', 'tk', 'default', 'uid']]
+    for (const key of keys) client.setQueryData(key, {})
+    server.use(http.post(`${API}/tasks/:id/approvals/:approvalID/decision`, () => HttpResponse.json({}, { status })))
+    const { result } = renderHook(() => useDecideApproval('tk', 'uid'), { wrapper: createWrapper(client) })
+    result.current.mutate({ approvalId: 'ap-1', decision: 'approve' })
+    await waitFor(() => expect(result.current.isSuccess || result.current.isError).toBe(true))
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+    client.clear()
   })
 
   it('useForkTask posts afterSeq and returns the new task name', async () => {

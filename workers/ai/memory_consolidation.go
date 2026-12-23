@@ -54,7 +54,7 @@ func newMemoryConsolidationClient() (*memoryConsolidationClient, error) {
 	return &memoryConsolidationClient{
 		baseURL: controllerURL + "/internal/v1/memory-consolidation/" + url.PathEscape(namespace),
 		token:   workerServiceAccountToken(),
-		http:    &http.Client{Timeout: memoryConsolidationHTTPTimeout},
+		http:    workerenv.ControllerHTTPClient(memoryConsolidationHTTPTimeout),
 	}, nil
 }
 
@@ -156,6 +156,9 @@ func requestConsolidation(
 		}
 		switch outcome := llm.NormalizeCompletionOutcome(resp); outcome {
 		case llm.CompletionOutcomeCompleted, llm.CompletionOutcomeToolCalls:
+		case llm.CompletionOutcomeIncomplete, llm.CompletionOutcomeRefused, llm.CompletionOutcomeFailed,
+			llm.CompletionOutcomeUnknown:
+			fallthrough
 		default:
 			return memoryconsolidation.Submission{}, fmt.Errorf("memory consolidation model call: %w",
 				completionOutcomeError(outcome, resp.StopReason))

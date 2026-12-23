@@ -224,26 +224,53 @@ func TestRecoveredValidationWorkspaceRejectsMissingOrChangedEvidence(t *testing.
 	}
 }
 
+func abandonedValidationScenario(t *testing.T, scenario string) (*ACPDispatcher, *corev1alpha1.Task, *validationRecoveryStore, harnessv2.Fence, harnessv2.WorkspaceBaseline) {
+	t.Helper()
+	git := scenario == "write-empty" || scenario == "write-prepared"
+	lost := scenario == "workspace lost"
+	d, task, control, fence := newValidationRecoveryFixture(t, git, scenario != "task-scoped-legacy" && !lost)
+	if lost {
+		control.fence.Epoch = 2
+		setAgentRuntimeTestControllerEpoch(d.Epochs, 2)
+		task.Status.Phase = corev1alpha1.TaskPhaseRunning
+		e := task.Status.Execution
+		e.State, e.Outcome, e.ControllerEpoch = corev1alpha1.TaskExecutionStateSettling, "", 1
+		e.RuntimeSessionUID = taskRuntimeSessionUID(task)
+		fence.RuntimeSessionUID = harnessv2.RuntimeSessionUID(e.RuntimeSessionUID)
+		control.attempt.SessionUID = e.RuntimeSessionUID
+		control.attempt.ExecutionState = store.PromptExecutionSucceeded
+		control.attempt.DeliveryState = store.PromptDeliveryConflict
+		control.attempt.TerminalReason = acpRecoveredWorkspaceLostMessage
+	}
+	if scenario == "task-scoped-legacy" {
+		task.Status.Execution.RuntimeSessionWorkspaceDigest = ""
+	}
+	baseline, _, baselineErr := d.recoveredValidationWorkspace(t.Context(), task, task.UID)
+	if baselineErr != nil {
+		t.Fatal(baselineErr)
+	}
+	return d, task, control, fence, baseline
+}
+
 func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"read", "write-empty", "write-prepared", "task-scoped-legacy"} {
+	for _, scenario := range []string{"read", "write-empty", "write-prepared", "task-scoped-legacy", "workspace lost"} {
 		t.Run(scenario, func(t *testing.T) {
-			git := scenario == "write-empty" || scenario == "write-prepared"
-			d, task, control, fence := newValidationRecoveryFixture(t, git, scenario != "task-scoped-legacy")
-			if scenario == "task-scoped-legacy" {
-				task.Status.Execution.RuntimeSessionWorkspaceDigest = ""
-			}
-			baseline, _, baselineErr := d.recoveredValidationWorkspace(t.Context(), task, task.UID)
-			if baselineErr != nil {
-				t.Fatal(baselineErr)
-			}
+			d, task, control, fence, baseline := abandonedValidationScenario(t, scenario)
+			lost := scenario == "workspace lost"
 			calls := []string{}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet && r.URL.Path == harnessv2.StatusPath {
 					statusFence := fence
 					statusFence.RuntimeSessionUID = ""
 					statusFence.RuntimeSessionGeneration = 0
-					writeDispatcherJSON(w, harnessv2.StatusResponse{Protocol: harnessv2.ProtocolVersion, Fence: statusFence, Timestamp: time.Now().UTC(), Lifecycle: harnessv2.SupervisorLifecycleReady, Drain: harnessv2.DrainStatus{AcceptingNewSessions: true}})
+					now := time.Now().UTC()
+					status := harnessv2.StatusResponse{Protocol: harnessv2.ProtocolVersion, Fence: statusFence, Timestamp: now, Lifecycle: harnessv2.SupervisorLifecycleReady, Drain: harnessv2.DrainStatus{AcceptingNewSessions: true}}
+					if lost {
+						status.Pressure.ResidentSessions = 1
+						status.Sessions = []harnessv2.RuntimeSessionStatus{{RuntimeSessionID: harnessv2.RuntimeSessionID(runtimeSessionID(fence)), RuntimeSessionUID: fence.RuntimeSessionUID, Generation: fence.RuntimeSessionGeneration, State: harnessv2.RuntimeSessionStateValidating, LastTransitionAt: now}}
+					}
+					writeDispatcherJSON(w, status)
 					return
 				}
 				if !control.inMutation.Load() {
@@ -304,6 +331,13 @@ func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.
 			}))
 			defer server.Close()
 			pool := validationRecoveryPoolForServer(t, d, task, server.URL)
+			if lost {
+				complete, err := d.cleanupRecoveredTaskScopedRuntimeSession(t.Context(), task)
+				if err != nil || complete || len(calls) != 2 || control.attempt.DeliveryState != store.PromptDeliveryConflict || task.Status.Execution.RuntimeSessionCleanupDigest != "" {
+					t.Fatalf("expected validation before deletion with conflict preserved: calls=%v complete=%v err=%v", calls, complete, err)
+				}
+				return
+			}
 			if err := d.recoverAbandonedWorkspaceValidation(t.Context(), task, task.UID, pool); err != nil {
 				t.Fatal(err)
 			}
@@ -318,6 +352,21 @@ func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.
 				t.Fatal("validation forged success or runtime retirement proof")
 			}
 		})
+	}
+}
+
+func TestRecoverAbandonedValidationRejectsChangedSettlingAttempt(t *testing.T) {
+	t.Parallel()
+	d, task, control, _, _ := abandonedValidationScenario(t, "workspace lost")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("contacted the runtime after the session generation changed")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	pool := validationRecoveryPoolForServer(t, d, task, server.URL)
+	control.attempt.SessionLeaseGeneration++
+	if _, _, err := d.runtimePoolRetainedCleanupClient(t.Context(), task, task.UID, pool, control.fence, false); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("changed settling attempt: got %v, want conflict", err)
 	}
 }
 
@@ -530,5 +579,56 @@ func TestCurrentEpochAbandonedValidationKeepsWorkspacePoolsOffNativeCleanupAutho
 	_, err := d.reconcileRecoveredTaskScopedRuntimeSession(t.Context(), task, task.UID, false)
 	if err != nil && strings.Contains(err.Error(), "retained native runtime cleanup authority is incomplete") {
 		t.Fatalf("workspace pool recovery used native-only retained cleanup authority: %v", err)
+	}
+}
+
+func TestScheduledAbandonedValidationDeadline(t *testing.T) {
+	for _, mode := range []string{"complete", "expired before cancel", "expired after cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			d, task, _, fence := validationRecoveryFixture(t, false)
+			ctx, cancelAttempt := context.WithTimeout(store.WithStrictCallerDeadline(t.Context()), 2*time.Second)
+			defer cancelAttempt()
+			deadline, _ := ctx.Deadline()
+			calls := 0
+			transport := recoveryTestTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				w := httptest.NewRecorder()
+				if strings.HasSuffix(r.URL.Path, "/cancel") {
+					var request harnessv2.CancelPromptRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						return nil, err
+					}
+					if !request.Metadata.ExpiresAt.Equal(deadline) || !request.SettlementDeadline.Equal(deadline) {
+						t.Error("cancellation authority must end with the scheduled attempt")
+					}
+					writeDispatcherJSON(w, harnessv2.CancelPromptResponse{Protocol: harnessv2.ProtocolVersion, Classification: harnessv2.Classification{Class: harnessv2.RequestClassificationSettled, Phase: harnessv2.OperationPhaseSettled, TerminalEvent: harnessv2.EventCompleted}, BarrierState: harnessv2.CancellationBarrierSettled, SettlementProven: true, Settlement: harnessv2.PromptSettlement{TerminalEvent: harnessv2.EventCompleted, Outcome: harnessv2.PromptOutcomeSucceeded, StopReason: harnessv2.ACPStopReasonEndTurn, SettledAt: time.Now().UTC()}})
+					if mode == "expired after cancel" {
+						cancelAttempt()
+					}
+				} else {
+					var request harnessv2.CreateWorkspaceDeltaRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						return nil, err
+					}
+					if !request.Metadata.ExpiresAt.Equal(deadline) {
+						t.Error("delta authority must end with the scheduled attempt")
+					}
+					writeDispatcherJSON(w, harnessv2.CreateWorkspaceDeltaResponse{Protocol: harnessv2.ProtocolVersion, Classification: harnessv2.Classification{Class: harnessv2.RequestClassificationFresh}, Delta: harnessv2.WorkspaceDeltaDescriptor{DeltaID: request.DeltaID, RuntimeSessionUID: request.Metadata.Fence.RuntimeSessionUID, SessionGeneration: request.Metadata.Fence.RuntimeSessionGeneration, State: harnessv2.WorkspaceDeltaNoChange, Intent: request.Intent, VerifiedBaseline: request.VerifiedBaseline, NoFollowVerified: true, PublicationSafe: true, FrozenAt: time.Now().UTC()}})
+				}
+				return w.Result(), nil
+			})
+			runtimeClient, err := harnessv2.NewClient("http://runtime.test", harnessv2.WithControllerBearerToken(strings.Repeat("fixture-only-", 3)), harnessv2.WithOperationCapabilitySecret(bytes.Repeat([]byte{0x56}, 32)), harnessv2.WithHTTPClient(&http.Client{Transport: transport}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "expired before cancel" {
+				cancelAttempt()
+			}
+			err = d.finishAbandonedWorkspaceValidation(ctx, task, task.UID, runtimeClient, fence)
+			want := map[string]int{"complete": 2, "expired before cancel": 0, "expired after cancel": 1}[mode]
+			if calls != want || (err == nil) != (mode == "complete") {
+				t.Fatalf("calls=%d want=%d err=%v", calls, want, err)
+			}
+		})
 	}
 }

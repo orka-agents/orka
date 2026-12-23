@@ -266,3 +266,54 @@ func TestBuildHidesASessionBaselineWithoutHiddenTasks(t *testing.T) {
 		t.Fatalf("the hidden first total was shown: %s", encoded)
 	}
 }
+
+func TestUsageSummariesServeEveryPageWithoutChanging(t *testing.T) {
+	data, filter := reportFixture()
+	for i := range 4 {
+		id := fmt.Sprint("work-", i)
+		data.Works = append(data.Works, store.UsageWorkRequest{ID: id, Namespace: "team", Kind: "issue", StartedAt: filter.From.Add(time.Duration(i) * time.Minute)})
+		data.Links = append(data.Links, store.UsagePRLink{Namespace: "team", WorkID: id, Repository: "org/repo", Number: int64(i + 1), Origin: store.UsagePRCreated, LinkedAt: filter.From})
+	}
+	for i, task := range []store.UsageTask{
+		{TaskUID: "review", Repository: "org/repo", PRNumber: 9}, {TaskUID: "review-2", Repository: "org/repo", PRNumber: 10},
+		{TaskUID: "outside", WorkID: "earlier-work"}, {TaskUID: "chat-1"}, {TaskUID: "chat-2"}, {TaskUID: "chat-3"},
+	} {
+		task.Namespace, task.TaskName, task.Phase, task.StartedAt = "team", task.TaskUID, "Succeeded", filter.From
+		data.Tasks = append(data.Tasks, task)
+		data.Observations = append(data.Observations, store.UsageObservation{Namespace: "team", TaskUID: task.TaskUID, ID: task.TaskUID, CounterID: task.TaskUID,
+			Scope: store.UsageScopeCall, Source: store.UsageSourceProvider, InputTokens: new(int64(10 * (i + 1))), OutputTokens: new(int64(0)),
+			Complete: true, ObservedAt: filter.From})
+	}
+	summaries, err := usage.BuildSummaries(data, filter)
+	require.NoError(t, err)
+	before, err := json.Marshal(summaries)
+	require.NoError(t, err)
+	for _, category := range []string{"", "review_only", "other_requests", "unassociated"} {
+		for _, page := range []usage.Page{{Limit: 2}, {Limit: 2, Offset: 2}, {Limit: 2, Offset: 9}} {
+			paged := summaries.Paged(page, category)
+			fresh, err := usage.BuildPage(data, filter, page, category)
+			require.NoError(t, err)
+			require.Equal(t, fresh, paged)
+			require.Equal(t, &usage.Page{Limit: 2, Offset: page.Offset, Total: 5}, paged.Page)
+			require.Len(t, paged.Works, max(0, min(2, 5-page.Offset)))
+			for _, work := range paged.Works {
+				require.Nil(t, work.PullRequests)
+			}
+			for i, group := range paged.OtherWork {
+				require.Equal(t, []int{2, 1, 3}[i], group.TaskCount)
+				if group.Category != category {
+					require.Nil(t, group.Tasks)
+					require.Nil(t, group.Page)
+					continue
+				}
+				require.Equal(t, &usage.Page{Limit: 2, Offset: page.Offset, Total: group.TaskCount}, group.Page)
+				require.Len(t, group.Tasks, max(0, min(2, group.TaskCount-page.Offset)))
+			}
+		}
+	}
+	after, err := json.Marshal(summaries)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after))
+	require.Len(t, summaries.Works[1].PullRequests, 1)
+	require.Len(t, summaries.OtherWork[2].Tasks, 3)
+}

@@ -96,6 +96,11 @@ spec:
                   threads:
                     description: Threads indicates that thread identity is preserved.
                     type: boolean
+                  verifiedAudience:
+                    description: |-
+                      VerifiedAudience indicates that the adapter verifies the complete pinned private audience on ingress and on every
+                      send attempt, and holds durable send-once receipts. It requires replyGate Checked or TeammateRoom.
+                    type: boolean
                 type: object
               category:
                 description: Category describes the integration shape without selecting

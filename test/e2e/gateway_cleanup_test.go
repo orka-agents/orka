@@ -20,7 +20,7 @@ import (
 	gatewayruntime "github.com/orka-agents/orka/internal/gateway"
 )
 
-const gatewayE2ETerminalRetention = 20 * time.Minute
+const gatewayE2ETerminalRetention = 2 * time.Minute
 
 type gatewayE2ECleanup struct {
 	*e2eCleanup
