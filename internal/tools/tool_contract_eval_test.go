@@ -1856,7 +1856,8 @@ func evalArgumentControl(t *testing.T, label, name string, schema map[string]any
 				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(parent, corev1alpha1.GroupVersion.WithKind("Task"))}},
 			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded, ResultRef: &corev1alpha1.ResultReference{Available: true}},
 		}
-		agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: evalPlaceholder, Namespace: defaultNamespace},
+		agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: evalPlaceholder, Namespace: defaultNamespace,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(parent, corev1alpha1.GroupVersion.WithKind("Task"))}},
 			Spec: corev1alpha1.AgentSpec{ProviderRef: &corev1alpha1.ProviderReference{Name: evalPlaceholder}, Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex}, Coordination: &corev1alpha1.CoordinationConfig{Enabled: true}}}
 		objects := []client.Object{parent, child, task, secret, &corev1alpha1.Provider{ObjectMeta: agent.ObjectMeta}}
 		if name != "create_tool" {
