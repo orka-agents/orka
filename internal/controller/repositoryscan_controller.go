@@ -558,6 +558,10 @@ func (r *RepositoryScanReconciler) createScanRun(ctx context.Context, scan *core
 		s.Status.LastScanID = scanID
 		s.Status.LastScanTaskName = taskName
 		meta.SetStatusCondition(&s.Status.Conditions, readyCondition(s.Generation, metav1.ConditionFalse, "Scanning", fmt.Sprintf("%s scan is running", titleCaseMode(mode))))
+		if security.IsSuspended(s) {
+			s.Status.Phase = repositoryScanPhaseSuspended
+			meta.SetStatusCondition(&s.Status.Conditions, suspendedScanCondition(s.Generation))
+		}
 	})
 	if errors.Is(err, store.ErrConflict) || apierrors.IsConflict(err) {
 		if rollbackErr := security.RollbackScanRunAdmission(ctx, r.SecurityStore, r.Client, r.APIReader, scan, run); rollbackErr != nil {
@@ -2979,7 +2983,7 @@ func scanErrorSinceRun(scan *corev1alpha1.RepositoryScan, run *store.ScanRun, co
 }
 
 func suspendedScanCondition(generation int64) metav1.Condition {
-	return readyCondition(generation, metav1.ConditionFalse, "Suspended", "Scheduled scans are suspended")
+	return security.SuspendedCondition(generation)
 }
 
 func (r *RepositoryScanReconciler) publishResumedScanStatus(ctx context.Context, scan *corev1alpha1.RepositoryScan) error {

@@ -287,6 +287,10 @@ func (h *Handlers) updateRepositoryScanRunStatus(ctx context.Context, scan *core
 			LastTransitionTime: metav1.Now(),
 			ObservedGeneration: current.Generation,
 		})
+		if security.IsSuspended(current) {
+			current.Status.Phase = "Suspended"
+			meta.SetStatusCondition(&current.Status.Conditions, security.SuspendedCondition(current.Generation))
+		}
 		return h.client.Status().Patch(ctx, current, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	})
 }

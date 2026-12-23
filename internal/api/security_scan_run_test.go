@@ -289,7 +289,7 @@ func TestCreateManualSecurityScanKeepsItsRunAcrossASchedulingEdit(t *testing.T) 
 					return err
 				}
 				current.Generation++
-				current.Spec.Schedule = "0 6 * * *"
+				current.Spec.Schedule, current.Spec.Suspend = "0 6 * * *", new(true)
 				return c.Update(ctx, current)
 			}
 			return nil
@@ -310,6 +310,7 @@ func TestCreateManualSecurityScanKeepsItsRunAcrossASchedulingEdit(t *testing.T) 
 	require.Equal(t, securityScanRunPhasePending, runs[0].Phase)
 	require.Zero(t, runs[0].CancellationVersion)
 	require.Equal(t, runs[0].ID, current.Status.LastScanID)
+	require.Equal(t, "Suspended", current.Status.Phase)
 }
 
 func TestCreateManualSecurityScanCleansUpUnconfirmedTaskAdmission(t *testing.T) {

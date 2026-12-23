@@ -515,7 +515,7 @@ func TestCreateScanRunKeepsItsRunAcrossASchedulingEdit(t *testing.T) {
 				return err
 			}
 			current.Generation++
-			current.Spec.Schedule = "0 6 * * *"
+			current.Spec.Schedule, current.Spec.Suspend = "0 6 * * *", new(true)
 			return c.Update(ctx, current)
 		},
 	})
@@ -529,6 +529,7 @@ func TestCreateScanRunKeepsItsRunAcrossASchedulingEdit(t *testing.T) {
 	require.Equal(t, scanRunPhasePending, runs[0].Phase)
 	require.Equal(t, runs[0].ID, current.Status.LastScanID)
 	require.Zero(t, runs[0].CancellationVersion)
+	require.Equal(t, "Suspended", current.Status.Phase)
 	require.NoError(t, base.Get(ctx, client.ObjectKey{Namespace: scan.Namespace, Name: runs[0].TaskName}, &corev1alpha1.Task{}))
 }
 

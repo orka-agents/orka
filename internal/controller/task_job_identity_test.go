@@ -501,3 +501,27 @@ func TestUnrecordedTaskJobIsRetiredWhenItsCredentialIsGone(t *testing.T) {
 	require.NoError(t, base.List(t.Context(), jobs))
 	require.Empty(t, jobs.Items)
 }
+
+func TestUnrecordedValidationJobIsRetiredWhenItNoLongerMatches(t *testing.T) {
+	t.Parallel()
+	for name, recordedUID := range map[string]string{"unrecorded": "", "recorded": "job-uid"} {
+		t.Run(name, func(t *testing.T) {
+			task := taskJobIdentityFixture()
+			job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "validation-job", Namespace: task.Namespace, UID: "job-uid",
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(task, corev1alpha1.GroupVersion.WithKind("Task"))}}}
+			if recordedUID != "" {
+				task.Status.JobName, task.Status.JobUID = job.Name, recordedUID
+			}
+			expected := job.DeepCopy()
+			expected.Spec.BackoffLimit = new(int32(7))
+			r := newUnitReconciler(newTestScheme(), task, job)
+			_, err := r.recoverTaskJob(t.Context(), task, expected, true)
+			require.ErrorIs(t, err, errRepositoryMonitorValidationConfinement)
+			getErr := r.Get(t.Context(), client.ObjectKeyFromObject(job), &batchv1.Job{})
+			current := &corev1alpha1.Task{}
+			require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(task), current))
+			require.Equal(t, recordedUID == "", taskJobIdentityRejected(current))
+			require.Equal(t, recordedUID == "", apierrors.IsNotFound(getErr))
+		})
+	}
+}
