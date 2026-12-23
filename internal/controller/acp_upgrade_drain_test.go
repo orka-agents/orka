@@ -619,8 +619,8 @@ func TestKubernetesACPUpgradeDrainBarrierObserver(t *testing.T) {
 		&corev1alpha1.PromptAttempt{ObjectMeta: metav1.ObjectMeta{Name: "reserved", Namespace: "tenant-a"}, Status: corev1alpha1.PromptAttemptStatus{ExecutionState: corev1alpha1.PromptAttemptExecutionState(store.PromptExecutionReserved), DeliveryState: corev1alpha1.PromptAttemptDeliveryState(store.PromptDeliveryNotRequested)}},
 		&corev1alpha1.PromptAttempt{ObjectMeta: metav1.ObjectMeta{Name: "running", Namespace: "tenant-a"}, Status: corev1alpha1.PromptAttemptStatus{ExecutionState: corev1alpha1.PromptAttemptExecutionState(store.PromptExecutionRunning), DeliveryState: corev1alpha1.PromptAttemptDeliveryState(store.PromptDeliveryNotRequested)}},
 		&corev1alpha1.PromptAttempt{ObjectMeta: metav1.ObjectMeta{Name: "complete", Namespace: "tenant-a"}, Status: corev1alpha1.PromptAttemptStatus{ExecutionState: corev1alpha1.PromptAttemptExecutionState(store.PromptExecutionSucceeded), DeliveryState: corev1alpha1.PromptAttemptDeliveryState(store.PromptDeliveryReadValidated)}},
-		&corev1alpha1.RuntimeSessionControl{ObjectMeta: metav1.ObjectMeta{Name: "leased", Namespace: "tenant-a"}, Status: corev1alpha1.RuntimeSessionControlStatus{Lifecycle: corev1alpha1.RuntimeSessionControlLifecycle("Idle"), MutationLease: &corev1alpha1.RuntimeSessionMutationLeaseStatus{}}},
-		&corev1alpha1.RuntimeSessionControl{ObjectMeta: metav1.ObjectMeta{Name: "idle", Namespace: "tenant-a"}, Status: corev1alpha1.RuntimeSessionControlStatus{Lifecycle: corev1alpha1.RuntimeSessionControlLifecycle("Idle")}},
+		&corev1alpha1.RuntimeSessionControl{ObjectMeta: metav1.ObjectMeta{Name: "leased", Namespace: "tenant-a"}, Status: corev1alpha1.RuntimeSessionControlStatus{Availability: corev1alpha1.RuntimeSessionControlAvailability(store.SessionAvailable), MutationLease: &corev1alpha1.RuntimeSessionMutationLeaseStatus{}}},
+		&corev1alpha1.RuntimeSessionControl{ObjectMeta: metav1.ObjectMeta{Name: "idle", Namespace: "tenant-a"}, Status: corev1alpha1.RuntimeSessionControlStatus{Availability: corev1alpha1.RuntimeSessionControlAvailability(store.SessionAvailable)}},
 		&corev1alpha1.Publication{ObjectMeta: metav1.ObjectMeta{Name: "preparing", Namespace: "tenant-a"}, Status: corev1alpha1.PublicationStatus{State: corev1alpha1.PublicationControlState(store.PublicationPreparing)}},
 		&corev1alpha1.Publication{ObjectMeta: metav1.ObjectMeta{Name: "verified", Namespace: "tenant-a"}, Status: corev1alpha1.PublicationStatus{State: corev1alpha1.PublicationControlState(store.PublicationVerifiedExact)}},
 		&corev1alpha1.Publication{ObjectMeta: metav1.ObjectMeta{Name: "foreign-preparing", Namespace: "tenant-b"}, Status: corev1alpha1.PublicationStatus{State: corev1alpha1.PublicationControlState(store.PublicationPreparing)}},
@@ -1051,6 +1051,25 @@ func TestRuntimeSessionControlAvailableWithoutLeaseIsQuiescent(t *testing.T) {
 	control.Status.MutationLease = &corev1alpha1.RuntimeSessionMutationLeaseStatus{Generation: 1}
 	if !runtimeSessionControlHasUpgradeDrainWork(control) {
 		t.Fatal("active Session mutation lease did not block planned drain")
+	}
+}
+
+func TestRuntimeSessionControlBlockedAfterSettlementDoesNotHoldUpgradeDrain(t *testing.T) {
+	t.Parallel()
+	control := &corev1alpha1.RuntimeSessionControl{Status: corev1alpha1.RuntimeSessionControlStatus{
+		Availability:           corev1alpha1.RuntimeSessionControlAvailability(store.SessionReconciliationBlocked),
+		BlockedReason:          "publication outcome is unknown",
+		RelatedPromptAttemptID: "attempt", RelatedPublicationID: "publication",
+	}}
+	if runtimeSessionControlHasUpgradeDrainWork(control) {
+		t.Fatal("a settled Session that waits for branch reconciliation held the planned drain")
+	}
+	control.Status.MutationLease = &corev1alpha1.RuntimeSessionMutationLeaseStatus{Generation: 1}
+	if !runtimeSessionControlHasUpgradeDrainWork(control) {
+		t.Fatal("a leased Session must hold the planned drain")
+	}
+	if !runtimeSessionControlHasUpgradeDrainWork(&corev1alpha1.RuntimeSessionControl{}) {
+		t.Fatal("a Session that was never initialized must hold the planned drain")
 	}
 }
 

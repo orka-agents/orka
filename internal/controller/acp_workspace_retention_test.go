@@ -2627,7 +2627,7 @@ func TestCountSuspendedClassWorkspacesChargesDurableFailures(t *testing.T) {
 	})
 	provenEmptyFailed := shape("acp-ws-proven-empty-failed", func(w *workspacev1alpha1.ExecutionWorkspace) {
 		w.Annotations[acpWorkspaceDurableAnnotation] = whitespaceOnlyValue
-		w.Annotations[acpWorkspaceDurableDataAbsentAnnotation] = booleanTrueValue
+		w.Status.Disposition = durableDataAbsentDisposition()
 		w.Status.State = workspacev1alpha1.ExecutionWorkspaceStateFailed
 	})
 	plainFailed := shape("acp-ws-plain-failed", func(w *workspacev1alpha1.ExecutionWorkspace) {
@@ -2659,7 +2659,7 @@ func TestCountSuspendedClassWorkspacesChargesColdResumesInFlight(t *testing.T) {
 		w.Spec.DesiredState = workspacev1alpha1.ExecutionWorkspaceDesiredReady
 		w.Annotations[acpWorkspaceDurableAnnotation] = booleanTrueValue
 		if dataAbsent {
-			w.Annotations[acpWorkspaceDurableDataAbsentAnnotation] = booleanTrueValue
+			w.Status.Disposition = durableDataAbsentDisposition()
 		}
 		w.Status.State = state
 		return w
@@ -3236,7 +3236,7 @@ func TestCountSuspendedClassWorkspacesFreesProvenEmptyFailures(t *testing.T) {
 	provenEmpty.Spec.ClassBinding.UID = classUID
 	provenEmpty.Spec.DesiredState = workspacev1alpha1.ExecutionWorkspaceDesiredSuspended
 	provenEmpty.Annotations[acpWorkspaceDurableAnnotation] = booleanTrueValue
-	provenEmpty.Annotations[acpWorkspaceDurableDataAbsentAnnotation] = booleanTrueValue
+	provenEmpty.Status.Disposition = durableDataAbsentDisposition()
 	provenEmpty.Status.State = workspacev1alpha1.ExecutionWorkspaceStateFailed
 	c := acpAdapterTestClient(t, provenEmpty)
 	count, err := countSuspendedClassWorkspaces(ctx, c, acpTestNamespace, classUID, nil)
@@ -3787,4 +3787,42 @@ func liveACPSessionContinuationExists(
 		return true, err
 	}
 	return len(successors) > 0, nil
+}
+
+func durableDataAbsentDisposition() *workspacev1alpha1.ExecutionWorkspaceDisposition {
+	return &workspacev1alpha1.ExecutionWorkspaceDisposition{
+		Compute:           workspacev1alpha1.DispositionFailed,
+		WorkspaceData:     workspacev1alpha1.DispositionDeleted,
+		PersistentVolumes: workspacev1alpha1.DispositionNotApplicable,
+		Checkpoints:       workspacev1alpha1.DispositionNotApplicable,
+	}
+}
+
+func TestWorkspaceDurableDataAbsentNeedsEveryDataDisposition(t *testing.T) {
+	t.Parallel()
+	workspace := &workspacev1alpha1.ExecutionWorkspace{}
+	if workspaceDurableDataAbsent(workspace) {
+		t.Fatal("a workspace without a provider disposition must keep its quota slot")
+	}
+	workspace.Status.Disposition = durableDataAbsentDisposition()
+	if !workspaceDurableDataAbsent(workspace) {
+		t.Fatal("the provider reported that no durable data exists")
+	}
+	for _, mutate := range []func(*workspacev1alpha1.ExecutionWorkspaceDisposition){
+		func(d *workspacev1alpha1.ExecutionWorkspaceDisposition) {
+			d.WorkspaceData = workspacev1alpha1.DispositionActive
+		},
+		func(d *workspacev1alpha1.ExecutionWorkspaceDisposition) {
+			d.PersistentVolumes = workspacev1alpha1.DispositionRetained
+		},
+		func(d *workspacev1alpha1.ExecutionWorkspaceDisposition) {
+			d.Checkpoints = workspacev1alpha1.DispositionPending
+		},
+	} {
+		workspace.Status.Disposition = durableDataAbsentDisposition()
+		mutate(workspace.Status.Disposition)
+		if workspaceDurableDataAbsent(workspace) {
+			t.Fatalf("disposition %+v may still hold durable data", workspace.Status.Disposition)
+		}
+	}
 }
