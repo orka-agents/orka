@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -623,6 +624,9 @@ func (c *Client) StreamTaskLogs(ctx context.Context, name string, opts StreamLog
 	if w == nil {
 		w = io.Discard
 	}
+	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType == "application/json" {
+		return writeFinishedTaskLogs(w, resp.Body)
+	}
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
@@ -633,6 +637,25 @@ func (c *Client) StreamTaskLogs(ctx context.Context, name string, opts StreamLog
 		}
 	}
 	return scanner.Err()
+}
+
+func writeFinishedTaskLogs(w io.Writer, body io.Reader) error {
+	var logs TaskLogsResponse
+	if err := json.NewDecoder(body).Decode(&logs); err != nil {
+		return fmt.Errorf("failed to decode response: %w", err)
+	}
+	text := logs.Logs
+	if text == "" {
+		text = logs.Message
+	}
+	if text == "" {
+		return nil
+	}
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	_, err := io.WriteString(w, text)
+	return err
 }
 
 func (c *Client) GetTaskResult(ctx context.Context, name string) (*TaskResultResponse, error) {
