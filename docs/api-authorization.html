@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">API authorization | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/api-authorization"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="API authorization | Orka"><meta data-rh="true" name="description" content="External API permissions, namespace resolution, and Kubernetes RBAC grant examples."><meta data-rh="true" property="og:description" content="External API permissions, namespace resolution, and Kubernetes RBAC grant examples."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/api-authorization"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/api-authorization" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/api-authorization" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"API authorization","item":"https://orka-agents.github.io/orka/docs/api-authorization"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.823ff57d.css">
-<script src="/orka/assets/js/runtime~main.9216acd2.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.0ff3d3f9.js" defer="defer"></script>
 <script src="/orka/assets/js/main.6abe14f3.js" defer="defer"></script>
 </head>
 <body>
@@ -77,7 +77,10 @@ the Kubernetes Agent, so it requires <code>patch</code> on <code>agents</code>. 
 built-in runtime holds for the Task&#x27;s requester can be decided only by that requester.
 Cancelling a Task requires <code>update</code> on <code>tasks/cancel</code>, not <code>patch</code> or <code>delete</code> on
 <code>tasks</code>, so an on-call role can stop Tasks without editing or deleting them;
-cancelling keeps everything the Task produced. Stopping a Session&#x27;s turn requires
+cancelling keeps everything the Task produced. The chat and OpenAI- and
+Anthropic-compatible <code>cancel_task</code> tools check the same <code>update</code> on <code>tasks/cancel</code>.
+When context-token authorization is enforced, they also require a task-update
+scope (<code>orka:tasks:update</code> by default, set with <code>--context-token-task-update-scopes</code>). Stopping a Session&#x27;s turn requires
 <code>get</code> on the Session and <code>update</code> on <code>tasks/cancel</code>. A monitor run or
 command also needs <code>patch</code> on its RepositoryMonitor. Commands also require named
 <code>create</code> on <code>repositorymonitors/runs</code> before the command or its derived run is
