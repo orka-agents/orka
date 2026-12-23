@@ -1510,9 +1510,7 @@ func taskNeedsApprovalState(task *corev1alpha1.Task, agent *corev1alpha1.Agent) 
 	return task != nil &&
 		!isMemoryConsolidationTask(task) &&
 		task.Spec.Type == corev1alpha1.TaskTypeAI &&
-		agent != nil &&
-		agent.Spec.Coordination != nil &&
-		agent.Spec.Coordination.Autonomous
+		agentHasAutonomousCoordination(agent)
 }
 
 func (r *TaskReconciler) resolvedApprovalsJSONForTask(ctx context.Context, task *corev1alpha1.Task) (string, error) {
@@ -2199,7 +2197,11 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 	}
 
 	if job.Status.Succeeded > 0 {
-		if r.isAutonomousTask(ctx, task) {
+		autonomous, err := r.isAutonomousTask(ctx, task)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("look up Task Agent execution mode: %w", err)
+		}
+		if autonomous {
 			return r.handleAutonomousIteration(ctx, task)
 		}
 		return r.completeExecutedTask(ctx, task, "task completed successfully")
@@ -2315,7 +2317,11 @@ func (r *TaskReconciler) runningTaskChildStatus(ctx context.Context, child *core
 func (r *TaskReconciler) handleMissingRunningTaskJob(ctx context.Context, task *corev1alpha1.Task) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
-	if r.isAutonomousTask(ctx, task) {
+	autonomous, err := r.isAutonomousTask(ctx, task)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("look up Task Agent execution mode: %w", err)
+	}
+	if autonomous {
 		oldJob := task.Status.JobName
 		latest := &corev1alpha1.Task{}
 		reader := uncachedReader(r.APIReader, r.Client)
@@ -3624,8 +3630,8 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 		message,
 	)
 
-	if task.Spec.AgentRef != nil {
-		if err := r.updateAgentLastUsed(ctx, task.Namespace, task.Spec.AgentRef.Name, now); err != nil && !apierrors.IsNotFound(err) {
+	if key, ok := taskAgentKey(task); ok {
+		if err := r.updateAgentLastUsed(ctx, key.Namespace, key.Name, now); err != nil && !apierrors.IsNotFound(err) {
 			log.Error(err, "failed to update agent LastUsed")
 		}
 	}
@@ -4341,6 +4347,9 @@ func (r *TaskReconciler) handleScheduled(ctx context.Context, task *corev1alpha1
 			return ctrl.Result{}, fmt.Errorf("listing child tasks: %w", err)
 		}
 		for i := range childList.Items {
+			if taskIsFork(&childList.Items[i]) {
+				continue
+			}
 			_, settled := r.settledTaskContinuationTail(ctx, &childList.Items[i])
 			if taskPhaseCountsTowardConcurrency(childList.Items[i].Status.Phase) || !settled {
 				log.Info("Concurrency policy Forbid: active child task exists, skipping", "activeChild", childList.Items[i].Name)
@@ -4427,6 +4436,10 @@ func (r *TaskReconciler) handleScheduled(ctx context.Context, task *corev1alpha1
 	return ctrl.Result{RequeueAfter: time.Until(next)}, nil
 }
 
+func taskIsFork(task *corev1alpha1.Task) bool {
+	return task != nil && task.Annotations[labels.AnnotationForkSourceTask] != ""
+}
+
 func (r *TaskReconciler) enforceHistoryLimits(ctx context.Context, task *corev1alpha1.Task) error {
 	var childList corev1alpha1.TaskList
 	if err := r.List(ctx, &childList, client.InNamespace(task.Namespace), client.MatchingLabels{
@@ -4447,7 +4460,7 @@ func (r *TaskReconciler) enforceHistoryLimits(ctx context.Context, task *corev1a
 	var succeeded, failed []*corev1alpha1.Task
 	for i := range childList.Items {
 		child := &childList.Items[i]
-		if r.taskIsLinkedContinuation(ctx, child) {
+		if taskIsFork(child) || r.taskIsLinkedContinuation(ctx, child) {
 			continue
 		}
 		tail, settled := r.settledTaskContinuationTail(ctx, child)
@@ -5265,9 +5278,9 @@ func subjectsEqual(a, b []rbacv1.Subject) bool {
 	return true
 }
 
-func (r *TaskReconciler) isAutonomousTask(ctx context.Context, task *corev1alpha1.Task) bool {
-	autonomous, _ := r.taskAutonomousMode(ctx, task)
-	return autonomous
+func (r *TaskReconciler) isAutonomousTask(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
+	autonomous, err := r.taskAutonomousMode(ctx, task)
+	return autonomous, client.IgnoreNotFound(err)
 }
 
 func (r *TaskReconciler) taskAutonomousMode(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
@@ -5284,7 +5297,7 @@ func (r *TaskReconciler) taskAutonomousMode(ctx context.Context, task *corev1alp
 		return false, err
 	}
 
-	return agent.Spec.Coordination != nil && agent.Spec.Coordination.Autonomous, nil
+	return agentHasAutonomousCoordination(agent), nil
 }
 
 func (r *TaskReconciler) pendingApprovalsForTask(ctx context.Context, task *corev1alpha1.Task) ([]approvals.Approval, error) {
@@ -5535,7 +5548,11 @@ func withoutParkedApprovals(pending []approvals.Approval) []approvals.Approval {
 }
 
 func (r *TaskReconciler) handleAutonomousApprovalState(ctx context.Context, task *corev1alpha1.Task) (ctrl.Result, bool, error) {
-	if !r.isAutonomousTask(ctx, task) {
+	autonomous, err := r.isAutonomousTask(ctx, task)
+	if err != nil {
+		return ctrl.Result{}, true, fmt.Errorf("look up Task Agent execution mode: %w", err)
+	}
+	if !autonomous {
 		return ctrl.Result{}, false, nil
 	}
 	if result, parked, err := r.parkOnPendingApproval(ctx, task); err != nil || parked {

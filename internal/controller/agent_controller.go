@@ -38,6 +38,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/executionmode"
 	"github.com/orka-agents/orka/internal/outboundaccess"
+	"github.com/orka-agents/orka/internal/taskwait"
 )
 
 const (
@@ -130,7 +131,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	activeTasks, err := r.countActiveTasks(ctx, agent)
 	if err != nil {
-		logger.Error(err, "Failed to count active tasks")
+		return ctrl.Result{}, fmt.Errorf("count active Tasks: %w", err)
 	}
 
 	if result, deleted := r.checkTTLExpiry(ctx, agent, activeTasks); deleted {
@@ -490,20 +491,30 @@ func (r *AgentReconciler) validateCoordination(ctx context.Context, agent *corev
 
 func (r *AgentReconciler) countActiveTasks(ctx context.Context, agent *corev1alpha1.Agent) (int32, error) {
 	taskList := &corev1alpha1.TaskList{}
-	if err := r.List(ctx, taskList, client.InNamespace(agent.Namespace)); err != nil {
+	if err := r.List(ctx, taskList, client.UnsafeDisableDeepCopy); err != nil {
 		return 0, err
 	}
 
+	agentKey := client.ObjectKeyFromObject(agent)
 	var count int32
 	for i := range taskList.Items {
 		task := &taskList.Items[i]
-		if task.Spec.AgentRef != nil && task.Spec.AgentRef.Name == agent.Name {
-			if !task.Status.Phase.IsTerminal() {
-				count++
-			}
+		if key, ok := taskAgentKey(task); ok && key == agentKey && !taskwait.Settled(task) {
+			count++
 		}
 	}
 	return count, nil
+}
+
+func taskAgentKey(task *corev1alpha1.Task) (types.NamespacedName, bool) {
+	if task == nil || task.Spec.AgentRef == nil {
+		return types.NamespacedName{}, false
+	}
+	key := types.NamespacedName{Namespace: task.Spec.AgentRef.Namespace, Name: task.Spec.AgentRef.Name}
+	if key.Namespace == "" {
+		key.Namespace = task.Namespace
+	}
+	return key, true
 }
 
 func (r *AgentReconciler) updateStatus(ctx context.Context, agent *corev1alpha1.Agent, activeTasks int32, validationErr error, claim *corev1alpha1.AgentIdentityClaim, identity agentIdentityState) (ctrl.Result, error) {
@@ -713,15 +724,14 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1alpha1.Task{}, handler.EnqueueRequestsFromMapFunc(
 			func(ctx context.Context, obj client.Object) []reconcile.Request {
 				task, ok := obj.(*corev1alpha1.Task)
-				if !ok || task.Spec.AgentRef == nil {
+				if !ok {
 					return nil
 				}
-				return []reconcile.Request{{
-					NamespacedName: types.NamespacedName{
-						Name:      task.Spec.AgentRef.Name,
-						Namespace: task.Namespace,
-					},
-				}}
+				key, ok := taskAgentKey(task)
+				if !ok {
+					return nil
+				}
+				return []reconcile.Request{{NamespacedName: key}}
 			})).
 		Watches(&corev1alpha1.AgentRuntime{}, handler.EnqueueRequestsFromMapFunc(r.agentsForAgentRuntime),
 			builder.WithPredicates(predicate.Funcs{UpdateFunc: func(event.UpdateEvent) bool { return false }})).
