@@ -265,6 +265,53 @@ func TestCreateManualSecurityScanDoesNotProjectStatusOntoEditedScan(t *testing.T
 	require.False(t, retired.CancellationPending)
 }
 
+func TestCreateManualSecurityScanKeepsItsRunAcrossASchedulingEdit(t *testing.T) {
+	t.Parallel()
+	provider := newTestOIDCProvider(t)
+	config := testContextTokenConfig(t, provider, "")
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "edited-scan", Namespace: "demo", UID: "scan-uid", Generation: 1},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: securityTestRepoURL, AnalysisAgentRef: corev1alpha1.AgentReference{Name: "analysis"},
+		},
+	}
+	app, handlers := setupSecurityHandlersWithAuthzFixture(t, config, ContextTokenAuthorizationModeEnforce, scan, securityRuntimeTestAgent(scan.Spec.AnalysisAgentRef.Name))
+	base, ok := handlers.client.(client.WithWatch)
+	require.True(t, ok)
+	handlers.client = interceptor.NewClient(base, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.CreateOption) error {
+			if err := c.Create(ctx, object, opts...); err != nil {
+				return err
+			}
+			if _, ok := object.(*corev1alpha1.Task); ok {
+				current := &corev1alpha1.RepositoryScan{}
+				if err := c.Get(ctx, client.ObjectKeyFromObject(scan), current); err != nil {
+					return err
+				}
+				current.Generation++
+				current.Spec.Schedule = "0 6 * * *"
+				return c.Update(ctx, current)
+			}
+			return nil
+		},
+	})
+	token := issueTestContextToken(t, provider, nil, map[string]any{"scope": ContextTokenScopeSecurityWrite})
+	request := httptest.NewRequest(http.MethodPost, "/security/repositories/edited-scan/scans?namespace=demo", nil)
+	request.Header.Set(TransactionTokenHeaderName, token)
+	response, err := app.Test(request)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = response.Body.Close() })
+	require.Equal(t, http.StatusCreated, response.StatusCode)
+	current := &corev1alpha1.RepositoryScan{}
+	require.NoError(t, base.Get(context.Background(), client.ObjectKeyFromObject(scan), current))
+	runs, _, err := handlers.securityStore.ListScanRuns(context.Background(), scan.Namespace, scan.Name, 10, "")
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, securityScanRunPhasePending, runs[0].Phase)
+	require.Zero(t, runs[0].CancellationVersion)
+	require.Equal(t, runs[0].ID, current.Status.LastScanID)
+}
+
 func TestCreateManualSecurityScanCleansUpUnconfirmedTaskAdmission(t *testing.T) {
 	t.Parallel()
 	provider := newTestOIDCProvider(t)

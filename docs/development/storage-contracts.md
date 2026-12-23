@@ -423,6 +423,13 @@ the observable parts.
   every read, including `CommitScanTaskIngestion`'s comparison of the stored
   run. `UpdateScanRun` never changes it. A run created without one keeps the
   request digest it had.
+  Revision 23 also adds `ProjectFindingPatchIfCurrent`, which writes a patch
+  proposal's ID, state and pull request onto a finding in one atomic step. It
+  applies only while the finding is canonical and either names that proposal,
+  or names none and still has the given scan run ID, and reports whether it
+  applied. It never changes a dismissed, suppressed, false positive, fixed or
+  resolved state, and otherwise never lowers the workflow state except from
+  `patch_pending` to `open`.
   A Gateway Session that continues a reclaimed one must be named by
   `GatewaySessionSuccessorName` in `pkg/storage/v1`, because the checked reply
   route derives the same name to prove the continuation. Room Sessions keep their

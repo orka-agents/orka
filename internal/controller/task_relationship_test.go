@@ -10,6 +10,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -53,9 +54,11 @@ func TestAutonomousTaskSurvivesAgentLookupFailure(t *testing.T) {
 			return c.Get(ctx, key, object, options...)
 		},
 	})
-	_, err := r.handleRunning(t.Context(), task)
-	require.ErrorIs(t, err, unavailable)
-	require.Equal(t, corev1alpha1.TaskPhaseRunning, task.Status.Phase)
+	for _, step := range []func(context.Context, *corev1alpha1.Task) (ctrl.Result, error){r.handleRunning, r.handleAutonomousIteration} {
+		_, err := step(t.Context(), task)
+		require.ErrorIs(t, err, unavailable)
+		require.Equal(t, corev1alpha1.TaskPhaseRunning, task.Status.Phase)
+	}
 }
 
 func TestAgentTTLWaitsForItsUnsettledTasks(t *testing.T) {
@@ -81,9 +84,10 @@ func TestAgentTTLWaitsForItsUnsettledTasks(t *testing.T) {
 				Spec:   corev1alpha1.TaskSpec{AgentRef: &corev1alpha1.AgentReference{Name: agent.Name, Namespace: tt.agentNS}},
 				Status: tt.status}
 			r := setupAgentReconciler(agent, task)
-			active, err := r.countActiveTasks(t.Context(), agent)
+			active, err := r.countActiveTasks(t.Context(), r.Client, agent)
 			require.NoError(t, err)
-			_, deleted := r.checkTTLExpiry(t.Context(), agent, active)
+			deleted, err := r.checkTTLExpiry(t.Context(), agent, active)
+			require.NoError(t, err)
 			require.Equal(t, tt.deleted, deleted)
 		})
 	}
@@ -139,4 +143,94 @@ func TestForksOfAScheduledTaskAreNotItsRuns(t *testing.T) {
 	require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(fork), fork))
 	require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(newRun), newRun))
 	require.True(t, apierrors.IsNotFound(r.Get(t.Context(), client.ObjectKeyFromObject(oldRun), oldRun)))
+}
+
+func TestAutonomousIterationRechecksThatItsAgentStillCoordinates(t *testing.T) {
+	for _, coordination := range []*corev1alpha1.CoordinationConfig{nil, {Autonomous: true}} {
+		agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "coordinator", Namespace: "default"},
+			Spec: corev1alpha1.AgentSpec{Coordination: coordination}}
+		task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "goal", Namespace: "default"},
+			Spec:   corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, AgentRef: &corev1alpha1.AgentReference{Name: agent.Name}},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning, Iteration: 1}}
+		result, err := newUnitReconciler(newTestScheme(), task, agent).handleAutonomousIteration(t.Context(), task)
+		require.NoError(t, err)
+		require.Positive(t, result.RequeueAfter)
+		require.Equal(t, corev1alpha1.TaskPhaseRunning, task.Status.Phase)
+		require.EqualValues(t, 1, task.Status.Iteration)
+	}
+}
+
+func TestExpiredAgentIsRecheckedBeforeDeletion(t *testing.T) {
+	expired := baseAgent("reviewer")
+	expired.UID = "agent-uid"
+	expired.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+	expired.Spec.TTLAfterLastTask = &metav1.Duration{Duration: time.Minute}
+	for _, tt := range []struct {
+		name string
+		live func(*corev1alpha1.Agent) []runtime.Object
+		kept bool
+	}{
+		{name: "unchanged", live: func(*corev1alpha1.Agent) []runtime.Object { return nil }},
+		{name: "running Task missing from the cache", kept: true, live: func(agent *corev1alpha1.Agent) []runtime.Object {
+			return []runtime.Object{&corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "work", Namespace: agent.Namespace},
+				Spec:   corev1alpha1.TaskSpec{AgentRef: &corev1alpha1.AgentReference{Name: agent.Name}},
+				Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}}}
+		}},
+		{name: "replaced", kept: true, live: func(agent *corev1alpha1.Agent) []runtime.Object {
+			agent.UID, agent.Spec.TTLAfterLastTask = "replacement-uid", nil
+			return nil
+		}},
+		{name: "used since", kept: true, live: func(agent *corev1alpha1.Agent) []runtime.Object {
+			agent.Status.LastUsed = new(metav1.Now())
+			return nil
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			live := expired.DeepCopy()
+			r := setupAgentReconciler(append(tt.live(live), live)...)
+			r.APIReader = r.Client
+			r.Client = &staleAgentTaskClient{Client: r.Client}
+			deleted, err := r.checkTTLExpiry(t.Context(), expired.DeepCopy(), 0)
+			require.NoError(t, err)
+			require.Equal(t, tt.kept, !deleted)
+			getErr := r.APIReader.Get(t.Context(), client.ObjectKeyFromObject(expired), &corev1alpha1.Agent{})
+			require.Equal(t, tt.kept, getErr == nil)
+		})
+	}
+}
+
+type staleAgentTaskClient struct{ client.Client }
+
+func (*staleAgentTaskClient) List(context.Context, client.ObjectList, ...client.ListOption) error {
+	return nil
+}
+
+func TestAForksContinuationDoesNotHoldItsScheduledSource(t *testing.T) {
+	due := time.Now().UTC().Truncate(time.Minute)
+	for _, scheduledRun := range []bool{false, true} {
+		scheduled := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: "default", UID: "nightly"},
+			Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Image: "busybox", Schedule: "* * * * *",
+				StartingDeadlineSeconds: new(int64(600))},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseScheduled, LastScheduleTime: new(metav1.NewTime(due.Add(-time.Minute)))}}
+		parked := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "child", Namespace: "default", UID: "child",
+			Labels: map[string]string{labels.LabelParentTask: "nightly"}},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded, Wait: &corev1alpha1.TaskWaitStatus{State: corev1alpha1.TaskWaitStateResumed}}}
+		if scheduledRun {
+			parked.Labels[labels.LabelScheduledRun] = scheduledRunLabelValue
+		} else {
+			parked.Annotations = map[string]string{labels.AnnotationForkSourceTask: "nightly"}
+		}
+		continuation := buildTaskContinuation(parked, "child-continued", time.Hour, time.Now().Add(time.Hour))
+		continuation.UID, continuation.Status.Phase = "continued", corev1alpha1.TaskPhaseRunning
+		r := newUnitReconciler(newTestScheme(), scheduled, continuation)
+		_, err := r.handleScheduled(t.Context(), scheduled)
+		require.NoError(t, err)
+		tasks := &corev1alpha1.TaskList{}
+		require.NoError(t, r.List(t.Context(), tasks))
+		want := 3
+		if scheduledRun {
+			want = 2
+		}
+		require.Len(t, tasks.Items, want, "scheduled run = %v", scheduledRun)
+	}
 }

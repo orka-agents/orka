@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
@@ -2456,8 +2457,9 @@ func TestAddAIEnvVars_FallbackProviders(t *testing.T) {
 	fbProvider := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "fb-prov2", Namespace: defaultNS},
 		Spec: corev1alpha1.ProviderSpec{
-			Type:    corev1alpha1.ProviderTypeOpenAI,
-			BaseURL: "https://custom.api.com",
+			Type:         corev1alpha1.ProviderTypeOpenAI,
+			BaseURL:      "https://custom.api.com",
+			DefaultModel: "fallback-default",
 			SecretRef: &corev1alpha1.ProviderSecretRef{
 				Name: "fb-secret2",
 			},
@@ -2474,6 +2476,7 @@ func TestAddAIEnvVars_FallbackProviders(t *testing.T) {
 				Provider: "openai",
 				Fallbacks: []corev1alpha1.ModelFallback{
 					{ProviderRef: "fb-prov2", Model: "gpt-3.5"},
+					{ProviderRef: "fb-prov2"},
 				},
 			},
 		},
@@ -2490,14 +2493,19 @@ func TestAddAIEnvVars_FallbackProviders(t *testing.T) {
 	for _, e := range envVars {
 		envMap[e.Name] = e.Value
 	}
-	if envMap["ORKA_AI_FALLBACK_COUNT"] != "1" {
-		t.Errorf("expected fallback count 1, got %s", envMap["ORKA_AI_FALLBACK_COUNT"])
+	if envMap["ORKA_AI_FALLBACK_COUNT"] != "2" {
+		t.Errorf("expected fallback count 2, got %s", envMap["ORKA_AI_FALLBACK_COUNT"])
 	}
 	if envMap["ORKA_AI_FALLBACK_0_PROVIDER"] != string(corev1alpha1.ProviderTypeOpenAI) {
 		t.Errorf("expected fallback provider openai, got %s", envMap["ORKA_AI_FALLBACK_0_PROVIDER"])
 	}
 	if envMap["ORKA_AI_FALLBACK_0_BASE_URL"] != "https://custom.api.com" {
 		t.Errorf("expected fallback base URL, got %s", envMap["ORKA_AI_FALLBACK_0_BASE_URL"])
+	}
+	for index, want := range []string{"gpt-3.5", "fallback-default"} {
+		if got := envMap[fmt.Sprintf("ORKA_AI_FALLBACK_%d_MODEL", index)]; got != want {
+			t.Errorf("fallback %d model = %q, want %q", index, got, want)
+		}
 	}
 }
 

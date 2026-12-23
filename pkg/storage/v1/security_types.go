@@ -261,6 +261,14 @@ type DroppedFindingFilter struct {
 	Cursor         string
 }
 
+type FindingPatchProjection struct {
+	ScanRunID       string
+	PatchProposalID string
+	State           string
+	PRNumber        *int
+	PRURL           string
+}
+
 type SecurityStore interface {
 	ScanIngestionStore
 
@@ -292,6 +300,7 @@ type SecurityStore interface {
 	GetFindingCounts(ctx context.Context, namespace, repositoryScan string) (FindingCounts, error)
 	UpdateFindingState(ctx context.Context, namespace, id, state string) error
 	ResolveFindingIfCurrent(ctx context.Context, namespace, id, scanRunID string, prNumber int) (bool, error)
+	ProjectFindingPatchIfCurrent(ctx context.Context, namespace, id string, projection FindingPatchProjection) (bool, error)
 	MarkFindingDuplicate(ctx context.Context, namespace, id, canonicalID string) error
 
 	CreatePatchProposal(ctx context.Context, proposal *PatchProposal) error

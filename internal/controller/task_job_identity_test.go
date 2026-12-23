@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -459,4 +460,44 @@ func TestMissingWorkspaceCredentialIsRetriedBeforeItFailsTheTask(t *testing.T) {
 			require.Positive(t, result.RequeueAfter)
 		}
 	}
+}
+
+func TestUnrecordedTaskJobIsRetiredWhenItsCredentialIsGone(t *testing.T) {
+	t.Parallel()
+	task := taskJobIdentityFixture()
+	task.CreationTimestamp = metav1.NewTime(time.Now().Add(-2 * missingWorkspaceCredentialGrace))
+	task.Spec.Workspace = &corev1alpha1.WorkspaceConfig{GitRepo: "https://github.com/example/repo",
+		ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "git"}}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "git", Namespace: task.Namespace}, Data: map[string][]byte{"password": []byte("test")}}
+	r := newUnitReconciler(newTestScheme(), task, secret)
+	base := r.Client.(client.WithWatch)
+	lost := errors.New("status write lost")
+	r.Client = interceptor.NewClient(base, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.CreateOption) error {
+			if job, ok := object.(*batchv1.Job); ok {
+				job.UID = "unrecorded-job-uid"
+			}
+			return c.Create(ctx, object, opts...)
+		},
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+			return lost
+		},
+	})
+	_, err := r.createTaskJob(t.Context(), task.DeepCopy(), nil, nil)
+	require.ErrorIs(t, err, lost)
+	jobs := &batchv1.JobList{}
+	require.NoError(t, base.List(t.Context(), jobs))
+	require.Len(t, jobs.Items, 1)
+
+	r.Client = base
+	require.NoError(t, base.Delete(t.Context(), secret))
+	current := &corev1alpha1.Task{}
+	require.NoError(t, base.Get(t.Context(), client.ObjectKeyFromObject(task), current))
+	_, err = r.createTaskJob(t.Context(), current, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, base.Get(t.Context(), client.ObjectKeyFromObject(task), current))
+	require.Equal(t, corev1alpha1.TaskPhaseFailed, current.Status.Phase)
+	require.True(t, taskJobIdentityRejected(current))
+	require.NoError(t, base.List(t.Context(), jobs))
+	require.Empty(t, jobs.Items)
 }

@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -246,4 +247,25 @@ func TestScanRunCancellationPreservesTerminalHistory(t *testing.T) {
 	pending, err = s.ListScanRunsPendingCancellation(ctx, run.Namespace, run.RepositoryScan)
 	require.NoError(t, err)
 	require.Empty(t, pending)
+}
+
+func TestScanRunReceiptRecordedBeforeSpecDigestStillReplays(t *testing.T) {
+	t.Parallel()
+	run := store.ScanRun{ID: "scan_a", Namespace: "ns", RepositoryScan: "nightly", Phase: "pending", RepositoryScanUID: "uid", RepositoryScanGeneration: 2}
+	encoded, err := marshalReceiptValue(resultPair[noResult, store.ScanRun]{Second: run})
+	require.NoError(t, err)
+	var pair map[string]map[string]any
+	require.NoError(t, json.Unmarshal(encoded, &pair))
+	require.Contains(t, pair["Second"], "RepositoryScanSpecDigest")
+	delete(pair["Second"], "RepositoryScanSpecDigest")
+	earlier, err := json.Marshal(pair)
+	require.NoError(t, err)
+	var decoded resultPair[noResult, store.ScanRun]
+	require.NoError(t, unmarshalReceiptValue(earlier, &decoded))
+	require.Equal(t, run, decoded.Second)
+
+	delete(pair["Second"], "RepositoryScanUID")
+	damaged, err := json.Marshal(pair)
+	require.NoError(t, err)
+	require.Error(t, unmarshalReceiptValue(damaged, &decoded))
 }

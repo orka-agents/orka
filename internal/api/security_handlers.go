@@ -252,7 +252,7 @@ func (h *Handlers) updateRepositoryScanRunStatus(ctx context.Context, scan *core
 		if err := reader.Get(ctx, client.ObjectKeyFromObject(scan), current); err != nil {
 			return err
 		}
-		if current.UID != scan.UID || current.Generation != scan.Generation || !current.DeletionTimestamp.IsZero() {
+		if current.UID != scan.UID {
 			return fiber.NewError(fiber.StatusConflict, "repository scan changed before status update")
 		}
 		if current.Status.LastScanID != "" && current.Status.LastScanID != scan.Status.LastScanID && current.Status.LastScanID != scanID {
@@ -261,6 +261,9 @@ func (h *Handlers) updateRepositoryScanRunStatus(ctx context.Context, scan *core
 		run, err := h.securityStore.GetScanRun(ctx, scan.Namespace, scanID)
 		if err != nil {
 			return err
+		}
+		if !security.ScanRunMatchesRepositoryScan(run, current) {
+			return fiber.NewError(fiber.StatusConflict, "repository scan changed before status update")
 		}
 		if run.CancellationVersion != 0 {
 			return fiber.NewError(fiber.StatusConflict, "scan run cancellation was requested before status update")

@@ -57,7 +57,7 @@ func ScanRunSpecDigest(scan *corev1alpha1.RepositoryScan) string {
 		return ""
 	}
 	spec := scan.Spec
-	spec.Suspend, spec.Schedule = nil, ""
+	spec.Suspend, spec.Schedule, spec.TimeZone = nil, "", nil
 	encoded, err := json.Marshal(spec)
 	if err != nil {
 		return ""

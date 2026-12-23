@@ -1857,7 +1857,7 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		}
 	}
 
-	job, err := r.JobBuilder.BuildWithOptions(ctx, jobTask, agent, provider, JobBuildOptions{
+	job, dispatched, err := r.buildTaskJob(ctx, reader, jobTask, agent, provider, JobBuildOptions{
 		ResolvedApprovalsJSON:       resolvedApprovalsJSON,
 		AISoul:                      aiSoul,
 		RepositoryMonitorValidation: validationTask,
@@ -1877,7 +1877,8 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		return ctrl.Result{}, err
 	}
 
-	if !existingGatewayJob {
+	existingJob := existingGatewayJob || dispatched
+	if !existingJob {
 		err = r.ControllerEpochManager.AdmitWork(ctx, func(ctx context.Context) error {
 			return r.Create(ctx, job)
 		})
@@ -1886,7 +1887,7 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 			return ctrl.Result{RequeueAfter: storageHoldRequeue}, nil
 		}
 	}
-	if existingGatewayJob || apierrors.IsAlreadyExists(err) {
+	if existingJob || apierrors.IsAlreadyExists(err) {
 		existing, recovered, result, handled, recoveryErr := r.adoptExistingTaskJob(ctx, task, latest, job, isConfinedVerificationTask(latest, validationTask))
 		if recoveryErr != nil || handled {
 			return result, recoveryErr
@@ -1898,6 +1899,31 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		return r.failTask(ctx, task, fmt.Sprintf("failed to create job: %v", err))
 	}
 	return r.recordTaskJobStarted(ctx, task, job, connectionBindings)
+}
+
+func (r *TaskReconciler) buildTaskJob(
+	ctx context.Context,
+	reader client.Reader,
+	task *corev1alpha1.Task,
+	agent *corev1alpha1.Agent,
+	provider *corev1alpha1.Provider,
+	options JobBuildOptions,
+) (*batchv1.Job, bool, error) {
+	job, err := r.JobBuilder.BuildWithOptions(ctx, task, agent, provider, options)
+	if !errors.Is(err, errWorkspaceCredentialMissing) && !errors.Is(err, errWorkspaceCredentialUnavailable) {
+		return job, false, err
+	}
+	dispatched := &batchv1.Job{}
+	getErr := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: buildTaskJobName(task)}, dispatched)
+	if apierrors.IsNotFound(getErr) {
+		return nil, false, err
+	}
+	if getErr != nil {
+		return nil, false, fmt.Errorf("%w: look up the dispatched Job: %w", errWorkspaceCredentialUnavailable, getErr)
+	}
+	options.DispatchedJob = dispatched
+	job, err = r.JobBuilder.BuildWithOptions(ctx, task, agent, provider, options)
+	return job, true, err
 }
 
 func (r *TaskReconciler) settleBlockedTaskJobStart(
@@ -4360,7 +4386,7 @@ func (r *TaskReconciler) handleScheduled(ctx context.Context, task *corev1alpha1
 			return ctrl.Result{}, fmt.Errorf("listing child tasks: %w", err)
 		}
 		for i := range childList.Items {
-			if taskIsFork(&childList.Items[i]) {
+			if childList.Items[i].Labels[labels.LabelScheduledRun] != scheduledRunLabelValue {
 				continue
 			}
 			_, settled := r.settledTaskContinuationTail(ctx, &childList.Items[i])
@@ -5650,6 +5676,19 @@ func (r *TaskReconciler) clearApprovalDecisionNudge(ctx context.Context, task *c
 	return nil
 }
 
+func (r *TaskReconciler) deleteIterationJob(ctx context.Context, task *corev1alpha1.Task) {
+	if task.Status.JobName == "" {
+		return
+	}
+	job := &batchv1.Job{}
+	if err := r.Get(ctx, types.NamespacedName{Name: task.Status.JobName, Namespace: task.Namespace}, job); err != nil {
+		return
+	}
+	if err := r.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
+		logf.FromContext(ctx).Error(err, "failed to delete old Job for autonomous iteration")
+	}
+}
+
 func (r *TaskReconciler) handleAutonomousIteration(ctx context.Context, task *corev1alpha1.Task) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	log.Info("handling autonomous iteration", "iteration", task.Status.Iteration)
@@ -5689,7 +5728,14 @@ func (r *TaskReconciler) handleAutonomousIteration(ctx context.Context, task *co
 	}
 	if err := r.Get(ctx, types.NamespacedName{Name: task.Spec.AgentRef.Name, Namespace: agentNS}, agent); err != nil {
 		log.Error(err, "failed to get agent for autonomous check")
+		if !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, fmt.Errorf("look up the Agent for an autonomous iteration: %w", err)
+		}
 		return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, "failed to resolve agent for autonomous iteration")
+	}
+
+	if !agentHasAutonomousCoordination(agent) {
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	maxIter := agent.Spec.Coordination.MaxIterations
@@ -5717,21 +5763,7 @@ func (r *TaskReconciler) handleAutonomousIteration(ctx context.Context, task *co
 	}); err != nil {
 		return ctrl.Result{}, err
 	}
-	if task.Status.JobName != "" {
-		job := &batchv1.Job{}
-		err := r.Get(ctx, types.NamespacedName{
-			Name:      task.Status.JobName,
-			Namespace: task.Namespace,
-		}, job)
-		if err == nil {
-			propagationPolicy := metav1.DeletePropagationBackground
-			if err := r.Delete(ctx, job, &client.DeleteOptions{
-				PropagationPolicy: &propagationPolicy,
-			}); err != nil && !apierrors.IsNotFound(err) {
-				log.Error(err, "failed to delete old Job for autonomous iteration")
-			}
-		}
-	}
+	r.deleteIterationJob(ctx, task)
 
 	task.Status.Iteration++
 	task.Status.Phase = corev1alpha1.TaskPhasePending

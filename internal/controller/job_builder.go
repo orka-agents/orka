@@ -1452,9 +1452,13 @@ func (b *JobBuilder) addAIEnvVars(ctx context.Context, //nolint:gocyclo
 			}, fbProvider); err != nil {
 				continue
 			}
+			fallbackModel := strings.TrimSpace(fb.Model)
+			if fallbackModel == "" {
+				fallbackModel = fbProvider.Spec.DefaultModel
+			}
 			fallbackEnv := workerenv.FallbackProviderEnv{
 				Provider: string(fbProvider.Spec.Type),
-				Model:    fb.Model,
+				Model:    fallbackModel,
 				BaseURL:  fbProvider.Spec.BaseURL,
 			}
 			if fbProvider.Spec.Azure != nil {
