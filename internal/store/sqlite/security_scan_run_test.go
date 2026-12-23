@@ -17,13 +17,14 @@ func TestScanRunIdentityIsImmutable(t *testing.T) {
 	ctx := context.Background()
 	run := &store.ScanRun{
 		ID: "scan_bound", Namespace: "ns", RepositoryScan: "repo", Phase: "pending",
-		RepositoryScanUID: "repo-uid", RepositoryScanGeneration: 3,
+		RepositoryScanUID: "repo-uid", RepositoryScanGeneration: 3, RepositoryScanSpecDigest: "sha256:spec",
 	}
 	require.NoError(t, s.CreateScanRun(ctx, run))
 	before, err := s.GetScanRun(ctx, run.Namespace, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, run.RepositoryScanUID, before.RepositoryScanUID)
 	require.Equal(t, run.RepositoryScanGeneration, before.RepositoryScanGeneration)
+	require.Equal(t, run.RepositoryScanSpecDigest, before.RepositoryScanSpecDigest)
 	for _, change := range []struct {
 		name   string
 		mutate func(*store.ScanRun)

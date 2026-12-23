@@ -1,0 +1,166 @@
+package controller
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/security"
+	"github.com/orka-agents/orka/internal/store"
+)
+
+type scanLifecycleFixture struct {
+	r    *RepositoryScanReconciler
+	db   store.SecurityStore
+	scan *corev1alpha1.RepositoryScan
+	run  *store.ScanRun
+	task *corev1alpha1.Task
+}
+
+func newScanLifecycleFixture(t *testing.T, taskPhase corev1alpha1.TaskPhase, edit func(*corev1alpha1.RepositoryScanSpec)) *scanLifecycleFixture {
+	t.Helper()
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: defaultNS, UID: "scan-uid", Generation: 1},
+		Spec: corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/example/repo", Schedule: "0 0 * * *",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "analysis"}},
+		Status: corev1alpha1.RepositoryScanStatus{Phase: repositoryScanPhaseScanning, LastScanID: "scan_a", LastProcessedCommit: "abc"},
+	}
+	db := setupControllerSQLiteStore(t)
+	run := &store.ScanRun{ID: "scan_a", Namespace: scan.Namespace, RepositoryScan: scan.Name, RepositoryScanUID: string(scan.UID),
+		RepositoryScanGeneration: scan.Generation, RepositoryScanSpecDigest: security.ScanRunSpecDigest(scan),
+		TaskName: "threat-model", Mode: "manual", Phase: scanRunPhaseRunning}
+	require.NoError(t, db.CreateScanRun(t.Context(), run))
+	if taskPhase == corev1alpha1.TaskPhaseSucceeded {
+		run.Phase = scanRunPhaseSucceeded
+		require.NoError(t, db.UpdateScanRun(t.Context(), run))
+	}
+	edit(&scan.Spec)
+	scan.Generation++
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: run.TaskName, Namespace: scan.Namespace, Labels: map[string]string{
+		labels.LabelSecurityTarget: scan.Name, labels.LabelSecurityScanID: run.ID, labels.LabelSecurityStage: security.StageThreatModel,
+	}}, Status: corev1alpha1.TaskStatus{Phase: taskPhase}}
+	cl := repositoryScanRunTestClient(t, repositoryScanTestObjects(scan, task, repositoryScanTestAgent("analysis"))...)
+	return &scanLifecycleFixture{r: &RepositoryScanReconciler{Client: cl, Scheme: cl.Scheme(), SecurityStore: db, ResultStore: db},
+		db: db, scan: scan, run: run, task: task}
+}
+
+func (f *scanLifecycleFixture) reconcile(t *testing.T) *corev1alpha1.RepositoryScan {
+	t.Helper()
+	_, err := f.r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(f.scan)})
+	require.NoError(t, err)
+	current := &corev1alpha1.RepositoryScan{}
+	require.NoError(t, f.r.Get(t.Context(), client.ObjectKeyFromObject(f.scan), current))
+	return current
+}
+
+func TestScanRunSurvivesEditsThatDoNotChangeWhatItScans(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		edit func(*corev1alpha1.RepositoryScanSpec)
+		kept bool
+	}{
+		{name: "suspend", edit: func(s *corev1alpha1.RepositoryScanSpec) { s.Suspend = new(true) }, kept: true},
+		{name: "schedule", edit: func(s *corev1alpha1.RepositoryScanSpec) { s.Schedule = "0 6 * * *" }, kept: true},
+		{name: "branch", edit: func(s *corev1alpha1.RepositoryScanSpec) { s.Branch = "release" }},
+		{name: "read credential", edit: func(s *corev1alpha1.RepositoryScanSpec) {
+			s.ReadCredentialRef = &corev1.LocalObjectReference{Name: "other"}
+		}},
+		{name: "suspend and branch", edit: func(s *corev1alpha1.RepositoryScanSpec) { s.Suspend, s.Branch = new(true), "release" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newScanLifecycleFixture(t, corev1alpha1.TaskPhaseRunning, tt.edit)
+			for range 4 {
+				f.reconcile(t)
+			}
+			run, err := f.db.GetScanRun(t.Context(), f.scan.Namespace, f.run.ID)
+			require.NoError(t, err)
+			require.Equal(t, tt.kept, activeScanRunPhase(run.Phase), run.Phase)
+			taskErr := f.r.Get(t.Context(), client.ObjectKeyFromObject(f.task), &corev1alpha1.Task{})
+			require.Equal(t, tt.kept, taskErr == nil)
+			if !tt.kept {
+				require.True(t, apierrors.IsNotFound(taskErr))
+			}
+		})
+	}
+}
+
+func TestScanRunWithoutSpecDigestStillBindsToItsGeneration(t *testing.T) {
+	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: defaultNS, UID: "scan-uid", Generation: 2}}
+	run := &store.ScanRun{Namespace: defaultNS, RepositoryScan: scan.Name, RepositoryScanUID: "scan-uid", RepositoryScanGeneration: 1}
+	require.False(t, security.ScanRunMatchesRepositoryScan(run, scan))
+	run.RepositoryScanGeneration = 2
+	require.True(t, security.ScanRunMatchesRepositoryScan(run, scan))
+	run.RepositoryScanSpecDigest, run.RepositoryScanGeneration = security.ScanRunSpecDigest(scan), 3
+	require.False(t, security.ScanRunMatchesRepositoryScan(run, scan))
+}
+
+func TestSuspendedScanStatusSettlesAndResumes(t *testing.T) {
+	f := newScanLifecycleFixture(t, corev1alpha1.TaskPhaseSucceeded, func(s *corev1alpha1.RepositoryScanSpec) { s.Suspend = new(true) })
+	f.reconcile(t)
+	settled := f.reconcile(t)
+	require.Equal(t, repositoryScanPhaseSuspended, settled.Status.Phase)
+	require.Equal(t, f.run.ID, settled.Status.LastScanID)
+	for range 3 {
+		require.Equal(t, settled.ResourceVersion, f.reconcile(t).ResourceVersion, "an unchanged suspended scan must not rewrite its status")
+	}
+
+	settled.Spec.Suspend = new(false)
+	settled.Spec.Schedule = ""
+	settled.Generation++
+	require.NoError(t, f.r.Update(t.Context(), settled))
+	require.NoError(t, f.r.Delete(t.Context(), f.task))
+	resumed := f.reconcile(t)
+	require.Equal(t, repositoryScanPhaseReady, resumed.Status.Phase)
+	require.Equal(t, f.run.ID, resumed.Status.LastScanID)
+}
+
+func TestPatchTaskSettlesItsFindingAfterARescan(t *testing.T) {
+	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled} {
+		t.Run(string(phase), func(t *testing.T) {
+			f := newPatchIngestFixture(t, "rescan")
+			task := patchTaskForFixture(f, true)
+			task.Status.Phase = phase
+			finding, err := f.store.GetFinding(t.Context(), f.finding.Namespace, f.finding.ID)
+			require.NoError(t, err)
+			finding.State, finding.PatchProposalID = findingStatePatchPending, f.proposal.ID
+			require.NoError(t, f.store.UpsertFinding(t.Context(), finding))
+			again := *finding
+			again.ScanRunID, again.State, again.PatchProposalID = "scan_next", findingStateOpen, ""
+			require.NoError(t, f.reconciler.mergeExistingFinding(t.Context(), f.scan, &again))
+			require.NoError(t, f.store.UpsertObservedFinding(t.Context(), &again))
+
+			require.NoError(t, f.reconciler.ingestPatchTask(t.Context(), f.scan, task))
+			assertPatchIngestState(t, f, scanRunPhaseFailed, findingStateOpen)
+		})
+	}
+}
+
+func TestSupersededPatchTaskSettlesOnlyItsProposal(t *testing.T) {
+	f := newPatchIngestFixture(t, "superseded")
+	task := patchTaskForFixture(f, true)
+	task.Status.Phase = corev1alpha1.TaskPhaseFailed
+	finding, err := f.store.GetFinding(t.Context(), f.finding.Namespace, f.finding.ID)
+	require.NoError(t, err)
+	finding.State, finding.PatchProposalID = findingStatePatchPending, "newer-proposal"
+	require.NoError(t, f.store.UpsertFinding(t.Context(), finding))
+	require.NoError(t, f.reconciler.ingestPatchTask(t.Context(), f.scan, task))
+	assertPatchIngestState(t, f, scanRunPhaseFailed, findingStatePatchPending)
+}
+
+func TestPatchVerificationTaskKeepsItsIdentityAcrossARescan(t *testing.T) {
+	f := newPatchIngestFixture(t, "verify")
+	task := patchTaskForFixture(f, true)
+	build := func(runID string) *corev1alpha1.Task {
+		finding := *f.finding
+		finding.ScanRunID = runID
+		return buildDesiredPatchVerifyTask(f.scan, task, &finding, patchVerifyPhaseBase, "abc", "image", "command", 0, false)
+	}
+	require.Equal(t, build("scan_first"), build("scan_next"))
+}

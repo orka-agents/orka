@@ -52,6 +52,15 @@ const (
 	sourceProviderGitHub        = "github"
 	securityScanRunPhasePending = "pending"
 	securityScanRunPhaseRunning = "running"
+
+	findingStateOpen         = "open"
+	findingStateDismissed    = "dismissed"
+	findingStatePatchPending = "patch_pending"
+	findingStatePatchReady   = "patch_ready"
+	findingStatePROpen       = "pr_open"
+
+	patchProposalStatusPROpened  = "pr_opened"
+	patchProposalStatusSucceeded = "succeeded"
 )
 
 func (h *Handlers) normalizeRepositoryScanSpec(spec *corev1alpha1.RepositoryScanSpec) {
@@ -491,6 +500,7 @@ func (h *Handlers) createSecurityScanRun(ctx context.Context, ui *UserInfo, scan
 		RepositoryScan:           scan.Name,
 		RepositoryScanUID:        string(scan.UID),
 		RepositoryScanGeneration: scan.Generation,
+		RepositoryScanSpecDigest: security.ScanRunSpecDigest(scan),
 		TaskName:                 taskName,
 		Mode:                     mode,
 		Phase:                    securityScanRunPhasePending,
@@ -1668,7 +1678,7 @@ func (h *Handlers) DismissSecurityFinding(c fiber.Ctx) error {
 	if err := h.authorizeContextTokenSecurityScanTask(c, "dismissSecurityFinding", scan, scan.Spec.AnalysisAgentRef); err != nil {
 		return err
 	}
-	if err := h.securityStore.UpdateFindingState(c.Context(), namespace, finding.ID, "dismissed"); err != nil {
+	if err := h.securityStore.UpdateFindingState(c.Context(), namespace, finding.ID, findingStateDismissed); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
@@ -1706,13 +1716,46 @@ func (h *Handlers) ReopenSecurityFinding(c fiber.Ctx) error {
 	if err := h.authorizeContextTokenSecurityScanTask(c, "reopenSecurityFinding", scan, scan.Spec.AnalysisAgentRef); err != nil {
 		return err
 	}
-	if err := h.securityStore.UpdateFindingState(c.Context(), namespace, finding.ID, "open"); err != nil {
+	state, err := h.reopenedFindingState(c.Context(), finding)
+	if err != nil {
+		return storageFailure(err, fmt.Sprintf("failed to load patch proposals: %v", err))
+	}
+	if err := h.securityStore.UpdateFindingState(c.Context(), namespace, finding.ID, state); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
 		return storageFailure(err, fmt.Sprintf("failed to reopen finding: %v", err))
 	}
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (h *Handlers) reopenedFindingState(ctx context.Context, finding *store.Finding) (string, error) {
+	if finding.State != findingStateDismissed {
+		return findingStateOpen, nil
+	}
+	if finding.PatchProposalID != "" {
+		proposals, err := h.securityStore.ListPatchProposals(ctx, finding.Namespace, finding.ID)
+		if err != nil {
+			return "", err
+		}
+		for i := range proposals {
+			if proposals[i].ID != finding.PatchProposalID {
+				continue
+			}
+			switch proposals[i].Status {
+			case patchProposalStatusPROpened:
+				return findingStatePROpen, nil
+			case patchProposalStatusSucceeded:
+				return findingStatePatchReady, nil
+			case securityScanRunPhasePending, securityScanRunPhaseRunning:
+				return findingStatePatchPending, nil
+			}
+		}
+	}
+	if finding.PRNumber != nil {
+		return findingStatePROpen, nil
+	}
+	return findingStateOpen, nil
 }
 
 func (h *Handlers) ValidateSecurityFinding(c fiber.Ctx) error {
@@ -1787,7 +1830,7 @@ func (h *Handlers) GenerateSecurityPatch(c fiber.Ctx) error {
 		return err
 	}
 	finding.PatchProposalID = proposal.ID
-	finding.State = "patch_pending"
+	finding.State = findingStatePatchPending
 	if err := h.securityStore.UpsertFinding(c.Context(), finding); err != nil {
 		return storageFailureAfterCommit(err, fmt.Sprintf("failed to update finding: %v", err))
 	}
@@ -2029,7 +2072,7 @@ func (h *Handlers) CreateSecurityPullRequest(c fiber.Ctx) error {
 	}
 	var proposal *store.PatchProposal
 	for i := range proposals {
-		if proposals[i].ID == currentProposalID && proposals[i].Status == "pr_opened" && proposals[i].PRNumber != nil && proposals[i].PRURL != "" {
+		if proposals[i].ID == currentProposalID && proposals[i].Status == patchProposalStatusPROpened && proposals[i].PRNumber != nil && proposals[i].PRURL != "" {
 			proposal = &proposals[i]
 			break
 		}

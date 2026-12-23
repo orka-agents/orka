@@ -48,6 +48,7 @@ type ScanRun struct {
 
 	RepositoryScanUID        string `json:"repositoryScanUID,omitempty"`
 	RepositoryScanGeneration int64  `json:"repositoryScanGeneration,omitempty"`
+	RepositoryScanSpecDigest string `json:"repositoryScanSpecDigest,omitempty"`
 
 	CancellationVersion int64 `json:"-"`
 	CancellationPending bool  `json:"-"`

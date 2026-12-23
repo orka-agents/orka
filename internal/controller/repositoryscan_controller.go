@@ -228,7 +228,7 @@ func (r *RepositoryScanReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		if scan.Status.Phase != repositoryScanPhaseSuspended {
 			if err := r.updateStatusWithRetry(ctx, scan, func(s *corev1alpha1.RepositoryScan) {
 				s.Status.Phase = repositoryScanPhaseSuspended
-				meta.SetStatusCondition(&s.Status.Conditions, readyCondition(s.Generation, metav1.ConditionFalse, "Suspended", "Scheduled scans are suspended"))
+				meta.SetStatusCondition(&s.Status.Conditions, suspendedScanCondition(s.Generation))
 			}); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -237,6 +237,9 @@ func (r *RepositoryScanReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 		}
 		return ctrl.Result{}, nil
+	}
+	if scan.Status.Phase == repositoryScanPhaseSuspended {
+		return ctrl.Result{RequeueAfter: time.Second}, r.publishResumedScanStatus(ctx, scan)
 	}
 
 	if err := security.ValidateRepositoryScanSource(scan.Spec); err != nil {
@@ -527,6 +530,7 @@ func (r *RepositoryScanReconciler) createScanRun(ctx context.Context, scan *core
 		RepositoryScan:           scan.Name,
 		RepositoryScanUID:        string(scan.UID),
 		RepositoryScanGeneration: scan.Generation,
+		RepositoryScanSpecDigest: security.ScanRunSpecDigest(scan),
 		TaskName:                 taskName,
 		Mode:                     mode,
 		Phase:                    scanRunPhasePending,
@@ -2266,7 +2270,7 @@ func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *c
 		if !task.Status.Phase.IsTerminal() {
 			continue
 		}
-		if task.Status.Phase == corev1alpha1.TaskPhaseCancelled && !isScanPipelineStage(stage) {
+		if task.Status.Phase == corev1alpha1.TaskPhaseCancelled && !isScanPipelineStage(stage) && stage != security.StagePatch {
 			continue
 		}
 		if stage == security.StagePatchVerify || stage == security.StagePoCVerify {
@@ -2311,7 +2315,7 @@ func taskPhaseToSecurityPhase(phase corev1alpha1.TaskPhase) string {
 	if phase == corev1alpha1.TaskPhaseSucceeded {
 		return scanRunPhaseSucceeded
 	}
-	if phase == corev1alpha1.TaskPhaseFailed {
+	if isFailedScanTaskPhase(phase) {
 		return scanRunPhaseFailed
 	}
 	if phase == corev1alpha1.TaskPhaseRunning {
@@ -2958,10 +2962,11 @@ func (r *RepositoryScanReconciler) publishScanRunStatus(ctx context.Context, sca
 			Low:      counts.Low,
 		}
 
+		var ready metav1.Condition
 		switch run.Phase {
 		case scanRunPhaseRunning, scanRunPhasePending:
 			s.Status.Phase = repositoryScanPhaseScanning
-			meta.SetStatusCondition(&s.Status.Conditions, readyCondition(s.Generation, metav1.ConditionFalse, "Scanning", repositoryScanConditionMessage(run.Summary, scanSummaryRunning)))
+			ready = readyCondition(s.Generation, metav1.ConditionFalse, "Scanning", repositoryScanConditionMessage(run.Summary, scanSummaryRunning))
 		case scanRunPhaseSucceeded:
 			s.Status.Phase = repositoryScanPhaseReady
 			s.Status.LastProcessedCommit = run.HeadCommit
@@ -2970,14 +2975,39 @@ func (r *RepositoryScanReconciler) publishScanRunStatus(ctx context.Context, sca
 				s.Status.LastScanAt = t
 				s.Status.LastSuccessfulScanAt = t
 			}
-			meta.SetStatusCondition(&s.Status.Conditions, readyCondition(s.Generation, metav1.ConditionTrue, "ScanSucceeded", repositoryScanConditionMessage(run.Summary, "scan completed successfully")))
+			ready = readyCondition(s.Generation, metav1.ConditionTrue, "ScanSucceeded", repositoryScanConditionMessage(run.Summary, "scan completed successfully"))
 		default:
 			s.Status.Phase = repositoryScanPhaseError
 			if run.CompletedAt != nil {
 				s.Status.LastScanAt = &metav1.Time{Time: *run.CompletedAt}
 			}
-			meta.SetStatusCondition(&s.Status.Conditions, readyCondition(s.Generation, metav1.ConditionFalse, "ScanFailed", repositoryScanConditionMessage(run.Summary, "scan failed")))
+			ready = readyCondition(s.Generation, metav1.ConditionFalse, "ScanFailed", repositoryScanConditionMessage(run.Summary, "scan failed"))
 		}
+		if security.IsSuspended(s) {
+			s.Status.Phase = repositoryScanPhaseSuspended
+			ready = suspendedScanCondition(s.Generation)
+		}
+		meta.SetStatusCondition(&s.Status.Conditions, ready)
+	})
+}
+
+func suspendedScanCondition(generation int64) metav1.Condition {
+	return readyCondition(generation, metav1.ConditionFalse, "Suspended", "Scheduled scans are suspended")
+}
+
+func (r *RepositoryScanReconciler) publishResumedScanStatus(ctx context.Context, scan *corev1alpha1.RepositoryScan) error {
+	if scan.Status.LastScanID != "" {
+		run, err := r.SecurityStore.GetScanRun(ctx, scan.Namespace, scan.Status.LastScanID)
+		if err == nil {
+			return r.publishScanRunStatus(ctx, scan, run)
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
+	return r.updateStatusWithRetry(ctx, scan, func(s *corev1alpha1.RepositoryScan) {
+		s.Status.Phase = repositoryScanPhasePending
+		meta.SetStatusCondition(&s.Status.Conditions, readyCondition(s.Generation, metav1.ConditionFalse, "Pending", "Waiting for the next scan run"))
 	})
 }
 
@@ -6425,7 +6455,7 @@ func (r *RepositoryScanReconciler) ingestPatchTask(ctx context.Context, scan *co
 		}
 	}
 	if !patchTaskMatchesCurrentFindingOccurrence(task, proposal, finding) {
-		return nil
+		return r.settleSupersededPatchProposal(ctx, task, proposal)
 	}
 
 	if proposal.Status == patchProposalStatusPROpened && proposal.PublicationEvidence != nil {
@@ -6501,14 +6531,22 @@ func patchTaskMatchesCurrentFindingOccurrence(task *corev1alpha1.Task, proposal 
 	if task == nil || proposal == nil || finding == nil {
 		return false
 	}
-	taskScanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
-	if findingScanRunID := strings.TrimSpace(finding.ScanRunID); findingScanRunID != "" && taskScanRunID != findingScanRunID {
-		return false
-	}
 	if currentProposalID := strings.TrimSpace(finding.PatchProposalID); currentProposalID != "" {
 		return currentProposalID == proposal.ID
 	}
+	taskScanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
 	return taskScanRunID != "" && taskScanRunID == strings.TrimSpace(finding.ScanRunID)
+}
+
+func (r *RepositoryScanReconciler) settleSupersededPatchProposal(ctx context.Context, task *corev1alpha1.Task, proposal *store.PatchProposal) error {
+	if proposal.Status != scanRunPhasePending && proposal.Status != scanRunPhaseRunning {
+		return nil
+	}
+	if !isFailedScanTaskPhase(task.Status.Phase) {
+		return nil
+	}
+	r.failPatchProposal(ctx, task, proposal, "the patch Task ended without a result, and the finding has moved on to other work", proposal.Status, proposal.Reason)
+	return r.SecurityStore.UpdatePatchProposal(ctx, proposal)
 }
 
 func (r *RepositoryScanReconciler) updateStatusWithRetry(ctx context.Context, scan *corev1alpha1.RepositoryScan, mutate func(*corev1alpha1.RepositoryScan)) error {
@@ -6524,7 +6562,11 @@ func (r *RepositoryScanReconciler) updateStatusWithRetry(ctx context.Context, sc
 		if current.Status.LastScanID != scan.Status.LastScanID {
 			return fmt.Errorf("%w: a newer scan run already owns repository scan status", store.ErrConflict)
 		}
+		before := current.DeepCopy()
 		mutate(current)
+		if apiequality.Semantic.DeepEqual(before.Status, current.Status) {
+			return nil
+		}
 		return r.Status().Update(ctx, current)
 	})
 }

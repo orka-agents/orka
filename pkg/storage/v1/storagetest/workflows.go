@@ -31,7 +31,8 @@ func requireWorkflowTime(t *testing.T, want, got time.Time) {
 
 func workflowScanRun(id, phase string) *storagev1.ScanRun {
 	return &storagev1.ScanRun{ID: id, Namespace: workflowNamespace, RepositoryScan: workflowScan, TaskName: "scan-" + id,
-		Mode: "full", Phase: phase, StartedAt: workflowBase, RepositoryScanUID: "scan-uid", RepositoryScanGeneration: 1}
+		Mode: "full", Phase: phase, StartedAt: workflowBase, RepositoryScanUID: "scan-uid", RepositoryScanGeneration: 1,
+		RepositoryScanSpecDigest: "sha256:scan-spec"}
 }
 
 func workflowFinding(fingerprint, severity string) *storagev1.Finding {
@@ -75,7 +76,9 @@ func runSecurity(t *testing.T, newProvider StateFactory) {
 		require.ErrorIs(t, err, storagev1.ErrNotFound)
 
 		run.Phase, run.SliceCount = "running", 3
-		require.NoError(t, p.UpdateScanRun(ctx, run))
+		update := *run
+		update.RepositoryScanSpecDigest = "sha256:edited"
+		require.NoError(t, p.UpdateScanRun(ctx, &update))
 		stale := *run
 		stale.RepositoryScanUID = "replaced-scan-uid"
 		require.ErrorIs(t, p.UpdateScanRun(ctx, &stale), storagev1.ErrConflict)
@@ -84,6 +87,7 @@ func runSecurity(t *testing.T, newProvider StateFactory) {
 		require.NoError(t, err)
 		require.Len(t, active, 1)
 		require.Equal(t, 3, active[0].SliceCount)
+		require.Equal(t, "sha256:scan-spec", active[0].RepositoryScanSpecDigest, "an update cannot change what a run was admitted to scan")
 
 		require.NoError(t, p.RequestScanRunCancellation(ctx, run, "operator cancelled"))
 		require.Equal(t, int64(1), run.CancellationVersion)

@@ -91,22 +91,22 @@ func (s *Store) createScanRunWrite(ctx context.Context, run *store.ScanRun) erro
 		 (id, namespace, repository_scan, task_name, mode, phase, base_commit, head_commit, commit_count,
 		  slice_count, reviewed_slice_count, skipped_slice_count, accepted_findings, dropped_findings,
 		  scanner_policy_version, policy_digest, idempotency_key, summary, error_message, started_at, completed_at,
-		  repository_scan_uid, repository_scan_generation)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		  repository_scan_uid, repository_scan_generation, repository_scan_spec_digest)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	args := []any{
 		run.ID, run.Namespace, run.RepositoryScan, run.TaskName, run.Mode, run.Phase,
 		run.BaseCommit, run.HeadCommit, run.CommitCount, run.SliceCount, run.ReviewedSliceCount,
 		run.SkippedSliceCount, run.AcceptedFindings, run.DroppedFindings,
 		run.ScannerPolicyVersion, run.PolicyDigest, run.IdempotencyKey, run.Summary, run.ErrorMessage,
-		run.StartedAt, run.CompletedAt, run.RepositoryScanUID, run.RepositoryScanGeneration,
+		run.StartedAt, run.CompletedAt, run.RepositoryScanUID, run.RepositoryScanGeneration, run.RepositoryScanSpecDigest,
 	}
 	if run.Phase == securityScanRunPhasePending || run.Phase == securityScanRunPhaseRunning {
 		query = `INSERT INTO security_scan_runs
 		 (id, namespace, repository_scan, task_name, mode, phase, base_commit, head_commit, commit_count,
 		  slice_count, reviewed_slice_count, skipped_slice_count, accepted_findings, dropped_findings,
 		  scanner_policy_version, policy_digest, idempotency_key, summary, error_message, started_at, completed_at,
-		  repository_scan_uid, repository_scan_generation)
-		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		  repository_scan_uid, repository_scan_generation, repository_scan_spec_digest)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		 WHERE NOT EXISTS (
 		   SELECT 1 FROM security_scan_runs
 		   WHERE namespace = ? AND repository_scan = ? AND phase IN ('pending', 'running')
@@ -189,7 +189,7 @@ func (s *Store) GetScanRun(ctx context.Context, namespace, id string) (*store.Sc
 		`SELECT id, namespace, repository_scan, task_name, mode, phase, started_at, completed_at,
 		        base_commit, head_commit, commit_count, slice_count, reviewed_slice_count, skipped_slice_count,
 		        accepted_findings, dropped_findings, scanner_policy_version, policy_digest, idempotency_key,
-		        summary, error_message, repository_scan_uid, repository_scan_generation, cancellation_version, cancellation_pending
+		        summary, error_message, repository_scan_uid, repository_scan_generation, repository_scan_spec_digest, cancellation_version, cancellation_pending
 		 FROM security_scan_runs WHERE namespace = ? AND id = ?`,
 		namespace, id,
 	).Scan(
@@ -197,7 +197,7 @@ func (s *Store) GetScanRun(ctx context.Context, namespace, id string) (*store.Sc
 		&run.StartedAt, &run.CompletedAt, &run.BaseCommit, &run.HeadCommit, &run.CommitCount,
 		&run.SliceCount, &run.ReviewedSliceCount, &run.SkippedSliceCount, &run.AcceptedFindings,
 		&run.DroppedFindings, &run.ScannerPolicyVersion, &run.PolicyDigest, &run.IdempotencyKey,
-		&run.Summary, &run.ErrorMessage, &run.RepositoryScanUID, &run.RepositoryScanGeneration,
+		&run.Summary, &run.ErrorMessage, &run.RepositoryScanUID, &run.RepositoryScanGeneration, &run.RepositoryScanSpecDigest,
 		&run.CancellationVersion, &run.CancellationPending,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -236,7 +236,7 @@ func (s *Store) listScanRuns(ctx context.Context, namespace, repositoryScan, pre
 	query := `SELECT id, namespace, repository_scan, task_name, mode, phase, started_at, completed_at,
 		        base_commit, head_commit, commit_count, slice_count, reviewed_slice_count, skipped_slice_count,
 		        accepted_findings, dropped_findings, scanner_policy_version, policy_digest, idempotency_key,
-		        summary, error_message, repository_scan_uid, repository_scan_generation, cancellation_version, cancellation_pending
+		        summary, error_message, repository_scan_uid, repository_scan_generation, repository_scan_spec_digest, cancellation_version, cancellation_pending
 		 FROM security_scan_runs
 		 WHERE namespace = ? AND repository_scan = ?`
 	if predicate != "" {
@@ -257,7 +257,7 @@ func (s *Store) listScanRuns(ctx context.Context, namespace, repositoryScan, pre
 			&run.StartedAt, &run.CompletedAt, &run.BaseCommit, &run.HeadCommit, &run.CommitCount,
 			&run.SliceCount, &run.ReviewedSliceCount, &run.SkippedSliceCount, &run.AcceptedFindings,
 			&run.DroppedFindings, &run.ScannerPolicyVersion, &run.PolicyDigest, &run.IdempotencyKey,
-			&run.Summary, &run.ErrorMessage, &run.RepositoryScanUID, &run.RepositoryScanGeneration,
+			&run.Summary, &run.ErrorMessage, &run.RepositoryScanUID, &run.RepositoryScanGeneration, &run.RepositoryScanSpecDigest,
 			&run.CancellationVersion, &run.CancellationPending,
 		); err != nil {
 			return nil, err

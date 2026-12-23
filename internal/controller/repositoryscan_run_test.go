@@ -521,6 +521,7 @@ func TestCreateScanRunFencesInitialTaskAdmission(t *testing.T) {
 				current := &corev1alpha1.RepositoryScan{}
 				require.NoError(t, base.Get(ctx, client.ObjectKeyFromObject(scan), current))
 				current.Generation++
+				current.Spec.SubPath = "edited"
 				require.NoError(t, base.Update(ctx, current))
 				_, err := security.RetireStaleScanRuns(ctx, db, base, base, current)
 				require.ErrorIs(t, err, security.ErrScanRunCancellationPending)

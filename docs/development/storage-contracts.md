@@ -418,6 +418,11 @@ the observable parts.
   value the caller sends, keeps the stored one and writes it back into the
   caller's record. It is never in the record's JSON. The request digest covers
   it, and a record without provenance keeps the digest it had.
+  Revision 23 adds `ScanRun.RepositoryScanSpecDigest`, an opaque string that
+  only `CreateScanRun` sets. A provider stores it unchanged and returns it from
+  every read, including `CommitScanTaskIngestion`'s comparison of the stored
+  run. `UpdateScanRun` never changes it. A run created without one keeps the
+  request digest it had.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a
@@ -1509,7 +1514,8 @@ capability, so it does not raise `ContractRevision`.
   `explicit_replies_only` and `room_link_digest`, so an importer refuses a
   version 1 record instead of dropping the reply policy.
   `github_mutation_records` is at version 2, which adds `provenance_json`,
-  for the same reason.
+  and `security_scan_runs` is at version 2, which adds
+  `repository_scan_spec_digest`, for the same reason.
 - **Import.** `BeginImport` requires a dataset whose `Describe` reports
   origin `new`, `ready`, `Bootstrap.Complete` false and `Bootstrap.Empty`
   true, no binding and no marker, and that holds no controller epoch, write

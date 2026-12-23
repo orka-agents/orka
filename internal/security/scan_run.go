@@ -3,6 +3,7 @@ package security
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -42,7 +43,26 @@ func ScanStageTaskNameForRun(repositoryScanName, mode, stage, scope, runID strin
 func ScanRunMatchesRepositoryScan(run *store.ScanRun, scan *corev1alpha1.RepositoryScan) bool {
 	return run != nil && scan != nil && scan.DeletionTimestamp.IsZero() &&
 		run.Namespace == scan.Namespace && run.RepositoryScan == scan.Name &&
-		run.RepositoryScanUID == string(scan.UID) && run.RepositoryScanGeneration == scan.Generation
+		run.RepositoryScanUID == string(scan.UID) &&
+		(run.RepositoryScanGeneration == scan.Generation || scanRunSpecStillCurrent(run, scan))
+}
+
+func scanRunSpecStillCurrent(run *store.ScanRun, scan *corev1alpha1.RepositoryScan) bool {
+	return run.RepositoryScanSpecDigest != "" && run.RepositoryScanGeneration < scan.Generation &&
+		run.RepositoryScanSpecDigest == ScanRunSpecDigest(scan)
+}
+
+func ScanRunSpecDigest(scan *corev1alpha1.RepositoryScan) string {
+	if scan == nil {
+		return ""
+	}
+	spec := scan.Spec
+	spec.Suspend, spec.Schedule = nil, ""
+	encoded, err := json.Marshal(spec)
+	if err != nil {
+		return ""
+	}
+	return store.CanonicalBytesDigest(encoded)
 }
 
 func activeScanRunPhase(phase string) bool {
