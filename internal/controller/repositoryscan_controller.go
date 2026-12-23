@@ -6462,11 +6462,7 @@ func (r *RepositoryScanReconciler) ingestPatchTask(ctx context.Context, scan *co
 		if proposal.PRNumber != nil {
 			r.decorateSecurityPatchPullRequest(ctx, scan, task, findingID, *proposal.PRNumber, proposal.PublicationEvidence.PRIntent.PublicationGeneration, proposal.SummaryArtifact)
 		}
-		finding.PatchProposalID = proposal.ID
-		finding.State = findingStatePROpen
-		finding.PRNumber = proposal.PRNumber
-		finding.PRURL = proposal.PRURL
-		return r.SecurityStore.UpsertFinding(ctx, finding)
+		return r.projectPatchProposal(ctx, finding, proposal, findingStatePROpen)
 	}
 
 	previousStatus := proposal.Status
@@ -6511,20 +6507,31 @@ func (r *RepositoryScanReconciler) ingestPatchTask(ctx context.Context, scan *co
 		}
 	}
 
-	finding.PatchProposalID = proposal.ID
 	switch proposal.Status {
 	case patchProposalStatusPROpened:
-		finding.State = findingStatePROpen
-		finding.PRNumber = proposal.PRNumber
-		finding.PRURL = proposal.PRURL
+		return r.projectPatchProposal(ctx, finding, proposal, findingStatePROpen)
 	case scanRunPhaseSucceeded:
-		finding.State = findingStatePatchReady
+		return r.projectPatchProposal(ctx, finding, proposal, findingStatePatchReady)
 	case scanRunPhasePending:
-		finding.State = findingStatePatchPending
+		return r.projectPatchProposal(ctx, finding, proposal, findingStatePatchPending)
 	default:
-		finding.State = findingStateOpen
+		return r.projectPatchProposal(ctx, finding, proposal, findingStateOpen)
 	}
-	return r.SecurityStore.UpsertFinding(ctx, finding)
+}
+
+func (r *RepositoryScanReconciler) projectPatchProposal(ctx context.Context, finding *store.Finding, proposal *store.PatchProposal, state string) error {
+	projected := *finding
+	projected.PatchProposalID = proposal.ID
+	if !findingRemediationTerminalState(finding.State) && !findingUserFinalState(finding.State) {
+		projected.State = state
+	}
+	if state == findingStatePROpen {
+		projected.PRNumber, projected.PRURL = proposal.PRNumber, proposal.PRURL
+	}
+	if reflect.DeepEqual(finding, &projected) {
+		return nil
+	}
+	return r.SecurityStore.UpsertFinding(ctx, &projected)
 }
 
 func patchTaskMatchesCurrentFindingOccurrence(task *corev1alpha1.Task, proposal *store.PatchProposal, finding *store.Finding) bool {

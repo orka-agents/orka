@@ -2053,6 +2053,10 @@ func (r *TaskReconciler) handleTaskJobBuildError(ctx context.Context, task *core
 		log.Error(err, "failed to read the Agent code_exec settings; retrying dispatch")
 		return ctrl.Result{}, err
 	}
+	if errors.Is(err, errWorkspaceCredentialUnavailable) {
+		log.Error(err, "failed to read the workspace credential; retrying dispatch")
+		return ctrl.Result{}, err
+	}
 	log.Error(err, "failed to build Job")
 	return r.failTask(ctx, task, fmt.Sprintf("failed to build job: %v", err))
 }
@@ -3632,8 +3636,8 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 		message,
 	)
 
-	if key, ok := taskAgentKey(task); ok {
-		if err := r.updateAgentLastUsed(ctx, key.Namespace, key.Name, now); err != nil && !apierrors.IsNotFound(err) {
+	if name := localTaskAgentName(task); name != "" {
+		if err := r.updateAgentLastUsed(ctx, task.Namespace, name, now); err != nil && !apierrors.IsNotFound(err) {
 			log.Error(err, "failed to update agent LastUsed")
 		}
 	}

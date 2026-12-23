@@ -491,30 +491,26 @@ func (r *AgentReconciler) validateCoordination(ctx context.Context, agent *corev
 
 func (r *AgentReconciler) countActiveTasks(ctx context.Context, agent *corev1alpha1.Agent) (int32, error) {
 	taskList := &corev1alpha1.TaskList{}
-	if err := r.List(ctx, taskList, client.UnsafeDisableDeepCopy); err != nil {
+	if err := r.List(ctx, taskList, client.InNamespace(agent.Namespace), client.UnsafeDisableDeepCopy); err != nil {
 		return 0, err
 	}
 
-	agentKey := client.ObjectKeyFromObject(agent)
 	var count int32
 	for i := range taskList.Items {
 		task := &taskList.Items[i]
-		if key, ok := taskAgentKey(task); ok && key == agentKey && !taskwait.Settled(task) {
+		if localTaskAgentName(task) == agent.Name && !taskwait.Settled(task) {
 			count++
 		}
 	}
 	return count, nil
 }
 
-func taskAgentKey(task *corev1alpha1.Task) (types.NamespacedName, bool) {
-	if task == nil || task.Spec.AgentRef == nil {
-		return types.NamespacedName{}, false
+func localTaskAgentName(task *corev1alpha1.Task) string {
+	if task == nil || task.Spec.AgentRef == nil ||
+		(task.Spec.AgentRef.Namespace != "" && task.Spec.AgentRef.Namespace != task.Namespace) {
+		return ""
 	}
-	key := types.NamespacedName{Namespace: task.Spec.AgentRef.Namespace, Name: task.Spec.AgentRef.Name}
-	if key.Namespace == "" {
-		key.Namespace = task.Namespace
-	}
-	return key, true
+	return task.Spec.AgentRef.Name
 }
 
 func (r *AgentReconciler) updateStatus(ctx context.Context, agent *corev1alpha1.Agent, activeTasks int32, validationErr error, claim *corev1alpha1.AgentIdentityClaim, identity agentIdentityState) (ctrl.Result, error) {
@@ -727,11 +723,11 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				if !ok {
 					return nil
 				}
-				key, ok := taskAgentKey(task)
-				if !ok {
+				name := localTaskAgentName(task)
+				if name == "" {
 					return nil
 				}
-				return []reconcile.Request{{NamespacedName: key}}
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: task.Namespace, Name: name}}}
 			})).
 		Watches(&corev1alpha1.AgentRuntime{}, handler.EnqueueRequestsFromMapFunc(r.agentsForAgentRuntime),
 			builder.WithPredicates(predicate.Funcs{UpdateFunc: func(event.UpdateEvent) bool { return false }})).

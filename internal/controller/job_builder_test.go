@@ -1782,6 +1782,36 @@ func TestJobBuilder_Build_ContainerTask_GitSecretVolume_DirectMountOptIn(t *test
 	requireWorkspaceCredentialProjection(t, job.Spec.Template.Spec.Volumes, "git-read-credentials", "my-git-creds", defaultACPWorkspaceCredentialKey)
 }
 
+func TestJobBuilderProjectsTheKeyThatHoldsTheWorkspaceToken(t *testing.T) {
+	scheme := newTestScheme()
+	for _, tt := range []struct {
+		name, reference, want string
+		data                  map[string][]byte
+	}{
+		{name: "token", reference: "token", data: map[string][]byte{"token": []byte("value"), "password": []byte("other")}, want: "token"},
+		{name: "password", reference: "token", data: map[string][]byte{"password": []byte("value")}, want: "password"},
+		{name: "environment name", data: map[string][]byte{"GITHUB_TOKEN": []byte("value")}, want: "GITHUB_TOKEN"},
+		{name: "named key", reference: "deploy", data: map[string][]byte{"password": []byte("value")}, want: "deploy"},
+		{name: "missing Secret", want: "token"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			objects := fake.NewClientBuilder().WithScheme(scheme)
+			if tt.data != nil {
+				objects = objects.WithObjects(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "git", Namespace: "default"}, Data: tt.data})
+			}
+			builder := &JobBuilder{Client: objects.Build()}
+			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "mapper", Namespace: "default", UID: "12345678-1234-1234-1234-123456789012"},
+				Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Image: testBusyboxImage, Workspace: &corev1alpha1.WorkspaceConfig{
+					GitRepo: "https://github.com/example/repo", ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "git", Key: tt.reference}}}}
+			job, err := builder.Build(t.Context(), task, nil, nil)
+			if err != nil {
+				t.Fatalf("Build() error = %v", err)
+			}
+			requireWorkspaceCredentialProjection(t, job.Spec.Template.Spec.Volumes, "git-read-credentials", "git", tt.want)
+		})
+	}
+}
+
 func TestJobBuilder_Build_UntrustedContainerTask_DirectSecretsDisabledByDefault(t *testing.T) {
 	builder := setupJobBuilder()
 	task := &corev1alpha1.Task{

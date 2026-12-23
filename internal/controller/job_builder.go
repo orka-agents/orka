@@ -46,6 +46,7 @@ import (
 	"github.com/orka-agents/orka/internal/taskmeta"
 	"github.com/orka-agents/orka/internal/tools"
 	"github.com/orka-agents/orka/internal/workerenv"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 const (
@@ -601,7 +602,9 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	stripConfinedTaskOutboundEnv(job, confinedTask)
 
 	if taskNeedsWorkspace(task) {
-		b.addWorkspaceVolumes(job, task, readOnlyWorkspace)
+		if err := b.addWorkspaceVolumes(ctx, job, task, readOnlyWorkspace, b.connectorReader(opts)); err != nil {
+			return nil, err
+		}
 	} else if task.Spec.Type == corev1alpha1.TaskTypeAI {
 		addAIOutputWorkspace(job)
 	}
@@ -2269,7 +2272,7 @@ func (b *JobBuilder) addWorkspaceEnvVars(
 	return envVars
 }
 
-func (b *JobBuilder) addWorkspaceVolumes(job *batchv1.Job, task *corev1alpha1.Task, validationTask bool) {
+func (b *JobBuilder) addWorkspaceVolumes(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, validationTask bool, reader client.Reader) error {
 	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 		Name:         taskWorkspaceVolume,
 		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(validationTask, repositoryValidationWorkspaceLimit)},
@@ -2297,13 +2300,23 @@ func (b *JobBuilder) addWorkspaceVolumes(job *batchv1.Job, task *corev1alpha1.Ta
 
 	ws := effectiveWorkspace(task)
 	if ws == nil {
-		return
+		return nil
 	}
-	if ws.ReadCredentialRef != nil {
-		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, workspaceCredentialVolume("git-read-credentials", ws.ReadCredentialRef.Name, ws.ReadCredentialRef.Key))
-	}
-	if ws.PublicationCredentialRef != nil {
-		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, workspaceCredentialVolume("git-publication-credentials", ws.PublicationCredentialRef.Name, ws.PublicationCredentialRef.Key))
+	for _, credential := range []struct {
+		volume    string
+		reference *corev1alpha1.WorkspaceCredentialReference
+	}{
+		{"git-read-credentials", ws.ReadCredentialRef},
+		{"git-publication-credentials", ws.PublicationCredentialRef},
+	} {
+		if credential.reference == nil {
+			continue
+		}
+		key, err := workspaceCredentialSecretKey(ctx, reader, task.Namespace, credential.reference)
+		if err != nil {
+			return err
+		}
+		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, workspaceCredentialVolume(credential.volume, credential.reference.Name, key))
 	}
 	if b.directGitCredentialsAllowed(task) && !taskUsesWorkspaceInitContainer(task) {
 		if volumeName := mainWorkspaceCredentialVolume(task, ws); volumeName != "" {
@@ -2313,6 +2326,23 @@ func (b *JobBuilder) addWorkspaceVolumes(job *batchv1.Job, task *corev1alpha1.Ta
 			)
 		}
 	}
+	return nil
+}
+
+var errWorkspaceCredentialUnavailable = errors.New("workspace credential Secret could not be read")
+
+func workspaceCredentialSecretKey(ctx context.Context, reader client.Reader, namespace string, reference *corev1alpha1.WorkspaceCredentialReference) (string, error) {
+	if !workspacecredential.UsesDefaultKey(reference.Key) || reader == nil {
+		return strings.TrimSpace(reference.Key), nil
+	}
+	secret := &corev1.Secret{}
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: strings.TrimSpace(reference.Name)}, secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return workspacecredential.DefaultKey, nil
+		}
+		return "", fmt.Errorf("%w: %w", errWorkspaceCredentialUnavailable, err)
+	}
+	return workspacecredential.SelectKey(secret.Data, reference.Key, true), nil
 }
 
 func addAIOutputWorkspace(job *batchv1.Job) {

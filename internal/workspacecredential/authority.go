@@ -75,6 +75,10 @@ func KeyMatchesReference(frozenKey, referenceKey string, tokenRole bool) bool {
 	return frozenKey == key || (tokenRole && key == DefaultKey && slices.Contains(tokenKeyAliases, frozenKey))
 }
 
+func UsesDefaultKey(referenceKey string) bool {
+	return effectiveKey(referenceKey) == DefaultKey
+}
+
 func effectiveKey(referenceKey string) string {
 	if key := strings.TrimSpace(referenceKey); key != "" {
 		return key

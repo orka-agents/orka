@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -138,6 +139,44 @@ func TestPatchTaskSettlesItsFindingAfterARescan(t *testing.T) {
 
 			require.NoError(t, f.reconciler.ingestPatchTask(t.Context(), f.scan, task))
 			assertPatchIngestState(t, f, scanRunPhaseFailed, findingStateOpen)
+		})
+	}
+}
+
+type findingWriteCounter struct {
+	store.SecurityStore
+	writes int
+}
+
+func (s *findingWriteCounter) UpsertFinding(ctx context.Context, finding *store.Finding) error {
+	s.writes++
+	return s.SecurityStore.UpsertFinding(ctx, finding)
+}
+
+func TestSettledPatchTaskDoesNotRewriteItsFinding(t *testing.T) {
+	for _, status := range []string{scanRunPhaseFailed, patchProposalStatusPROpened} {
+		t.Run(status, func(t *testing.T) {
+			f := newPatchIngestFixture(t, "settled")
+			task := patchTaskForFixture(f, true)
+			task.Status.Phase = corev1alpha1.TaskPhaseFailed
+			finding, err := f.store.GetFinding(t.Context(), f.finding.Namespace, f.finding.ID)
+			require.NoError(t, err)
+			finding.State, finding.PatchProposalID = findingStatePatchPending, f.proposal.ID
+			require.NoError(t, f.store.UpsertFinding(t.Context(), finding))
+			counter := &findingWriteCounter{SecurityStore: f.reconciler.SecurityStore}
+			f.reconciler.SecurityStore = counter
+			state := findingStateOpen
+			if status == patchProposalStatusPROpened {
+				state = findingStatePROpen
+			}
+			for range 3 {
+				current, err := f.store.GetFinding(t.Context(), finding.Namespace, finding.ID)
+				require.NoError(t, err)
+				proposal := *f.proposal
+				proposal.Status, proposal.PRNumber, proposal.PRURL = status, new(7), "https://github.com/example/repo/pull/7"
+				require.NoError(t, f.reconciler.projectPatchProposal(t.Context(), current, &proposal, state))
+			}
+			require.Equal(t, 1, counter.writes, "a repeated reconcile must not write a finding that a newer patch may have claimed")
 		})
 	}
 }

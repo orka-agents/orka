@@ -58,26 +58,26 @@ func TestAutonomousTaskSurvivesAgentLookupFailure(t *testing.T) {
 	require.Equal(t, corev1alpha1.TaskPhaseRunning, task.Status.Phase)
 }
 
-func TestAgentTTLWaitsForItsTasksInEveryNamespace(t *testing.T) {
+func TestAgentTTLWaitsForItsUnsettledTasks(t *testing.T) {
 	waiting := &corev1alpha1.TaskWaitStatus{State: corev1alpha1.TaskWaitStateWaiting}
 	for _, tt := range []struct {
-		name      string
-		namespace string
-		agentNS   string
-		status    corev1alpha1.TaskStatus
-		deleted   bool
+		name    string
+		agentNS string
+		status  corev1alpha1.TaskStatus
+		deleted bool
 	}{
-		{name: "running in another namespace", namespace: "team", agentNS: "shared", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}},
-		{name: "parked turn", namespace: "shared", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded, Wait: waiting}},
-		{name: "finished", namespace: "team", agentNS: "shared", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded}, deleted: true},
-		{name: "same-named agent of another namespace", namespace: "shared", agentNS: "team", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}, deleted: true},
+		{name: "running", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}},
+		{name: "running with an explicit namespace", agentNS: "team", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}},
+		{name: "parked turn", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded, Wait: waiting}},
+		{name: "finished", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded}, deleted: true},
+		{name: "same-named agent of another namespace", agentNS: "other", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}, deleted: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			agent := baseAgent("reviewer")
-			agent.Namespace = "shared"
+			agent.Namespace = "team"
 			agent.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
 			agent.Spec.TTLAfterLastTask = &metav1.Duration{Duration: time.Minute}
-			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "work", Namespace: tt.namespace},
+			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "work", Namespace: "team"},
 				Spec:   corev1alpha1.TaskSpec{AgentRef: &corev1alpha1.AgentReference{Name: agent.Name, Namespace: tt.agentNS}},
 				Status: tt.status}
 			r := setupAgentReconciler(agent, task)
@@ -109,19 +109,18 @@ func TestAgentIsKeptWhenItsTasksCannotBeCounted(t *testing.T) {
 	require.NoError(t, base.Get(t.Context(), client.ObjectKeyFromObject(agent), &corev1alpha1.Agent{}))
 }
 
-func TestCompletedTaskUpdatesItsAgentInAnotherNamespace(t *testing.T) {
-	shared := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "reviewer", Namespace: "shared"}}
-	local := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "reviewer", Namespace: "team"}}
-	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "work", Namespace: "team"},
-		Spec:   corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, AgentRef: &corev1alpha1.AgentReference{Name: "reviewer", Namespace: "shared"}},
-		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}}
-	r := newUnitReconciler(newTestScheme(), shared, local, task)
-	_, err := r.completeTask(t.Context(), task, corev1alpha1.TaskPhaseSucceeded, "done")
-	require.NoError(t, err)
-	require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(shared), shared))
-	require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(local), local))
-	require.NotNil(t, shared.Status.LastUsed)
-	require.Nil(t, local.Status.LastUsed)
+func TestCompletedTaskMarksOnlyItsOwnAgentUsed(t *testing.T) {
+	for _, agentNS := range []string{"", "team", "other"} {
+		agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "reviewer", Namespace: "team"}}
+		task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "work", Namespace: "team"},
+			Spec:   corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, AgentRef: &corev1alpha1.AgentReference{Name: "reviewer", Namespace: agentNS}},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}}
+		r := newUnitReconciler(newTestScheme(), agent, task)
+		_, err := r.completeTask(t.Context(), task, corev1alpha1.TaskPhaseSucceeded, "done")
+		require.NoError(t, err)
+		require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(agent), agent))
+		require.Equal(t, agentNS != "other", agent.Status.LastUsed != nil, "agentRef.namespace = %q", agentNS)
+	}
 }
 
 func TestForksOfAScheduledTaskAreNotItsRuns(t *testing.T) {
