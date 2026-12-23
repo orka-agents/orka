@@ -3031,7 +3031,9 @@ func (p *controllerProcess) addUpgradeDrain() {
 	}
 	upgradeDrain := controller.NewACPUpgradeDrainCoordinator(
 		mgr.GetClient(), mgr.GetAPIReader(), control.epochs, control.store,
-		&controller.KubernetesACPUpgradeDrainBarrierObserver{Reader: mgr.GetAPIReader(), Outbox: appStorage},
+		&controller.KubernetesACPUpgradeDrainBarrierObserver{
+			Reader: mgr.GetAPIReader(), Outbox: appStorage, Namespace: options.upgradeDrain.WatchNamespace,
+		},
 		control.admissionGate, options.upgradeDrain,
 	)
 

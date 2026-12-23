@@ -605,7 +605,7 @@ func (d *ACPDispatcher) pushPublicationDelta(
 		Metadata:      publisherservice.OperationMetadata{Namespace: plan.task.Namespace, PublicationID: publication.ID, OperationID: publishOperation},
 		CredentialRef: plan.writeCredential, Prepared: preparedTransport, Request: publishRequest,
 	}
-	publishResponse, publishErr := runACPExternalEffect(ctx, d, plan.fence, store.ExternalEffectIdentity{
+	publishResponse, publishErr := runExternalEffect(ctx, d.Store, plan.fence, store.ExternalEffectIdentity{
 		Kind: publisherPublishOperation, Namespace: plan.task.Namespace, AggregateID: publication.ID, OperationID: publishOperation,
 	}, publishServiceRequest, func(callCtx context.Context) (publisherservice.PublicationPublishResponse, error) {
 		if !d.publicationCheckStillValid(callCtx, publication, plan.recoveryContext()) {
@@ -651,7 +651,7 @@ func (d *ACPDispatcher) verifyPublicationDelta(
 			BundleDigest: prepared.BundleDigest,
 		},
 	}
-	verifyResponse, verifyErr := runACPExternalEffect(ctx, d, plan.fence, store.ExternalEffectIdentity{
+	verifyResponse, verifyErr := runExternalEffect(ctx, d.Store, plan.fence, store.ExternalEffectIdentity{
 		Kind: publisherVerifyOperation, Namespace: plan.task.Namespace, AggregateID: publication.ID, OperationID: verifyOperation,
 	}, verifyRequest, func(callCtx context.Context) (publisherservice.PublicationVerifyResponse, error) {
 		return d.Publisher.Verify(callCtx, verifyRequest)
@@ -766,7 +766,7 @@ func (d *ACPDispatcher) reconcilePublicationDeltaPullRequest(
 	if err != nil {
 		return nil, publicationDeltaVerdict{}, err
 	}
-	prResponse, prErr := runACPExternalEffect(ctx, d, plan.fence, store.ExternalEffectIdentity{
+	prResponse, prErr := runExternalEffect(ctx, d.Store, plan.fence, store.ExternalEffectIdentity{
 		Kind: publisherPullRequestOperation, Namespace: plan.task.Namespace, AggregateID: publication.ID, OperationID: prOperation,
 	}, prRequest, func(callCtx context.Context) (publisherservice.PullRequestReconcileResponse, error) {
 		return d.Publisher.ReconcilePullRequest(callCtx, prRequest)

@@ -199,7 +199,7 @@ func (d *ACPDispatcher) recoverPublicationPreparing(
 	if err != nil {
 		return nil, err
 	}
-	response, err := runACPExternalEffect(ctx, d, recovery.fence, identity, request, func(callCtx context.Context) (publisherservice.PublicationPrepareResponse, error) {
+	response, err := runExternalEffect(ctx, d.Store, recovery.fence, identity, request, func(callCtx context.Context) (publisherservice.PublicationPrepareResponse, error) {
 		return d.Publisher.PreparePublication(callCtx, request)
 	})
 	if err != nil {
@@ -300,7 +300,7 @@ func (d *ACPDispatcher) recoverPublicationPublishing(
 		Prepared:      publisherPreparedFromPublication(publication, recovery.source, recovery.target, recovery.workspace),
 		Request:       publishRequest,
 	}
-	response, callErr := runACPExternalEffect(ctx, d, recovery.fence, store.ExternalEffectIdentity{
+	response, callErr := runExternalEffect(ctx, d.Store, recovery.fence, store.ExternalEffectIdentity{
 		Kind: publisherPublishOperation, Namespace: recovery.task.Namespace, AggregateID: publication.ID, OperationID: operation,
 	}, serviceRequest, func(callCtx context.Context) (publisherservice.PublicationPublishResponse, error) {
 		if !d.publicationCheckStillValid(callCtx, publication, recovery) {
@@ -343,7 +343,7 @@ func (d *ACPDispatcher) recoverPublicationVerifying(
 			ExpectedCommitOID: publication.PreparedReceipt.CommitSHA, BundleDigest: publication.PreparedReceipt.BundleDigest,
 		},
 	}
-	response, callErr := runACPExternalEffect(ctx, d, recovery.fence, store.ExternalEffectIdentity{
+	response, callErr := runExternalEffect(ctx, d.Store, recovery.fence, store.ExternalEffectIdentity{
 		Kind: publisherVerifyOperation, Namespace: recovery.task.Namespace, AggregateID: publication.ID, OperationID: operation,
 	}, verifyRequest, func(callCtx context.Context) (publisherservice.PublicationVerifyResponse, error) {
 		return d.Publisher.Verify(callCtx, verifyRequest)
@@ -453,7 +453,7 @@ func (d *ACPDispatcher) recoverPublicationPullRequest(
 			return nil, nil, "", err
 		}
 	}
-	prResponse, err := runACPExternalEffect(ctx, d, recovery.fence, store.ExternalEffectIdentity{
+	prResponse, err := runExternalEffect(ctx, d.Store, recovery.fence, store.ExternalEffectIdentity{
 		Kind: publisherPullRequestOperation, Namespace: recovery.task.Namespace, AggregateID: publication.ID, OperationID: prOperation,
 	}, prRequest, func(callCtx context.Context) (publisherservice.PullRequestReconcileResponse, error) {
 		return d.Publisher.ReconcilePullRequest(callCtx, prRequest)

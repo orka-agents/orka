@@ -119,6 +119,7 @@ func (s *startingReplyFixture) callBounded(t *testing.T) *httptest.ResponseRecor
 	require.NoError(t, err)
 	request := httptest.NewRequestWithContext(ctx, http.MethodPost, harnessv2.MCPBrokerCallPath, bytes.NewReader(body))
 	request.Header.Set("Authorization", "Bearer "+s.credentials.ControllerBearerToken)
+	s.request.SetPoolHeaders(request.Header)
 	request.Header.Set(harnessv2.OperationCapabilityHeader, capability)
 	response := httptest.NewRecorder()
 	s.broker.ServeHTTP(response, request)
