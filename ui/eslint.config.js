@@ -3,7 +3,8 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 import globals from "globals";
-import orka from "./eslint-rules/no-comments.js";
+import { noComments } from "./eslint-rules/no-comments.js";
+import designTokens from "./eslint-rules/design-tokens.js";
 
 const tests = ["**/*.test.{ts,tsx}", "src/test/**/*.{ts,tsx}"];
 
@@ -19,7 +20,9 @@ export default tseslint.config(
     plugins: {
       "react-hooks": reactHooks,
       "react-refresh": reactRefresh,
-      orka,
+      orka: {
+        rules: { "no-comments": noComments, "design-tokens": designTokens },
+      },
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
@@ -44,6 +47,7 @@ export default tseslint.config(
       },
     },
     rules: {
+      "orka/design-tokens": "error",
       "@typescript-eslint/switch-exhaustiveness-check": "error",
       "@typescript-eslint/consistent-type-imports": "error",
       "@typescript-eslint/restrict-template-expressions": [

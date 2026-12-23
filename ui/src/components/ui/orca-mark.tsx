@@ -54,11 +54,11 @@ export function OrcaMark({
         r={v.ringRadius}
         fill="none"
         strokeWidth={v.ringWidth}
-        className="stroke-[#0b0b0c] dark:stroke-[#f4f4f5]"
+        className="stroke-foreground"
       />
       <g clipPath={`url(#${id}-inner)`} mask={`url(#${id}-cut)`}>
-        <path d={FIN} className="fill-[#0b0b0c] dark:fill-[#f4f4f5]" />
-        <path d={v.waves} className="fill-[#4b4c52] dark:fill-[#a1a1a9]" />
+        <path d={FIN} className="fill-foreground" />
+        <path d={v.waves} className="fill-muted-foreground" />
       </g>
     </svg>
   )
