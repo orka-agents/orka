@@ -7374,7 +7374,8 @@ func TestEnqueueAutoValidationTasksSkipsSettledCurrentRunValidations(t *testing.
 						labels.LabelSecurityFindingID: "fnd_settled",
 					},
 				},
-				Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Prompt: "older-prompt-before-controller-upgrade"},
+				Spec:   corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Prompt: "older-prompt-before-controller-upgrade"},
+				Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed},
 			}
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(
 				scan, repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name), existing)...).Build()
@@ -7428,6 +7429,7 @@ func TestEnqueueAutoValidationTasksRevalidatesPriorRunOutcomes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GetFinding() error = %v", err)
 			}
+			interrupted := *observed
 			if err := reconciler.enqueueAutoValidationTasks(ctx, scan, []*storepkg.Finding{observed}); err != nil {
 				t.Fatalf("enqueueAutoValidationTasks() error = %v", err)
 			}
@@ -7441,6 +7443,12 @@ func TestEnqueueAutoValidationTasksRevalidatesPriorRunOutcomes(t *testing.T) {
 			stored, err := securityStore.GetFinding(ctx, defaultNS, current.ID)
 			if err != nil || stored.ValidationStatus != findingValidationStatusPending {
 				t.Fatalf("finding = %#v, err %v, want validation pending for the current run", stored, err)
+			}
+			if err := reconciler.enqueueAutoValidationTasks(ctx, scan, []*storepkg.Finding{&interrupted}); err != nil {
+				t.Fatalf("enqueueAutoValidationTasks(after interrupted pending write) error = %v", err)
+			}
+			if interrupted.ValidationStatus != findingValidationStatusPending {
+				t.Fatalf("validation status = %q, want pending while the current Task is unfinished", interrupted.ValidationStatus)
 			}
 		})
 	}
