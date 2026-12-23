@@ -2608,6 +2608,7 @@ func (p *controllerProcess) addGatewayService() {
 		os.Exit(1)
 	}
 	tasks.gateway.APIReader = mgr.GetAPIReader()
+	tasks.gateway.SessionCleanupCompletions = appStorage
 	if options.gateway.teammateRoomLinksFile != "" || options.gateway.teammateRoomPolicyDir != "" {
 		if !options.teammates.enabled || !options.gateway.config.Enabled {
 			setupLog.Error(errors.New("gateways and teammates must be enabled"), "cannot configure room links")
