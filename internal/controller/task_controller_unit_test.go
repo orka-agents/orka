@@ -4781,7 +4781,7 @@ func TestHandleScheduled_ConcurrencyForbid(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      parentName + "-child",
 					Namespace: "default",
-					Labels:    map[string]string{labels.LabelParentTask: parentName},
+					Labels:    map[string]string{labels.LabelParentTask: parentName, labels.LabelScheduledRun: scheduledRunLabelValue},
 				},
 				Status: corev1alpha1.TaskStatus{Phase: tt.phase},
 			}
