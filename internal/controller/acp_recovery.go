@@ -744,8 +744,7 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 	if !taskScopedRuntimeSessionCleanupComplete(task) {
 		return false, nil
 	}
-	standaloneRetired := task.Spec.SessionRef == nil && strings.TrimSpace(task.Status.Execution.RuntimeSessionUID) != "" &&
-		runtimeSessionCleanupCompleteForUID(task, acpTaskControlUID(task))
+	standaloneRetired := standaloneRuntimeSessionRetired(task, attempt)
 	switch attempt.ExecutionState {
 	case store.PromptExecutionQueued, store.PromptExecutionReserved,
 		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned:
@@ -768,6 +767,22 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 	}
 	return task.Spec.SessionRef == nil && store.IsTerminalPromptExecutionState(attempt.ExecutionState) &&
 		store.IsTerminalPromptDeliveryState(attempt.DeliveryState), nil
+}
+
+func standaloneRuntimeSessionRetired(task *corev1alpha1.Task, attempt *store.PromptAttempt) bool {
+	if task.Spec.SessionRef != nil {
+		return false
+	}
+	if strings.TrimSpace(task.Status.Execution.RuntimeSessionUID) == "" {
+		if strings.TrimSpace(attempt.SessionUID) == "" {
+			return false
+		}
+		task = task.DeepCopy()
+		task.Status.Execution.RuntimeInstanceID = attempt.RuntimeInstanceID
+		task.Status.Execution.RuntimeSessionUID = attempt.SessionUID
+		task.Status.Execution.RuntimeSessionGeneration = attempt.SessionLeaseGeneration
+	}
+	return runtimeSessionCleanupCompleteForUID(task, acpTaskControlUID(task))
 }
 
 func (d *ACPDispatcher) handOffSettledDeletingTask(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence) error {

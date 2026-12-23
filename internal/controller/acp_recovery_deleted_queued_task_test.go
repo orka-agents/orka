@@ -263,6 +263,70 @@ func TestACPDispatcherSettlesDeletedTaskWithRetiredRuntimeSession(t *testing.T) 
 	}
 }
 
+func TestACPDispatcherResumesDeletedReservedTaskAfterRepeatedRestart(t *testing.T) {
+	t.Parallel()
+	fixture := newACPRecoveryFixtureWithBinding(t, store.PromptExecutionPlanned, &attemptRuntimeBinding{
+		RuntimeInstanceID: acpRecoveryRuntimeInstanceID, SessionUID: acpRecoveryRuntimeSessionUID, SessionGeneration: 1,
+	})
+	defer fixture.close(t)
+	ctx := fixture.ctx
+	attempt, err := fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err = fixture.controlStore.TransitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{
+		ID: attempt.ID, Fence: fixture.fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState,
+		NewState: store.PromptExecutionSubmitting, OperationID: "submit",
+		OperationDigest: testControlDigestForDispatcher("submit"), UpdatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.controlStore.RecoverPromptAttemptPreSubmission(ctx, store.PromptAttemptPreSubmissionRecovery{
+		ID: attempt.ID, Fence: fixture.fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState,
+		ProvenNotAccepted: true, PreserveBindings: true, OperationID: "requeue",
+		OperationDigest: testControlDigestForDispatcher("requeue"), RecoveredAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task := deleteACPOutageTestTask(t, fixture, func(task *corev1alpha1.Task) {
+		digest, err := taskScopedRuntimeSessionCleanupDigest(
+			task.UID, task.Status.Execution.Attempt, acpRecoveryRuntimeInstanceID, acpRecoveryRuntimeSessionUID, 1,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task.Status.Execution.State = corev1alpha1.TaskExecutionStateReserved
+		task.Status.Execution.RuntimeInstanceID = acpRecoveryRuntimeInstanceID
+		task.Status.Execution.RuntimeSessionUID = acpRecoveryRuntimeSessionUID
+		task.Status.Execution.RuntimeSessionGeneration = 1
+		task.Status.Execution.RuntimeSessionCleanupDigest = digest
+	})
+	key := client.ObjectKeyFromObject(task)
+	if err := fixture.dispatcher.recoverStaleAttempts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.kubeClient.Get(ctx, key, task); err != nil {
+		t.Fatal(err)
+	}
+	if task.Status.Execution.ControllerEpoch != fixture.fence.Epoch || task.Status.Execution.RuntimeSessionUID != "" {
+		t.Fatalf("first recovery execution = %#v, want current epoch without a runtime session", task.Status.Execution)
+	}
+	task.Status.Execution.ControllerEpoch = fixture.fence.Epoch - 1
+	if err := fixture.kubeClient.Status().Update(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+
+	recoverAndSettleACPOutageTestTask(t, fixture)
+
+	if err := fixture.kubeClient.Get(ctx, key, task); err != nil {
+		t.Fatal(err)
+	}
+	if task.Status.Phase != corev1alpha1.TaskPhaseCancelled || task.Status.Execution.ControllerEpoch != fixture.fence.Epoch {
+		t.Fatalf("Task after repeated restart: phase %s, execution %#v; want Cancelled in the current epoch", task.Status.Phase, task.Status.Execution)
+	}
+}
+
 func TestACPDispatcherResumesInterruptedDeletedTaskCompletion(t *testing.T) {
 	t.Parallel()
 	fixture := newACPRecoveryFixtureWithBinding(t, store.PromptExecutionSettling, &attemptRuntimeBinding{
