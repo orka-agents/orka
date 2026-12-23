@@ -445,6 +445,7 @@ func acpPromptStreamTestCancellationResponse(t *testing.T, terminal harnessv2.Ev
 	case harnessv2.EventOutcomeUnknown:
 		response.BarrierState, response.SettlementProven = harnessv2.CancellationBarrierOutcomeUnknown, false
 		response.Settlement.Outcome = harnessv2.PromptOutcomeUnknown
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested:
 	}
 	body, err := json.Marshal(response)
 	if err != nil {

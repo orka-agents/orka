@@ -862,7 +862,8 @@ func currentSchemaStatements() []string {
 			status             TEXT NOT NULL DEFAULT '',
 			error              TEXT NOT NULL DEFAULT '',
 			pending_at         TIMESTAMP,
-			created_at         TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			created_at         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			provenance_json    TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_github_mutation_records_monitor
 			ON github_mutation_records(monitor_namespace, monitor_name, target_kind, target_number, operation, created_at DESC)`,
@@ -954,6 +955,8 @@ func currentSchemaStatements() []string {
 			created_at            TIMESTAMP NOT NULL,
 			updated_at            TIMESTAMP NOT NULL,
 			completed_at          TIMESTAMP,
+			explicit_replies_only BOOLEAN NOT NULL DEFAULT FALSE CHECK(explicit_replies_only IN (0, 1)),
+			room_link_digest      TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (namespace, id),
 			UNIQUE(namespace, gateway_uid, external_event_id)
 		)`,
@@ -1039,7 +1042,8 @@ func currentSchemaStatements() []string {
 	statements = append(statements, connectorSchemaStatements()...)
 	statements = append(statements, operationReceiptSchemaStatements()...)
 	statements = append(statements, ahpSchemaStatements()...)
-	return append(statements, authSessionSchemaStatements()...)
+	statements = append(statements, authSessionSchemaStatements()...)
+	return append(statements, teammateSchemaStatements()...)
 }
 
 type Store struct {

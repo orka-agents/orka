@@ -238,7 +238,7 @@ func (r *scanIngestionRecorder) SaveThreatModel(_ context.Context, model *store.
 	if model == nil {
 		return store.ValidationErrorf("threat model is required")
 	}
-	model.Content = security.SanitizeThreatModel(model.Content)
+	model.Content = security.SanitizeThreatModel(replaceNUL(model.Content))
 	recorded := *model
 	if err := r.write(store.ScanIngestionStep{SaveThreatModel: &recorded}); err != nil {
 		return err

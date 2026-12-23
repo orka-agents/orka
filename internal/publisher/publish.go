@@ -108,6 +108,9 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 		}
 		return persisted, operationError(ErrBranchMoved, "publish branch preflight", fmt.Sprintf("expected %s, observed %s", formatRemoteRef(request.RemoteBefore), formatRemoteRef(observed)), nil)
 	}
+	if err := prepared.Merge.recheckBase(p.mergeRunner(ctx, box, repositoryPath), request.Target.URL); err != nil {
+		return PublishReceipt{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return PublishReceipt{}, err
 	}
@@ -276,8 +279,8 @@ func pushDefinitivelyRejected(result commandResult) bool {
 		strings.Contains(output, "[rejected] (non-fast-forward)")
 }
 
-func (p *Publisher) fetchObserved(ctx context.Context, box *sandbox, repositoryPath string, target Repository, ref, expectedOID string) error {
-	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "fetch", "--no-tags", "--no-recurse-submodules", "--", target.URL, ref+":refs/orka/observed"); err != nil {
+func (p *Publisher) fetchObserved(ctx context.Context, box *sandbox, repositoryPath string, target Repository, ref, expectedOID string, merge *BaseMerge) error {
+	if err := p.fetchRepository(ctx, box, repositoryPath, merge, target.URL, ref+":refs/orka/observed"); err != nil {
 		return err
 	}
 	resolved, err := p.revParse(ctx, box, repositoryPath, "refs/orka/observed^{commit}")

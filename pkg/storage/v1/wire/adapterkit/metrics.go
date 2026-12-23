@@ -19,6 +19,11 @@ type metrics struct {
 	durations map[string]*histogram
 	reloads   map[[2]string]uint64
 	ready     bool
+
+	tokenReview    bool
+	tokenReviews   uint64
+	tokenCacheHits uint64
+	tokenRefusals  map[string]uint64
 }
 
 type histogram struct {
@@ -29,9 +34,10 @@ type histogram struct {
 
 func newMetrics() *metrics {
 	return &metrics{
-		requests:  map[[3]string]uint64{},
-		durations: map[string]*histogram{},
-		reloads:   map[[2]string]uint64{},
+		requests:      map[[3]string]uint64{},
+		durations:     map[string]*histogram{},
+		reloads:       map[[2]string]uint64{},
+		tokenRefusals: map[string]uint64{},
 	}
 }
 
@@ -68,6 +74,30 @@ func (m *metrics) setReady(ready bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ready = ready
+}
+
+func (m *metrics) enableTokenReview() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tokenReview = true
+}
+
+func (m *metrics) tokenReviewed() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tokenReviews++
+}
+
+func (m *metrics) tokenCacheHit() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tokenCacheHits++
+}
+
+func (m *metrics) tokenRefused(reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tokenRefusals[reason]++
 }
 
 func (m *metrics) exposition() string {
@@ -119,6 +149,20 @@ func (m *metrics) exposition() string {
 	for _, key := range reloadKeys {
 		fmt.Fprintf(&out, "orka_storage_server_credential_reloads_total{credential=%s,result=%s} %d\n",
 			quote(key[0]), quote(key[1]), m.reloads[key])
+	}
+
+	if m.tokenReview {
+		out.WriteString("# HELP orka_storage_server_token_reviews_total ServiceAccount token reviews the adapter sent to the Kubernetes API server.\n")
+		out.WriteString("# TYPE orka_storage_server_token_reviews_total counter\n")
+		fmt.Fprintf(&out, "orka_storage_server_token_reviews_total %d\n", m.tokenReviews)
+		out.WriteString("# HELP orka_storage_server_token_review_cache_hits_total Calls accepted by a cached ServiceAccount token review.\n")
+		out.WriteString("# TYPE orka_storage_server_token_review_cache_hits_total counter\n")
+		fmt.Fprintf(&out, "orka_storage_server_token_review_cache_hits_total %d\n", m.tokenCacheHits)
+		out.WriteString("# HELP orka_storage_server_token_refusals_total Calls ServiceAccount token authentication refused, by reason.\n")
+		out.WriteString("# TYPE orka_storage_server_token_refusals_total counter\n")
+		for _, reason := range tokenRefusalReasons {
+			fmt.Fprintf(&out, "orka_storage_server_token_refusals_total{reason=%s} %d\n", quote(reason), m.tokenRefusals[reason])
+		}
 	}
 
 	out.WriteString("# HELP orka_storage_server_ready Whether the adapter's providers are ready to serve.\n")

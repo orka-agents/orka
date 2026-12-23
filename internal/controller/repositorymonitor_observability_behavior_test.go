@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
 	corev1 "k8s.io/api/core/v1"
@@ -21,7 +24,35 @@ import (
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
+
+func TestRepositoryMonitorRunFailureLogsSafeDiagnostics(t *testing.T) {
+	const unsafeDetail = "untrusted failure detail"
+	for _, tc := range []struct {
+		name    string
+		failure error
+		want    []string
+	}{
+		{name: "exhausted EOF", failure: fmt.Errorf("retry_attempts_exhausted: %s: %w", unsafeDetail, io.EOF), want: []string{`"errorCategory"="eof"`}},
+		{name: "other failure", failure: errors.New(unsafeDetail), want: []string{`"errorCategory"="other"`}},
+		{name: "GitHub API response", failure: &repositoryMonitorGitHubAPIError{Operation: "list pulls", StatusCode: http.StatusBadGateway, Body: unsafeDetail}, want: []string{`"githubOperation"="list pulls"`, `"githubStatus"=502`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output string
+			ctx := log.IntoContext(t.Context(), funcr.New(func(_, args string) { output = args }, funcr.Options{}))
+			logRepositoryMonitorRunFailure(ctx, "monitor", "run", repositoryMonitorRunFailurePermanent, tc.failure)
+			for _, field := range tc.want {
+				if !strings.Contains(output, field) {
+					t.Errorf("missing safe diagnostic %s", field)
+				}
+			}
+			if strings.Contains(output, unsafeDetail) {
+				t.Error("logged untrusted failure detail")
+			}
+		})
+	}
+}
 
 func TestRepositoryMonitorReadinessDraftHoldIsWrittenOncePerHead(t *testing.T) {
 	t.Parallel()

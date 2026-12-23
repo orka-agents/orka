@@ -375,12 +375,7 @@ func isScanPipelineStage(stage string) bool {
 }
 
 func isActiveTaskPhase(phase corev1alpha1.TaskPhase) bool {
-	switch phase {
-	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseScheduled:
-		return true
-	default:
-		return false
-	}
+	return phase == corev1alpha1.TaskPhaseScheduled || (phase != "" && phase.IsActiveOrUnset())
 }
 
 func isFailedScanTaskPhase(phase corev1alpha1.TaskPhase) bool {
@@ -2098,9 +2093,14 @@ func terminalScannerPolicyLoadError(err error) bool {
 			metav1.StatusReasonBadRequest,
 			metav1.StatusReasonForbidden:
 			return true
-		default:
-			return false
+		case metav1.StatusReasonUnknown, metav1.StatusReasonUnauthorized, metav1.StatusReasonAlreadyExists,
+			metav1.StatusReasonConflict, metav1.StatusReasonGone, metav1.StatusReasonServerTimeout,
+			metav1.StatusReasonStoreReadError, metav1.StatusReasonTimeout, metav1.StatusReasonTooManyRequests,
+			metav1.StatusReasonMethodNotAllowed, metav1.StatusReasonNotAcceptable,
+			metav1.StatusReasonRequestEntityTooLarge, metav1.StatusReasonUnsupportedMediaType,
+			metav1.StatusReasonInternalError, metav1.StatusReasonExpired, metav1.StatusReasonServiceUnavailable:
 		}
+		return false
 	}
 	message := err.Error()
 	return containsAnyPolicyLoadError(message,
@@ -4225,11 +4225,7 @@ func (r *RepositoryScanReconciler) validationTaskCountForScanRun(ctx context.Con
 func (r *RepositoryScanReconciler) enqueueAutoValidationTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan, findings []*store.Finding) error {
 	createdByRun := map[string]int{}
 	for _, finding := range findings {
-		if finding == nil || finding.DuplicateOf != "" ||
-			finding.ValidationStatus == findingValidationStatusValidated ||
-			finding.ValidationStatus == findingValidationStatusFailed ||
-			finding.ValidationStatus == findingValidationStatusSkipped ||
-			finding.ValidationStatus == findingValidationStatusError ||
+		if finding == nil || finding.DuplicateOf != "" || finding.ValidationStatus == findingValidationStatusValidated ||
 			finding.ValidationStatus == findingValidationStatusPending {
 			continue
 		}
@@ -4246,6 +4242,9 @@ func (r *RepositoryScanReconciler) enqueueAutoValidationTasks(ctx context.Contex
 		if err != nil {
 			return err
 		}
+		if existing != nil && settledFindingValidationStatus(finding.ValidationStatus) {
+			continue
+		}
 		if existing == nil && !r.shouldAutoValidateFinding(scan, finding, created) {
 			continue
 		}
@@ -4257,6 +4256,15 @@ func (r *RepositoryScanReconciler) enqueueAutoValidationTasks(ctx context.Contex
 		}
 	}
 	return nil
+}
+
+func settledFindingValidationStatus(status string) bool {
+	switch status {
+	case findingValidationStatusFailed, findingValidationStatusSkipped, findingValidationStatusError:
+		return true
+	default:
+		return false
+	}
 }
 
 func clearRunError(run *store.ScanRun) {
@@ -6016,8 +6024,7 @@ func mergeFindingValidationState(target, source *store.Finding) {
 	if target == nil || source == nil {
 		return
 	}
-	if (source.ValidationStatus == findingValidationStatusPending ||
-		source.ValidationStatus == findingValidationStatusError) &&
+	if source.ValidationStatus == findingValidationStatusPending &&
 		strings.TrimSpace(source.ScanRunID) != strings.TrimSpace(target.ScanRunID) {
 		return
 	}

@@ -115,7 +115,7 @@ func TestAISoulSessionPinSurvivesFailedOrEmptyFinalTranscript(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.appendError = errors.New("transient transcript outage")
-			if _, err := r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseSucceeded, "done"); err != nil {
+			if _, err := r.completeExecutedTask(ctx, task, "done"); err != nil {
 				t.Fatal(err)
 			}
 			next := task.DeepCopy()

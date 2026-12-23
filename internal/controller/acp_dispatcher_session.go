@@ -98,6 +98,8 @@ func (d *ACPDispatcher) sessionTurnRequiresTerminalRecovery(
 	switch task.Status.Phase {
 	case corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseSucceeded,
 		corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseScheduled:
+		fallthrough
 	default:
 		return false, nil
 	}
@@ -174,6 +176,8 @@ func (d *ACPDispatcher) reconcileUnfinalizedTaskSession(
 			return nil
 		}
 	case store.PromptExecutionFailed, store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
+	case store.PromptExecutionQueued:
+		fallthrough
 	default:
 		return fmt.Errorf("unsupported unfinalized ACP SessionTurn attempt state %s", attempt.ExecutionState)
 	}
@@ -376,14 +380,14 @@ func (d *ACPDispatcher) planTaskSession(
 	if !task.Spec.SessionRef.Create && !transcriptBackedPrompt {
 		if _, err := d.Store.GetSessionControl(ctx, task.Namespace, name); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return nil, fmt.Errorf("%w: session %s/%s does not exist and sessionRef.create is false", errACPSessionNotFound, task.Namespace, name)
+				return nil, missingSessionControlError(ctx, d.Sessions.transcripts, task.Namespace, name, errACPSessionNotFound)
 			}
 			return nil, err
 		}
 	}
-	sessionType := defaultACPSessionType
-	if task.Spec.SessionRef.PromptIncluded && strings.HasPrefix(task.Spec.SessionRef.ThroughMessageID, "gateway:") {
-		sessionType = store.SessionTypeGateway
+	sessionType, err := taskSessionType(ctx, d.Sessions.gatewayEvents, task)
+	if err != nil {
+		return nil, err
 	}
 	control, err := d.Sessions.EnsureSession(ctx, ACPEnsureSessionRequest{
 		Namespace: task.Namespace, SessionName: name, SessionType: sessionType,
@@ -669,9 +673,11 @@ func (d *ACPDispatcher) quiesceInterruptedTaskSessionPreparation(
 				return nil, err
 			}
 			return nil, nil
-		default:
-			return nil, fmt.Errorf("%w: interrupted session preparation left prompt attempt %s in state %s", store.ErrConflict, attempt.ID, attempt.ExecutionState)
+		case store.PromptExecutionQueued, store.PromptExecutionSubmitting,
+			store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+			store.PromptExecutionSettling, store.PromptExecutionSucceeded, store.PromptExecutionOutcomeUnknown:
 		}
+		return nil, fmt.Errorf("%w: interrupted session preparation left prompt attempt %s in state %s", store.ErrConflict, attempt.ID, attempt.ExecutionState)
 	}
 
 	session, err := d.recoveredTaskSession(cleanupCtx, task, attempt)
@@ -865,6 +871,8 @@ func (d *ACPDispatcher) finalizeTaskSessionResult(
 		message = "ACP delivery failed"
 	case corev1alpha1.TaskPhaseCancelled:
 		message = cancelledBeforePublishMessage(delivery, "publication cancelled before push")
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseScheduled:
 	}
 	payload, err := json.Marshal(taskTerminalProjection{
 		Namespace: task.Namespace, Task: task.Name, TaskUID: string(task.UID), Attempt: task.Status.Execution.Attempt,

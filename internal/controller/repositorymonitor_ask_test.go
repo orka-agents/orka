@@ -32,14 +32,22 @@ import (
 const askTestCommentURL = "https://github.com/orka-agents/orka/issues/77#issuecomment-555"
 
 type askTestGitHub struct {
-	mu          sync.Mutex
-	issueLabels []string
-	replies     []string
-	replyCode   int
-	prBase      string
-	prState     string
-	prDraft     bool
-	prHead      string
+	mu               sync.Mutex
+	issueLabels      []string
+	replies          []string
+	replyCode        int
+	prBase           string
+	prState          string
+	prDraft          bool
+	prHead           string
+	author           askTestAuthorAccess
+	permissionChecks []string
+}
+
+type askTestAuthorAccess struct {
+	permission string
+	role       string
+	code       int
 }
 
 func (g *askTestGitHub) serve(t *testing.T) *httptest.Server {
@@ -54,6 +62,19 @@ func (g *askTestGitHub) serve(t *testing.T) *httptest.Server {
 			return out
 		}())
 		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/orka-agents/orka/collaborators/"):
+			g.mu.Lock()
+			g.permissionChecks = append(g.permissionChecks, r.URL.Path)
+			access := g.author
+			g.mu.Unlock()
+			if access.code != 0 {
+				http.Error(w, `{"message":"permission lookup refused"}`, access.code)
+				return
+			}
+			if access.permission == "" {
+				access.permission = githubPermissionMaintain
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"permission": access.permission, "role_name": access.role})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/orka-agents/orka/issues/77"):
 			_, _ = fmt.Fprintf(w, `{"number":77,"title":"Parser drops fields","body":"The parser drops the last field.","state":"open","html_url":"https://github.com/orka-agents/orka/issues/77","labels":%s}`, labelsJSON)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/orka-agents/orka/pulls/88"):
@@ -98,6 +119,18 @@ func (g *askTestGitHub) replyBodies() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]string(nil), g.replies...)
+}
+
+func (g *askTestGitHub) setAuthorAccess(access askTestAuthorAccess) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.author = access
+}
+
+func (g *askTestGitHub) permissionCheckPaths() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.permissionChecks...)
 }
 
 type askTestEnv struct {
@@ -145,7 +178,7 @@ func (e *askTestEnv) addAsk(t *testing.T, id, kind string, number int64, request
 		CommentID: "555-" + id, CommentURL: askTestCommentURL, Author: "maintainer", Command: "ask",
 		DedupeKey: id, IdempotencyKey: id, Status: "accepted", CreatedAt: now, ProcessedAt: &now,
 	}
-	if err := e.store.CreateCommandEvent(context.Background(), command); err != nil {
+	if err := seedHistoricalCommand(context.Background(), e.store, command); err != nil {
 		t.Fatalf("CreateCommandEvent() error = %v", err)
 	}
 	metadata := RepositoryMonitorCommandContextMetadata(SanitizeRepositoryMonitorCommandContext(request), "maintainer", askTestCommentURL)
@@ -250,7 +283,7 @@ func TestRepositoryMonitorAskIssueRunsReadOnlyTaskAndRepliesOnce(t *testing.T) {
 		t.Fatalf("replies = %d, want exactly one", len(replies))
 	}
 	reply := replies[0]
-	if !strings.HasPrefix(reply, repositoryMonitorAskReplyMarkerPrefix+"cmd-ask-issue -->\n**Repository monitor answer** to "+askTestCommentURL+"\n\n````text\n") {
+	if !strings.HasPrefix(reply, repositoryMonitorAskReplyMarkerPrefix+"cmd-ask-issue -->\n**Orka's answer** to "+askTestCommentURL+"\n\n````text\n") {
 		t.Fatalf("reply header = %q", reply)
 	}
 	if strings.Contains(reply, "evil.example") || !strings.Contains(reply, "@octocat") {
@@ -426,7 +459,7 @@ func TestRepositoryMonitorAskIsNotQueuedAsMonitorRun(t *testing.T) {
 
 func TestRenderRepositoryMonitorAskReply(t *testing.T) {
 	command := &store.CommandEvent{ID: "cmd-1", CommentURL: "https://github.com/orka-agents/orka/pull/9#issuecomment-1"}
-	reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", "", "a ```` b", true)
+	reply := renderRepositoryMonitorAskReply(repositoryMonitorCommentArt{}, command, "orka-agents", "orka", "", "a ```` b", true)
 	if !strings.Contains(reply, "`````text\na ```` b\n`````\n") || !strings.Contains(reply, "shortened") {
 		t.Fatalf("reply = %q, want a fence longer than the answer's backticks and a truncation note", reply)
 	}
@@ -434,14 +467,22 @@ func TestRenderRepositoryMonitorAskReply(t *testing.T) {
 		t.Fatalf("reply = %q, want no commit for an issue ask", reply)
 	}
 	head := strings.Repeat("ab12", 10)
-	if reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", head, "answer", false); !strings.Contains(reply, ", read at commit `"+head+"`\n") {
+	if reply := renderRepositoryMonitorAskReply(repositoryMonitorCommentArt{}, command, "orka-agents", "orka", head, "answer", false); !strings.Contains(reply, ", read at commit `"+head+"`\n") {
 		t.Fatalf("reply = %q, want it to name the pull request head the answer read", reply)
 	}
-	if reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", "main` @octocat", "answer", false); strings.Contains(reply, "read at commit") {
+	if reply := renderRepositoryMonitorAskReply(repositoryMonitorCommentArt{}, command, "orka-agents", "orka", "main` @octocat", "answer", false); strings.Contains(reply, "read at commit") {
 		t.Fatalf("reply = %q, want a value that is not a commit SHA left out", reply)
 	}
 	if strings.HasPrefix(strings.TrimSpace(strings.SplitN(reply, "\n", 3)[1]), "/") {
 		t.Fatalf("reply = %q, its first visible line must be controller text", reply)
+	}
+	if reply := renderRepositoryMonitorAskReply(repositoryMonitorCommentArt{}, command, "orka-agents", "orka", head, "answer", false); !strings.Contains(reply, "**Orka's answer** to "+command.CommentURL+", read at commit `"+head+"`\n") {
+		t.Fatalf("text-label reply = %q, want the question linked in the heading", reply)
+	}
+	art := newRepositoryMonitorCommentArt("https://orka.example.orka.ai/bot")
+	button := `<a href="` + command.CommentURL + `"><picture><source media="(prefers-color-scheme: dark)" srcset="https://orka.example.orka.ai/bot/button-question-dark.svg"><img alt="View question" height="24" align="absmiddle" src="https://orka.example.orka.ai/bot/button-question-light.svg"></picture></a>`
+	if reply := renderRepositoryMonitorAskReply(art, command, "orka-agents", "orka", head, "answer", false); !strings.Contains(reply, "**Orka's answer**, read at commit `"+head+"` "+button+"\n") || strings.Contains(reply, " to https://") {
+		t.Fatalf("image reply = %q, want the question as a button", reply)
 	}
 	for _, raw := range []string{
 		"https://evil.example/orka-agents/orka/issues/1#issuecomment-1",

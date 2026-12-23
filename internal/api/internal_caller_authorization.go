@@ -47,46 +47,6 @@ func (h *InternalHandlers) internalCallerAuthorizer() internalCallerAuthorizer {
 	return internalCallerAuthorizer{k8sReader: reader, taskProvenanceProtected: h.taskProvenanceProtected}
 }
 
-func (a internalCallerAuthorizer) verifyNamespace(c fiber.Ctx, namespace string) error {
-	userInfo := GetUserInfo(c)
-	if userInfo == nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "authentication required")
-	}
-
-	if userInfo.Namespace != "" && userInfo.Namespace != namespace {
-		log.Info("cross-namespace access denied",
-			"callerNamespace", userInfo.Namespace,
-			"targetNamespace", namespace,
-			"username", userInfo.Username,
-			"ip", c.IP(),
-		)
-		return fiber.NewError(fiber.StatusForbidden, "cross-namespace access denied")
-	}
-
-	parts := strings.Split(userInfo.Username, ":")
-	isServiceAccount := len(parts) == 4 && parts[0] == "system" && parts[1] == "serviceaccount" //nolint:goconst // "system" here is K8s SA prefix, not chat role
-	if isServiceAccount && parts[2] != namespace {
-		log.Info("cross-namespace access denied",
-			"callerNamespace", parts[2],
-			"targetNamespace", namespace,
-			"username", userInfo.Username,
-			"ip", c.IP(),
-		)
-		return fiber.NewError(fiber.StatusForbidden, "cross-namespace access denied")
-	}
-
-	if userInfo.Namespace == "" && !isServiceAccount {
-		log.Info("internal access denied for caller without namespace identity",
-			"targetNamespace", namespace,
-			"username", userInfo.Username,
-			"ip", c.IP(),
-		)
-		return fiber.NewError(fiber.StatusForbidden, "caller namespace identity required")
-	}
-
-	return nil
-}
-
 func (a internalCallerAuthorizer) verifyTaskCaller(
 	c fiber.Ctx,
 	namespace string,
@@ -315,21 +275,16 @@ func activeInternalWorkerPod(pod *corev1.Pod) bool {
 	switch pod.Status.Phase {
 	case "", corev1.PodPending, corev1.PodRunning:
 		return true
-	default:
-		return false
+	case corev1.PodSucceeded, corev1.PodFailed, corev1.PodUnknown:
 	}
+	return false
 }
 
 func activeInternalWorkerTask(task *corev1alpha1.Task) bool {
 	if task == nil || task.UID == "" || !task.DeletionTimestamp.IsZero() || task.Status.ExecutionOutcome != nil {
 		return false
 	}
-	switch task.Status.Phase {
-	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
-		return true
-	default:
-		return false
-	}
+	return task.Status.Phase.IsActiveOrUnset()
 }
 
 func (a internalCallerAuthorizer) resolveActiveTaskCaller(c fiber.Ctx, namespace string) (*corev1alpha1.Task, error) {

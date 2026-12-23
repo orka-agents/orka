@@ -13,12 +13,14 @@ import (
 
 func TestExportSchemasAreWellFormed(t *testing.T) {
 	position := map[string]int{}
+	revised := map[string]int{"gateway_events": 2, "github_mutation_records": 2}
 	for i, schema := range storagev1.ExportSchemas() {
 		require.NotContains(t, position, schema.Name, "family %s is listed twice", schema.Name)
 		position[schema.Name] = i
 		require.Contains(t, []string{storagev1.StateContract, storagev1.ArtifactsContract}, schema.Contract, schema.Name)
-		require.Equal(t, 1, schema.Version, schema.Name)
-		require.Equal(t, "orka.storage.v1/export/"+schema.Name+"/v1", schema.Encoding())
+		version := max(1, revised[schema.Name])
+		require.Equal(t, version, schema.Version, schema.Name)
+		require.Equal(t, "orka.storage.v1/export/"+schema.Name+"/v"+strconv.Itoa(version), schema.Encoding())
 		fields := map[string]storagev1.ExportField{}
 		keys := 0
 		for _, field := range schema.Fields {

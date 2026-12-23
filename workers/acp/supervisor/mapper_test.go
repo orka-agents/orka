@@ -58,7 +58,8 @@ func TestMapACPUpdateDecodesAgentMessageContent(t *testing.T) {
 	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(`{
 		"sessionUpdate":"agent_message_chunk",
 		"content":{"type":"text","text":"hello"}
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,8 @@ func TestMapACPUpdateDropsSessionNotices(t *testing.T) {
 		"sessionUpdate":"notice",
 		"severity":"warning",
 		"title":"Model metadata for ` + "`gpt-5.4-nano`" + ` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil || ok || update != nil || text != "" {
 		t.Fatalf("notice mapped to update=%+v text=%q ok=%v err=%v", update, text, ok, err)
 	}
@@ -146,7 +148,8 @@ func TestMapACPUpdatePreservesWhitespaceChunk(t *testing.T) {
 	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(`{
 		"sessionUpdate":"agent_message_chunk",
 		"content":{"type":"text","text":" \n"}
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +170,8 @@ func TestMapACPUpdatePreservesToolCallContentArray(t *testing.T) {
 		"kind":"read",
 		"status":"completed",
 		"content":[{"type":"content","content":{"type":"text","text":"tool output"}}]
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +196,8 @@ func TestMapACPUpdatePreservesContentOnlyToolCallUpdate(t *testing.T) {
 		"sessionUpdate":"tool_call_update",
 		"toolCallId":"call-1",
 		"content":[{"type":"content","content":{"type":"text","text":"streamed output"}}]
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +231,7 @@ func TestMapACPUpdatePreservesToolContentPresence(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(test.raw)})
+			update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(test.raw)}, acpUpdateOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -243,7 +248,8 @@ func TestMapACPUpdatePreservesWhitespaceToolContent(t *testing.T) {
 		"sessionUpdate":"tool_call_update",
 		"toolCallId":"call-1",
 		"content":[{"type":"content","content":{"type":"text","text":" \n"}}]
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +285,7 @@ func TestMapACPUpdateOmitsInvalidPlanTelemetry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: raw})
+			update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: raw}, acpUpdateOptions{})
 			if err != nil || ok || update != nil || text != "" {
 				t.Fatalf("mapped invalid plan = %#v text=%q ok=%t err=%v", update, text, ok, err)
 			}
@@ -363,7 +369,7 @@ func TestMapACPUpdateMarksOversizedToolContentOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: raw})
+	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: raw}, acpUpdateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +388,8 @@ func TestMapACPUpdateMarksUnprojectableToolContentOmitted(t *testing.T) {
 		"toolCallId":"call-unprojectable-content",
 		"status":"completed",
 		"content":[{"type":"diff","path":"README.md"}]
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +457,8 @@ func TestMapACPUpdateIgnoresStatuslessToolOutputDelta(t *testing.T) {
 		"sessionUpdate":"tool_call_update",
 		"toolCallId":"call-1",
 		"_meta":{"terminal_output_delta":{"terminal_id":"call-1","data":"provider output"}}
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +471,8 @@ func TestMapACPUpdateRejectsStatuslessToolOutputWithoutCallID(t *testing.T) {
 	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(`{
 		"sessionUpdate":"tool_call_update",
 		"_meta":{"terminal_output_delta":{"data":"provider output"}}
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err == nil || !strings.Contains(err.Error(), "omitted toolCallId") {
 		t.Fatalf("missing-ID tool output error = %v", err)
 	}
@@ -509,7 +518,7 @@ func TestMapACPUpdatePreservesToolCallLifecycleTransitions(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(test.raw)})
+			update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(test.raw)}, acpUpdateOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -524,7 +533,8 @@ func TestMapACPUpdatePreservesToolCallLifecycleTransitions(t *testing.T) {
 func TestMapACPUpdatePreservesContextWindowUsage(t *testing.T) {
 	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(`{
 		"sessionUpdate":"usage_update","used":53000,"size":200000
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +552,8 @@ func TestMapACPUpdatePreservesContextWindowUsage(t *testing.T) {
 func TestMapACPUpdateDropsInvalidContextWindowUsage(t *testing.T) {
 	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(`{
 		"sessionUpdate":"usage_update","used":53000,"size":0
-	}`)})
+	}`)}, acpUpdateOptions{})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,7 +594,7 @@ func TestMapACPUpdateBoundsProviderToolCallTitle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: raw})
+			update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: raw}, acpUpdateOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -615,7 +626,7 @@ func TestMapACPUpdateRedactsProviderToolCallTitleBeforeBounding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: raw})
+	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: raw}, acpUpdateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -763,7 +774,7 @@ func TestMapACPUpdateCanonicalizesOversizedToolCallIDAcrossEvents(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, _, ok, err := mapACPUpdate(&acp.SessionNotification{Update: encoded})
+	created, _, ok, err := mapACPUpdate(&acp.SessionNotification{Update: encoded}, acpUpdateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -774,7 +785,7 @@ func TestMapACPUpdateCanonicalizesOversizedToolCallIDAcrossEvents(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed, _, updateOK, err := mapACPUpdate(&acp.SessionNotification{Update: encoded})
+	completed, _, updateOK, err := mapACPUpdate(&acp.SessionNotification{Update: encoded}, acpUpdateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

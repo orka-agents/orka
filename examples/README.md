@@ -9,6 +9,7 @@ credentials, repository settings, and controller configuration in its README.
 
 | Example | What it shows | Read more |
 | --- | --- | --- |
+| [`teammate/`](teammate) | Two hourly read-only reports and a follow-up question in one Session | [Continuity check](teammate/README.md#check-continuity) |
 | [`fibey-custom-agent-demo/`](fibey-custom-agent-demo) | Running the same custom AgentKit agent directly or through Foundry using external harness v2 registrations | [Bring your own AgentRuntime](../website/docs/guides/bring-your-own-agent-runtime.md) |
 | [`code-review/`](code-review) | One code-and-review pass: opens a PR on approval, or reports requested changes and stops | [Multi-agent coordination](../website/docs/guides/multi-agent-coordination.md) |
 | [`github-cicd/`](github-cicd) | Publishing one implementation, opening a PR, and reporting its CI status; includes an optional direct CI-repair workflow | [Agent runtimes](../website/docs/concepts/agent-runtimes.md) |

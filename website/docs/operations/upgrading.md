@@ -143,6 +143,73 @@ the worker's account can be bound to any Pod that runs as it, including another 
 worker Pod. Create a dedicated ServiceAccount for the outbound identity and point the
 policy at it; the controller grants the AI worker TokenRequest for exactly that account.
 
+## The controller decides `code_exec` settings for AI workers {#code-exec-settings}
+
+No action is needed. Two behaviours change, and both are reported where you can
+see them:
+
+- **Agent Secret `ORKA_CODE_EXEC_*` keys are tighten-only.** A key that makes the
+  `code_exec` sandbox stricter still applies: an allowlisted RuntimeClass, an
+  AppArmor profile of `runtime/default` or `localhost/<profile>`, lower CPU or
+  memory limits, or the network policy turned on. RuntimeClasses and localhost
+  AppArmor profiles must first be listed by the operator. A key that would loosen it is
+  ignored and the Task runs with the operator's settings; the Agent gets a
+  Warning event and a `CodeExecSettingsIgnored` condition naming the keys. The
+  RuntimeClass and AppArmor allowlists (`workers.ai.codeExecAllowedRuntimeClasses`,
+  `workers.ai.codeExecAllowedAppArmorProfiles`) start empty. See
+  [Agent Secret settings](../reference/configuration.md#agent-secret-code-exec).
+- **`in-process` runs on the `kubernetes` backend while a ServiceAccount token is
+  mounted.** Calls that select `in-process`, including those from the
+  controller's chat and compatibility APIs, run in a `code_exec` Job instead.
+  The process logs the fallback and the tool result carries a `notice`.
+
+Operator settings are unchanged: the controller's own `ORKA_CODE_EXEC_*`
+values, including the per-tenant and per-provider variants, still apply to its
+own `code_exec` calls. They can now also be set for AI workers through
+`workers.ai.codeExecEnv`.
+
+## ACP runtime Pods have no DNS {#runtime-pod-dns}
+
+Managed RuntimePool Pods and Pod-backed workspace runtimes no longer get DNS. They
+resolve only the `--controller-url` and `--acp-provider-proxy-base-url` hosts, through
+`hostAliases` the controller writes from those Services' ClusterIPs, and their
+`dns-egress` NetworkPolicy is removed once no Pod uses the earlier template.
+
+- Every running pool rolls once through its drained replacement, and every running
+  Pod-backed workspace runtime is retired and published again.
+- `--controller-url` must name a Service as `<service>.<namespace>.svc[.<cluster domain>]`
+  or use an IP address. The controller refuses to start when it or
+  `--acp-provider-proxy-base-url` names a host with a trailing dot. A short name such as `http://orka-api:8080`, which resolved through
+  the DNS search path, leaves pools `Degraded` with the message "runtime Service addresses
+  are unavailable". The Helm chart already passes fully qualified names.
+- The controller reads and watches both Services, so it needs `get`, `list` and `watch` on
+  Services in their namespaces, and it caches Services there. The Helm chart and the raw
+  installer already grant it. A ClusterIP change or deletion is picked up from the watch.
+  If the controller can't list and watch Services in one of those namespaces, it logs that
+  at startup and doesn't watch there; changes to that Service then reach pools on their
+  next reconcile.
+- A replacement runtime Pod starts, or a workspace runtime is published, only after the
+  `dns-egress` policy is gone. While it is still being deleted the pool reports admission
+  closed with "waiting for the earlier DNS egress policy to be removed before starting
+  runtime Pods".
+- A supervisor OTLP collector endpoint given as a host name no longer resolves; see
+  [Observability](../guides/observability.md).
+
+If you can't move to a fully qualified `--controller-url` or an IP-addressed route yet,
+set `--acp-runtime-pool-cluster-dns=true` (chart value
+`controller.acpRuntime.pool.clusterDNS: true`). Runtime Pods then use cluster DNS and the
+`dns-egress` NetworkPolicy again, without host aliases. **This re-opens recursive DNS from
+runtime Pods:** cluster DNS forwards names outside the cluster to upstream resolvers, so any
+process in a runtime Pod, including an agent acting on untrusted content, can send data to
+an outside nameserver through lookups, even though all other egress is denied. Turn it on
+only for a short `--controller-url` or an operator-added egress route reached by host name,
+and prefer FQDN-aware DNS filtering for the runtime namespace while it is on. Changing the
+setting in either direction rolls every RuntimePool through drain and replacement and
+retires running Pod-backed workspace runtimes; running sessions aren't stopped in place.
+Turning it on grants DNS egress only once no Pod from the earlier template is left.
+Turning it off still drains and stops a cluster-DNS runtime while an endpoint Service is
+unavailable; the pool then stays `Degraded` at zero replicas until the Service returns.
+
 ## The class admin role no longer grants every verb {#class-admin-role}
 
 This affects installs from the raw installer (`deploy/orka.yaml`); the Helm chart does
@@ -158,6 +225,41 @@ The role no longer grants `operator-access`, the verb required to opt a class in
 enable operator access; see
 [Operator workspace access](../guides/operator-workspace-access.md).
 
+## Ask reply decisions are recorded {#ask-reply-decisions}
+
+When an `ask` uses a
+[reply policy](../reference/resources.md#comment-command-limits), Orka now stores its
+decision with the GitHub mutation record before it posts anything. The decision holds the
+result, the names of the rules that matched, the ask and Task IDs, and digests. It holds
+no answer text or policy terms, and the API does not return it. If the decision cannot be
+stored, Orka does not post the reply. Asks without a reply policy store no decision.
+
+- **SQLite:** the first start upgrades the database to schema version 13 after an
+  [automatic backup](#automatic-pre-upgrade-backup), even if no monitor has a reply
+  policy. Existing mutation records are kept without a decision.
+- **Storage adapter:** the adapter must implement contract revision 22 and wire protocol
+  revision 16. Back up its dataset with the provider's own tools and upgrade the adapter
+  before the controller. An older adapter stops startup with
+  [`AdapterIncompatible`](../reference/configuration.md#connecting-to-a-storage-adapter).
+
+### Restore an earlier SQLite snapshot {#restore-ask-replies}
+
+Restore the database together with its key, configuration and Kubernetes state. Starting
+this release on an older supported layout upgrades it again. The snapshot lacks every
+decision and mutation record written after it was taken. An ask that was still open in
+the snapshot can therefore be decided and answered again: Orka does not search GitHub for
+its earlier reply.
+
+1. Keep every controller stopped while you restore.
+2. Before starting one, set `spec.triggers.github.comments.enabled: false` on each
+   RepositoryMonitor that accepts comment commands. Open asks then end without a reply.
+3. Start the controller and resolve any
+   [storage recovery hold](runbook.md#storage-recovery-holds). Do not rely on a hold to
+   stop repeated replies: a database restored with matching Kubernetes state may not
+   raise one.
+4. Turn comment commands on again after the open asks have finished. Anyone still
+   waiting for an answer must ask again.
+
 ## Supported database layout
 
 Orka creates its SQLite database on first startup. Restarts reuse that database
@@ -168,6 +270,9 @@ definition, before upgrading. These immutable main-branch revisions identify
 supported source layouts; they are **unreleased baselines**, not release-version
 compatibility promises. Other commits with the exact same layout are equivalent.
 Object counts alone do not establish compatibility.
+
+Rows for layouts older than schema version 10 list only the steps up to that version.
+Those upgrades then continue with the steps in the version 10 row, in the same transaction.
 
 | Source layout | Representative revision | Transition |
 | --- | --- | --- |
@@ -185,7 +290,10 @@ Object counts alone do not establish compatibility.
 | 165 objects, schema version 7 | Memory consolidation run layout | Add the empty Agent Host Protocol tables and indexes, the empty sign-in session table and the write watermark columns starting at zero; keep the dataset identity, binding, records, write stamps, receipts and key bootstrap state. |
 | 174 objects, schema version 8 | Agent Host Protocol layout | Add the empty sign-in session table and index and the write watermark columns starting at zero; keep the dataset identity, binding, records, write stamps, receipts and key bootstrap state. |
 | 176 objects, schema version 9 | GitHub sign-in layout | Add the write watermark columns, starting at zero; keep the dataset identity, binding, records, write stamps, receipts, controller epoch and key bootstrap state. |
-| 176 objects (current), schema version 10 | Write watermark layout | Validate schema, version, identity and binding; no migration or automatic backup. |
+| 176 objects, schema version 10 | Write watermark layout | Add the empty Teammate tables and their indexes, then the gateway event reply columns with explicit replies off, then the empty GitHub mutation decision column; keep the dataset identity, binding, records, write stamps, write watermark, receipts and key bootstrap state. |
+| 193 objects, schema version 11 | Teammate layout | Add the gateway event reply columns with explicit replies off, then the empty GitHub mutation decision column; keep everything listed for version 10. |
+| 193 objects, schema version 12 | Gateway reply layout | Add the empty GitHub mutation decision column; keep everything listed for version 10. |
+| 193 objects (current), schema version 13 | GitHub mutation decision layout | Validate schema, version, identity and binding; no migration or automatic backup. |
 
 A harness v2 store never writes the harness v1 tables or harness v1 Session
 lineages. If either table holds records, or a Session lineage uses
@@ -194,8 +302,8 @@ lineages. If either table holds records, or a Session lineage uses
 installation.
 
 The five historical source layouts have SQLite `user_version = 0` and upgrade
-to the current layout in one transaction, ending with the schema version 10
-objects. A schema version 1, 2, 3, 4, 5, 6, 7, 8 or 9 store keeps its identity row and upgrades in
+to the current layout in one transaction, ending with the schema version 13
+objects. A schema version 1 through 12 store keeps its identity row and upgrades in
 place through each later version, after the same automatic backup. A nonzero marker on any other layout is
 refused rather than adopted.
 
@@ -203,7 +311,7 @@ refused rather than adopted.
 
 The current database records a stable dataset UUID, whether it was freshly
 created or adopted during upgrade, and whether key bootstrap completed.
-`PRAGMA user_version = 10` records this metadata layout; the controller also checks
+`PRAGMA user_version = 13` records this metadata layout; the controller also checks
 every actual schema definition. Unknown versions and missing or malformed
 established identity are refused without regenerating metadata or replacing data.
 

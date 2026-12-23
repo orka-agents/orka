@@ -117,6 +117,9 @@ type commentTestPayload struct {
 	viaApp      bool
 	pullRequest bool
 	labels      []string
+	association string
+
+	omitAssociation bool
 }
 
 func (p commentTestPayload) json(t *testing.T) []byte {
@@ -135,6 +138,9 @@ func (p commentTestPayload) json(t *testing.T) []byte {
 	}
 	if p.senderType == "" {
 		p.senderType = p.authorType
+	}
+	if p.association == "" {
+		p.association = "MEMBER"
 	}
 	labels := make([]map[string]string, 0, len(p.labels))
 	for _, label := range p.labels {
@@ -156,7 +162,10 @@ func (p commentTestPayload) json(t *testing.T) []byte {
 		"html_url":           fmt.Sprintf("https://github.com/sozercan/vekil/issues/%d#issuecomment-%d", commentTestIssue, p.commentID),
 		"body":               p.body,
 		"user":               map[string]string{"login": p.author, "type": p.authorType},
-		"author_association": "MEMBER",
+		"author_association": p.association,
+	}
+	if p.omitAssociation {
+		delete(comment, "author_association")
 	}
 	if p.viaApp {
 		comment["performed_via_github_app"] = map[string]any{"id": 1, "slug": "some-app"}
@@ -248,6 +257,10 @@ func TestGitHubCommentCommand_SignedCommandQueuesRunWithFrozenContext(t *testing
 	if len(runs) != 1 || runs[0].CommandEventID != command.ID || runs[0].Phase != repositoryMonitorRunPhaseQueued || runs[0].TargetNumber != commentTestIssue {
 		t.Fatalf("runs = %#v, want one queued run for the command", runs)
 	}
+	accepted, _, err := env.store.ListMonitorEvents(t.Context(), store.MonitorEventFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name, EventType: store.RepositoryMonitorEventCommandAccepted, Limit: 10})
+	if err != nil || len(accepted) != 1 || !strings.Contains(accepted[0].MetadataJSON, command.ID) {
+		t.Fatalf("command_accepted events = %+v err = %v, want exactly one receipt for the comment command", accepted, err)
+	}
 	metadata := env.workActionMetadata(t, command)
 	text, _ := metadata[controller.RepositoryMonitorCommandContextMetadataKey].(string)
 	want := "keep the public API unchanged\n\nSee  the trace and [link removed]\nshot"
@@ -305,6 +318,10 @@ func TestGitHubCommentCommand_InsufficientPermissionIsRejectedWithoutContext(t *
 	}
 	if _, ok := env.workActionMetadata(t, commands[0])[controller.RepositoryMonitorCommandContextMetadataKey]; ok {
 		t.Fatal("a rejected command must not store its comment text")
+	}
+	rejected, _, err := env.store.ListMonitorEvents(t.Context(), store.MonitorEventFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name, EventType: store.RepositoryMonitorEventCommandRejected, Limit: 10})
+	if err != nil || len(rejected) != 1 || !strings.Contains(rejected[0].MetadataJSON, "spec.triggers.github.comments.requireActorPermission=maintain") {
+		t.Fatalf("command_rejected events = %+v err = %v, want one naming the comment permission minimum", rejected, err)
 	}
 }
 
@@ -474,6 +491,20 @@ func TestGitHubCommentCommand_RedeliveryAndDuplicateCommentsAreNoOps(t *testing.
 	}
 	if runs := env.runs(t); len(runs) != 1 {
 		t.Fatalf("runs = %#v, want only the first comment's run", runs)
+	}
+	events, _, err := env.store.ListMonitorEvents(t.Context(), store.MonitorEventFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name, EventType: store.RepositoryMonitorEventCommandAccepted, Limit: 10})
+	if err != nil || len(events) != len(commands) {
+		t.Fatalf("acceptance receipts = %#v, err=%v; want one per comment", events, err)
+	}
+	receipts := map[string]bool{}
+	for _, event := range events {
+		receipts[event.ID] = true
+	}
+	for _, command := range commands {
+		id := store.RepositoryMonitorEventID(command.MonitorNamespace, command.MonitorName, command.Kind, command.Number, command.IssueSnapshotDigest, store.RepositoryMonitorEventCommandAccepted, command.ID)
+		if !receipts[id] {
+			t.Fatalf("missing receipt for comment %s", command.CommentID)
+		}
 	}
 }
 

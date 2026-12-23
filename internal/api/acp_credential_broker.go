@@ -10,13 +10,16 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/controller"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/operatoraccess"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 const (
@@ -51,7 +54,7 @@ func (s *Server) issuePublisherCredential(c fiber.Ctx) error {
 	if err := s.authorizePublisherParentEffect(c.Context(), request.ParentOperation, request.Metadata); err != nil {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
 	}
-	binding, err := s.frozenPromptCredentialBinding(c.Context(), task, credentialRole)
+	binding, err := s.frozenPromptCredentialBinding(c.Context(), task, credentialRole, request.ParentOperation)
 	expectedSecretKey := effectiveWorkspaceCredentialKeyForRole(reference, credentialRole)
 	if err != nil || binding.SecretName != reference.Name || binding.SecretKey != expectedSecretKey ||
 		binding.ResourceVersion != frozenResourceVersion {
@@ -62,9 +65,17 @@ func (s *Server) issuePublisherCredential(c fiber.Ctx) error {
 		secretReader = s.config.APIReader
 	}
 	secret := &corev1.Secret{}
-	if err := secretReader.Get(c.Context(), client.ObjectKey{Namespace: task.Namespace, Name: reference.Name}, secret); err != nil ||
-		secret.ResourceVersion == "" || secret.ResourceVersion != frozenResourceVersion || string(secret.UID) != binding.SecretUID {
-		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: "credential_version_changed"})
+	if err := secretReader.Get(c.Context(), client.ObjectKey{Namespace: task.Namespace, Name: reference.Name}, secret); err != nil {
+		return brokerCredentialReadFailure(c, err)
+	}
+	if secret.ResourceVersion == "" {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{apiFieldError: workspacecredential.CodeBrokerUnavailable})
+	}
+	if code := workspacecredential.Verify(
+		frozenPromptCredential(binding), secret, s.config.WorkspaceCredentialFingerprintKey,
+		credentialRole != string(publisherservice.CredentialRoleCommitSign),
+	); code != "" {
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: code})
 	}
 	key := expectedSecretKey
 	value := bytes.TrimSpace(secret.Data[key])
@@ -120,8 +131,11 @@ func (s *Server) issueBranchRebaseCredential(c fiber.Ctx, request publisherservi
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
 	}
 	secret := &corev1.Secret{}
-	if err := reader.Get(c.Context(), client.ObjectKey{Namespace: monitor.Namespace, Name: expectedSecretName}, secret); err != nil || secret.ResourceVersion == "" {
-		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: "credential_version_changed"})
+	if err := reader.Get(c.Context(), client.ObjectKey{Namespace: monitor.Namespace, Name: expectedSecretName}, secret); err != nil {
+		return brokerCredentialReadFailure(c, err)
+	}
+	if secret.ResourceVersion == "" {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{apiFieldError: workspacecredential.CodeBrokerUnavailable})
 	}
 	var value []byte
 	for _, k := range candidateKeys {
@@ -142,6 +156,21 @@ func (s *Server) issueBranchRebaseCredential(c fiber.Ctx, request publisherservi
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorCredentialMaterialInvalid})
 	}
 	return c.JSON(publisherservice.CredentialMaterialResponse{Material: material, ResourceVersion: secret.ResourceVersion})
+}
+
+func brokerCredentialReadFailure(c fiber.Ctx, err error) error {
+	if apierrors.IsNotFound(err) {
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: workspacecredential.CodeSecretMissing})
+	}
+	return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{apiFieldError: workspacecredential.CodeBrokerUnavailable})
+}
+
+func frozenPromptCredential(binding *corev1alpha1.PromptCredentialBinding) workspacecredential.Frozen {
+	return workspacecredential.Frozen{
+		Scheme: binding.Scheme, Namespace: binding.Namespace, SecretUID: binding.SecretUID,
+		SecretKey: binding.SecretKey, ResourceVersion: binding.ResourceVersion,
+		Fingerprint: binding.MaterialFingerprint, Authority: binding.Authority,
+	}
 }
 
 func (s *Server) authorizePublisherCredentialRequest(
@@ -183,6 +212,9 @@ func (s *Server) authorizeWorkspaceReadCredential(
 	case publisherservice.CredentialRoleTargetRead:
 		reference = workspace.PublicationReadCredentialRef
 		frozenResourceVersion = execution.PublicationReadCredentialResourceVersion
+	case publisherservice.CredentialRoleTargetWrite, publisherservice.CredentialRoleForge,
+		publisherservice.CredentialRoleCommitSign:
+		fallthrough
 	default:
 		return nil, nil, "", "", fmt.Errorf("workspace read credential role is invalid")
 	}
@@ -208,7 +240,7 @@ func (s *Server) authorizePublicationCredential(
 	if execution.State != corev1alpha1.TaskExecutionStateSucceeded {
 		return nil, nil, "", "", fmt.Errorf("publication credential request is not bound to the settled task")
 	}
-	if request.ParentOperation == publisherservice.OperationPublicationPublish {
+	if request.ParentOperation == publisherservice.OperationPublicationPublish || request.ParentOperation == publisherservice.OperationPullRequestComment {
 		tainted := operatoraccess.Tainted(task.Annotations)
 		if !tainted {
 			if tainted, err = controller.ACPTaskOperatorTainted(ctx, s.authorizationReader(), task); err != nil {
@@ -235,6 +267,9 @@ func (s *Server) authorizePublicationCredential(
 		}
 	} else if credentialRole != publisherservice.CredentialRole(promptCredentialRoleForOperation(request.ParentOperation)) {
 		return nil, nil, "", "", fmt.Errorf("publication credential role is invalid for the requested operation")
+	}
+	if request.ParentOperation == publisherservice.OperationPublicationPreflight {
+		kind, _ = preflightOperationKinds(request.Metadata.OperationID)
 	}
 	reference, frozenVersion := publicationCredentialBinding(task, request.ParentOperation, credentialRole)
 	if kind == "" || reference == nil || frozenVersion == "" || request.Reference.Kind != expectedCredentialKind ||
@@ -269,18 +304,26 @@ func publicationCredentialBinding(
 		}
 		return workspace.ReadCredentialRef, execution.ReadCredentialResourceVersion
 	case publisherservice.OperationPublicationPublish:
-		return workspace.PublicationCredentialRef, execution.PublicationCredentialResourceVersion
-	case publisherservice.OperationPullRequestReconcile:
+		return workspace.PublicationWriteCredential(), execution.PublicationCredentialResourceVersion
+	case publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment:
 		return workspace.ForgeCredentialRef, execution.ForgeCredentialResourceVersion
-	default:
-		return nil, ""
+	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationWorkspacePrepare,
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
+	return nil, ""
 }
 
 func (s *Server) taskAndPublicationForCredential(
 	ctx context.Context,
 	request publisherservice.CredentialMaterialRequest,
 ) (*corev1alpha1.Task, *corev1alpha1.Publication, error) {
+	if request.ParentOperation == publisherservice.OperationPullRequestComment {
+		task, err := s.findTaskByUID(ctx, request.Metadata.Namespace, request.Metadata.TaskID)
+		if err != nil || !commentCredentialAllowed(task, request.Reference.Role) {
+			return nil, nil, fmt.Errorf("comment credential is unavailable")
+		}
+		return task, nil, nil
+	}
 	if request.ParentOperation == publisherservice.OperationPublicationPreflight {
 		var tasks corev1alpha1.TaskList
 		if err := s.authorizationReader().List(ctx, &tasks, client.InNamespace(request.Metadata.Namespace)); err != nil {
@@ -302,6 +345,24 @@ func (s *Server) taskAndPublicationForCredential(
 	return task, publication, err
 }
 
+func commentCredentialAllowed(task *corev1alpha1.Task, role publisherservice.CredentialRole) bool {
+	if role != publisherservice.CredentialRoleForge || task == nil || !task.DeletionTimestamp.IsZero() || task.Spec.Type != corev1alpha1.TaskTypeAgent {
+		return false
+	}
+	if _, cancelled := task.Annotations[labels.AnnotationCancelRequested]; cancelled || task.Status.Phase.IsTerminal() {
+		return false
+	}
+	workspace, delivery := task.Spec.Workspace, task.Status.Delivery
+	if workspace == nil || workspace.Intent != corev1alpha1.WorkspaceIntentWrite || workspace.Publication == nil ||
+		workspace.Publication.Comment == nil || workspace.Publication.Comment.Source != corev1alpha1.TaskPublicationCommentSourceTaskResult ||
+		delivery == nil || delivery.Comment != nil || delivery.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish ||
+		string(delivery.State) != string(delivery.Outcome) {
+		return false
+	}
+	return delivery.State == corev1alpha1.TaskDeliveryStateVerifiedExact || delivery.State == corev1alpha1.TaskDeliveryStateDeliveredSuperseded ||
+		delivery.State == corev1alpha1.TaskDeliveryStateNoChange
+}
+
 func publicationCredentialOperation(operation publisherservice.Operation) (string, store.PublicationState, publisherservice.CredentialKind) {
 	switch operation {
 	case publisherservice.OperationPublicationPreflight:
@@ -312,11 +373,21 @@ func publicationCredentialOperation(operation publisherservice.Operation) (strin
 		return "publish", store.PublicationPublishing, publisherservice.CredentialHTTPExtraHeader
 	case publisherservice.OperationPublicationVerify:
 		return "verify", store.PublicationVerifying, publisherservice.CredentialHTTPExtraHeader
+	case publisherservice.OperationPullRequestComment:
+		return controller.ACPCommentOperation, "", publisherservice.CredentialForgeToken
 	case publisherservice.OperationPullRequestReconcile:
 		return "pr-reconcile", store.PublicationVerifying, publisherservice.CredentialForgeToken
-	default:
-		return "", "", ""
+	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationWorkspacePrepare,
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
+	return "", "", ""
+}
+
+func preflightOperationKinds(operationID string) (string, string) {
+	if strings.HasPrefix(operationID, controller.ACPClaimRefreshOperationKind+"-") {
+		return controller.ACPClaimRefreshOperationKind, controller.ACPClaimRefreshEffectKind
+	}
+	return "preflight", "publisher.preflight"
 }
 
 func promptCredentialRoleForOperation(operation publisherservice.Operation) string {
@@ -327,17 +398,18 @@ func promptCredentialRoleForOperation(operation publisherservice.Operation) stri
 		return string(store.PromptCredentialTargetRead)
 	case publisherservice.OperationPublicationPublish:
 		return string(store.PromptCredentialTargetWrite)
-	case publisherservice.OperationPullRequestReconcile:
+	case publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment:
 		return string(store.PromptCredentialForge)
-	default:
-		return ""
+	case publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
+	return ""
 }
 
 func (s *Server) frozenPromptCredentialBinding(
 	ctx context.Context,
 	task *corev1alpha1.Task,
 	role string,
+	operation publisherservice.Operation,
 ) (*corev1alpha1.PromptCredentialBinding, error) {
 	if task == nil || task.Status.Execution == nil || role == "" {
 		return nil, fmt.Errorf("prompt credential binding identity is incomplete")
@@ -352,6 +424,10 @@ func (s *Server) frozenPromptCredentialBinding(
 		if attempt.Spec.TaskUID != string(task.UID) || attempt.Spec.Attempt != int64(task.Status.Execution.Attempt) ||
 			attempt.Spec.PromptID != task.Status.Execution.PromptID {
 			continue
+		}
+		if operation == publisherservice.OperationPullRequestComment && (task.Status.Delivery == nil ||
+			attempt.Status.ExecutionState != "Succeeded" || string(attempt.Status.DeliveryState) != string(task.Status.Delivery.State)) {
+			return nil, fmt.Errorf("comment delivery does not match the prompt attempt")
 		}
 		for j := range attempt.Spec.CredentialBindings {
 			binding := &attempt.Spec.CredentialBindings[j]

@@ -197,7 +197,7 @@ func (h *Handlers) fetchRepositoryScan(ctx context.Context, namespace, name stri
 		if apierrors.IsNotFound(err) {
 			return nil, fiber.NewError(fiber.StatusNotFound, "repository scan not found")
 		}
-		return nil, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get repository scan: %v", err))
+		return nil, storageFailure(err, fmt.Sprintf("failed to get repository scan: %v", err))
 	}
 	return scan, nil
 }
@@ -212,7 +212,7 @@ func (h *Handlers) hasActiveSecurityScanPipelineTask(ctx context.Context, scan *
 		client.InNamespace(scan.Namespace),
 		client.MatchingLabels(map[string]string{labels.LabelSecurityTarget: labels.SelectorValue(scan.Name)}),
 	); err != nil {
-		return false, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list scan tasks: %v", err))
+		return false, storageFailure(err, fmt.Sprintf("failed to list scan tasks: %v", err))
 	}
 	current, err := security.CurrentRepositoryScanTasks(ctx, h.securityStore, scan, tasks.Items)
 	if err != nil {
@@ -226,8 +226,7 @@ func (h *Handlers) hasActiveSecurityScanPipelineTask(ctx context.Context, scan *
 		if stage == security.StagePatch || stage == security.StagePatchVerify || stage == security.StageValidation || stage == security.StagePoCVerify {
 			continue
 		}
-		switch task.Status.Phase {
-		case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseScheduled:
+		if task.Status.Phase.IsActiveOrUnset() || task.Status.Phase == corev1alpha1.TaskPhaseScheduled {
 			return true, nil
 		}
 	}
@@ -410,7 +409,7 @@ func (h *Handlers) createSecurityScanRun(ctx context.Context, ui *UserInfo, scan
 	if model, err := h.securityStore.GetLatestThreatModel(ctx, scan.Namespace, scan.Name); err == nil {
 		threatModel = model.Content
 	} else if !errors.Is(err, store.ErrNotFound) {
-		return nil, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load threat model: %v", err))
+		return nil, storageFailure(err, fmt.Sprintf("failed to load threat model: %v", err))
 	}
 
 	if err := authorizeContextTokenRepositoryScanPolicyRefsForUser(ui, h.contextTokenAuthorization, "createSecurityScanTaskPolicy", scan.Namespace, scan.Spec); err != nil {
@@ -506,16 +505,19 @@ func (h *Handlers) createSecurityScanRun(ctx context.Context, ui *UserInfo, scan
 		if errors.Is(err, store.ErrConflict) {
 			return nil, fiber.NewError(fiber.StatusConflict, "a security scan is already running for this repository")
 		}
-		return nil, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create scan run: %v", err))
+		return nil, storageFailure(err, fmt.Sprintf("failed to create scan run: %v", err))
 	}
 	if err := security.CreateInitialScanTask(ctx, h.securityStore, h.client, h.apiReader, scan, run, task); err != nil {
+		if errors.Is(err, security.ErrScanRunAdmissionNotRolledBack) {
+			return nil, storageFailureAfterCommit(err, fmt.Sprintf("failed to create scan task: %v", err))
+		}
 		if apierrors.IsAlreadyExists(err) {
 			return nil, fiber.NewError(fiber.StatusConflict, "a security scan is already running for this repository")
 		}
 		if errors.Is(err, store.ErrConflict) || apierrors.IsConflict(err) {
 			return nil, fiber.NewError(fiber.StatusConflict, "repository scan changed during run admission")
 		}
-		return nil, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create scan task: %v", err))
+		return nil, storageFailure(err, fmt.Sprintf("failed to create scan task: %v", err))
 	}
 	sealRequesterStamp(ctx, h.client, task)
 	if err := h.updateRepositoryScanRunStatus(ctx, scan, scanID, taskName, staleStatus); err != nil {
@@ -526,7 +528,7 @@ func (h *Handlers) createSecurityScanRun(ctx context.Context, ui *UserInfo, scan
 			}
 			return nil, fiber.NewError(fiber.StatusConflict, "repository scan status changed during run admission")
 		}
-		return nil, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to update repository scan status: %v", err))
+		return nil, storageFailureAfterCommit(err, fmt.Sprintf("failed to update repository scan status: %v", err))
 	}
 	return run, nil
 }
@@ -543,7 +545,7 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 	if h.securityStore != nil && strings.TrimSpace(finding.ScanRunID) != "" {
 		run, err := h.securityStore.GetScanRun(ctx, scan.Namespace, finding.ScanRunID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load scan run: %v", err))
+			return storageFailure(err, fmt.Sprintf("failed to load scan run: %v", err))
 		}
 		if run != nil && (run.Phase == securityScanRunPhasePending || run.Phase == securityScanRunPhaseRunning) && run.PolicyDigest != "" && policy.Digest != "" && run.PolicyDigest != policy.Digest {
 			return fiber.NewError(fiber.StatusConflict, "scanner policy changed during active scan run")
@@ -620,11 +622,11 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 		sealRequesterStamp(ctx, h.client, task)
 	}
 	if err := createErr; err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create validation task: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to create validation task: %v", err))
 	}
 	finding.ValidationStatus = "pending"
 	if err := h.securityStore.UpsertFinding(ctx, finding); err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to update finding: %v", err))
+		return storageFailureAfterCommit(err, fmt.Sprintf("failed to update finding: %v", err))
 	}
 	return nil
 }
@@ -706,7 +708,7 @@ func (h *Handlers) createSecurityPatchTask(ctx context.Context, ui *UserInfo, sc
 		sealRequesterStamp(ctx, h.client, task)
 	}
 	if err := createErr; err != nil {
-		return nil, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create patch task: %v", err))
+		return nil, storageFailure(err, fmt.Sprintf("failed to create patch task: %v", err))
 	}
 
 	proposal := &store.PatchProposal{
@@ -721,7 +723,7 @@ func (h *Handlers) createSecurityPatchTask(ctx context.Context, ui *UserInfo, sc
 		UpdatedAt:      time.Now(),
 	}
 	if err := h.securityStore.CreatePatchProposal(ctx, proposal); err != nil {
-		return nil, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create patch proposal: %v", err))
+		return nil, storageFailureAfterCommit(err, fmt.Sprintf("failed to create patch proposal: %v", err))
 	}
 	return proposal, nil
 }
@@ -898,7 +900,7 @@ func (h *Handlers) CreateRepositoryScan(c fiber.Ctx) error {
 		if invalid := invalidObjectError("repository scan", err); invalid != nil {
 			return invalid
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create repository scan: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to create repository scan: %v", err))
 	}
 	return c.Status(fiber.StatusCreated).JSON(scan)
 }
@@ -990,7 +992,7 @@ func (h *Handlers) UpdateRepositoryScan(c fiber.Ctx) error {
 		if invalid := invalidObjectError("repository scan", err); invalid != nil {
 			return invalid
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to update repository scan: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to update repository scan: %v", err))
 	}
 	return c.JSON(updated)
 }
@@ -1011,7 +1013,7 @@ func (h *Handlers) DeleteRepositoryScan(c fiber.Ctx) error {
 		return err
 	}
 	if err := h.client.Delete(c.Context(), scan); err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to delete repository scan: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to delete repository scan: %v", err))
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
@@ -1039,7 +1041,7 @@ func (h *Handlers) GetThreatModel(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "threat model not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get threat model: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get threat model: %v", err))
 	}
 	return c.JSON(model)
 }
@@ -1093,7 +1095,7 @@ func (h *Handlers) UpdateThreatModel(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusConflict, "threat model changed since it was loaded")
 	}
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to save threat model: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to save threat model: %v", err))
 	}
 	return c.JSON(model)
 }
@@ -1123,7 +1125,7 @@ func (h *Handlers) ListSecurityScanRuns(c fiber.Ctx) error {
 	}
 	runs, next, err := h.securityStore.ListScanRuns(c.Context(), namespace, c.Params("name"), limit, c.Query("cursor"))
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list scan runs: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list scan runs: %v", err))
 	}
 	return c.JSON(fiber.Map{apiFieldItems: runs, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
@@ -1158,7 +1160,7 @@ func (h *Handlers) GetSecurityScanProgress(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "scan run not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get scan run: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get scan run: %v", err))
 	}
 	if run.RepositoryScan != scan.Name || run.Namespace != scan.Namespace {
 		return fiber.NewError(fiber.StatusNotFound, "scan run not found")
@@ -1171,7 +1173,7 @@ func (h *Handlers) GetSecurityScanProgress(c fiber.Ctx) error {
 			labels.LabelSecurityScanID: run.ID,
 		}),
 	); err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list scan tasks: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list scan tasks: %v", err))
 	}
 	owned := make([]corev1alpha1.Task, 0, len(tasks.Items))
 	for i := range tasks.Items {
@@ -1264,17 +1266,30 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 	}
 	findings, next, err := h.securityStore.ListFindings(c.Context(), filter)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list findings: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list findings: %v", err))
 	}
 	if findings == nil {
 		findings = []store.Finding{}
 	}
 
+	scanRuns := map[string]*store.ScanRun{}
 	for i := range findings {
-		if findings[i].ScanRunID == "" {
+		id := findings[i].ScanRunID
+		if id == "" {
 			continue
 		}
-		if run, err := h.securityStore.GetScanRun(c.Context(), namespace, findings[i].ScanRunID); err == nil {
+		run, loaded := scanRuns[id]
+		if !loaded {
+			found, runErr := h.securityStore.GetScanRun(c.Context(), namespace, id)
+			if runErr != nil && !errors.Is(runErr, store.ErrNotFound) {
+				continue
+			}
+			if runErr == nil {
+				run = found
+			}
+			scanRuns[id] = run
+		}
+		if run != nil {
 			findings[i].ScanTaskName = run.TaskName
 		}
 	}
@@ -1500,7 +1515,7 @@ func (h *Handlers) ListSecurityReviewSlices(c fiber.Ctx) error {
 		Cursor:         c.Query("cursor"),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list review slices: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list review slices: %v", err))
 	}
 	if slices == nil {
 		slices = []store.ReviewSlice{}
@@ -1531,7 +1546,7 @@ func (h *Handlers) GetSecurityReviewSlice(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "review slice not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get review slice: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get review slice: %v", err))
 	}
 	return c.JSON(slice)
 }
@@ -1576,7 +1591,7 @@ func (h *Handlers) ListSecurityDroppedFindings(c fiber.Ctx) error {
 		Cursor:         c.Query("cursor"),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list dropped findings: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list dropped findings: %v", err))
 	}
 	if dropped == nil {
 		dropped = []store.DroppedFinding{}
@@ -1600,7 +1615,7 @@ func (h *Handlers) GetSecurityFinding(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get finding: %v", err))
 	}
 	scan, err := h.fetchRepositoryScan(c.Context(), namespace, finding.RepositoryScan)
 	if err != nil {
@@ -1640,11 +1655,11 @@ func (h *Handlers) DismissSecurityFinding(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get finding: %v", err))
 	}
 	finding, err = h.canonicalSecurityFinding(c.Context(), namespace, finding)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to resolve canonical finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to resolve canonical finding: %v", err))
 	}
 	scan, err := h.fetchRepositoryScan(c.Context(), namespace, finding.RepositoryScan)
 	if err != nil {
@@ -1657,7 +1672,7 @@ func (h *Handlers) DismissSecurityFinding(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to dismiss finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to dismiss finding: %v", err))
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
@@ -1678,11 +1693,11 @@ func (h *Handlers) ReopenSecurityFinding(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get finding: %v", err))
 	}
 	finding, err = h.canonicalSecurityFinding(c.Context(), namespace, finding)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to resolve canonical finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to resolve canonical finding: %v", err))
 	}
 	scan, err := h.fetchRepositoryScan(c.Context(), namespace, finding.RepositoryScan)
 	if err != nil {
@@ -1695,7 +1710,7 @@ func (h *Handlers) ReopenSecurityFinding(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to reopen finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to reopen finding: %v", err))
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
@@ -1716,11 +1731,11 @@ func (h *Handlers) ValidateSecurityFinding(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get finding: %v", err))
 	}
 	finding, err = h.canonicalSecurityFinding(c.Context(), namespace, finding)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to resolve canonical finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to resolve canonical finding: %v", err))
 	}
 	scan, err := h.fetchRepositoryScan(c.Context(), namespace, finding.RepositoryScan)
 	if err != nil {
@@ -1752,11 +1767,11 @@ func (h *Handlers) GenerateSecurityPatch(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get finding: %v", err))
 	}
 	finding, err = h.canonicalSecurityFinding(c.Context(), namespace, finding)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to resolve canonical finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to resolve canonical finding: %v", err))
 	}
 	scan, err := h.fetchRepositoryScan(c.Context(), namespace, finding.RepositoryScan)
 	if err != nil {
@@ -1774,7 +1789,7 @@ func (h *Handlers) GenerateSecurityPatch(c fiber.Ctx) error {
 	finding.PatchProposalID = proposal.ID
 	finding.State = "patch_pending"
 	if err := h.securityStore.UpsertFinding(c.Context(), finding); err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to update finding: %v", err))
+		return storageFailureAfterCommit(err, fmt.Sprintf("failed to update finding: %v", err))
 	}
 	return c.Status(fiber.StatusCreated).JSON(proposal)
 }
@@ -1795,7 +1810,7 @@ func (h *Handlers) ListSecurityPatchProposals(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get finding: %v", err))
 	}
 	scan, err := h.fetchRepositoryScan(c.Context(), namespace, finding.RepositoryScan)
 	if err != nil {
@@ -1806,7 +1821,7 @@ func (h *Handlers) ListSecurityPatchProposals(c fiber.Ctx) error {
 	}
 	proposals, err := h.securityStore.ListPatchProposals(c.Context(), namespace, finding.ID)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list patch proposals: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list patch proposals: %v", err))
 	}
 	return c.JSON(fiber.Map{apiFieldItems: proposals})
 }
@@ -1990,11 +2005,11 @@ func (h *Handlers) CreateSecurityPullRequest(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "finding not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get finding: %v", err))
 	}
 	finding, err = h.canonicalSecurityFinding(c.Context(), namespace, finding)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to resolve canonical finding: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to resolve canonical finding: %v", err))
 	}
 	scan, err := h.fetchRepositoryScan(c.Context(), namespace, finding.RepositoryScan)
 	if err != nil {
@@ -2006,7 +2021,7 @@ func (h *Handlers) CreateSecurityPullRequest(c fiber.Ctx) error {
 
 	proposals, err := h.securityStore.ListPatchProposals(c.Context(), namespace, finding.ID)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list patch proposals: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list patch proposals: %v", err))
 	}
 	currentProposalID := strings.TrimSpace(finding.PatchProposalID)
 	if currentProposalID == "" {

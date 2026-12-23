@@ -46,6 +46,7 @@ type memoryArtifacts struct {
 	healthy       atomic.Bool
 	hold          func(ctx context.Context)
 	panicDescribe atomic.Bool
+	describes     atomic.Int32
 	panicHealth   atomic.Bool
 	panics        atomic.Int32
 	healthErr     atomic.Pointer[error]
@@ -78,6 +79,7 @@ func (p *memoryArtifacts) HealthCheck(context.Context) error {
 }
 
 func (p *memoryArtifacts) Describe(context.Context) (storagev1.ProviderInfo, error) {
+	p.describes.Add(1)
 	if p.panicDescribe.Load() {
 		p.panics.Add(1)
 		panic("describe bug")
@@ -392,6 +394,41 @@ func TestServeRoundTripsArtifacts(t *testing.T) {
 	require.NoError(t, client.DeleteArtifacts(ctx, owner))
 	_, _, err = client.GetArtifact(ctx, storagev1.ArtifactKey{Owner: owner, Filename: "report.txt"})
 	require.ErrorIs(t, err, storagev1.ErrNotFound)
+}
+
+func TestServeDescribesBeforeEveryReadUnlessGivenADescriptionAge(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		maxAge         time.Duration
+		describesReads bool
+	}{
+		{name: "default", describesReads: true},
+		{name: "description age", maxAge: time.Hour},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			provider := newMemoryArtifacts()
+			config := f.bearerConfig(provider)
+			config.ReadinessInterval = time.Hour
+			config.DescriptionMaxAge = tt.maxAge
+			running := start(t, f, config)
+			running.waitReady(t, true)
+			client := bind(t, running.dial(t, nil, newTokenSource("first-token")))
+			owner := storagev1.ArtifactOwner{Namespace: "tenant-a", TaskName: "task-1"}
+
+			before := provider.describes.Load()
+			for range 3 {
+				_, err := client.ListArtifacts(t.Context(), owner)
+				require.NoError(t, err)
+			}
+			described := provider.describes.Load() - before
+			if tt.describesReads {
+				require.GreaterOrEqual(t, described, int32(3), "every read describes the provider")
+			} else {
+				require.Zero(t, described, "reads reuse the description the adapter refreshes")
+			}
+		})
+	}
 }
 
 func TestServeRotatesBearerTokens(t *testing.T) {
@@ -775,21 +812,56 @@ func TestServeValidatesItsConfiguration(t *testing.T) {
 	f := newFixture(t)
 	provider := newMemoryArtifacts()
 	emptyDir := t.TempDir()
-	for name, edit := range map[string]func(*adapterkit.Config){
-		"no provider":               func(c *adapterkit.Config) { c.Artifacts = nil },
-		"no certificate":            func(c *adapterkit.Config) { c.CertFile = "" },
-		"no client authentication":  func(c *adapterkit.Config) { c.BearerTokenDir = "" },
-		"mTLS without allowed name": func(c *adapterkit.Config) { c.BearerTokenDir, c.ClientCAFile = "", f.caFile },
-		"allowed names without CA":  func(c *adapterkit.Config) { c.AllowedClientDNSNames = []string{"orka"} },
-		"invalid certificate":       func(c *adapterkit.Config) { c.KeyFile = f.caFile },
-		"no tokens":                 func(c *adapterkit.Config) { c.BearerTokenDir = emptyDir },
-		"missing CA bundle": func(c *adapterkit.Config) {
+	t.Cleanup(adapterkit.SetKubernetesAPI("https://127.0.0.1:1", filepath.Join(emptyDir, "ca.crt"), filepath.Join(emptyDir, "token")))
+	serviceAccountTokens := func(c *adapterkit.Config, edit func(*adapterkit.ServiceAccountTokens)) {
+		c.BearerTokenDir = ""
+		c.ServiceAccountTokens = &adapterkit.ServiceAccountTokens{Audiences: []string{serverName}, AllowedServiceAccounts: []string{controllerAccount}}
+		edit(c.ServiceAccountTokens)
+	}
+	for name, tc := range map[string]struct {
+		edit   func(*adapterkit.Config)
+		inFile bool
+	}{
+		"no provider":               {edit: func(c *adapterkit.Config) { c.Artifacts = nil }},
+		"no certificate":            {edit: func(c *adapterkit.Config) { c.CertFile = "" }},
+		"no client authentication":  {edit: func(c *adapterkit.Config) { c.BearerTokenDir = "" }},
+		"mTLS without allowed name": {edit: func(c *adapterkit.Config) { c.BearerTokenDir, c.ClientCAFile = "", f.caFile }},
+		"allowed names without CA":  {edit: func(c *adapterkit.Config) { c.AllowedClientDNSNames = []string{"orka"} }},
+		"invalid certificate":       {edit: func(c *adapterkit.Config) { c.KeyFile = f.caFile }, inFile: true},
+		"no tokens":                 {edit: func(c *adapterkit.Config) { c.BearerTokenDir = emptyDir }, inFile: true},
+		"missing CA bundle": {edit: func(c *adapterkit.Config) {
 			c.ClientCAFile, c.AllowedClientURIs = filepath.Join(emptyDir, "missing"), []string{f.clientURI}
-		},
+		}, inFile: true},
+		"bearer and ServiceAccount tokens": {edit: func(c *adapterkit.Config) {
+			c.ServiceAccountTokens = &adapterkit.ServiceAccountTokens{Audiences: []string{serverName}, AllowedServiceAccounts: []string{controllerAccount}}
+		}},
+		"ServiceAccount tokens without audience": {edit: func(c *adapterkit.Config) {
+			serviceAccountTokens(c, func(s *adapterkit.ServiceAccountTokens) { s.Audiences = nil })
+		}},
+		"ServiceAccount tokens without allowed ServiceAccount": {edit: func(c *adapterkit.Config) {
+			serviceAccountTokens(c, func(s *adapterkit.ServiceAccountTokens) { s.AllowedServiceAccounts = nil })
+		}},
+		"an allowed ServiceAccount that is not a username": {edit: func(c *adapterkit.Config) {
+			serviceAccountTokens(c, func(s *adapterkit.ServiceAccountTokens) {
+				s.AllowedServiceAccounts = []string{"orka-controller-manager"}
+			})
+		}},
+		"a ServiceAccount token cache TTL over its bound": {edit: func(c *adapterkit.Config) {
+			serviceAccountTokens(c, func(s *adapterkit.ServiceAccountTokens) { s.CacheTTL = time.Hour })
+		}},
+		"no Kubernetes API credentials": {edit: func(c *adapterkit.Config) {
+			serviceAccountTokens(c, func(*adapterkit.ServiceAccountTokens) {})
+		}, inFile: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			config := f.bearerConfig(provider)
-			edit(&config)
+			tc.edit(&config)
+			validateErr := config.Validate()
+			if tc.inFile {
+				require.NoError(t, validateErr, "Validate reads no file")
+			} else {
+				require.Error(t, validateErr)
+			}
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			require.NoError(t, err)
 			config.Listener, config.ProbeAddress = listener, "127.0.0.1:0"
@@ -799,6 +871,9 @@ func TestServeValidatesItsConfiguration(t *testing.T) {
 			case err := <-done:
 				require.Error(t, err)
 				require.NotContains(t, err.Error(), "first-token")
+				if !tc.inFile {
+					require.Equal(t, validateErr.Error(), err.Error(), "Serve refuses the configuration as Validate does")
+				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("Serve started with an invalid configuration")
 			}
@@ -806,6 +881,37 @@ func TestServeValidatesItsConfiguration(t *testing.T) {
 			require.Error(t, err, "Serve closes the listener it was given")
 		})
 	}
+}
+
+func TestValidateChecksOnlyTheConfiguration(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	serviceAccounts := &adapterkit.ServiceAccountTokens{Audiences: []string{serverName}, AllowedServiceAccounts: []string{controllerAccount}}
+	base := adapterkit.Config{Artifacts: newMemoryArtifacts(), CertFile: missing, KeyFile: missing}
+	for name, edit := range map[string]func(*adapterkit.Config){
+		"bearer tokens":         func(c *adapterkit.Config) { c.BearerTokenDir = missing },
+		"ServiceAccount tokens": func(c *adapterkit.Config) { c.ServiceAccountTokens = serviceAccounts },
+		"mTLS": func(c *adapterkit.Config) {
+			c.ClientCAFile, c.AllowedClientURIs = missing, []string{"spiffe://orka.test/sa"}
+		},
+		"mTLS and bearer tokens": func(c *adapterkit.Config) {
+			c.ClientCAFile, c.AllowedClientDNSNames, c.BearerTokenDir = missing, []string{"orka"}, missing
+		},
+		"mTLS and ServiceAccount tokens": func(c *adapterkit.Config) {
+			c.ClientCAFile, c.AllowedClientDNSNames, c.ServiceAccountTokens = missing, []string{"orka"}, serviceAccounts
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := base
+			edit(&config)
+			require.NoError(t, config.Validate())
+		})
+	}
+	require.Zero(t, serviceAccounts.CacheTTL, "Validate leaves the caller's configuration unchanged")
+
+	err := adapterkit.Config{}.Validate()
+	require.ErrorContains(t, err, "provider is required")
+	require.ErrorContains(t, err, "serving certificate and key are required")
+	require.ErrorContains(t, err, "client authentication is required")
 }
 
 func TestServeSurvivesProviderPanicsInReadinessChecks(t *testing.T) {

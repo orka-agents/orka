@@ -99,6 +99,12 @@ type AgentExecutionSnapshotLifecycleStore interface {
 	DeleteAgentExecutionSnapshot(ctx context.Context, key AgentExecutionSnapshotKey) error
 }
 
+const (
+	MaxNativeSessionBundleBytes = 64 << 20
+	nativeSessionEnvelopeBytes  = 2 << 20
+	MaxSealedNativeSessionBytes = (MaxNativeSessionBundleBytes+2)/3*4 + nativeSessionEnvelopeBytes
+)
+
 type SealedNativeSession struct {
 	Namespace                string
 	SessionName              string

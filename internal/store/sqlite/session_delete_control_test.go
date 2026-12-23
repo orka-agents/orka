@@ -47,24 +47,28 @@ func TestDeleteSessionRejectsActiveMutationLease(t *testing.T) {
 	t.Parallel()
 	s, control, fence := seedSessionForDurableDeleteTest(t, "", "")
 	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
-	leased, err := s.AcquireSessionMutationLease(context.Background(), store.AcquireSessionMutationLeaseRequest{
-		Namespace:               control.Namespace,
-		SessionName:             control.SessionName,
-		SessionUID:              control.SessionUID,
-		Fence:                   fence,
-		ExpectedVersion:         control.Version,
-		ExpectedLeaseGeneration: control.LeaseGeneration,
-		TaskUID:                 "task-lease",
-		Attempt:                 1,
-		PromptID:                "prompt-lease",
-		RequestDigest:           controlTestDigest("session-delete-lease"),
-		AcquiredAt:              now,
-	})
-	if err != nil {
-		t.Fatalf("AcquireSessionMutationLease() error = %v", err)
+	ctx := context.Background()
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE session_controls
+		 SET lease_generation = ?, lease_task_uid = 'task-lease', lease_attempt = 1, lease_prompt_id = 'prompt-lease',
+		     lease_request_digest = ?, lease_acquired_at = ?, controller_epoch_name = ?, controller_epoch = ?,
+		     version = version + 1, updated_at = ?
+		 WHERE namespace = ? AND session_name = ? AND session_uid = ? AND version = ?
+		   AND lease_generation = ? AND availability = 'Available' AND lease_task_uid = ''`,
+		control.LeaseGeneration+1, controlTestDigest("session-delete-lease"), now, fence.Name, fence.Epoch, now,
+		control.Namespace, control.SessionName, control.SessionUID, control.Version, control.LeaseGeneration,
+	); err != nil {
+		t.Fatalf("acquire session mutation lease row: %v", err)
 	}
-	if leased.Lease == nil {
-		t.Fatal("AcquireSessionMutationLease() did not persist a lease")
+	var leaseTaskUID string
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT lease_task_uid FROM session_controls WHERE namespace = ? AND session_name = ?`,
+		control.Namespace, control.SessionName,
+	).Scan(&leaseTaskUID); err != nil {
+		t.Fatalf("read session mutation lease row: %v", err)
+	}
+	if leaseTaskUID != "task-lease" {
+		t.Fatal("session mutation lease row did not persist a lease")
 	}
 
 	if err := s.DeleteSession(context.Background(), control.Namespace, control.SessionName, time.Now().UTC()); !errors.Is(err, store.ErrConflict) {
@@ -101,8 +105,15 @@ func TestDeleteSessionReclaimsSettledDurableTurnState(t *testing.T) {
 	if _, err := s.GetSession(ctx, control.Namespace, control.SessionName); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("GetSession() error = %v, want ErrNotFound", err)
 	}
-	if _, err := s.GetSessionControl(ctx, control.Namespace, control.SessionName); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("GetSessionControl() error = %v, want ErrNotFound", err)
+	var controls int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM session_controls WHERE namespace = ? AND session_name = ?`,
+		control.Namespace, control.SessionName,
+	).Scan(&controls); err != nil {
+		t.Fatalf("count session control rows: %v", err)
+	}
+	if controls != 0 {
+		t.Fatalf("session control rows = %d, want 0", controls)
 	}
 	turnID, err := (store.SessionTurnKey{
 		SessionUID: control.SessionUID, LeaseGeneration: 1, TaskUID: "task-1", Attempt: 1, PromptID: "prompt-1",
@@ -127,17 +138,30 @@ func seedSessionForDurableDeleteTest(
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC)
-	fence := seedControlEpoch(t, s)
+	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 1, HolderID: "controller-a"}
+	mirrorTestFence(t, s, fence)
 	createControlTranscriptSession(t, s, "ns-delete", "session-delete", now)
-	control, err := s.CreateSessionControl(ctx, &store.SessionControl{
-		Namespace:     "ns-delete",
-		SessionName:   "session-delete",
-		SessionUID:    "session-delete-uid",
-		RequestDigest: controlTestDigest("session-delete-control"),
-		CreatedAt:     now,
-	}, fence)
+	control := &store.SessionControl{
+		Namespace:           "ns-delete",
+		SessionName:         "session-delete",
+		SessionUID:          "session-delete-uid",
+		RequestDigest:       controlTestDigest("session-delete-control"),
+		Availability:        store.SessionAvailable,
+		ControllerEpochName: fence.Name,
+		ControllerEpoch:     fence.Epoch,
+		Version:             1,
+		CreatedAt:           now,
+		UpdatedAt:           now,
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO session_controls(
+		namespace, session_name, session_uid, request_digest, availability,
+		controller_epoch_name, controller_epoch, version, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		control.Namespace, control.SessionName, control.SessionUID, control.RequestDigest, control.Availability,
+		control.ControllerEpochName, control.ControllerEpoch, control.Version, control.CreatedAt, control.UpdatedAt,
+	)
 	if err != nil {
-		t.Fatalf("CreateSessionControl() error = %v", err)
+		t.Fatalf("insert session control: %v", err)
 	}
 	if turnState == "" {
 		return s, control, fence

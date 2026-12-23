@@ -60,10 +60,6 @@ func promptContentToACP(blocks []harnessv2.ContentBlock) ([]acp.ContentBlock, er
 	return result, nil
 }
 
-func mapACPUpdate(notification *acp.SessionNotification) (*harnessv2.UpdateEvent, string, bool, error) {
-	return mapACPUpdateWithOptions(notification, acpUpdateOptions{})
-}
-
 type acpUpdateOptions struct {
 	live          bool
 	rawInputs     map[string]string
@@ -192,7 +188,7 @@ func workspaceRelativeDiffPath(workspaceRoot, value string) (string, bool) {
 }
 
 //nolint:gocyclo // One switch maps every ACP session update kind.
-func mapACPUpdateWithOptions(notification *acp.SessionNotification, options acpUpdateOptions) (*harnessv2.UpdateEvent, string, bool, error) {
+func mapACPUpdate(notification *acp.SessionNotification, options acpUpdateOptions) (*harnessv2.UpdateEvent, string, bool, error) {
 	if notification == nil {
 		return nil, "", false, nil
 	}

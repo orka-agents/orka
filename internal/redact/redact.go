@@ -39,23 +39,33 @@ func SensitiveText(s string) string {
 	}
 	s = pemPrivateKeyRe.ReplaceAllString(s, redactedValue)
 	s = pemPrivateHeadRe.ReplaceAllString(s, redactedValue)
-	s = authorizationQuotedHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
-	s = authorizationHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
-	s = txnTokenHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
-	s = cookieHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
-	s = sensitiveAssignmentRe.ReplaceAllStringFunc(s, func(match string) string {
-		parts := sensitiveAssignmentRe.FindStringSubmatch(match)
-		replacement := redactedValue
-		if quote := parts[5][:1]; quote == "\"" || quote == "'" {
-			replacement = quote + replacement + quote
-		}
-		return parts[1] + parts[2] + parts[3] + parts[4] + replacement
-	})
+	if strings.ContainsAny(s, ":=") {
+		s = authorizationQuotedHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
+		s = authorizationHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
+		s = txnTokenHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
+		s = cookieHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
+		s = sensitiveAssignmentRe.ReplaceAllStringFunc(s, func(match string) string {
+			parts := sensitiveAssignmentRe.FindStringSubmatch(match)
+			replacement := redactedValue
+			if quote := parts[5][:1]; quote == "\"" || quote == "'" {
+				replacement = quote + replacement + quote
+			}
+			return parts[1] + parts[2] + parts[3] + parts[4] + replacement
+		})
+	}
 	s = naturalLanguageSecretRe.ReplaceAllString(s, `${1}`+redactedValue)
-	s = urlCredentialRe.ReplaceAllString(s, `${1}`+redactedValue+`@`)
-	s = signedURLQueryRe.ReplaceAllString(s, `${1}`+redactedValue)
-	s = webhookURLPathRe.ReplaceAllString(s, `${1}${2}${3}`+redactedValue)
-	s = azureConnectionKeyRe.ReplaceAllString(s, `${1}`+redactedValue)
+	if strings.Contains(s, "@") {
+		s = urlCredentialRe.ReplaceAllString(s, `${1}`+redactedValue+`@`)
+	}
+	if strings.Contains(s, "=") {
+		s = signedURLQueryRe.ReplaceAllString(s, `${1}`+redactedValue)
+	}
+	if strings.Contains(s, "/") {
+		s = webhookURLPathRe.ReplaceAllString(s, `${1}${2}${3}`+redactedValue)
+	}
+	if strings.Contains(s, "=") {
+		s = azureConnectionKeyRe.ReplaceAllString(s, `${1}`+redactedValue)
+	}
 	s = wellKnownTokenRe.ReplaceAllString(s, redactedValue)
 	s = jwtRe.ReplaceAllString(s, redactedValue)
 	return s

@@ -50,6 +50,7 @@ Available Commands:
   status        Show system overview (health, tasks, agents)
   substrate     Inspect and manage substrate resources
   task          Manage tasks
+  teammate      Talk to and control your Teammates
   tool          Manage tools
   usage         Inspect recorded model usage and verified PR outcomes
   version       Print the CLI version
@@ -5863,6 +5864,221 @@ Usage:
 Flags:
   -h, --help             help for wait
       --timeout string   Maximum time to wait (e.g. 5m)
+
+Global Flags:
+      --kubeconfig string       Path to kubeconfig file
+  -n, --namespace string        Kubernetes namespace, or set ORKA_NAMESPACE (default: from config, else the namespace the Orka server watches)
+  -s, --server string           Orka server URL, or set ORKA_SERVER (default: the Orka Service reached through kubeconfig, else "http://localhost:8080")
+  -t, --token string            Bearer token for authentication (prefer --token-file or ORKA_TOKEN, which keep it out of process arguments)
+      --token-file string       Path to file containing the bearer token (use - for stdin)
+      --txn-token string        Transaction token to send via Txn-Token header
+      --txn-token-file string   Path to file containing a Transaction token (use - for stdin)
+```
+
+## `orka teammate`
+
+```text
+Talk to and control your Teammates
+
+Usage:
+  orka teammate [command]
+
+Available Commands:
+  messages      Read your private conversation with a Teammate
+  resume        Let a suspended Teammate accept new work
+  send          Send a private message, read from stdin, to your Teammate
+  status        Show a Teammate's status without its messages
+  suspend       Ask a Teammate to stop working
+  wiki-proposal Preview or release one private reply as a wiki proposal
+
+Flags:
+  -h, --help   help for teammate
+
+Global Flags:
+      --kubeconfig string       Path to kubeconfig file
+  -n, --namespace string        Kubernetes namespace, or set ORKA_NAMESPACE (default: from config, else the namespace the Orka server watches)
+  -s, --server string           Orka server URL, or set ORKA_SERVER (default: the Orka Service reached through kubeconfig, else "http://localhost:8080")
+  -t, --token string            Bearer token for authentication (prefer --token-file or ORKA_TOKEN, which keep it out of process arguments)
+      --token-file string       Path to file containing the bearer token (use - for stdin)
+      --txn-token string        Transaction token to send via Txn-Token header
+      --txn-token-file string   Path to file containing a Transaction token (use - for stdin)
+
+Use "orka teammate [command] --help" for more information about a command.
+```
+
+## `orka teammate messages`
+
+```text
+Read the retained messages of a Teammate you own, oldest first. A reply has the
+same entry ID as the message it answers.
+
+Without --all the command prints one page and names the cursor for the next one.
+
+Usage:
+  orka teammate messages <name> [flags]
+
+Examples:
+  orka teammate messages installation --all
+  orka teammate messages installation --after <id>
+
+Flags:
+      --after string    Show messages after this cursor (default: start at the oldest retained message)
+      --all             Read every page
+  -h, --help            help for messages
+      --limit int       Maximum number of messages per page (default: chosen by the server)
+  -o, --output string   Output format: table, json, yaml (default "table")
+      --uid string      Require the Teammate to have this UID (default: its current UID)
+
+Global Flags:
+      --kubeconfig string       Path to kubeconfig file
+  -n, --namespace string        Kubernetes namespace, or set ORKA_NAMESPACE (default: from config, else the namespace the Orka server watches)
+  -s, --server string           Orka server URL, or set ORKA_SERVER (default: the Orka Service reached through kubeconfig, else "http://localhost:8080")
+  -t, --token string            Bearer token for authentication (prefer --token-file or ORKA_TOKEN, which keep it out of process arguments)
+      --token-file string       Path to file containing the bearer token (use - for stdin)
+      --txn-token string        Transaction token to send via Txn-Token header
+      --txn-token-file string   Path to file containing a Transaction token (use - for stdin)
+```
+
+## `orka teammate resume`
+
+```text
+Let a suspended Teammate accept new work. Cancelled messages and missed
+schedules are not replayed; send a message again if you still need an answer.
+
+The command returns when the request is recorded.
+
+Usage:
+  orka teammate resume <name> [flags]
+
+Flags:
+  -h, --help         help for resume
+      --uid string   Require the Teammate to have this UID (default: its current UID)
+
+Global Flags:
+      --kubeconfig string       Path to kubeconfig file
+  -n, --namespace string        Kubernetes namespace, or set ORKA_NAMESPACE (default: from config, else the namespace the Orka server watches)
+  -s, --server string           Orka server URL, or set ORKA_SERVER (default: the Orka Service reached through kubeconfig, else "http://localhost:8080")
+  -t, --token string            Bearer token for authentication (prefer --token-file or ORKA_TOKEN, which keep it out of process arguments)
+      --token-file string       Path to file containing the bearer token (use - for stdin)
+      --txn-token string        Transaction token to send via Txn-Token header
+      --txn-token-file string   Path to file containing a Transaction token (use - for stdin)
+```
+
+## `orka teammate send`
+
+```text
+Send one message to a Teammate you own. The message is read from stdin, so it
+stays out of process arguments. One trailing line break is removed; everything
+else is sent as written, up to 128 KiB.
+
+The command prints a receipt, not the answer. Read the answer with
+"orka teammate messages".
+
+If the outcome is unknown, for example because the connection dropped, the error
+names the --uid and --idempotency-key to use. Send the same message again with
+both, and the Teammate receives it once.
+
+Usage:
+  orka teammate send <name> [flags]
+
+Examples:
+  orka teammate send installation < question.txt
+  orka teammate send installation
+
+Flags:
+  -h, --help                     help for send
+      --idempotency-key string   Key of an earlier attempt to retry with the same message (requires --uid; default: a new key)
+  -o, --output string            Output format: table, json, yaml (default "table")
+      --uid string               Require the Teammate to have this UID (default: its current UID)
+
+Global Flags:
+      --kubeconfig string       Path to kubeconfig file
+  -n, --namespace string        Kubernetes namespace, or set ORKA_NAMESPACE (default: from config, else the namespace the Orka server watches)
+  -s, --server string           Orka server URL, or set ORKA_SERVER (default: the Orka Service reached through kubeconfig, else "http://localhost:8080")
+  -t, --token string            Bearer token for authentication (prefer --token-file or ORKA_TOKEN, which keep it out of process arguments)
+      --token-file string       Path to file containing the bearer token (use - for stdin)
+      --txn-token string        Transaction token to send via Txn-Token header
+      --txn-token-file string   Path to file containing a Transaction token (use - for stdin)
+```
+
+## `orka teammate status`
+
+```text
+Show a Teammate's status without its messages
+
+Usage:
+  orka teammate status <name> [flags]
+
+Flags:
+  -h, --help            help for status
+  -o, --output string   Output format: table, json, yaml (default "table")
+
+Global Flags:
+      --kubeconfig string       Path to kubeconfig file
+  -n, --namespace string        Kubernetes namespace, or set ORKA_NAMESPACE (default: from config, else the namespace the Orka server watches)
+  -s, --server string           Orka server URL, or set ORKA_SERVER (default: the Orka Service reached through kubeconfig, else "http://localhost:8080")
+  -t, --token string            Bearer token for authentication (prefer --token-file or ORKA_TOKEN, which keep it out of process arguments)
+      --token-file string       Path to file containing the bearer token (use - for stdin)
+      --txn-token string        Transaction token to send via Txn-Token header
+      --txn-token-file string   Path to file containing a Transaction token (use - for stdin)
+```
+
+## `orka teammate suspend`
+
+```text
+Ask a Teammate to stop working. Active work is cancelled, pending wakes are
+dropped, and waiting or new messages get a fixed suspended receipt.
+
+The command returns when the request is recorded. Suspension is complete when
+"orka teammate status" shows the Suspended condition as True.
+
+Usage:
+  orka teammate suspend <name> [flags]
+
+Flags:
+  -h, --help         help for suspend
+      --uid string   Require the Teammate to have this UID (default: its current UID)
+
+Global Flags:
+      --kubeconfig string       Path to kubeconfig file
+  -n, --namespace string        Kubernetes namespace, or set ORKA_NAMESPACE (default: from config, else the namespace the Orka server watches)
+  -s, --server string           Orka server URL, or set ORKA_SERVER (default: the Orka Service reached through kubeconfig, else "http://localhost:8080")
+  -t, --token string            Bearer token for authentication (prefer --token-file or ORKA_TOKEN, which keep it out of process arguments)
+      --token-file string       Path to file containing the bearer token (use - for stdin)
+      --txn-token string        Transaction token to send via Txn-Token header
+      --txn-token-file string   Path to file containing a Transaction token (use - for stdin)
+```
+
+## `orka teammate wiki-proposal`
+
+```text
+Turn one reply from a Teammate you own into a wiki proposal file. The reply must
+be a single JSON object with the string keys audience, page, base and text.
+
+The reply must answer a message you sent. That message must still be retained and
+belong to the same conversation epoch. Replies to scheduled and event inputs are
+refused.
+
+Without --release the command prints a private preview and the SHA256 of the
+export. Text is quoted line by line, and characters outside printable ASCII are
+shown as escapes. Pass that SHA256 to --release to write exactly those bytes to
+stdout. The release is refused if anything in the export changed.
+
+Nothing is published or signed.
+
+Usage:
+  orka teammate wiki-proposal <name> [flags]
+
+Examples:
+  orka teammate wiki-proposal installation --uid <uid> --message <id>
+  umask 077
+  orka teammate wiki-proposal installation --uid <uid> --message <id> --release <sha256> > proposal.json
+
+Flags:
+  -h, --help             help for wiki-proposal
+      --message string   ID of the reply to export (required)
+      --release string   SHA256 from the preview; writes the export to stdout
+      --uid string       UID the Teammate must have (required)
 
 Global Flags:
       --kubeconfig string       Path to kubeconfig file

@@ -88,6 +88,13 @@ APPROVAL_CONTEXT="$("$KINDCTL" kubectl config current-context)"
 mkdir -p "$OUT"
 ```
 
+HTTP Tools reach only public addresses by default. This example's simulator runs at a
+private or cluster-local address, so start the controller with the fixture-only
+`--connectors-allow-private-endpoints=i-understand-tokens-may-leave-the-cluster` and a
+plain-http localhost `--connector-callback-base-url` (for example
+`http://localhost:18080`). Use this only on a disposable local cluster; see the
+[configuration reference](../../website/docs/reference/configuration.md).
+
 The simulator can run as a local process when the controller can reach it:
 
 ```bash

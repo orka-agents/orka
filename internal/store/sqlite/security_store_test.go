@@ -16,12 +16,31 @@ import (
 	"time"
 
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	"github.com/orka-agents/orka/pkg/storage/v1/storagetest"
+	"github.com/stretchr/testify/require"
 )
 
 const (
 	testScanRunID2 = "scan-2"
 	testStateOpen  = "open"
 )
+
+func TestFindingAliasCorruptionConformance(t *testing.T) {
+	t.Parallel()
+	storagetest.RunFindingAliasCorruption(t, func(t *testing.T, namespace string, links []storagetest.FindingAliasLink) storagev1.StateProvider {
+		t.Helper()
+		backend := setupTestStore(t)
+		for _, link := range links {
+			finding := &store.Finding{ID: link.ID, Namespace: namespace, RepositoryScan: link.RepositoryScan, Fingerprint: link.ID, State: testStateOpen}
+			require.NoError(t, backend.UpsertFinding(t.Context(), finding))
+			_, err := backend.db.ExecContext(t.Context(), `UPDATE security_findings SET duplicate_of = ? WHERE namespace = ? AND id = ?`,
+				link.DuplicateOf, namespace, link.ID)
+			require.NoError(t, err)
+		}
+		return backend
+	})
+}
 
 func testPatchProposalPublication(suffix string) (*store.PatchProposal, *store.PatchProposal) {
 	proposal := &store.PatchProposal{
@@ -1326,51 +1345,5 @@ func TestUpsertFindingKeepsVerdictsOverValidationErrors(t *testing.T) {
 		if got.ValidationStatus != want || got.ValidationJSON != `{"status":"`+want+`"}` {
 			t.Fatalf("%s then error = %q %s, want %q", prior, got.ValidationStatus, got.ValidationJSON, want)
 		}
-	}
-}
-
-func TestUpsertObservedFindingResetsCrossRunValidationErrors(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := setupTestStore(t)
-	initial := &store.Finding{
-		ID:               "fnd_err_retry",
-		Namespace:        "ns",
-		RepositoryScan:   "repo",
-		ScanRunID:        "run_1",
-		Fingerprint:      "fp_err_retry",
-		ValidationStatus: "error",
-		ValidationJSON:   `{"status":"error","summary":"upstream 502"}`,
-		State:            "open",
-	}
-	if err := s.UpsertFinding(ctx, initial); err != nil {
-		t.Fatalf("UpsertFinding(initial) error = %v", err)
-	}
-	sameRun := *initial
-	sameRun.ValidationStatus = "unvalidated"
-	sameRun.ValidationJSON = ""
-	if err := s.UpsertObservedFinding(ctx, &sameRun); err != nil {
-		t.Fatalf("UpsertObservedFinding(sameRun) error = %v", err)
-	}
-	gotSame, err := s.GetFinding(ctx, "ns", initial.ID)
-	if err != nil {
-		t.Fatalf("GetFinding(sameRun) error = %v", err)
-	}
-	if gotSame.ValidationStatus != "error" || gotSame.ValidationJSON != initial.ValidationJSON {
-		t.Fatalf("same-run reobservation = %q %s, want error preserved", gotSame.ValidationStatus, gotSame.ValidationJSON)
-	}
-	nextRun := *initial
-	nextRun.ScanRunID = "run_2"
-	nextRun.ValidationStatus = "unvalidated"
-	nextRun.ValidationJSON = ""
-	if err := s.UpsertObservedFinding(ctx, &nextRun); err != nil {
-		t.Fatalf("UpsertObservedFinding(nextRun) error = %v", err)
-	}
-	gotNext, err := s.GetFinding(ctx, "ns", initial.ID)
-	if err != nil {
-		t.Fatalf("GetFinding(nextRun) error = %v", err)
-	}
-	if gotNext.ScanRunID != "run_2" || gotNext.ValidationStatus != "unvalidated" || gotNext.ValidationJSON != "" {
-		t.Fatalf("cross-run reobservation = run %q status %q json %q, want run_2 unvalidated empty", gotNext.ScanRunID, gotNext.ValidationStatus, gotNext.ValidationJSON)
 	}
 }

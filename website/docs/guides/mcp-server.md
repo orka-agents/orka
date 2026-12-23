@@ -30,6 +30,9 @@ use a separate pool of half as many wait slots (at least one), so waits never bl
 approvals, cancellations, or other requests. Excess requests and waits receive HTTP 429
 with `Retry-After`, or a busy error for a wait.
 
+For Helm installs, set `controller.mcp.enabled=true` and optionally add
+`--mcp-max-concurrent=<limit>` to `controller.extraArgs`.
+
 A request body may be at most 1 MiB, measured after any `Content-Encoding` (`gzip`,
 `deflate`, `br`, or `zstd`) is removed; a compressed body that expands past the limit
 is refused with HTTP 413 without being expanded.
@@ -72,8 +75,8 @@ kubectl -n orka-system port-forward svc/orka 8080:8080
 
 MCP clients that support [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
 can instead sign in through your OIDC provider; see [Sign in with OAuth](#sign-in-with-oauth).
-Otherwise configure the header in your client. Requests with a browser `Origin` header must match `ORKA_CORS_ALLOWED_ORIGINS`
-when that allow-list is set. With the endpoint enabled, the CORS allow-list also accepts
+Otherwise configure the header in your client. Browser clients on another origin need that origin in `ORKA_CORS_ALLOWED_ORIGINS`; the API
+allows no cross-origin requests until it is set. With the endpoint enabled, the CORS allow-list also accepts
 the `Mcp-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` request headers.
 
 ## Sign in with OAuth

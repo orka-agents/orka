@@ -24,9 +24,9 @@ func (t EventType) IsTerminal() bool {
 	switch t {
 	case EventCompleted, EventCancelled, EventFailed, EventOutcomeUnknown:
 		return true
-	default:
-		return false
+	case EventAccepted, EventUpdate, EventPermissionRequested:
 	}
+	return false
 }
 
 type EventIdentity struct {
@@ -154,6 +154,8 @@ func (e AcceptedEvent) Validate() error {
 type UpdateKind string
 
 const LiveUpdatesHeader = "X-Orka-Live-Updates"
+const PartialUsageHeader = "X-Orka-Partial-Usage"
+const TerminalUsageHeader = "X-Orka-Terminal-Usage"
 
 const (
 	UpdateAssistantMessageChunk UpdateKind = "assistant_message_chunk"
@@ -324,31 +326,44 @@ func (u PlanUpdate) Validate() error {
 	return nil
 }
 
+const usageScopeAttempt = "attempt"
+
 type UsageUpdate struct {
 	InputTokens           uint64  `json:"inputTokens,omitempty"`
 	OutputTokens          uint64  `json:"outputTokens,omitempty"`
+	MissingInputTokens    bool    `json:"missingInputTokens,omitempty"`
+	MissingOutputTokens   bool    `json:"missingOutputTokens,omitempty"`
 	CachedInputTokens     *uint64 `json:"cachedInputTokens,omitempty"`
 	CacheWriteInputTokens *uint64 `json:"cacheWriteInputTokens,omitempty"`
 	Scope                 string  `json:"scope,omitempty"`
 	Reported              bool    `json:"reported,omitempty"`
+	ProviderReported      bool    `json:"providerReported,omitempty"`
 	Complete              bool    `json:"complete,omitempty"`
 	ContextWindowUsed     *uint64 `json:"contextWindowUsed,omitempty"`
 	ContextWindowSize     *uint64 `json:"contextWindowSize,omitempty"`
 }
 
 func (u UsageUpdate) Validate() error {
-	if u.Scope != "" && u.Scope != "attempt" && u.Scope != "session" {
+	if u.ProviderReported && (!u.Reported || u.Scope != usageScopeAttempt || u.MissingInputTokens || u.MissingOutputTokens || u.ContextWindowUsed != nil) {
+		return fmt.Errorf("provider usage must report attempt input and output counts")
+	}
+	if u.Scope != "" && u.Scope != usageScopeAttempt && u.Scope != "session" {
 		return fmt.Errorf("unsupported usage scope")
 	}
-	remainingInput := u.InputTokens
-	for _, cached := range []*uint64{u.CachedInputTokens, u.CacheWriteInputTokens} {
-		if cached == nil {
-			continue
+	if (u.MissingInputTokens && u.InputTokens != 0) || (u.MissingOutputTokens && u.OutputTokens != 0) {
+		return fmt.Errorf("missing token counts must not have a value")
+	}
+	if !u.MissingInputTokens {
+		remainingInput := u.InputTokens
+		for _, cached := range []*uint64{u.CachedInputTokens, u.CacheWriteInputTokens} {
+			if cached == nil {
+				continue
+			}
+			if *cached > remainingInput {
+				return fmt.Errorf("cache token counts must not exceed input tokens")
+			}
+			remainingInput -= *cached
 		}
-		if *cached > remainingInput {
-			return fmt.Errorf("cache token counts must not exceed input tokens")
-		}
-		remainingInput -= *cached
 	}
 	if (u.ContextWindowUsed == nil) != (u.ContextWindowSize == nil) {
 		return fmt.Errorf("context window usage requires both used and size")
@@ -525,13 +540,17 @@ func (e CompletedEvent) Validate() error {
 type CancelledEvent struct {
 	StopReason ACPStopReason `json:"stopReason"`
 	Reason     string        `json:"reason,omitempty"`
+	Usage      *UsageUpdate  `json:"usage,omitempty"`
 }
 
 func (e CancelledEvent) Validate() error {
 	if e.StopReason != ACPStopReasonCancelled {
 		return fmt.Errorf("cancelled event requires cancelled stop reason, got %q", e.StopReason)
 	}
-	return validateBoundedString("cancellation reason", e.Reason, false, MaxDiagnosticBytes)
+	if err := validateBoundedString("cancellation reason", e.Reason, false, MaxDiagnosticBytes); err != nil {
+		return err
+	}
+	return validateFailureUsage(e.Usage)
 }
 
 type FailedEvent struct {
@@ -539,6 +558,7 @@ type FailedEvent struct {
 	Code       string        `json:"code"`
 	Message    string        `json:"message"`
 	Retryable  bool          `json:"retryable"`
+	Usage      *UsageUpdate  `json:"usage,omitempty"`
 }
 
 func (e FailedEvent) Validate() error {
@@ -554,7 +574,23 @@ func (e FailedEvent) Validate() error {
 	if e.Retryable {
 		return fmt.Errorf("accepted prompt failure must not advertise automatic replay")
 	}
-	return nil
+	return validateFailureUsage(e.Usage)
+}
+
+func validateFailureUsage(usage *UsageUpdate) error {
+	if usage == nil {
+		return nil
+	}
+	if !usage.Reported || usage.Scope != usageScopeAttempt || usage.ContextWindowUsed != nil || usage.ContextWindowSize != nil {
+		return fmt.Errorf("failure usage must report attempt token counts")
+	}
+	if usage.Complete {
+		return fmt.Errorf("failed or cancelled usage cannot establish complete coverage")
+	}
+	if usage.MissingInputTokens && usage.MissingOutputTokens && usage.CachedInputTokens == nil && usage.CacheWriteInputTokens == nil {
+		return fmt.Errorf("failure usage has no token counts")
+	}
+	return usage.Validate()
 }
 
 type OutcomeUnknownEvent struct {
@@ -670,6 +706,8 @@ func (e Event) terminalPayloadJSON() ([]byte, error) {
 		value = e.Failed
 	case EventOutcomeUnknown:
 		value = e.OutcomeUnknown
+	case EventAccepted, EventUpdate, EventPermissionRequested:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("event type %q is not terminal", e.Type)
 	}

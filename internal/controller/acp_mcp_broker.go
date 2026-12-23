@@ -49,6 +49,8 @@ type ACPMCPAuthenticatedTask struct {
 	AgentUID     string
 	SessionName  string
 	Deadline     time.Time
+	ProviderKind string `json:"-"`
+	TeammateTurn bool   `json:"-"`
 }
 
 type acpMCPAuthenticatedTaskContextKey struct{}
@@ -70,17 +72,22 @@ type ACPMCPBrokerCredentials struct {
 	ExpectedMCPConfiguration *harnessv2.MCPPolicyConfiguration
 	ControllerFence          store.ControllerEpochFence
 	Task                     ACPMCPAuthenticatedTask
+	TaskPhase                corev1alpha1.TaskPhase
 }
 
 type ACPMCPBrokerCredentialResolver interface {
+	PreAuthenticateACPMCPBroker(ctx context.Context, poolNamespace, poolUID, authorizationHeader string) error
 	ResolveACPMCPBrokerCredentials(context.Context, harnessv2.MCPBrokerCallRequest) (ACPMCPBrokerCredentials, error)
 }
 
-type ACPMCPBrokerPreAuthenticator interface {
-	PreAuthenticateACPMCPBroker(ctx context.Context, poolNamespace, poolUID, authorizationHeader string) error
-}
-
 type ACPMCPBrokerCredentialResolverFunc func(context.Context, harnessv2.MCPBrokerCallRequest) (ACPMCPBrokerCredentials, error)
+
+func (f ACPMCPBrokerCredentialResolverFunc) PreAuthenticateACPMCPBroker(_ context.Context, poolNamespace, poolUID, _ string) error {
+	if strings.TrimSpace(poolNamespace) == "" || strings.TrimSpace(poolUID) == "" {
+		return fmt.Errorf("MCP broker pool identity headers are required")
+	}
+	return nil
+}
 
 func (f ACPMCPBrokerCredentialResolverFunc) ResolveACPMCPBrokerCredentials(ctx context.Context, request harnessv2.MCPBrokerCallRequest) (ACPMCPBrokerCredentials, error) {
 	return f(ctx, request)
@@ -98,6 +105,9 @@ func (f ACPMCPPromptAuthorizerFunc) AuthorizeACPMCPPrompt(ctx context.Context, r
 
 type ACPMCPToolExecutor interface {
 	ExecuteACPMCPTool(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error)
+	ValidateACPMCPTool(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) error
+	ConnectionDigest(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (string, error)
+	prepareACPMCPTool(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (acpMCPPreparedToolCall, error)
 }
 
 type acpMCPPreparedToolCall func(context.Context) (json.RawMessage, error)
@@ -106,6 +116,18 @@ type ACPMCPToolExecutorFunc func(context.Context, harnessv2.MCPBrokerCallRequest
 
 func (f ACPMCPToolExecutorFunc) ExecuteACPMCPTool(ctx context.Context, request harnessv2.MCPBrokerCallRequest, descriptor harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
 	return f(ctx, request, descriptor)
+}
+
+func (f ACPMCPToolExecutorFunc) ValidateACPMCPTool(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) error {
+	return nil
+}
+
+func (f ACPMCPToolExecutorFunc) ConnectionDigest(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (string, error) {
+	return "", nil
+}
+
+func (f ACPMCPToolExecutorFunc) prepareACPMCPTool(_ context.Context, request harnessv2.MCPBrokerCallRequest, descriptor harnessv2.MCPToolDescriptor) (acpMCPPreparedToolCall, error) {
+	return func(ctx context.Context) (json.RawMessage, error) { return f(ctx, request, descriptor) }, nil
 }
 
 type RegistryACPMCPToolExecutor struct {
@@ -125,10 +147,6 @@ type RegistryACPMCPToolExecutor struct {
 	TransactionCredentialReadScopes  []string
 	AgentExecutionSnapshots          store.AgentExecutionSnapshotStore
 	Connections                      outboundaccess.ConnectionCredentialSource
-}
-
-type acpMCPConnectionDigester interface {
-	ConnectionDigest(ctx context.Context, request harnessv2.MCPBrokerCallRequest, descriptor harnessv2.MCPToolDescriptor) (string, error)
 }
 
 func (e RegistryACPMCPToolExecutor) ConnectionDigest(ctx context.Context, request harnessv2.MCPBrokerCallRequest, descriptor harnessv2.MCPToolDescriptor) (string, error) {
@@ -579,6 +597,9 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 			if toolContext != nil {
 				copy := *toolContext
 				copy.Namespace = request.Namespace
+				if authenticated, ok := ACPMCPAuthenticatedTaskFromContext(ctx); ok {
+					copy.RuntimeProviderKind = authenticated.ProviderKind
+				}
 				copy.TaskUID = string(request.Metadata.TaskUID)
 				copy.ToolCallID = request.Call.CallID
 				copy.OperationID = string(request.Metadata.OperationID)
@@ -664,9 +685,14 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 			execCtx := workerexecutor.WithToolCallID(callCtx, request.Call.CallID)
 			execCtx = workerexecutor.WithToolIdempotencyKey(execCtx, string(request.Metadata.OperationID))
 			execCtx = workerexecutor.WithAgentUID(execCtx, authenticated.AgentUID)
+			if readyErr := e.liveCustomToolReady(callCtx, tool); readyErr != nil {
+				return "", customToolNoEffectError(readyErr)
+			}
 			result, err := executor.Execute(execCtx, tool, request.Call.Arguments)
 			return result, customToolNoEffectError(err)
 		}
+	case harnessv2.MCPToolSourceProviderNative:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("MCP tool %q is not broker-executable", descriptor.Name)
 	}
@@ -674,6 +700,17 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 		result, err := execute(callCtx)
 		return acpMCPToolExecutionResult(callCtx, descriptor, result, err)
 	}, nil
+}
+
+func (e RegistryACPMCPToolExecutor) liveCustomToolReady(ctx context.Context, prepared *corev1alpha1.Tool) error {
+	live := &corev1alpha1.Tool{}
+	if err := e.Reader.Get(ctx, client.ObjectKeyFromObject(prepared), live); err != nil {
+		return fmt.Errorf("re-read custom MCP tool %q: %w", prepared.Name, err)
+	}
+	if live.UID != prepared.UID || live.Generation != prepared.Generation || live.DeletionTimestamp != nil {
+		return fmt.Errorf("custom MCP tool %q changed after prompt authorization", prepared.Name)
+	}
+	return workerexecutor.CheckToolReady(live)
 }
 
 func customToolNoEffectError(err error) error {
@@ -791,6 +828,9 @@ type ACPMCPBrokerDependencies struct {
 	SubstrateMCPRouter      *workerexecutor.SubstrateMCPRouter
 	Connections             outboundaccess.ConnectionCredentialSource
 	ValidationRefusals      tools.RepositoryValidationBindingStore
+	TeammateInbox           TeammateBrokerInbox
+	TeammateMonitors        TeammateBrokerMonitorReader
+	TeammateAccess          TeammateBrokerAccessReviewer
 
 	EnforceTransactionCredentialAuth bool
 	TransactionCredentialReadScopes  []string
@@ -834,6 +874,16 @@ func NewProductionACPMCPBroker(dependencies ACPMCPBrokerDependencies) (*ACPMCPBr
 		ApprovalEvents: dependencies.ExecutionEvents, ApprovalSecrets: dependencies.KubeClient,
 		ValidationRefusals: dependencies.ValidationRefusals, ValidationReader: dependencies.Reader,
 	}
+	if dependencies.TeammateInbox != nil {
+		access := dependencies.TeammateAccess
+		if access == nil {
+			access = KubernetesTeammateBrokerAccessReviewer{Client: dependencies.KubeClient}
+		}
+		broker.Teammates = &TeammateBroker{
+			Reader: dependencies.Reader, Inbox: dependencies.TeammateInbox,
+			Monitors: dependencies.TeammateMonitors, Access: access,
+		}
+	}
 	if err := broker.Validate(); err != nil {
 		return nil, err
 	}
@@ -853,6 +903,7 @@ type ACPMCPBroker struct {
 	ApprovalPollInterval time.Duration
 	ValidationRefusals   tools.RepositoryValidationBindingStore
 	ValidationReader     client.Reader
+	Teammates            *TeammateBroker
 }
 
 func (b *ACPMCPBroker) Validate() error {
@@ -876,14 +927,11 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 		writeACPMCPError(w, http.StatusServiceUnavailable, harnessv2.MCPBrokerErrorUnavailable, "MCP broker is unavailable")
 		return
 	}
-	_, preAuthenticated := b.Credentials.(ACPMCPBrokerPreAuthenticator)
-	if preAuth, ok := b.Credentials.(ACPMCPBrokerPreAuthenticator); ok {
-		poolNamespace := r.Header.Get(harnessv2.MCPBrokerPoolNamespaceHeader)
-		poolUID := r.Header.Get(harnessv2.MCPBrokerPoolUIDHeader)
-		if err := preAuth.PreAuthenticateACPMCPBroker(r.Context(), poolNamespace, poolUID, r.Header.Get("Authorization")); err != nil {
-			writeACPMCPError(w, http.StatusUnauthorized, harnessv2.MCPBrokerErrorAuthenticationFailed, "MCP broker authentication failed")
-			return
-		}
+	poolNamespace := r.Header.Get(harnessv2.MCPBrokerPoolNamespaceHeader)
+	poolUID := r.Header.Get(harnessv2.MCPBrokerPoolUIDHeader)
+	if err := b.Credentials.PreAuthenticateACPMCPBroker(r.Context(), poolNamespace, poolUID, r.Header.Get("Authorization")); err != nil {
+		writeACPMCPError(w, http.StatusUnauthorized, harnessv2.MCPBrokerErrorAuthenticationFailed, "MCP broker authentication failed")
+		return
 	}
 	limit := b.MaxBodyBytes
 	if limit <= 0 || limit > harnessv2.MaxCanonicalJSONBytes {
@@ -908,17 +956,14 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 		writeACPMCPError(w, http.StatusBadRequest, harnessv2.MCPBrokerErrorInvalidRequest, "invalid MCP broker request")
 		return
 	}
-	if _, ok := b.Credentials.(ACPMCPBrokerPreAuthenticator); ok {
-		if request.Namespace != r.Header.Get(harnessv2.MCPBrokerPoolNamespaceHeader) ||
-			string(request.Metadata.Fence.RuntimePoolUID) != r.Header.Get(harnessv2.MCPBrokerPoolUIDHeader) {
-			writeACPMCPError(w, http.StatusBadRequest, harnessv2.MCPBrokerErrorPoolIdentityMismatch, "MCP broker request does not match its authenticated pool identity")
-			return
-		}
+	if request.Namespace != poolNamespace || string(request.Metadata.Fence.RuntimePoolUID) != poolUID {
+		writeACPMCPError(w, http.StatusBadRequest, harnessv2.MCPBrokerErrorPoolIdentityMismatch, "MCP broker request does not match its authenticated pool identity")
+		return
 	}
 	credentials, err := b.Credentials.ResolveACPMCPBrokerCredentials(r.Context(), request)
 	if err != nil {
-		if stateErr, ok := errors.AsType[*acpMCPTaskStateError](err); ok && preAuthenticated {
-			outcome.task = stateErr.attributedTask(request, r.Header.Get(harnessv2.MCPBrokerPoolUIDHeader))
+		if stateErr, ok := errors.AsType[*acpMCPTaskStateError](err); ok {
+			outcome.task = stateErr.attributedTask(request, poolUID)
 			outcome.refuse(http.StatusGone, stateErr.code, "MCP task is not active for this runtime session", err)
 			return
 		}
@@ -929,6 +974,7 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 		writeACPMCPError(w, http.StatusUnauthorized, harnessv2.MCPBrokerErrorAuthenticationFailed, "MCP broker authentication failed")
 		return
 	}
+	credentials.Task.ProviderKind = credentials.RuntimeProfile.ProviderKind
 	outcome.task = &credentials.Task
 	if mismatch := harnessv2.CompareFence(credentials.ExpectedFence, request.Metadata.Fence, true); mismatch != harnessv2.FenceMatch {
 		writeACPMCPError(w, http.StatusGone, harnessv2.MCPBrokerErrorFenceStale, "MCP broker fence is stale")
@@ -958,8 +1004,16 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 	approvalRequired := request.Authorization.ApprovalPolicy.Requires(request.Call.ToolName)
 	promptCtx, stopPrompt := b.watchPromptAuthority(promptCtx, request, approvalRequired)
 	defer stopPrompt()
+	if requiresTeammateBroker(request, credentials) {
+		b.serveTeammateCall(promptCtx, outcome, request, descriptor, credentials)
+		return
+	}
 	if approvalRequired {
 		b.serveApprovedCall(w, promptCtx, request, descriptor, credentials)
+		return
+	}
+	if err := b.awaitReplyTaskRunning(promptCtx, request, descriptor, credentials); err != nil {
+		refuseReplyWait(outcome, err)
 		return
 	}
 	call := func(ctx context.Context) (json.RawMessage, error) {
@@ -987,20 +1041,18 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 		}
 		effectIdentity = &identity
 		effectRequest := map[string]any{"call": request.Call, "descriptor": descriptor}
-		if digester, ok := b.Executor.(acpMCPConnectionDigester); ok {
-			digest, digestErr := digester.ConnectionDigest(promptCtx, request, descriptor)
-			if digestErr != nil {
-				outcome.refuse(http.StatusBadGateway, harnessv2.MCPBrokerErrorConnectionBindingUnavailable, "MCP tool connection binding is unavailable", digestErr)
-				return
-			}
-			if digest != "" {
-				effectRequest["connection"] = digest
-			}
+		digest, digestErr := b.Executor.ConnectionDigest(promptCtx, request, descriptor)
+		if digestErr != nil {
+			outcome.refuse(http.StatusBadGateway, harnessv2.MCPBrokerErrorConnectionBindingUnavailable, "MCP tool connection binding is unavailable", digestErr)
+			return
 		}
-		run, execute := runExternalEffectWithReplay[json.RawMessage], call
+		if digest != "" {
+			effectRequest["connection"] = digest
+		}
+		delivery, execute := ExternalEffectRetryable, call
 		var live json.RawMessage
 		if descriptor.Forward != nil && descriptor.Forward.Write {
-			run = runExternalEffectOnceWithReplay[json.RawMessage]
+			delivery = ExternalEffectAtMostOnce
 			execute = func(ctx context.Context) (json.RawMessage, error) {
 				answer, callErr := call(ctx)
 				if callErr != nil {
@@ -1010,7 +1062,10 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 				return forwardedWriteKeptResult(descriptor, answer), nil
 			}
 		}
-		result, replayed, err = run(promptCtx, b.Effects, credentials.ControllerFence, identity, effectRequest, execute)
+		result, replayed, err = RunExternalEffect(
+			promptCtx, b.Effects, credentials.ControllerFence, identity, effectRequest,
+			externalEffectCallTimeout(identity), delivery, execute,
+		)
 		if err == nil && !replayed && live != nil {
 			result = live
 		}
@@ -1321,7 +1376,9 @@ func (r KubernetesACPMCPBrokerCredentialResolver) ResolveACPMCPBrokerCredentials
 	credentials.Task = ACPMCPAuthenticatedTask{
 		Name: task.Name, Namespace: task.Namespace, UID: string(task.UID),
 		ParentTaskID: labels.ParentTaskName(task.Labels, task.Annotations),
+		TeammateTurn: claimsTeammateBrokerTurn(task),
 	}
+	credentials.TaskPhase = task.Status.Phase
 	if task.Spec.SessionRef != nil {
 		credentials.Task.SessionName = task.Spec.SessionRef.Name
 	}

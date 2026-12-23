@@ -19,9 +19,10 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/tools"
 )
 
-const maxCancelReasonLength = 500
+const maxCancelReasonLength = tools.MaxTaskCancelReasonLength
 
 type cancelRequest struct {
 	Reason string `json:"reason"`
@@ -70,9 +71,23 @@ func (h *Handlers) CancelTask(c fiber.Ctx) error {
 		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get task: %v", err))
 	}
-	result, err := h.requestTaskCancellation(c, task, request.UID, cancelMessage(GetUserInfo(c), request.Reason))
+	ui, turn := GetUserInfo(c), teammateTurnTask(task)
+	if err := h.authorizeTeammateTurn(c.Context(), ui, "cancelTask", task); err != nil {
+		return err
+	}
+	message := cancelMessage(ui, request.Reason)
+	if turn {
+		if request.Reason != "" {
+			return fiber.NewError(fiber.StatusBadRequest, errTeammateTurnReason)
+		}
+		message = teammateTurnCancelMessage
+	}
+	result, err := h.requestTaskCancellation(c, task, request.UID, message)
 	if err != nil {
 		return err
+	}
+	if turn {
+		result.Message = teammateTurnCancelMessage
 	}
 	return c.JSON(result)
 }
@@ -182,7 +197,7 @@ func (h *Handlers) authorizedSessionTasks(
 	selected := make([]*corev1alpha1.Task, 0, len(tasks))
 	for i := range tasks {
 		task := &tasks[i]
-		if !cancellableTask(task) || !taskInSession(task, namespace, name, chat, epoch) {
+		if teammateTurnTask(task) || !cancellableTask(task) || !taskInSession(task, namespace, name, chat, epoch) {
 			continue
 		}
 		if task.Namespace != namespace {
@@ -255,6 +270,16 @@ func (h *Handlers) authorizeTaskCancellation(c fiber.Ctx, task *corev1alpha1.Tas
 }
 
 func (h *Handlers) recordTaskCancellation(ctx context.Context, task *corev1alpha1.Task, expectedUID, message string) (taskCancellation, error) {
+	return recordTaskCancellation(ctx, h.uncachedReader(), h.client, task, expectedUID, message)
+}
+
+func recordTaskCancellation(
+	ctx context.Context,
+	reader client.Reader,
+	writer client.Writer,
+	task *corev1alpha1.Task,
+	expectedUID, message string,
+) (taskCancellation, error) {
 	if expectedUID != "" && string(task.UID) != expectedUID {
 		return taskCancellation{}, fiber.NewError(fiber.StatusConflict, "the task was replaced since it was confirmed; reload it")
 	}
@@ -262,7 +287,7 @@ func (h *Handlers) recordTaskCancellation(ctx context.Context, task *corev1alpha
 	result := taskCancellation{Namespace: task.Namespace, Name: task.Name}
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current := &corev1alpha1.Task{}
-		if err := h.uncachedReader().Get(ctx, key, current); err != nil {
+		if err := reader.Get(ctx, key, current); err != nil {
 			return err
 		}
 		if current.UID != task.UID {
@@ -291,7 +316,7 @@ func (h *Handlers) recordTaskCancellation(ctx context.Context, task *corev1alpha
 			current.Annotations = map[string]string{}
 		}
 		current.Annotations[labels.AnnotationCancelRequested] = message
-		if err := h.client.Patch(ctx, current, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		if err := writer.Patch(ctx, current, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 			return err
 		}
 		result.Requested, result.Message = true, message
@@ -304,6 +329,8 @@ func (h *Handlers) recordTaskCancellation(ctx context.Context, task *corev1alpha
 		return taskCancellation{}, fiber.NewError(fiber.StatusConflict, err.Error())
 	case apierrors.IsNotFound(err):
 		return taskCancellation{}, errCancelTaskGone
+	case apierrors.IsForbidden(err):
+		return taskCancellation{}, fiber.NewError(fiber.StatusForbidden, "not authorized to cancel the task")
 	default:
 		return taskCancellation{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to cancel task: %v", err))
 	}
@@ -324,17 +351,33 @@ func parseCancelRequest(c fiber.Ctx) (cancelRequest, error) {
 			return cancelRequest{}, fiber.NewError(fiber.StatusBadRequest, "invalid request body")
 		}
 	}
-	request.Reason = strings.Join(strings.FieldsFunc(request.Reason, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
-	}), " ")
-	if len([]rune(request.Reason)) > maxCancelReasonLength {
-		return cancelRequest{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("reason must be at most %d characters", maxCancelReasonLength))
+	reason, err := normalizeCancelReason(request.Reason)
+	if err != nil {
+		return cancelRequest{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
+	request.Reason = reason
 	request.UID = strings.TrimSpace(request.UID)
 	return request, nil
 }
 
+func normalizeCancelReason(reason string) (string, error) {
+	reason = strings.Join(strings.FieldsFunc(reason, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	if len([]rune(reason)) > maxCancelReasonLength {
+		return "", fmt.Errorf("reason must be at most %d characters", maxCancelReasonLength)
+	}
+	return reason, nil
+}
+
 const cancelMessageLimit = 512
+
+const (
+	toolErrorInvalidArguments = "invalid_arguments"
+	toolErrorInternal         = "internal_error"
+	toolErrorNotFound         = "not_found"
+	toolErrorConflict         = "conflict"
+)
 
 func cancelMessage(userInfo *UserInfo, reason string) string {
 	message := "cancelled"
@@ -352,4 +395,45 @@ func cancelMessage(userInfo *UserInfo, reason string) string {
 		limit--
 	}
 	return message[:limit]
+}
+
+func toolTaskCanceller(
+	reader client.Reader,
+	writer client.Writer,
+	userInfo *UserInfo,
+	authorize func(context.Context, *corev1alpha1.Task) error,
+) tools.TaskCanceller {
+	return func(ctx context.Context, task *corev1alpha1.Task, reason string) (tools.TaskCancellation, *tools.ChatToolError) {
+		reason, err := normalizeCancelReason(reason)
+		if err != nil {
+			return tools.TaskCancellation{}, &tools.ChatToolError{Type: toolErrorInvalidArguments, Message: err.Error()}
+		}
+		if err := authorize(ctx, task); err != nil {
+			return tools.TaskCancellation{}, &tools.ChatToolError{
+				Type: apiErrorAuthorizationFailed, Message: err.Error(), Suggestion: "Use a task authorized by the context token",
+			}
+		}
+		result, err := recordTaskCancellation(ctx, reader, writer, task, "", cancelMessage(userInfo, reason))
+		if err != nil {
+			return tools.TaskCancellation{}, taskCancellationToolError(err)
+		}
+		return tools.TaskCancellation{Phase: result.Phase, Requested: result.Requested, Message: result.Message}, nil
+	}
+}
+
+func taskCancellationToolError(err error) *tools.ChatToolError {
+	var fiberErr *fiber.Error
+	if !errors.As(err, &fiberErr) {
+		return &tools.ChatToolError{Type: toolErrorInternal, Message: err.Error()}
+	}
+	switch fiberErr.Code {
+	case fiber.StatusNotFound:
+		return &tools.ChatToolError{Type: toolErrorNotFound, Message: fiberErr.Message, Suggestion: "Check the task name and namespace"}
+	case fiber.StatusForbidden:
+		return &tools.ChatToolError{Type: externalToolPermissionDenied, Message: fiberErr.Message, Suggestion: externalToolRBACSuggestion}
+	case fiber.StatusConflict:
+		return &tools.ChatToolError{Type: toolErrorConflict, Message: fiberErr.Message}
+	default:
+		return &tools.ChatToolError{Type: toolErrorInternal, Message: fiberErr.Message}
+	}
 }

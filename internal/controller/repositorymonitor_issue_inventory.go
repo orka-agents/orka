@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -128,6 +127,17 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 	selected := 0
 	createdTasks := 0
 	skipped := 0
+	now := time.Now()
+
+	var existingByKey map[string]*store.MonitorItem
+	if repositoryMonitorRunCoversFullInventory(run) || len(issues) > 1 {
+		existingItems, listErr := r.listRepositoryMonitorOpenItemsByKind(ctx, monitor, repositoryMonitorIssueKind)
+		if listErr != nil {
+			return selected, createdTasks, skipped, listErr
+		}
+		existingByKey = indexMonitorItemsByKey(existingItems)
+	}
+
 	for _, issue := range issues {
 		if issue.IsPR {
 			skipped++
@@ -138,9 +148,14 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			}
 			continue
 		}
-		existing, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, fmt.Sprintf("%d", issue.Number))
-		if err != nil && !errorsIsStoreNotFound(err) {
+		existing, err := r.lookupRepositoryMonitorItem(ctx, monitor, repositoryMonitorIssueKind, strconv.FormatInt(issue.Number, 10), existingByKey)
+		if err != nil {
 			return selected, createdTasks, skipped, err
+		}
+		var persistedExisting *store.MonitorItem
+		if existing != nil {
+			snapshot := *existing
+			persistedExisting = &snapshot
 		}
 		repositoryMonitorNormalizeLegacyIssuePhase(existing)
 		item := repositoryMonitorItemFromIssue(monitor, issue, existing)
@@ -152,8 +167,10 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			}
 		}
 		if run.CommandEventID == "" && item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
-			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-				return selected, createdTasks, skipped, err
+			if monitorItemNeedsUpsert(persistedExisting, item, now) {
+				if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+					return selected, createdTasks, skipped, err
+				}
 			}
 			skipped++
 			continue
@@ -165,11 +182,16 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			skipReason = repositoryMonitorIssueSkipReason(monitor.Spec, issue, selected, maxPerRun)
 			if skipReason == repositoryMonitorSkipReasonOverLimit && !supersededPausedResult &&
 				repositoryMonitorIssueRetainWorkflowUnderRunLimit(item, existing) {
-				if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-					return selected, createdTasks, skipped, err
+				meaningfullyChanged := monitorItemMeaningfullyChanged(persistedExisting, item)
+				if monitorItemNeedsUpsert(persistedExisting, item, now) {
+					if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+						return selected, createdTasks, skipped, err
+					}
 				}
-				if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, issue.Number, item.SnapshotDigest, "item_retained", fmt.Sprintf("Issue #%d retained past the run limit with its workflow intact", issue.Number), nil); err != nil {
-					return selected, createdTasks, skipped, err
+				if meaningfullyChanged {
+					if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, issue.Number, item.SnapshotDigest, "item_retained", fmt.Sprintf("Issue #%d retained past the run limit with its workflow intact", issue.Number), nil); err != nil {
+						return selected, createdTasks, skipped, err
+					}
 				}
 				continue
 			}
@@ -212,16 +234,27 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 					return selected, createdTasks, skipped, err
 				}
 			}
-			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-				return selected, createdTasks, skipped, err
+			meaningfullyChanged := monitorItemMeaningfullyChanged(persistedExisting, item)
+			if monitorItemNeedsUpsert(persistedExisting, item, now) {
+				if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+					return selected, createdTasks, skipped, err
+				}
 			}
-			if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, issue.Number, item.SnapshotDigest, "item_skipped", fmt.Sprintf("Issue #%d skipped: %s", issue.Number, skipReason), map[string]any{eventReasonField: skipReason, objectLabelsField: issue.Labels}); err != nil {
-				return selected, createdTasks, skipped, err
+			if meaningfullyChanged {
+				if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, issue.Number, item.SnapshotDigest, "item_skipped", fmt.Sprintf("Issue #%d skipped: %s", issue.Number, skipReason), map[string]any{eventReasonField: skipReason, objectLabelsField: issue.Labels}); err != nil {
+					return selected, createdTasks, skipped, err
+				}
 			}
 			continue
 		}
 		if err := r.resumeRepositoryMonitorPausedIssue(ctx, monitor, item); err != nil {
 			return selected, createdTasks, skipped, err
+		}
+		if strings.TrimSpace(run.CommandEventID) != "" && item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked &&
+			repositoryMonitorIssueInventoryBlockCanClear(item.SkipReason) {
+			item.WorkflowPhase = repositoryMonitorIssuePhaseDiscovered
+			item.SkipReason = ""
+			item.LastVerdict = ""
 		}
 		created, err := r.processIssueCommandRun(ctx, monitor, run, item, owner, repository)
 		if err != nil {
@@ -230,8 +263,10 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		createdTasks += created
 		if item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && !repositoryMonitorIssueInventoryBlockCanClear(item.SkipReason) {
 			skipped++
-			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-				return selected, createdTasks, skipped, err
+			if monitorItemNeedsUpsert(persistedExisting, item, now) {
+				if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+					return selected, createdTasks, skipped, err
+				}
 			}
 			continue
 		}
@@ -241,11 +276,16 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		if item.WorkflowPhase == "" || item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked {
 			item.WorkflowPhase = repositoryMonitorIssuePhaseDiscovered
 		}
-		if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-			return selected, createdTasks, skipped, err
+		meaningfullyChanged := monitorItemMeaningfullyChanged(persistedExisting, item)
+		if monitorItemNeedsUpsert(persistedExisting, item, now) {
+			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+				return selected, createdTasks, skipped, err
+			}
 		}
-		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, issue.Number, item.SnapshotDigest, "item_selected", fmt.Sprintf("Issue #%d recorded in inventory", issue.Number), nil); err != nil {
-			return selected, createdTasks, skipped, err
+		if meaningfullyChanged {
+			if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, issue.Number, item.SnapshotDigest, "item_selected", fmt.Sprintf("Issue #%d recorded in inventory", issue.Number), nil); err != nil {
+				return selected, createdTasks, skipped, err
+			}
 		}
 	}
 	if repositoryMonitorRunCoversFullInventory(run) {
@@ -588,7 +628,7 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorIssuePage(ctx contex
 	query.Set("page", strconv.Itoa(page))
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues?%s", baseURL, url.PathEscape(owner), url.PathEscape(repository), query.Encode())
 	var response []repositoryMonitorIssueResponse
-	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, "issue inventory", &response); err != nil {
+	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, repositoryMonitorIssueInventoryRead, &response); err != nil {
 		return nil, err
 	}
 	return repositoryMonitorIssuesFromGitHub(response), nil
@@ -601,43 +641,11 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorIssue(ctx context.Co
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d", baseURL, url.PathEscape(owner), url.PathEscape(repository), number)
 	var response repositoryMonitorIssueResponse
-	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, "issue request", &response); err != nil {
+	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, repositoryMonitorIssueRead, &response); err != nil {
 		return nil, err
 	}
 	issue := repositoryMonitorIssueFromGitHub(response)
 	return &issue, nil
-}
-
-func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorGitHubJSON(ctx context.Context, endpoint, token, operation string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(token) != "" {
-		req.Header.Set("Authorization", strings.Join([]string{bearerAuthScheme, strings.TrimSpace(token)}, " "))
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	httpClient := r.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
-	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("GitHub %s failed: %w", operation, err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-	respBody, err := readRepositoryMonitorGitHubResponse(resp.Body, repositoryMonitorGitHubResponseLimit)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &repositoryMonitorGitHubAPIError{Operation: operation, StatusCode: resp.StatusCode, Body: string(respBody)}
-	}
-	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("failed to parse GitHub %s response: %w", operation, err)
-	}
-	return nil
 }
 
 type repositoryMonitorIssueResponse struct {
