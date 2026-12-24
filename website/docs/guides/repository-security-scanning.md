@@ -314,7 +314,7 @@ spec:
   the scanned directory, symlinks, `.cargo/config.toml` and `rust-toolchain` files are
   rejected.
 - **Go commands:** Orka changes `-mod=vendor` to `-mod=readonly` in a profile that runs
-  `go test` directly. Write `-mod=readonly` yourself in any other command.
+  `go test` directly. Write `-mod=readonly` yourself in a script.
 - **Retries:** each download is tried three times, and a failed Job is run once more. After
   a longer outage, validate the finding again to start a new download.
 - **Cleanup:** later resolver Jobs delete bundles unused for 14 days. If you delete a bundle

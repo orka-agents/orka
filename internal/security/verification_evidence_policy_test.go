@@ -124,7 +124,10 @@ func TestWithGoTestJSON(t *testing.T) {
 		"go tests ./a":                          "go tests ./a",
 		"make test":                             "make test",
 		"sh -c 'go test ./...'":                 "sh -c 'go test ./...'",
-		"CGO_ENABLED=0 go test ./...":           "CGO_ENABLED=0 go test ./...",
+		"CGO_ENABLED=0 go test ./...":           "CGO_ENABLED=0 go test -json ./...",
+		"GOFLAGS='-count=1 -v' go test ./a":     "GOFLAGS='-count=1 -v' go test -json ./a",
+		"A= go -C sub test ./a":                 "A= go -C sub test -json ./a",
+		"go -C test build ./a":                  "go -C test build ./a",
 		"go test ./a -run TestX -args --custom": "go test ./a -run TestX -args --custom",
 	} {
 		if got := WithGoTestJSON(command); got != want {
@@ -139,7 +142,10 @@ func TestWithReadonlyGoModules(t *testing.T) {
 		"go test --mod=vendor ./...":                  "go test -mod=readonly ./...",
 		"go test ./a -args -mod=vendor":               "go test ./a -args -mod=vendor",
 		"go test -mod=vendor ./... -run '^TestX$'":    "go test -mod=readonly ./... -run '^TestX$'",
-		"go test -mod=vendor ./a -run \"it's|b\"":     `go test -mod=readonly ./a -run 'it'"'"'s|b'`,
+		"go test -mod=vendor ./a -run \"it's|b\"":     `go test -mod=readonly ./a -run "it's|b"`,
+		"CGO_ENABLED=0 go test -mod=vendor ./...":     "CGO_ENABLED=0 go test -mod=readonly ./...",
+		"go -C sub test -mod=vendor ./...":            "go -C sub test -mod=readonly ./...",
+		"X=-mod=vendor go test ./...":                 "X=-mod=vendor go test ./...",
 		"go test -skip bench -mod=vendor ./...":       "go test -skip bench -mod=readonly ./...",
 		"go test ./a -run '-mod=vendor'":              "go test ./a -run '-mod=vendor'",
 		"cat docs/-mod=vendor && go test -mod=vendor": "cat docs/-mod=vendor && go test -mod=vendor",
@@ -259,5 +265,13 @@ func TestClassifyPytestSubtests(t *testing.T) {
 				t.Fatalf("got %+v, want %s", got, tc.class)
 			}
 		})
+	}
+}
+
+func TestRewritesKeepTheOriginalArguments(t *testing.T) {
+	command := `A= B='x y' go -C sub test -mod=vendor ./cmd/* -run "it's|b" -skip '$x' ''`
+	want := `A= B='x y' go -C sub test -json -mod=readonly ./cmd/* -run "it's|b" -skip '$x' ''`
+	if got := WithGoTestJSON(WithReadonlyGoModules(command)); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }

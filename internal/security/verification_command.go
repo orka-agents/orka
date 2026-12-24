@@ -1,83 +1,108 @@
 package security
 
 import (
+	"path"
 	"slices"
 	"strings"
-	"unicode"
 )
 
-func splitDirectCommand(command string) ([]string, bool) {
-	var words []string
-	var word strings.Builder
+type shellWord struct {
+	value string
+	raw   string
+}
+
+func splitDirectCommand(command string) ([]shellWord, bool) {
+	var words []shellWord
+	var value, raw strings.Builder
 	var quote rune
-	inWord := false
+	flush := func() {
+		if raw.Len() > 0 {
+			words = append(words, shellWord{value: value.String(), raw: raw.String()})
+			value.Reset()
+			raw.Reset()
+		}
+	}
 	for _, char := range strings.TrimSpace(command) {
+		if quote == 0 && (char == ' ' || char == '\t') {
+			flush()
+			continue
+		}
 		switch {
 		case quote == '\'' && char != '\'':
-			word.WriteRune(char)
+			value.WriteRune(char)
 		case strings.ContainsRune("$`\\", char):
 			return nil, false
 		case quote != 0 && char == quote:
 			quote = 0
 		case quote != 0:
-			word.WriteRune(char)
+			value.WriteRune(char)
 		case strings.ContainsRune(";|&<>()#\r\n", char):
 			return nil, false
 		case char == '\'' || char == '"':
-			quote, inWord = char, true
-		case char == ' ' || char == '\t':
-			if inWord {
-				words = append(words, word.String())
-				word.Reset()
-				inWord = false
-			}
+			quote = char
 		default:
-			word.WriteRune(char)
-			inWord = true
+			value.WriteRune(char)
 		}
+		raw.WriteRune(char)
 	}
 	if quote != 0 {
 		return nil, false
 	}
-	if inWord {
-		words = append(words, word.String())
-	}
+	flush()
 	return words, len(words) > 0
 }
 
 func directTestHarness(command string) string {
+	harness, _, _ := parseDirectTest(command)
+	return harness
+}
+
+func parseDirectTest(command string) (harness string, words []shellWord, args int) {
 	words, ok := splitDirectCommand(command)
 	if !ok {
-		return ""
+		return "", nil, 0
 	}
-	for len(words) > 0 && isEnvAssignment(words[0]) {
-		words = words[1:]
+	at := 0
+	for at < len(words) && isEnvAssignment(words[at].value) {
+		at++
 	}
-	if len(words) == 0 {
-		return ""
+	if at == len(words) {
+		return "", nil, 0
 	}
-	name, args := words[0][strings.LastIndex(words[0], "/")+1:], words[1:]
-	switch {
-	case name == "pytest":
-		return PoCHarnessPytest
-	case (name == "python" || name == "python3") && len(args) > 1 && args[0] == "-m" && args[1] == "pytest":
-		return PoCHarnessPytest
-	case name == "go":
-		if len(args) > 2 && args[0] == "-C" {
-			args = args[2:]
+	name := path.Base(words[at].value)
+	at++
+	next := func(want ...string) bool { return at < len(words) && slices.Contains(want, words[at].value) }
+	switch name {
+	case "pytest":
+		return PoCHarnessPytest, words, at
+	case "python", "python3":
+		if next("-m") && at+1 < len(words) && words[at+1].value == "pytest" {
+			return PoCHarnessPytest, words, at + 2
 		}
-		if len(args) > 0 && args[0] == verificationTestSubcommand {
-			return PoCHarnessGoTest
+	case "go":
+		if next("-C") {
+			at += 2
 		}
-	case name == "cargo":
-		if len(args) > 0 && strings.HasPrefix(args[0], "+") {
-			args = args[1:]
+		if next(verificationTestSubcommand) {
+			return PoCHarnessGoTest, words, at + 1
 		}
-		if len(args) > 0 && (args[0] == verificationTestSubcommand || args[0] == "t") {
-			return PoCHarnessCargoTest
+	case "cargo":
+		if at < len(words) && strings.HasPrefix(words[at].value, "+") {
+			at++
+		}
+		if next(verificationTestSubcommand, "t") {
+			return PoCHarnessCargoTest, words, at + 1
 		}
 	}
-	return ""
+	return "", nil, 0
+}
+
+func joinShellWords(words []shellWord) string {
+	raw := make([]string, len(words))
+	for i, word := range words {
+		raw[i] = word.raw
+	}
+	return strings.Join(raw, " ")
 }
 
 func isEnvAssignment(word string) bool {
@@ -90,44 +115,30 @@ func CommandEmitsGoTestJSON(command string) bool {
 }
 
 func WithReadonlyGoModules(command string) string {
-	words, ok := splitDirectCommand(command)
-	if !ok || len(words) < 2 || words[0] != "go" || words[1] != verificationTestSubcommand {
+	harness, words, args := parseDirectTest(command)
+	if harness != PoCHarnessGoTest {
 		return command
 	}
 	changed := false
-	for i, word := range words {
-		if word == "-args" || word == "--args" {
-			break
-		}
-		isValue := i > 0 && slices.Contains([]string{"-run", "--run", "-skip", "--skip", "-bench", "--bench"}, words[i-1])
-		if !isValue && (word == "-mod=vendor" || word == "--mod=vendor") {
-			words[i], changed = "-mod=readonly", true
+	for i := args; i < len(words) && words[i].value != "-args" && words[i].value != "--args"; i++ {
+		isValue := slices.Contains([]string{"-run", "--run", "-skip", "--skip", "-bench", "--bench"}, words[i-1].value)
+		if !isValue && (words[i].value == "-mod=vendor" || words[i].value == "--mod=vendor") {
+			words[i].raw, changed = "-mod=readonly", true
 		}
 	}
 	if !changed {
 		return command
 	}
-	for i, word := range words {
-		if word == "" || strings.ContainsFunc(word, func(char rune) bool {
-			return !unicode.IsLetter(char) && !unicode.IsDigit(char) && !strings.ContainsRune("_@%+=:,./-", char)
-		}) {
-			words[i] = "'" + strings.ReplaceAll(word, "'", `'"'"'`) + "'"
-		}
-	}
-	return strings.Join(words, " ")
+	return joinShellWords(words)
 }
 
 func WithGoTestJSON(command string) string {
-	words, ok := splitDirectCommand(command)
-	rest, prefixed := strings.CutPrefix(strings.TrimSpace(command), "go test")
-	if !ok || !prefixed || len(words) < 2 || words[1] != verificationTestSubcommand {
-		return command
-	}
-	if slices.ContainsFunc(words[2:], func(word string) bool {
-		name, _, _ := strings.Cut(strings.TrimLeft(word, "-"), "=")
-		return strings.HasPrefix(word, "-") && slices.Contains([]string{"json", "c", "list", "args"}, name)
+	harness, words, args := parseDirectTest(command)
+	if harness != PoCHarnessGoTest || slices.ContainsFunc(words[args:], func(word shellWord) bool {
+		name, _, _ := strings.Cut(strings.TrimLeft(word.value, "-"), "=")
+		return strings.HasPrefix(word.value, "-") && slices.Contains([]string{"json", "c", "list", "args"}, name)
 	}) {
 		return command
 	}
-	return "go test -json" + rest
+	return joinShellWords(slices.Insert(words, args, shellWord{raw: "-json"}))
 }
