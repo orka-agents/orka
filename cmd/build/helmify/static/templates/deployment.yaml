@@ -87,7 +87,7 @@
 {{- end }}
 {{- $reservedEnv := regexSplit "[[:space:]]+" (trim `
 ORKA_ACP_ARTIFACT_CAPABILITY_SECRET_FILE ORKA_ACP_ARTIFACT_MAX_BYTES ORKA_ACP_ARTIFACT_ROOT
-ORKA_AGENT_DIRECT_SECRET_MOUNTS ORKA_GITHUB_WEBHOOK_SECRET ORKA_GITHUB_WEBHOOK_SECRET_FILE
+ORKA_AGENT_DIRECT_SECRET_MOUNTS ORKA_GITHUB_WEBHOOK_SECRET ORKA_GITHUB_WEBHOOK_SECRET_FILE ORKA_VERIFICATION_PROFILE_CATALOG
 ORKA_WORKSPACE_PUBLISHER_CAPABILITY_SECRET_FILE ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE
 ORKA_WORKSPACE_PUBLISHER_URL
 `) -1 }}
@@ -756,6 +756,10 @@ spec:
             {{- end }}
             {{- with .Values.controller.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.controller.verificationProfileCatalog }}
+            - name: ORKA_VERIFICATION_PROFILE_CATALOG
+              value: {{ . | toJson | quote }}
             {{- end }}
           ports:
             - name: api

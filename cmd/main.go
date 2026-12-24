@@ -88,6 +88,7 @@ import (
 	"github.com/orka-agents/orka/internal/outboundaccess"
 	"github.com/orka-agents/orka/internal/provideridentity"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
+	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/storageconfig"
 	"github.com/orka-agents/orka/internal/store"
 	storekube "github.com/orka-agents/orka/internal/store/kube"
@@ -290,6 +291,7 @@ func main() {
 	resolveSubstrate(options, config)
 	resolveContextTokens(options, config)
 	resolveOutboundTrust(options, config)
+	resolveVerificationProfiles(config)
 	validateAdmissionProtection(options, config)
 
 	tracingShutdown := startTracing(options)
@@ -1318,6 +1320,16 @@ type startupConfig struct {
 	contextTokenAuthz        api.ContextTokenAuthorizationConfig
 	contextTokenTTS          api.ContextTokenTTSConfig
 	outboundTrust            outboundaccess.TrustConfig
+	verificationProfiles     *security.VerificationProfileCatalog
+}
+
+func resolveVerificationProfiles(config *startupConfig) {
+	catalog, err := security.DefaultVerificationProfileCatalogFromEnv()
+	if err != nil {
+		setupLog.Error(err, "invalid verification profile catalog configuration")
+		os.Exit(1)
+	}
+	config.verificationProfiles = catalog
 }
 
 func resolveSessionOptions(options *controllerOptions) {
@@ -2998,6 +3010,7 @@ func (p *controllerProcess) addDispatcher() {
 	acpDispatcher := &controller.ACPDispatcher{
 		GatewayService:                    tasks.gateway,
 		TeammateTurns:                     tasks.teammateTurns,
+		VerificationProfileCatalog:        config.verificationProfiles,
 		MonitorPullRequestHead:            tasks.monitors.ReadPullRequestHead,
 		ACPProviderProxyEntraIdentity:     strings.TrimSpace(options.providerProxy.entraIdentity),
 		WorkspaceCredentialFingerprintKey: storage.workspaceCredentialFingerprintKey,
@@ -3352,6 +3365,7 @@ func (p *controllerProcess) setupProviderSkillAndRepositoryControllers() {
 		ResultStore:                   appStorage,
 		ACPDispatchMaxConcurrentTasks: options.acp.dispatchMaxConcurrentTasks,
 		PublicationStore:              control.store,
+		VerificationProfileCatalog:    config.verificationProfiles,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RepositoryScan")
 		os.Exit(1)

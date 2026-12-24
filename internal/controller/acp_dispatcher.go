@@ -48,6 +48,7 @@ import (
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/repairbudget"
+	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/tools"
@@ -148,6 +149,7 @@ type ACPDispatcher struct {
 
 	ACPProviderProxyEntraIdentity     string
 	WorkspaceCredentialFingerprintKey []byte
+	VerificationProfileCatalog        *security.VerificationProfileCatalog
 
 	wake          chan struct{}
 	wakeOnce      sync.Once
