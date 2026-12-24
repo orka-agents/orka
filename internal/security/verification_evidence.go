@@ -147,7 +147,7 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 func classifyScriptSuccess(input VerificationExitInput) VerificationExitAssessment {
 	input.RequireTestPass = false
 	for _, harness := range []string{PoCHarnessGoTest, PoCHarnessPytest, PoCHarnessCargoTest} {
-		if harness == PoCHarnessCargoTest && !strings.Contains(input.Stdout, "test result:") {
+		if harness == PoCHarnessCargoTest && !showsCargoTestRun(input.Stdout) {
 			continue
 		}
 		if parsed, ok := classifyVerificationHarnessOutput(harness, input); ok && parsed.Classification != VerificationFailureClassPassed {
@@ -232,8 +232,19 @@ func classifyScriptFailure(input VerificationExitInput, poc bool) VerificationEx
 	}
 }
 
+func showsCargoTestRun(stdout string) bool {
+	for line := range strings.SplitSeq(stdout, "\n") {
+		line = strings.TrimSpace(stripANSIEscapes(line))
+		if strings.HasPrefix(line, "test result:") || isCargoBuildFailureLine(line) || isCargoSetupFailureLine(line) ||
+			(strings.HasPrefix(line, "error:") && looksLikeCargoMissingDependencies(line)) {
+			return true
+		}
+	}
+	return false
+}
+
 func scriptToolSetupFailed(harness string, attempt VerificationExitInput) bool {
-	if harness == PoCHarnessCargoTest && !strings.Contains(attempt.Stdout, "test result:") {
+	if harness == PoCHarnessCargoTest && !showsCargoTestRun(attempt.Stdout) {
 		return false
 	}
 	attempt.Succeeded = true

@@ -243,6 +243,12 @@ func TestClassifyScriptEvidence(t *testing.T) {
 		"operator script without tests":          {"", heredoc, 0, 0, "ok  \tx\t0.1s [no tests to run]\n", VerificationFailureClassZeroTests, false},
 		"operator script hides a failure":        {"", "go test . | tee log", 0, 0, goFail, VerificationFailureClassAssertionFailed, false},
 		"operator script fails after tests pass": {"", "go test . && ./lint.sh", 1, 0, "ok  \tx\t0.1s\n", VerificationFailureClassSetupFailed, false},
+		"pipe hides a cargo compile error":       {"", "cargo test --offline | tee log", 0, 0, "   Compiling x v0.1.0\nerror[E0308]: mismatched types\nerror: could not compile `x` (lib test) due to 1 previous error\n", VerificationFailureClassBuildFailed, false},
+		"pipe hides a colored compile error":     {"", "cargo test | tee log", 0, 0, "\x1b[1m\x1b[31merror\x1b[0m\x1b[1m: could not compile\x1b[0m `x`\n", VerificationFailureClassBuildFailed, false},
+		"pipe hides a cargo manifest error":      {"", "cargo test | tee log", 0, 0, "error: failed to parse manifest at `/workspace/Cargo.toml`\n", VerificationFailureClassSetupFailed, false},
+		"pipe hides a missing crate":             {"", "cargo test --offline | tee log", 0, 0, "error: no matching package named `itoa` found\n", VerificationFailureClassMissingDeps, false},
+		"script prints an unrelated error":       {"", "./verify.sh", 0, 0, "error: expected rejection seen\n", VerificationFailureClassPassed, false},
+		"go failure beside a manifest error":     {"", "make test", 2, 0, goFail + "error: failed to parse manifest at `/workspace/Cargo.toml`\nmake: *** Error 1\n", VerificationFailureClassSetupFailed, false},
 		"make echoes the toolchain setting":      {"", "make test", 0, 0, "GOTOOLCHAIN=local go test ./...\nok  \tx\t0.1s\n", VerificationFailureClassPassed, false},
 	} {
 		t.Run(name, func(t *testing.T) {
