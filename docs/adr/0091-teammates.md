@@ -107,7 +107,7 @@ Require two independent checks before granting owner access.
    pattern or caller-supplied field. An issuer without that guarantee cannot
    provide owner access. Apply this rule to turn Task routes and approvals too.
 
-GitHub sign-in can qualify once [ADR 0090](https://github.com/orka-agents/orka/pull/1764)
+GitHub sign-in can qualify once [ADR 0093](0093-agent-tasks-as-the-github-user.md)
 supplies equivalent personal sign-in evidence and an enrolled numeric subject.
 Changing owners requires a new
 object with empty history. An otherwise matching identity using a context token still
