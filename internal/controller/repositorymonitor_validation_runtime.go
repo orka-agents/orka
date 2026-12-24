@@ -421,6 +421,7 @@ func (r *TaskReconciler) validateConfinedVerificationJob(ctx context.Context, ta
 	expected, err := r.JobBuilder.BuildWithOptions(ctx, renderTask, nil, nil, JobBuildOptions{
 		RepositoryMonitorValidation: monitorValidation,
 		ValidationOutputTailBytes:   outputTailBytes,
+		DispatchedJob:               actual,
 	})
 	if err != nil {
 		return repositoryMonitorValidationConfinementErrorf("render expected validation Job: %v", err)

@@ -260,7 +260,10 @@ func newWorkerLLMProvider(workerEnv workerenv.AIWorkerEnv) (llm.Provider, error)
 	if len(workerEnv.Fallbacks) > 0 {
 		fallbacks := workerFallbackProviders(workerEnv, relaySlots)
 		if len(fallbacks) > 0 {
-			llmProvider = llm.NewFallbackProvider(llmProvider, fallbacks, llm.NewCooldownTracker())
+			llmProvider = llm.NewFallbackProvider(llm.FallbackEntry{
+				CooldownKey: workerenv.ProviderRelayPrimary,
+				Provider:    llmProvider,
+			}, fallbacks, llm.NewCooldownTracker())
 		}
 	}
 
@@ -296,8 +299,9 @@ func workerFallbackProviders(
 		}
 
 		fallbacks = append(fallbacks, llm.FallbackEntry{
-			Provider: llm.NewRetryProvider(fbProvider),
-			Model:    fallbackEnv.Model,
+			CooldownKey: workerenv.ProviderRelayFallback(i),
+			Provider:    llm.NewRetryProvider(fbProvider),
+			Model:       fallbackEnv.Model,
 		})
 	}
 	return fallbacks

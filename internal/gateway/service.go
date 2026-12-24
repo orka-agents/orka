@@ -133,6 +133,9 @@ type Service struct {
 	SessionCleanupEpochs     interface {
 		CurrentFence(context.Context) (store.ControllerEpochFence, error)
 	}
+	SessionCleanupCompletions interface {
+		GetSessionCleanupCompletion(context.Context, string, string) (*store.SessionCleanupCompletion, error)
+	}
 	taskCleanupAfterNamespace    string
 	taskCleanupAfterUID          string
 	sessionCleanupAfterNamespace string

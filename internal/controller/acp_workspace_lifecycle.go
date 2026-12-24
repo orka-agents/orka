@@ -49,7 +49,6 @@ const (
 	acpWorkspaceSuspendModeAnnotation       = "acp.workspace.orka.ai/substrate-suspend-mode"
 	acpWorkspaceResumedLineageAnnotation    = "acp.workspace.orka.ai/resumed-lineage"
 	acpWorkspaceRuntimeNamespaceAnnotation  = "acp.workspace.orka.ai/runtime-namespace"
-	acpWorkspaceDurableDataAbsentAnnotation = "acp.workspace.orka.ai/durable-data-absent"
 
 	acpWorkspaceDurableSessionCommittedAnnotation = "acp.workspace.orka.ai/durable-session-committed"
 	acpWorkspaceRevocationStartedAnnotation       = "acp.workspace.orka.ai/revocation-started-at"

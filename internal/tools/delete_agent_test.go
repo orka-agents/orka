@@ -12,9 +12,14 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/workerenv"
 )
 
 func testAgent() *corev1alpha1.Agent {
@@ -161,6 +166,42 @@ func TestDeleteAgentTool_Execute(t *testing.T) {
 			}
 			if res.Status != deletedStatusString {
 				t.Errorf("expected status 'deleted', got %q", res.Status)
+			}
+		})
+	}
+}
+
+func TestDeleteAgentToolDeletesOnlyAgentsItsTaskCreated(t *testing.T) {
+	controller := true
+	ownedBy := func(name, uid string) []metav1.OwnerReference {
+		return []metav1.OwnerReference{{APIVersion: corev1alpha1.GroupVersion.String(), Kind: taskKindString, Name: name, UID: types.UID(uid), Controller: &controller}}
+	}
+	for _, tt := range []struct {
+		name    string
+		owners  []metav1.OwnerReference
+		labels  map[string]string
+		deleted bool
+	}{
+		{name: "created by this task", owners: ownedBy("coordinator", "uid-1"), labels: map[string]string{labels.LabelCreatedBy: createAgentToolName}, deleted: true},
+		{name: "created by a replaced task with the same name", owners: ownedBy("coordinator", "uid-0")},
+		{name: "created by another task", owners: ownedBy("other", "uid-2")},
+		{name: "created by a person", labels: map[string]string{}},
+		{name: "label claims this task", labels: map[string]string{labels.LabelCreatedBy: "coordinator"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(envOrkaTaskName, "coordinator")
+			t.Setenv(envOrkaTaskNamespace, defaultNamespace)
+			t.Setenv(workerenv.TaskUID, "uid-1")
+			agent := testAgent()
+			agent.OwnerReferences, agent.Labels = tt.owners, tt.labels
+			k8sClient := newFakeClient(agent)
+			_, err := NewDeleteAgentTool(k8sClient).Execute(t.Context(), json.RawMessage(`{"name":"`+testAgentName+`"}`))
+			if (err == nil) != tt.deleted {
+				t.Fatalf("Execute() error = %v, want deleted = %v", err, tt.deleted)
+			}
+			getErr := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(agent), &corev1alpha1.Agent{})
+			if apierrors.IsNotFound(getErr) != tt.deleted {
+				t.Fatalf("Agent lookup error = %v, want deleted = %v", getErr, tt.deleted)
 			}
 		})
 	}

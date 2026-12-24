@@ -58,7 +58,7 @@ const testPromptOperationTwo = "prompt-operation-2"
 func TestSafeErrorExposesOnlySessionCreationStage(t *testing.T) {
 	t.Parallel()
 	const secret = "provider-secret-must-not-leak"
-	staged := sessionCreationFailed("workspace materialization", errors.New(secret))
+	staged := sessionCreationFailed(acp.SessionStageWorkspaceMaterialization, errors.New(secret))
 	if stage := sessionCreationStage(staged); stage != "workspace materialization" {
 		t.Fatalf("session creation stage = %q", stage)
 	}
@@ -67,7 +67,7 @@ func TestSafeErrorExposesOnlySessionCreationStage(t *testing.T) {
 	}
 	resumeLost := sessionCreationResumeLost(errors.New(secret))
 	if !isSessionCreationResumeLost(resumeLost) ||
-		sessionCreationStage(resumeLost) != sessionCreationStageDurableResumeVerification {
+		sessionCreationStage(resumeLost) != acp.SessionStageDurableResumeVerification.String() {
 		t.Fatalf("resume loss classification = %#v", resumeLost)
 	}
 	got := safeError(staged)
@@ -115,7 +115,7 @@ func TestCreateSessionRejectsStaleTransitionOnlyDurableResume(t *testing.T) {
 		context.Background(), request, time.Now().UTC(), os.Getuid(), os.Getgid(), nil,
 	)
 	if err == nil || !isSessionCreationResumeLost(err) ||
-		sessionCreationStage(err) != sessionCreationStageDurableResumeVerification ||
+		sessionCreationStage(err) != acp.SessionStageDurableResumeVerification.String() ||
 		!strings.Contains(err.Error(), "older than the controller's floor") {
 		t.Fatalf("createSession error = %v, want stale transition generation refusal", err)
 	}
@@ -178,7 +178,7 @@ func TestSupervisorClassifiesAndReplaysDurableResumeLoss(t *testing.T) {
 					t.Fatalf("decode error response: %v", err)
 				}
 				if envelope.Code != harnessv2.ErrorCodeWorkspaceResumeLost || envelope.Retryable ||
-					envelope.Message != "runtime session failed during "+sessionCreationStageDurableResumeVerification {
+					envelope.Message != acp.SessionStageDurableResumeVerification.FailureMessage() {
 					t.Fatalf("durable resume error = %#v", envelope)
 				}
 			}

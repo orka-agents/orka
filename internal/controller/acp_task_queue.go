@@ -46,7 +46,7 @@ const (
 	acpRuntimeSessionCleanupAnnotation           = "orka.ai/runtime-session-cleanup"
 	acpExternalRuntimeTaskAnnotation             = "orka.ai/agent-runtime"
 	acpRuntimeLastDemandAnnotation               = "orka.ai/acp-last-demand-at"
-	acpRuntimeQueuedAtAnnotation                 = "orka.ai/acp-queued-at"
+	acpRuntimeQueuedAtAnnotation                 = labels.AnnotationACPQueuedAt
 	acpRuntimePoolImageProvenanceCondition       = "ImageProvenance"
 	acpRuntimePoolImageProvenanceReason          = "VerifiedExecutionPlan"
 	defaultACPTaskPriority                 int32 = 500
