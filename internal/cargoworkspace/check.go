@@ -86,6 +86,13 @@ func exists(path string) (bool, error) {
 func checkAncestors(checkout, root string) error {
 	forbidden := append([]string{manifestName, lockfileName}, overrideFiles...)
 	for dir := root; dir != checkout; {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("scanned subPath component %s must be a directory and not a symlink", filepath.Base(dir))
+		}
 		dir = filepath.Dir(dir)
 		for _, name := range forbidden {
 			found, err := exists(filepath.Join(dir, name))

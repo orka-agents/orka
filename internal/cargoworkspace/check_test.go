@@ -176,3 +176,16 @@ func TestMemberSegmentMatchesLikeCargo(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckRejectsASymlinkedSubPath(t *testing.T) {
+	files := map[string]string{"app/Cargo.toml": packageA, "app/Cargo.lock": cleanLock}
+	checkout, outside := t.TempDir(), t.TempDir()
+	writeTree(t, checkout, files)
+	writeTree(t, outside, files)
+	require.NoError(t, os.Symlink(outside, filepath.Join(checkout, "parent")))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "app"), filepath.Join(checkout, "leaf")))
+
+	require.NoError(t, Check(checkout, filepath.Join(checkout, "app")))
+	require.ErrorContains(t, Check(checkout, filepath.Join(checkout, "parent", "app")), "not a symlink")
+	require.ErrorContains(t, Check(checkout, filepath.Join(checkout, "leaf")), "not a symlink")
+}

@@ -3,6 +3,7 @@ package security
 import (
 	"slices"
 	"strings"
+	"unicode"
 )
 
 func splitDirectCommand(command string) ([]string, bool) {
@@ -90,15 +91,27 @@ func CommandEmitsGoTestJSON(command string) bool {
 
 func WithReadonlyGoModules(command string) string {
 	words, ok := splitDirectCommand(command)
-	if !ok || strings.ContainsAny(command, `'"`) || len(words) < 2 || words[0] != "go" || words[1] != verificationTestSubcommand {
+	if !ok || len(words) < 2 || words[0] != "go" || words[1] != verificationTestSubcommand {
 		return command
 	}
+	changed := false
 	for i, word := range words {
 		if word == "-args" || word == "--args" {
 			break
 		}
-		if word == "-mod=vendor" || word == "--mod=vendor" {
-			words[i] = "-mod=readonly"
+		isValue := i > 0 && slices.Contains([]string{"-run", "--run", "-skip", "--skip", "-bench", "--bench"}, words[i-1])
+		if !isValue && (word == "-mod=vendor" || word == "--mod=vendor") {
+			words[i], changed = "-mod=readonly", true
+		}
+	}
+	if !changed {
+		return command
+	}
+	for i, word := range words {
+		if word == "" || strings.ContainsFunc(word, func(char rune) bool {
+			return !unicode.IsLetter(char) && !unicode.IsDigit(char) && !strings.ContainsRune("_@%+=:,./-", char)
+		}) {
+			words[i] = "'" + strings.ReplaceAll(word, "'", `'"'"'`) + "'"
 		}
 	}
 	return strings.Join(words, " ")

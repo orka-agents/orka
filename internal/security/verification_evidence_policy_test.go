@@ -138,6 +138,9 @@ func TestWithReadonlyGoModules(t *testing.T) {
 		"go test -json -mod=vendor ./...":             "go test -json -mod=readonly ./...",
 		"go test --mod=vendor ./...":                  "go test -mod=readonly ./...",
 		"go test ./a -args -mod=vendor":               "go test ./a -args -mod=vendor",
+		"go test -mod=vendor ./... -run '^TestX$'":    "go test -mod=readonly ./... -run '^TestX$'",
+		"go test -mod=vendor ./a -run \"it's|b\"":     `go test -mod=readonly ./a -run 'it'"'"'s|b'`,
+		"go test -skip bench -mod=vendor ./...":       "go test -skip bench -mod=readonly ./...",
 		"go test ./a -run '-mod=vendor'":              "go test ./a -run '-mod=vendor'",
 		"cat docs/-mod=vendor && go test -mod=vendor": "cat docs/-mod=vendor && go test -mod=vendor",
 	} {
