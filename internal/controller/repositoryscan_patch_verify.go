@@ -104,6 +104,10 @@ func resolvePatchVerificationStepFromSpec(
 		if !ok {
 			return patchVerificationStep{}, fmt.Sprintf("controller patch verification policy is invalid: unknown verification profile %q", profileName)
 		}
+		harness := profile.Harness
+		if harness == security.PoCHarnessShell {
+			harness = ""
+		}
 		command := profile.Command
 		if spec.DependencyResolution != nil &&
 			security.NormalizeDependencyEcosystem(spec.DependencyResolution.Ecosystem) == security.DependencyEcosystemGoMod {
@@ -112,7 +116,7 @@ func resolvePatchVerificationStepFromSpec(
 		return patchVerificationStep{
 			backend:               profile.Backend,
 			profile:               profile.Name,
-			harness:               profile.Harness,
+			harness:               harness,
 			image:                 profile.Image,
 			platform:              profile.Platform,
 			command:               security.WithGoTestJSON(command),
@@ -209,12 +213,8 @@ func (r *RepositoryScanReconciler) assessPatchVerifyTaskPhase(
 	if err != nil {
 		return nil, security.VerificationExitAssessment{}, err
 	}
-	classificationHarness := strings.TrimSpace(plan.harness)
-	if strings.EqualFold(classificationHarness, security.PoCHarnessShell) {
-		classificationHarness = ""
-	}
 	assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
-		Harness:           classificationHarness,
+		Harness:           plan.harness,
 		Command:           plan.command,
 		Succeeded:         task != nil && task.Status.Phase == corev1alpha1.TaskPhaseSucceeded,
 		Cancelled:         task != nil && task.Status.Phase == corev1alpha1.TaskPhaseCancelled,
@@ -223,6 +223,7 @@ func (r *RepositoryScanReconciler) assessPatchVerifyTaskPhase(
 		TaskMessage:       taskStatusMessage(task),
 		Stdout:            stdout,
 		RequireTestPass:   phase == patchVerifyPhasePatched && plan.requireFailBeforePass,
+		ExpectedExitCode:  plan.expectedBaseExitCode,
 	})
 	subPath := ""
 	if scan != nil {
@@ -809,27 +810,8 @@ func (r *RepositoryScanReconciler) basePhaseTriggeredAssertion(
 	if execErr != nil {
 		return false, execErr
 	}
-	return executed && pocAssertionProven(baseAssessment, plan.harness, plan.command) &&
+	return executed && baseAssessment.ValidAssertionProof &&
 		pocExitCodeMatches(exitCode, plan.harness, plan.expectedBaseExitCode), nil
-}
-
-func pocAssertionProven(assessment security.VerificationExitAssessment, harness, command string) bool {
-	if assessment.ValidAssertionProof {
-		return true
-	}
-	normalized := strings.ToLower(strings.TrimSpace(harness))
-	if normalized != "" && normalized != security.PoCHarnessShell {
-		return false
-	}
-	inferred := security.InferVerificationHarnessFromCommand(command)
-	switch assessment.Classification {
-	case security.VerificationFailureClassAssertionFailed:
-		return normalized == security.PoCHarnessShell || inferred != security.PoCHarnessCargoTest
-	case security.VerificationFailureClassUnknownNonZero:
-		return inferred == ""
-	default:
-		return false
-	}
 }
 
 func (r *RepositoryScanReconciler) verifyPatchedPoCExecution(

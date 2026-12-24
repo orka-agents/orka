@@ -79,6 +79,49 @@ func TestWaitForValidationNetworkPolicyWaitsForControllerGate(t *testing.T) {
 	}
 }
 
+func TestWaitForValidationNetworkPolicyRequiresABlockedAddress(t *testing.T) {
+	originalRead, originalDial := validationNetworkReadGate, validationNetworkDial
+	originalInterval := validationNetworkProbeInterval
+	t.Cleanup(func() {
+		validationNetworkReadGate, validationNetworkDial = originalRead, originalDial
+		validationNetworkProbeInterval = originalInterval
+	})
+	validationNetworkReadGate = func(string) ([]byte, error) { return []byte("true"), nil }
+	validationNetworkProbeInterval = time.Microsecond
+
+	for name, tc := range map[string]struct {
+		reachable func(call int) bool
+		wantCalls int
+		wantErr   bool
+	}{
+		"enforced after a delay":    {func(call int) bool { return call <= 2 }, 5, false},
+		"one failed dial is a blip": {func(call int) bool { return call != 1 && call <= 4 }, 7, false},
+		"never enforced":            {func(int) bool { return true }, validationNetworkBlockedMaxProbes, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			installed, calls := false, 0
+			stubValidationNetworkSandboxInstall(t, func(string) error { installed = true; return nil })
+			validationNetworkDial = func(_ context.Context, address string) (net.Conn, error) {
+				calls++
+				if address != "github.com:443" {
+					t.Fatalf("dialed %q", address)
+				}
+				if !tc.reachable(calls) {
+					return nil, errors.New("blocked")
+				}
+				left, right := net.Pipe()
+				_ = right.Close()
+				return left, nil
+			}
+			args := []string{"/gate/ready", "/sandbox/worker", "github.com:443"}
+			err := waitForValidationNetworkPolicy(context.Background(), args)
+			if (err != nil) != tc.wantErr || installed == tc.wantErr || calls != tc.wantCalls {
+				t.Fatalf("err=%v installed=%v calls=%d, want error=%v calls=%d", err, installed, calls, tc.wantErr, tc.wantCalls)
+			}
+		})
+	}
+}
+
 func TestWaitForValidationNetworkPolicyFailsClosedWhenSandboxInstallFails(t *testing.T) {
 	originalRead := validationNetworkReadGate
 	originalInterval := validationNetworkProbeInterval

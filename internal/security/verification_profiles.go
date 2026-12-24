@@ -106,8 +106,12 @@ func normalizeVerificationProfile(entry VerificationProfile) (VerificationProfil
 	if entry.Command == "" {
 		return VerificationProfile{}, fmt.Errorf("verification profile %q command is required", entry.Name)
 	}
-	if inferred := inferVerificationHarnessesFromCommand(entry.Command); len(inferred) > 1 || (len(inferred) == 1 && inferred[0] != entry.Harness) {
-		return VerificationProfile{}, fmt.Errorf("verification profile %q harness %q does not match detected command harness %q", entry.Name, entry.Harness, strings.Join(inferred, ","))
+	direct := directTestHarness(entry.Command)
+	if direct == "" {
+		direct = PoCHarnessShell
+	}
+	if entry.Harness != direct {
+		return VerificationProfile{}, fmt.Errorf("verification profile %q harness %q does not match its command, which needs harness %q; use %q for scripts, several steps and wrappers such as make", entry.Name, entry.Harness, direct, PoCHarnessShell)
 	}
 	if entry.Platform == "" {
 		entry.Platform = defaultVerificationPlatform

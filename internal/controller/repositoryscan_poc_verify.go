@@ -43,7 +43,7 @@ const (
 	pocVerifyStatusSkipped   = "poc_skipped"
 	pocVerifyMaxTaskNameSize = 63
 	cargoTestFailureExitCode = 101
-	pocVerifyEvidenceVersion = "test-evidence-v2"
+	pocVerifyEvidenceVersion = "test-evidence-v3"
 )
 
 func repositoryScanValidationExecution(scan *corev1alpha1.RepositoryScan) *corev1alpha1.ExecutionSpec {
@@ -1426,7 +1426,7 @@ func (r *RepositoryScanReconciler) evaluatePoCTaskOutcome(
 	pocTask *corev1alpha1.Task,
 	poc *security.ValidationPoC,
 ) (executed, triggered bool, skipReason string, err error) {
-	assessment, exitCode, ran, err := r.assessPoCTaskResult(ctx, pocTask, poc.Harness, executablePoCCommand(poc.Harness, poc.Command))
+	assessment, exitCode, ran, err := r.assessPoCTaskResult(ctx, pocTask, poc, poc.Command)
 	if err != nil || !ran {
 		return false, false, "", err
 	}
@@ -1436,7 +1436,7 @@ func (r *RepositoryScanReconciler) evaluatePoCTaskOutcome(
 		}
 		return true, false, "", nil
 	}
-	if !pocAssertionProven(assessment, poc.Harness, poc.Command) {
+	if !assessment.ValidAssertionProof {
 		return false, false, pocInconclusiveReason("PoC command", assessment), nil
 	}
 	return true, pocExitCodeMatches(exitCode, poc.Harness, poc.ExpectedExitCode), "", nil
@@ -1449,7 +1449,8 @@ func pocInconclusiveReason(command string, assessment security.VerificationExitA
 func (r *RepositoryScanReconciler) assessPoCTaskResult(
 	ctx context.Context,
 	task *corev1alpha1.Task,
-	harness, command string,
+	poc *security.ValidationPoC,
+	command string,
 ) (assessment security.VerificationExitAssessment, exitCode int, ran bool, err error) {
 	succeeded := task.Status.Phase == corev1alpha1.TaskPhaseSucceeded
 	if !succeeded && (task.Status.Phase != corev1alpha1.TaskPhaseFailed || pocTaskMessageHasDisallowedFailureReason(task)) {
@@ -1464,12 +1465,13 @@ func (r *RepositoryScanReconciler) assessPoCTaskResult(
 		return assessment, exitCode, false, err
 	}
 	return security.ClassifyVerificationExit(security.VerificationExitInput{
-		Harness:     harness,
-		Command:     command,
-		Succeeded:   succeeded,
-		ExitCode:    &exitCode,
-		TaskMessage: task.Status.Message,
-		Stdout:      stdout,
+		Harness:          poc.Harness,
+		Command:          executablePoCCommand(poc.Harness, command),
+		Succeeded:        succeeded,
+		ExitCode:         &exitCode,
+		TaskMessage:      task.Status.Message,
+		Stdout:           stdout,
+		ExpectedExitCode: poc.ExpectedExitCode,
 	}), exitCode, true, nil
 }
 
@@ -1502,7 +1504,7 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCControlStep(
 		result.Reason = "PoC benign control verification task was cancelled"
 		return false, result, nil
 	}
-	assessment, _, ran, err := r.assessPoCTaskResult(ctx, controlTask, poc.Harness, executablePoCCommand(poc.Harness, poc.ControlCommand))
+	assessment, _, ran, err := r.assessPoCTaskResult(ctx, controlTask, poc, poc.ControlCommand)
 	if err != nil {
 		return false, nil, err
 	}

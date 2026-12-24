@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -44,6 +43,7 @@ const (
 	verificationCargoTestExitCode           = 101
 	verificationCargoTestNoSummaryMessage   = "cargo test succeeded without any test result summary"
 	verificationTestSubcommand              = "test"
+	minDefectExitCode                       = 10
 )
 
 type VerificationPhaseEvidence struct {
@@ -77,6 +77,7 @@ type VerificationExitInput struct {
 	TaskMessage       string
 	Stdout            string
 	RequireTestPass   bool
+	ExpectedExitCode  int
 }
 
 type VerificationExitAssessment struct {
@@ -103,69 +104,70 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			return term
 		}
 	}
-	harnesses := resolveVerificationHarnesses(input)
 	if hasTruncatedVerificationLogMarker(input.Stdout) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassSetupFailed,
 			Message:        "verification log output was truncated before classification completed",
 		}
 	}
+	harness := strings.ToLower(strings.TrimSpace(input.Harness))
+	if harness == "" {
+		harness = directTestHarness(input.Command)
+	}
+	script := harness == "" || harness == PoCHarnessShell
 	if !input.Succeeded && (looksLikeMissingDependencies(input.TaskMessage) ||
-		(!slices.Contains(harnesses, PoCHarnessCargoTest) && looksLikeUnattributedMissingDependencies(input.Stdout)) ||
-		(len(harnesses) == 0 && looksLikeUnattributedCargoMissingDependencies(input.Stdout))) {
+		(harness != PoCHarnessCargoTest && looksLikeUnattributedMissingDependencies(input.Stdout)) ||
+		(script && looksLikeUnattributedCargoMissingDependencies(input.Stdout))) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			Message:        "verification could not run because dependencies are missing in the offline environment",
 		}
 	}
-	if len(harnesses) == 1 {
-		if parsed, ok := classifyVerificationHarnessOutput(harnesses[0], input); ok {
-			return parsed
+	if script {
+		if input.Succeeded {
+			return classifyScriptSuccess(input)
 		}
-	} else if len(harnesses) > 1 {
-		if assessment, ok := classifyCompoundVerificationHarnesses(harnesses, input); ok {
-			return assessment
-		}
+		return classifyScriptFailure(input, harness == PoCHarnessShell)
 	}
-	if !input.Succeeded && len(harnesses) > 1 && slices.Contains(harnesses, PoCHarnessCargoTest) && looksLikeUnattributedMissingDependencies(input.Stdout) {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassMissingDeps,
-			Message:        "verification could not run because dependencies are missing in the offline environment",
-		}
+	if parsed, ok := classifyVerificationHarnessOutput(harness, input); ok {
+		return parsed
 	}
-	harness := ""
-	if len(harnesses) == 1 {
-		harness = harnesses[0]
-	} else if len(harnesses) > 1 && !input.Succeeded {
-		return VerificationExitAssessment{
-			Classification:      VerificationFailureClassSetupFailed,
-			ValidAssertionProof: false,
-			Message:             "compound verification command exited non-zero without recording a failing test assertion",
-		}
+	if !input.Succeeded {
+		return classifyNonZeroVerificationExit(harness, *input.ExitCode)
 	}
-	if input.Succeeded && (harness == PoCHarnessPytest || harness == PoCHarnessGoTest) {
-		if strings.TrimSpace(input.Stdout) == "" {
-			return missingTestEvidence(harness)
-		}
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			Message:        harness + " succeeded without recognized passing test output",
-		}
+	if strings.TrimSpace(input.Stdout) == "" {
+		return missingTestEvidence(harness)
 	}
-	if input.Succeeded {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassPassed,
-			Message:        "verification command succeeded",
-		}
+	return VerificationExitAssessment{
+		Classification: VerificationFailureClassSetupFailed,
+		Message:        harness + " succeeded without recognized passing test output",
 	}
-	if len(harnesses) == 0 {
-		return classifyOpaqueNonZeroExit(input)
-	}
-	return classifyNonZeroVerificationExit(harness, *input.ExitCode)
 }
 
-func classifyOpaqueNonZeroExit(input VerificationExitInput) VerificationExitAssessment {
-	var proof *VerificationExitAssessment
+func classifyScriptSuccess(input VerificationExitInput) VerificationExitAssessment {
+	input.RequireTestPass = false
+	for _, harness := range []string{PoCHarnessGoTest, PoCHarnessPytest, PoCHarnessCargoTest} {
+		if harness == PoCHarnessCargoTest && !strings.Contains(input.Stdout, "test result:") {
+			continue
+		}
+		if parsed, ok := classifyVerificationHarnessOutput(harness, input); ok && parsed.Classification != VerificationFailureClassPassed {
+			return parsed
+		}
+	}
+	return VerificationExitAssessment{
+		Classification: VerificationFailureClassPassed,
+		Message:        "verification command succeeded",
+	}
+}
+
+func isDefectExitCode(code int) bool {
+	return code >= minDefectExitCode && code < verificationUnavailableExitCode && code != verificationCargoTestExitCode
+}
+
+func classifyScriptFailure(input VerificationExitInput, poc bool) VerificationExitAssessment {
+	code := *input.ExitCode
+	declaredDefect := poc && code == input.ExpectedExitCode && isDefectExitCode(code)
+	var proof, noFailure *VerificationExitAssessment
 	for _, candidate := range []struct {
 		harness  string
 		exitCode int
@@ -175,38 +177,62 @@ func classifyOpaqueNonZeroExit(input VerificationExitInput) VerificationExitAsse
 		{PoCHarnessCargoTest, verificationCargoTestExitCode},
 	} {
 		attempt := input
-		attempt.Command = ""
 		attempt.ExitCode = &candidate.exitCode
 		parsed, ok := classifyVerificationHarnessOutput(candidate.harness, attempt)
 		if !ok {
 			continue
 		}
 		switch parsed.Classification {
-		case VerificationFailureClassBuildFailed, VerificationFailureClassMissingDeps, VerificationFailureClassTimeout:
+		case VerificationFailureClassBuildFailed, VerificationFailureClassMissingDeps:
 			return parsed
-		case VerificationFailureClassSetupFailed:
-			if opaqueToolSetupFailed(candidate.harness, attempt) {
+		case VerificationFailureClassTimeout:
+			if !declaredDefect {
 				return parsed
 			}
+		case VerificationFailureClassSetupFailed:
+			if !declaredDefect && scriptToolSetupFailed(candidate.harness, attempt) {
+				return parsed
+			}
+			noFailure = cmp.Or(noFailure, &parsed)
+		case VerificationFailureClassZeroTests:
+			noFailure = cmp.Or(noFailure, &parsed)
 		case VerificationFailureClassAssertionFailed:
 			if parsed.ValidAssertionProof && proof == nil {
 				proof = &parsed
 			}
 		}
 	}
-	if proof != nil {
+	switch {
+	case proof != nil:
 		return *proof
-	}
-	if *input.ExitCode == 1 {
-		return classifyNonZeroVerificationExit("", 1)
+	case declaredDefect:
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassAssertionFailed,
+			ValidAssertionProof: true,
+			Message:             fmt.Sprintf("proof of concept exited with its declared defect exit code %d", code),
+		}
+	case poc:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message: fmt.Sprintf("script exited with code %d without a recognized failing test; a script must report the defect with an expected_exit_code between %d and 124 other than %d",
+				code, minDefectExitCode, verificationCargoTestExitCode),
+		}
+	case code == 1 && noFailure != nil:
+		return *noFailure
+	case code == 1:
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassAssertionFailed,
+			ValidAssertionProof: true,
+			Message:             "verification command exited with code 1",
+		}
 	}
 	return VerificationExitAssessment{
 		Classification: VerificationFailureClassUnknownNonZero,
-		Message:        fmt.Sprintf("verification command exited with code %d without a recognized failing go test, pytest or cargo test result", *input.ExitCode),
+		Message:        fmt.Sprintf("verification command exited with code %d without a recognized failing go test, pytest or cargo test result", code),
 	}
 }
 
-func opaqueToolSetupFailed(harness string, attempt VerificationExitInput) bool {
+func scriptToolSetupFailed(harness string, attempt VerificationExitInput) bool {
 	if harness == PoCHarnessCargoTest && !strings.Contains(attempt.Stdout, "test result:") {
 		return false
 	}
@@ -215,135 +241,27 @@ func opaqueToolSetupFailed(harness string, attempt VerificationExitInput) bool {
 	return ok && parsed.Classification != VerificationFailureClassPassed && parsed.Classification != VerificationFailureClassZeroTests
 }
 
-func CommandEmitsGoTestJSON(command string) bool {
-	return countGoTestInvocations(command) > 0 && strings.Contains(command, "-json")
-}
-
-func WithReadonlyGoModules(command string) string {
-	const vendored = "-mod=vendor"
-	trimmed := strings.TrimSpace(command)
-	fields := strings.Fields(trimmed)
-	if len(fields) < 2 || fields[0] != "go" || fields[1] != "test" || strings.ContainsAny(trimmed, ";|&`$()<>'\"\\\r\n") {
-		return command
-	}
-	for i, field := range fields {
-		if field == "-args" || field == "--args" {
-			break
+func classifyNonZeroVerificationExit(harness string, code int) VerificationExitAssessment {
+	switch {
+	case harness == PoCHarnessPytest:
+		return classifyPytestExitCode(code)
+	case harness == PoCHarnessGoTest && code == verificationGoTestBuildFailureExitCode:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassBuildFailed,
+			Message:        "go test exited with code 2 (build, vet, or setup failure)",
 		}
-		if strings.TrimPrefix(field, "-") == vendored || field == vendored {
-			fields[i] = "-mod=readonly"
-		}
-	}
-	return strings.Join(fields, " ")
-}
-
-func WithGoTestJSON(command string) string {
-	trimmed := strings.TrimSpace(command)
-	rest, ok := strings.CutPrefix(trimmed, "go test")
-	if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t') || strings.ContainsAny(trimmed, ";|&`$()<>\r\n") {
-		return command
-	}
-	for _, token := range splitShellTokens(rest) {
-		if !strings.HasPrefix(token, "-") {
-			continue
-		}
-		name, _, _ := strings.Cut(strings.TrimLeft(token, "-"), "=")
-		switch name {
-		case "json", "c", "list", "args":
-			return command
-		}
-	}
-	return "go test -json" + rest
-}
-
-func classifyCompoundVerificationHarnesses(harnesses []string, input VerificationExitInput) (VerificationExitAssessment, bool) {
-	var passedAssessment *VerificationExitAssessment
-	var assertionAssessment *VerificationExitAssessment
-	var nonPassedAssessment *VerificationExitAssessment
-	unrecognizedHarness := false
-	for _, harness := range harnesses {
-		subInput := input
-		if !input.Succeeded {
-			subInput.Succeeded = true
-		}
-		parsed, ok := classifyVerificationHarnessOutput(harness, subInput)
-		if !ok {
-			unrecognizedHarness = true
-			continue
-		}
-		if parsed.Classification == VerificationFailureClassPassed {
-			copied := parsed
-			passedAssessment = &copied
-			continue
-		}
-		if missingDep, ok := compoundPytestMissingDependencyAssessment(harness, input, parsed); ok {
-			if nonPassedAssessment == nil {
-				nonPassedAssessment = &missingDep
-			}
-			continue
-		}
-		if !input.Succeeded && parsed.Classification == VerificationFailureClassAssertionFailed {
-			copied := parsed
-			expectedCode := 1
-			if harness == PoCHarnessCargoTest {
-				expectedCode = verificationCargoTestExitCode
-			}
-			copied.ValidAssertionProof = input.ExitCode != nil && *input.ExitCode == expectedCode &&
-				(harness != PoCHarnessCargoTest || compoundHarnessDeterminesExitCode(input.Command, harness))
-			if assertionAssessment == nil || (copied.ValidAssertionProof && !assertionAssessment.ValidAssertionProof) {
-				assertionAssessment = &copied
-			}
-			continue
-		}
-		if !input.Succeeded && harness == PoCHarnessCargoTest && parsed.Classification == VerificationFailureClassZeroTests &&
-			parsed.Message == verificationCargoTestNoSummaryMessage {
-			continue
-		}
-		if nonPassedAssessment == nil {
-			copied := parsed
-			nonPassedAssessment = &copied
-		}
-	}
-	if !input.Succeeded {
-		if nonPassedAssessment != nil {
-			return *nonPassedAssessment, true
-		}
-		if assertionAssessment != nil {
-			return *assertionAssessment, true
-		}
-		return VerificationExitAssessment{}, false
-	}
-	if nonPassedAssessment != nil {
-		return *nonPassedAssessment, true
-	}
-	if unrecognizedHarness {
+	case harness == PoCHarnessGoTest && code == 1:
+		return missingTestEvidence(harness)
+	case harness == PoCHarnessCargoTest && code == verificationCargoTestExitCode:
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassSetupFailed,
-			Message:        "compound verification command succeeded without recognized output from every detected test harness",
-		}, true
-	}
-	if passedAssessment != nil {
-		return *passedAssessment, true
-	}
-	return VerificationExitAssessment{}, false
-}
-
-func compoundPytestMissingDependencyAssessment(harness string, input VerificationExitInput, parsed VerificationExitAssessment) (VerificationExitAssessment, bool) {
-	if input.Succeeded || harness != PoCHarnessPytest {
-		return VerificationExitAssessment{}, false
-	}
-	if parsed.Classification != VerificationFailureClassAssertionFailed && parsed.Classification != VerificationFailureClassSetupFailed {
-		return VerificationExitAssessment{}, false
-	}
-	if !looksLikeUnattributedMissingDependencies(input.Stdout) {
-		return VerificationExitAssessment{}, false
+			Message:        "cargo test exited with code 101 without structured failing test summary",
+		}
 	}
 	return VerificationExitAssessment{
-		Classification: VerificationFailureClassMissingDeps,
-		TestsExecuted:  parsed.TestsExecuted,
-		TestsFailed:    parsed.TestsFailed,
-		Message:        "pytest failed due to missing offline Python dependencies",
-	}, true
+		Classification: VerificationFailureClassSetupFailed,
+		Message:        fmt.Sprintf("%s exited with non-assertion code %d", harness, code),
+	}
 }
 
 func classifyTerminalExitCode(code int) (VerificationExitAssessment, bool) {
@@ -420,52 +338,6 @@ func missingTestEvidence(harness string) VerificationExitAssessment {
 	return VerificationExitAssessment{
 		Classification: VerificationFailureClassUnavailable,
 		Message:        harness + " did not produce recognizable test evidence",
-	}
-}
-
-func classifyNonZeroVerificationExit(harness string, code int) VerificationExitAssessment {
-	switch harness {
-	case PoCHarnessPytest:
-		return classifyPytestExitCode(code)
-	case PoCHarnessGoTest:
-		if code == verificationGoTestBuildFailureExitCode {
-			return VerificationExitAssessment{
-				Classification: VerificationFailureClassBuildFailed,
-				Message:        "go test exited with code 2 (build, vet, or setup failure)",
-			}
-		}
-		if code == 1 {
-			return missingTestEvidence(harness)
-		}
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			Message:        "go test exited with non-assertion status",
-		}
-	case PoCHarnessCargoTest:
-		if code == verificationCargoTestExitCode {
-			return VerificationExitAssessment{
-				Classification:      VerificationFailureClassSetupFailed,
-				ValidAssertionProof: false,
-				Message:             "cargo test exited with code 101 without structured failing test summary",
-			}
-		}
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			Message:        "cargo test exited with non-assertion error code",
-		}
-	default:
-		if code == 1 {
-			return VerificationExitAssessment{
-				Classification:      VerificationFailureClassAssertionFailed,
-				ValidAssertionProof: true,
-				Message:             "verification command exited with code 1",
-			}
-		}
-		return VerificationExitAssessment{
-			Classification:      VerificationFailureClassUnknownNonZero,
-			ValidAssertionProof: false,
-			Message:             "verification command exited with non-zero status outside standard assertion failure",
-		}
 	}
 }
 
@@ -551,7 +423,7 @@ func parseGoTestJSONSummary(stdout string) goTestJSONSummary {
 			continue
 		}
 		var ev goTestJSONEvent
-		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || !isRecognizedGoTestJSONEvent(ev) {
+		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || !strings.Contains(trimmed, `"Action"`) || !isRecognizedGoTestJSONEvent(ev) {
 			continue
 		}
 		summary.parsedEvents++
@@ -652,7 +524,7 @@ func decrementActiveCount(counts map[string]int, key string) {
 	delete(counts, key)
 }
 
-func classifyGoTestJSONOutput(command, stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
 	summary := parseGoTestJSONSummary(stdout)
 	if summary.parsedEvents == 0 {
 		return VerificationExitAssessment{}, false
@@ -691,9 +563,6 @@ func classifyGoTestJSONOutput(command, stdout string, succeeded bool, exitCode *
 	case summary.testsRun == 0 || (succeeded && !summary.packageFailed && summary.testsPassed == 0):
 		result.Classification = VerificationFailureClassZeroTests
 		result.Message = "go test executed zero passing tests"
-	case succeeded && !summary.packageFailed && countGoTestInvocations(command) > 1:
-		result.Classification = VerificationFailureClassSetupFailed
-		result.Message = "multiple chained go test invocations cannot be independently verified from one combined output stream"
 	case summary.packageFailed:
 		result.Classification = VerificationFailureClassSetupFailed
 		result.Message = "go test recorded a package-level failure without a failing test assertion"
@@ -859,12 +728,6 @@ func classifyPlainGoTestOutput(input VerificationExitInput) (VerificationExitAss
 			Message:        "go test executed zero passing tests",
 		}, true
 	}
-	if countGoTestInvocations(input.Command) > 1 {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			Message:        "multiple chained go test invocations cannot be independently verified from one combined output stream",
-		}, true
-	}
 	if input.RequireTestPass && s.sawExecutedPkg && !s.sawVerbosePass {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassUnavailable,
@@ -891,7 +754,7 @@ type pytestSummaryCounts struct {
 	noTestsRan bool
 }
 
-func classifyPytestOutput(command, stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
 	var lastSummary pytestSummaryCounts
 	sawSummary := false
 	anyZeroTests := false
@@ -985,14 +848,6 @@ func classifyPytestOutput(command, stdout string, succeeded bool, exitCode *int)
 			Message:        "pytest completed without any passing test (no tests ran, or all selected tests skipped/deselected/expected-failed)",
 		}, true
 	}
-	if countPytestInvocations(command) > 1 {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			TestsExecuted:  &executed,
-			TestsFailed:    &failedTotal,
-			Message:        "multiple chained pytest invocations cannot be independently verified from one combined output stream",
-		}, true
-	}
 	return VerificationExitAssessment{
 		Classification: VerificationFailureClassPassed,
 		TestsExecuted:  &executed,
@@ -1023,15 +878,12 @@ func parsePytestSummaryCounts(line string) (pytestSummaryCounts, bool) {
 			matched = true
 			continue
 		}
-		fields := strings.Fields(item)
-		if len(fields) != 2 {
-			return pytestSummaryCounts{}, false
-		}
-		n, err := strconv.Atoi(fields[0])
+		number, label, _ := strings.Cut(item, " ")
+		n, err := strconv.Atoi(number)
 		if err != nil {
 			return pytestSummaryCounts{}, false
 		}
-		if !applyPytestSummaryCount(&counts, strings.ToLower(fields[1]), n) {
+		if !applyPytestSummaryCount(&counts, strings.ToLower(strings.TrimSpace(label)), n) {
 			return pytestSummaryCounts{}, false
 		}
 		matched = true
@@ -1061,7 +913,7 @@ func applyPytestSummaryCount(counts *pytestSummaryCounts, label string, n int) b
 	switch label {
 	case "passed":
 		counts.passed += n
-	case "failed":
+	case "failed", "subtests failed":
 		counts.failed += n
 	case verificationPytestErrorLabel, "errors":
 		counts.errors += n
@@ -1073,7 +925,7 @@ func applyPytestSummaryCount(counts *pytestSummaryCounts, label string, n int) b
 		counts.xpassed += n
 	case "deselected":
 		counts.deselected += n
-	case "warning", "warnings", "rerun", "reruns":
+	case "warning", "warnings", "rerun", "reruns", "subtests passed", "subtests skipped", "subtests xfailed":
 		return true
 	default:
 		return false
@@ -1096,23 +948,15 @@ func formatGoTestIdentity(pkg, testName string) string {
 	return truncateUTF8(singleLine(out), maxVerificationTestIdentityBytes)
 }
 
-func resolveVerificationHarnesses(input VerificationExitInput) []string {
-	harness := strings.ToLower(strings.TrimSpace(input.Harness))
-	if harness != "" && harness != PoCHarnessShell {
-		return []string{harness}
-	}
-	return inferVerificationHarnessesFromCommand(input.Command)
-}
-
 func classifyVerificationHarnessOutput(harness string, input VerificationExitInput) (VerificationExitAssessment, bool) {
 	switch harness {
 	case PoCHarnessCargoTest:
-		return classifyCargoTestOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode)
+		return classifyCargoTestOutput(input.Stdout, input.Succeeded, input.ExitCode)
 	case PoCHarnessGoTest:
 		if strings.TrimSpace(input.Stdout) == "" {
 			return VerificationExitAssessment{}, false
 		}
-		if parsed, ok := classifyGoTestJSONOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode); ok {
+		if parsed, ok := classifyGoTestJSONOutput(input.Stdout, input.Succeeded, input.ExitCode); ok {
 			if parsed.Classification == VerificationFailureClassPassed || parsed.Classification == VerificationFailureClassAssertionFailed {
 				if plain, plainOK := classifyPlainGoTestOutput(input); plainOK &&
 					plain.Classification != VerificationFailureClassPassed {
@@ -1139,550 +983,10 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 		if strings.TrimSpace(input.Stdout) == "" {
 			return VerificationExitAssessment{}, false
 		}
-		return classifyPytestOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode)
+		return classifyPytestOutput(input.Stdout, input.Succeeded, input.ExitCode)
 	default:
 		return VerificationExitAssessment{}, false
 	}
-}
-
-func countGoTestInvocations(command string) int {
-	return countHarnessInvocationsDepth(command, PoCHarnessGoTest, 0)
-}
-
-func countPytestInvocations(command string) int {
-	return countHarnessInvocationsDepth(command, PoCHarnessPytest, 0)
-}
-
-func countCargoTestInvocations(command string) int {
-	return countHarnessInvocationsDepth(command, PoCHarnessCargoTest, 0)
-}
-
-func countHarnessInvocationsDepth(command, harness string, depth int) int {
-	if depth > 2 {
-		return 0
-	}
-	count := 0
-	for _, seg := range splitShellCommandSegments(command) {
-		if inner, ok := extractWrappedShellCommand(seg); ok {
-			count += countHarnessInvocationsDepth(inner, harness, depth+1)
-			continue
-		}
-		if inferVerificationHarnessFromSimpleCommand(seg) == harness {
-			count++
-		}
-	}
-	return count
-}
-
-func InferVerificationHarnessFromCommand(command string) string {
-	harnesses := inferVerificationHarnessesFromCommand(command)
-	if len(harnesses) == 1 {
-		return harnesses[0]
-	}
-	return ""
-}
-
-func inferVerificationHarnessesFromCommand(command string) []string {
-	var detected []string
-	seen := map[string]struct{}{}
-	collectVerificationHarnesses(command, 0, seen, &detected)
-	return detected
-}
-
-func collectVerificationHarnesses(command string, depth int, seen map[string]struct{}, detected *[]string) {
-	if depth > 2 {
-		return
-	}
-	for _, seg := range splitShellCommandSegments(command) {
-		if inner, ok := extractWrappedShellCommand(seg); ok {
-			collectVerificationHarnesses(inner, depth+1, seen, detected)
-			continue
-		}
-		harness := inferVerificationHarnessFromSimpleCommand(seg)
-		if harness == "" {
-			continue
-		}
-		if _, ok := seen[harness]; ok {
-			continue
-		}
-		seen[harness] = struct{}{}
-		*detected = append(*detected, harness)
-	}
-}
-
-func extractWrappedShellCommand(segment string) (string, bool) {
-	tokens := skipShellCommandPrefixes(splitShellTokens(segment), false)
-	if len(tokens) < 3 {
-		return "", false
-	}
-	shell := tokens[0]
-	if i := strings.LastIndex(shell, "/"); i >= 0 {
-		shell = shell[i+1:]
-	}
-	if shell != "sh" && shell != "bash" && shell != "dash" && shell != "ash" {
-		return "", false
-	}
-	for i := 1; i+1 < len(tokens); i++ {
-		tok := tokens[i]
-		if tok == "--" || !strings.HasPrefix(tok, "-") || tok == "-" {
-			break
-		}
-		if strings.HasPrefix(tok, "--") {
-			continue
-		}
-		flags := tok[1:]
-		if strings.ContainsRune(flags, 'c') {
-			return tokens[i+1], true
-		}
-		if strings.HasSuffix(flags, "o") {
-			i++
-		}
-	}
-	return "", false
-}
-
-func splitShellTokens(segment string) []string {
-	var tokens []string
-	var cur strings.Builder
-	var quote byte
-	escaped := false
-	inTok := false
-	for i := 0; i < len(segment); i++ {
-		ch := segment[i]
-		if escaped {
-			cur.WriteByte(ch)
-			escaped = false
-			inTok = true
-			continue
-		}
-		if ch == '\\' && quote != '\'' {
-			escaped = true
-			inTok = true
-			continue
-		}
-		if quote != 0 {
-			if ch == quote {
-				quote = 0
-			} else {
-				cur.WriteByte(ch)
-			}
-			inTok = true
-			continue
-		}
-		if ch == '\'' || ch == '"' {
-			quote = ch
-			inTok = true
-			continue
-		}
-		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
-			if inTok {
-				tokens = append(tokens, cur.String())
-				cur.Reset()
-				inTok = false
-			}
-			continue
-		}
-		cur.WriteByte(ch)
-		inTok = true
-	}
-	if inTok {
-		tokens = append(tokens, cur.String())
-	}
-	return tokens
-}
-
-func compoundHarnessDeterminesExitCode(command, harness string) bool {
-	return compoundHarnessDeterminesExitCodeDepth(command, harness, 0)
-}
-
-func compoundHarnessDeterminesExitCodeDepth(command, harness string, depth int) bool {
-	if depth > 2 || commandHasUnquotedShellGroupOrNegation(command) {
-		return false
-	}
-	parts, ops := splitShellCommandSegmentsWithOps(command)
-	found := false
-	for i, seg := range parts {
-		isTarget := false
-		if inner, ok := extractWrappedShellCommand(seg); ok {
-			if depth >= 2 {
-				return false
-			}
-			if countHarnessInvocationsDepth(inner, harness, depth+1) > 0 {
-				if !compoundHarnessDeterminesExitCodeDepth(inner, harness, depth+1) {
-					return false
-				}
-				isTarget = true
-			}
-		} else {
-			isTarget = inferVerificationHarnessFromSimpleCommand(seg) == harness
-		}
-		if !isTarget {
-			continue
-		}
-		found = true
-		for j := i; j < len(ops); j++ {
-			if ops[j] != "&&" {
-				return false
-			}
-		}
-	}
-	return found
-}
-
-const maxEnvSplitStringExpansions = 4
-
-func skipShellCommandPrefixes(fields []string, allowGroupAndNegation bool) []string {
-	remaining := append([]string(nil), fields...)
-	envSplitExpansions := 0
-	for len(remaining) > 0 {
-		tok := remaining[0]
-		if allowGroupAndNegation {
-			tok = strings.TrimLeft(tok, "({")
-			tok = strings.TrimRight(tok, ")}")
-			if tok == "" {
-				remaining = remaining[1:]
-				continue
-			}
-			remaining[0] = tok
-			if tok == "!" {
-				remaining = remaining[1:]
-				continue
-			}
-		}
-		base := commandBaseName(tok)
-		if base == "env" {
-			remaining = skipEnvWrapperArgs(remaining[1:], &envSplitExpansions)
-			continue
-		}
-		if tok == "exec" || tok == "time" || isEnvAssignmentToken(tok) {
-			remaining = remaining[1:]
-			continue
-		}
-		break
-	}
-	return remaining
-}
-
-func skipEnvWrapperArgs(args []string, splitExpansions *int) []string {
-	for len(args) > 0 {
-		tok := args[0]
-		if tok == "--" {
-			return args[1:]
-		}
-		if isEnvAssignmentToken(tok) {
-			args = args[1:]
-			continue
-		}
-		if !strings.HasPrefix(tok, "-") || tok == "-" {
-			return args
-		}
-		if raw, ok := strings.CutPrefix(tok, "--split-string="); ok {
-			if *splitExpansions >= maxEnvSplitStringExpansions {
-				return args[1:]
-			}
-			*splitExpansions++
-			args = append(splitShellTokens(raw), args[1:]...)
-			continue
-		}
-		if tok == "--split-string" {
-			if len(args) < 2 {
-				return nil
-			}
-			if *splitExpansions >= maxEnvSplitStringExpansions {
-				return args[2:]
-			}
-			*splitExpansions++
-			args = append(splitShellTokens(args[1]), args[2:]...)
-			continue
-		}
-		switch tok {
-		case "-u", "--unset", "-C", "--chdir":
-			if len(args) < 2 {
-				return nil
-			}
-			args = args[2:]
-			continue
-		}
-		if !strings.HasPrefix(tok, "--") {
-			if next, handled := consumeShortEnvFlag(args, splitExpansions); handled {
-				args = next
-				continue
-			}
-		}
-		args = args[1:]
-	}
-	return nil
-}
-
-func consumeShortEnvFlag(args []string, splitExpansions *int) ([]string, bool) {
-	flags := args[0][1:]
-	for i := 0; i < len(flags); i++ {
-		switch flags[i] {
-		case 'i', '0', 'v':
-			continue
-		case 'u', 'C':
-			if i+1 < len(flags) {
-				return args[1:], true
-			}
-			if len(args) < 2 {
-				return nil, true
-			}
-			return args[2:], true
-		case 'S':
-			raw := flags[i+1:]
-			rest := args[1:]
-			if raw == "" {
-				if len(args) < 2 {
-					return nil, true
-				}
-				raw = args[1]
-				rest = args[2:]
-			}
-			if *splitExpansions >= maxEnvSplitStringExpansions {
-				return rest, true
-			}
-			*splitExpansions++
-			return append(splitShellTokens(raw), rest...), true
-		default:
-			return nil, false
-		}
-	}
-	return args[1:], true
-}
-
-func commandHasNonShortCircuitShellOperators(command string) bool {
-	return commandHasNonShortCircuitShellOperatorsDepth(command, 0)
-}
-
-func commandHasNonShortCircuitShellOperatorsDepth(command string, depth int) bool {
-	if depth > 2 || commandHasUnquotedShellGroupOrNegation(command) {
-		return true
-	}
-	parts, ops := splitShellCommandSegmentsWithOps(command)
-	for _, op := range ops {
-		if op != "&&" {
-			return true
-		}
-	}
-	for _, seg := range parts {
-		if inner, ok := extractWrappedShellCommand(seg); ok {
-			if commandHasNonShortCircuitShellOperatorsDepth(inner, depth+1) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func commandHasUnquotedShellGroupOrNegation(command string) bool {
-	var quote byte
-	escaped := false
-	for i := 0; i < len(command); i++ {
-		ch := command[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		if ch == '\\' && quote != '\'' {
-			escaped = true
-			continue
-		}
-		if quote != 0 {
-			if ch == quote {
-				quote = 0
-			}
-			continue
-		}
-		if ch == '\'' || ch == '"' {
-			quote = ch
-			continue
-		}
-		if ch == '(' || ch == ')' || ch == '{' || ch == '}' {
-			return true
-		}
-		if ch == '!' {
-			prevOK := i == 0 || command[i-1] == ' ' || command[i-1] == '\t' || command[i-1] == ';' || command[i-1] == '\n' || command[i-1] == '&' || command[i-1] == '|'
-			nextOK := i+1 < len(command) && (command[i+1] == ' ' || command[i+1] == '\t' || command[i+1] == '(' || command[i+1] == '{')
-			if prevOK && nextOK {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func splitShellCommandSegmentsWithOps(command string) ([]string, []string) {
-	var segments []string
-	var ops []string
-	var cur strings.Builder
-	var quote byte
-	escaped := false
-	for i := 0; i < len(command); i++ {
-		ch := command[i]
-		if escaped {
-			cur.WriteByte(ch)
-			escaped = false
-			continue
-		}
-		if ch == '\\' && quote != '\'' {
-			escaped = true
-			cur.WriteByte(ch)
-			continue
-		}
-		if quote != 0 {
-			if ch == quote {
-				quote = 0
-			}
-			cur.WriteByte(ch)
-			continue
-		}
-		if ch == '\'' || ch == '"' {
-			quote = ch
-			cur.WriteByte(ch)
-			continue
-		}
-		if ch == ';' || ch == '\n' {
-			if ch == '\n' && strings.TrimSpace(cur.String()) == "" && len(ops) > 0 {
-				lastOp := ops[len(ops)-1]
-				if lastOp == "&&" || lastOp == "||" || lastOp == "|" {
-					cur.Reset()
-					continue
-				}
-			}
-			segments = append(segments, cur.String())
-			ops = append(ops, string(ch))
-			cur.Reset()
-			continue
-		}
-		if ch == '&' {
-			if isShellRedirectionAmpersand(command, i) {
-				cur.WriteByte(ch)
-				continue
-			}
-			segments = append(segments, cur.String())
-			op := "&"
-			if i+1 < len(command) && command[i+1] == '&' {
-				op = "&&"
-				i++
-			}
-			ops = append(ops, op)
-			cur.Reset()
-			continue
-		}
-		if ch == '|' {
-			segments = append(segments, cur.String())
-			op := "|"
-			if i+1 < len(command) && command[i+1] == '|' {
-				op = "||"
-				i++
-			}
-			ops = append(ops, op)
-			cur.Reset()
-			continue
-		}
-		cur.WriteByte(ch)
-	}
-	if cur.Len() > 0 {
-		segments = append(segments, cur.String())
-	}
-	return segments, ops
-}
-
-func splitShellCommandSegments(command string) []string {
-	segments, _ := splitShellCommandSegmentsWithOps(command)
-	return segments
-}
-
-func isShellRedirectionAmpersand(command string, idx int) bool {
-	if idx > 0 && (command[idx-1] == '>' || command[idx-1] == '<') {
-		return true
-	}
-	if idx+1 < len(command) && command[idx+1] == '>' && (idx == 0 || command[idx-1] != '&') {
-		return true
-	}
-	return false
-}
-
-func inferVerificationHarnessFromSimpleCommand(segment string) string {
-	fields := skipShellCommandPrefixes(splitShellTokens(strings.TrimSpace(segment)), true)
-	if len(fields) == 0 {
-		return ""
-	}
-	cmd := commandBaseName(fields[0])
-	if cmd == "go" {
-		subIdx := 1
-		if subIdx < len(fields) {
-			if fields[subIdx] == "-C" {
-				subIdx += 2
-			} else if strings.HasPrefix(fields[subIdx], "-C=") {
-				subIdx++
-			}
-		}
-		if subIdx < len(fields) && fields[subIdx] == verificationTestSubcommand {
-			return PoCHarnessGoTest
-		}
-		return ""
-	}
-	if cmd == "pytest" || (len(fields) >= 3 && isPythonCommandName(cmd) && fields[1] == "-m" && fields[2] == "pytest") {
-		return PoCHarnessPytest
-	}
-	if cmd == "cargo" {
-		sub := cargoSubcommand(fields[1:])
-		if sub == verificationTestSubcommand || sub == "t" {
-			return PoCHarnessCargoTest
-		}
-		return ""
-	}
-	return ""
-}
-
-func cargoSubcommand(args []string) string {
-	idx := 0
-	if idx < len(args) && strings.HasPrefix(args[idx], "+") {
-		idx++
-	}
-	for idx < len(args) {
-		tok := args[idx]
-		if tok == "--" {
-			return ""
-		}
-		if !strings.HasPrefix(tok, "-") {
-			return tok
-		}
-		switch tok {
-		case "-C", "--config", "--color", "-Z":
-			idx += 2
-			continue
-		}
-		idx++
-	}
-	return ""
-}
-
-func commandBaseName(cmd string) string {
-	if i := strings.LastIndex(cmd, "/"); i >= 0 {
-		return cmd[i+1:]
-	}
-	return cmd
-}
-
-func isPythonCommandName(cmd string) bool {
-	return cmd == "python" || cmd == "python3" || strings.HasPrefix(cmd, "python3.")
-}
-
-func isEnvAssignmentToken(token string) bool {
-	name, _, ok := strings.Cut(token, "=")
-	if !ok || name == "" {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (i > 0 && c >= '0' && c <= '9') {
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 func hasTruncatedVerificationLogMarker(stdout string) bool {
@@ -1799,9 +1103,8 @@ func isPlainGoRunnerMissingDepLine(trimmed string) bool {
 
 func isGoToolchainCompatibilityLine(trimmed string) bool {
 	lower := strings.ToLower(trimmed)
-	return strings.Contains(lower, "requires go >=") ||
-		strings.Contains(lower, "gotoolchain=local") ||
-		strings.Contains(lower, "invalid go version")
+	return strings.Contains(lower, "invalid go version") || (strings.HasPrefix(lower, "go: ") &&
+		(strings.Contains(lower, "requires go >=") || strings.Contains(lower, "gotoolchain=local")))
 }
 
 type cargoTestScanState struct {
@@ -2007,7 +1310,7 @@ func (s *cargoTestScanState) observeSummary(trimmed string) {
 	s.suiteDocTestFailedAfterCompilerError = false
 }
 
-func classifyCargoTestOutput(command, stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
 	state := scanCargoTestOutput(stdout)
 	if state.missingDeps {
 		return VerificationExitAssessment{
@@ -2075,15 +1378,6 @@ func classifyCargoTestOutput(command, stdout string, succeeded bool, exitCode *i
 			}, true
 		}
 		validProof := !succeeded && exitCode != nil && *exitCode == verificationCargoTestExitCode
-		if validProof && strings.TrimSpace(command) != "" {
-			if countCargoTestInvocations(command) > 0 {
-				if !compoundHarnessDeterminesExitCode(command, PoCHarnessCargoTest) {
-					validProof = false
-				}
-			} else if commandHasNonShortCircuitShellOperators(command) {
-				validProof = false
-			}
-		}
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
 			ValidAssertionProof: validProof,
@@ -2110,14 +1404,6 @@ func classifyCargoTestOutput(command, stdout string, succeeded bool, exitCode *i
 		}, true
 	}
 	if succeeded {
-		if countCargoTestInvocations(command) > 1 {
-			return VerificationExitAssessment{
-				Classification: VerificationFailureClassSetupFailed,
-				TestsExecuted:  &executed,
-				TestsFailed:    &failed,
-				Message:        "multiple chained cargo test invocations cannot be independently verified from one combined output stream",
-			}, true
-		}
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassPassed,
 			TestsExecuted:  &executed,

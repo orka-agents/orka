@@ -112,7 +112,8 @@ func TestClassifyRequiresVisibleGoTestPass(t *testing.T) {
 func TestWithGoTestJSON(t *testing.T) {
 	for command, want := range map[string]string{
 		"go test ./...":                         "go test -json ./...",
-		" go test ./a -run 'TestX|TestY' ":      " go test ./a -run 'TestX|TestY' ",
+		" go test ./a -run '^(TestX|TestY)$' ":  "go test -json ./a -run '^(TestX|TestY)$'",
+		"go test ./a -run \"$NAME\"":            "go test ./a -run \"$NAME\"",
 		"go test ./a -run TestX":                "go test -json ./a -run TestX",
 		"go test":                               "go test -json",
 		"go test -json ./...":                   "go test -json ./...",
@@ -166,6 +167,89 @@ func TestClassifyCargoShownOutputOfPassingDocTest(t *testing.T) {
 			got := ClassifyVerificationExit(VerificationExitInput{
 				Harness: PoCHarnessCargoTest, Command: "cargo test --offline -- --show-output", Succeeded: tc.code == 0, ExitCode: &tc.code, Stdout: tc.stdout,
 			})
+			if got.Classification != tc.class {
+				t.Fatalf("got %+v, want %s", got, tc.class)
+			}
+		})
+	}
+}
+
+func TestDirectTestHarness(t *testing.T) {
+	for command, want := range map[string]string{
+		"go test ./...": PoCHarnessGoTest,
+		"CGO_ENABLED=1 go test -run '^TestX$' ./...": PoCHarnessGoTest,
+		"go -C sub test ./...":                       PoCHarnessGoTest,
+		"/usr/local/go/bin/go test .":                PoCHarnessGoTest,
+		"python3 -m pytest -q":                       PoCHarnessPytest,
+		"cargo +stable test --offline":               PoCHarnessCargoTest,
+		"cargo t":                                    PoCHarnessCargoTest,
+		"go vet ./...":                               "",
+		"make test":                                  "",
+		"cd sub && go test ./...":                    "",
+		"go test ./... | tee log":                    "",
+		"go test ./... || exit 42":                   "",
+		"sh -c 'go test ./...'":                      "",
+		"go test ./a -run \"$NAME\"":                 "",
+		"go test ./a -run 'TestX":                    "",
+		"cat > /tmp/a.go <<'EOF'\n// it can't happen\nEOF\ngo test ./...": "",
+	} {
+		if got := directTestHarness(command); got != want {
+			t.Errorf("directTestHarness(%q) = %q, want %q", command, got, want)
+		}
+	}
+}
+
+func TestClassifyScriptEvidence(t *testing.T) {
+	goFail := "--- FAIL: TestX (0.00s)\nFAIL\nFAIL\tx\t0.1s\n"
+	compile := "# command-line-arguments\n/tmp/poc/main.go:5:15: undefined: x\n"
+	heredoc := "cat > /tmp/a_test.go <<'EOF'\n// it can't happen\nEOF\ngo test ./p -run TestPoC"
+	for name, tc := range map[string]struct {
+		harness, command string
+		code, expected   int
+		stdout, class    string
+		proof            bool
+	}{
+		"declared defect code":                   {PoCHarnessShell, "/tmp/poc", 42, 42, "", VerificationFailureClassAssertionFailed, true},
+		"declared code from a crash":             {PoCHarnessShell, "/tmp/poc", 42, 42, "panic: boom\n\ngoroutine 1 [running]:\nFAIL\tx\t0.1s\n", VerificationFailureClassAssertionFailed, true},
+		"declared code hides a build failure":    {PoCHarnessShell, "go test . || exit 42", 42, 42, "FAIL\tx [build failed]\n", VerificationFailureClassBuildFailed, false},
+		"declared code hides a missing module":   {PoCHarnessShell, "go test . || exit 42", 42, 42, "x.go:3:8: module lookup disabled by GOPROXY=off\n", VerificationFailureClassMissingDeps, false},
+		"undeclared code":                        {PoCHarnessShell, "/tmp/poc", 42, 0, "", VerificationFailureClassSetupFailed, false},
+		"another code":                           {PoCHarnessShell, "/tmp/poc", 43, 42, "", VerificationFailureClassSetupFailed, false},
+		"generic code cannot be declared":        {PoCHarnessShell, "/tmp/poc", 1, 1, "", VerificationFailureClassSetupFailed, false},
+		"rust panic code cannot be declared":     {PoCHarnessShell, "/tmp/poc", 101, 101, "", VerificationFailureClassSetupFailed, false},
+		"go run compile error":                   {PoCHarnessShell, "go run /tmp/poc/main.go", 1, 0, compile, VerificationFailureClassSetupFailed, false},
+		"wrapped failing go test":                {PoCHarnessShell, "cd a && go test .", 1, 0, goFail, VerificationFailureClassAssertionFailed, true},
+		"wrapped passing go test":                {PoCHarnessShell, "cd a && go test .", 0, 42, "ok  \tx\t0.1s\n", VerificationFailureClassPassed, false},
+		"wrapped go test without tests":          {PoCHarnessShell, heredoc, 0, 42, "ok  \tx\t0.1s [no tests to run]\n", VerificationFailureClassZeroTests, false},
+		"operator script without tests":          {"", heredoc, 0, 0, "ok  \tx\t0.1s [no tests to run]\n", VerificationFailureClassZeroTests, false},
+		"operator script hides a failure":        {"", "go test . | tee log", 0, 0, goFail, VerificationFailureClassAssertionFailed, false},
+		"operator script fails after tests pass": {"", "go test . && ./lint.sh", 1, 0, "ok  \tx\t0.1s\n", VerificationFailureClassSetupFailed, false},
+		"make echoes the toolchain setting":      {"", "make test", 0, 0, "GOTOOLCHAIN=local go test ./...\nok  \tx\t0.1s\n", VerificationFailureClassPassed, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := ClassifyVerificationExit(VerificationExitInput{
+				Harness: tc.harness, Command: tc.command, Succeeded: tc.code == 0, ExitCode: &tc.code,
+				ExpectedExitCode: tc.expected, Stdout: tc.stdout, RequireTestPass: true,
+			})
+			if got.Classification != tc.class || got.ValidAssertionProof != tc.proof {
+				t.Fatalf("got %+v, want class %s proof %v", got, tc.class, tc.proof)
+			}
+		})
+	}
+}
+
+func TestClassifyPytestSubtests(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code    int
+		summary string
+		class   string
+	}{
+		"passing subtests":      {0, "1 passed, 2 subtests passed in 0.00s", VerificationFailureClassPassed},
+		"failing with subtests": {1, "=== 1 failed, 1 passed, 3 subtests passed in 0.03s ===", VerificationFailureClassAssertionFailed},
+		"plugin subtests fail":  {1, "2 subtests failed, 1 passed in 0.03s", VerificationFailureClassAssertionFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := ClassifyVerificationExit(VerificationExitInput{Harness: PoCHarnessPytest, Command: "pytest", Succeeded: tc.code == 0, ExitCode: &tc.code, Stdout: tc.summary + "\n"})
 			if got.Classification != tc.class {
 				t.Fatalf("got %+v, want %s", got, tc.class)
 			}

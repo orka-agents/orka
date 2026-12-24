@@ -1681,7 +1681,8 @@ func TestEvaluateControllerPoCVerificationRequiresTestEvidence(t *testing.T) {
 		"go matches no test":       {goPoC, 0, `{"Action":"pass","Package":"a"}`, pocVerifyStatusSkipped, security.VerificationFailureClassZeroTests},
 		"pytest assertion":         {pytestPoC, 1, "1 failed in 0.10s\n", pocVerifyStatusVerified, ""},
 		"pytest fixture error":     {pytestPoC, 1, "1 error in 0.10s\n", pocVerifyStatusSkipped, security.VerificationFailureClassSetupFailed},
-		"shell hides go test":      {shell("go test ./a >/dev/null 2>&1"), 1, "", pocVerifyStatusSkipped, security.VerificationFailureClassUnavailable},
+		"shell hides go test":      {shell("go test ./a >/dev/null 2>&1"), 1, "", pocVerifyStatusSkipped, security.VerificationFailureClassSetupFailed},
+		"shell does not compile":   {shell("go run /tmp/poc/main.go"), 1, "# command-line-arguments\n/tmp/poc/main.go:5:15: undefined: x\n", pocVerifyStatusSkipped, security.VerificationFailureClassSetupFailed},
 		"stored output is missing": {goPoC, 1, "<missing>", pocVerifyStatusSkipped, security.VerificationFailureClassUnavailable},
 		"shell command is missing": {shell("./poc.sh"), 127, "", pocVerifyStatusSkipped, ""},
 	} {

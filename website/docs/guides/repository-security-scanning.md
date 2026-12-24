@@ -220,7 +220,9 @@ server can run. Only NetworkPolicy then keeps the Pod off the network. NetworkPo
 not normally block traffic between a Pod and the node it runs on, so a test could reach
 the kubelet or other services on that node. Register this backend only for a cluster that
 enforces NetworkPolicy and isolates Pods from their own node, and keep verification Pods
-isolated from both ingress and egress throughout execution.
+isolated from both ingress and egress throughout execution. Before the tests start, Orka
+checks that the Git host the Pod reached earlier is now blocked. If the host stays reachable
+for about a minute, the run stops and the tests never start.
 
 With `requireFailBeforePass`, the controller needs evidence of a failing test on the
 base revision and a passing run on the patched revision. Missing output from Go or
@@ -228,12 +230,15 @@ pytest leaves the result inconclusive. The verification artifact records this as
 `unavailable`. A passing suite establishes the command outcome. Individual test coverage
 can differ between revisions.
 
-- **Go:** Orka adds `-json` to a plain `go test` command. Add it yourself when the command
-  uses quotes with shell characters, several steps or a script. Without it, a package that
-  only skipped tests looks like a pass, so the patched run is `unavailable`.
-- **Wrappers such as `make test`:** exit code 1 counts as a failing test. For any other
-  code up to 124, the output must show a failing Go, pytest or Cargo test. Exit code 0
-  counts as a pass, so make sure the wrapper fails when it runs no tests.
+- **Direct commands:** a command that only runs `go test`, `pytest` or `cargo test` is judged
+  by its test output. Orka adds `-json` to `go test`. A profile must use the harness its
+  command runs.
+- **Scripts:** anything else, such as `make test`, several steps or a pipe, uses the `sh`
+  harness in a profile. Exit code 1 counts as a failing test, unless the output shows only
+  passing or missing tests. For any other code up to 124, the output must show a failing Go,
+  pytest or Cargo test. Exit code 0 counts as a pass unless the output shows a failure or no
+  tests, so make sure the script fails when a step fails. Add `-json` to `go test` in a
+  script so that a run with only skipped tests is not counted as a pass.
 - **Crashes:** a panic in another goroutine or a fatal runtime error ends the test process
   before a test can fail, so it is not evidence. Run the crashing case in a subprocess and
   check its result from the test.
@@ -241,8 +246,10 @@ can differ between revisions.
   commands with `-json` it first drops the output of passing tests. Narrow the command if a
   suite is still too large.
 
-Proof-of-concept checks use the same evidence. A command that does not compile, or that
-shows no failing test, leaves the proof of concept `poc_skipped` instead of verified.
+Proof-of-concept checks use the same evidence for test commands. An `sh` proof of concept
+must exit with its `expected_exit_code`, a number from 10 to 124 other than 101, or show a
+failing test. Exit code 1 alone proves nothing, because compile errors use it too. Without
+that evidence the proof of concept is `poc_skipped` instead of verified.
 Proofs of concept verified by an earlier release are checked again before patching.
 
 ### Offline dependencies

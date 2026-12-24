@@ -17,6 +17,11 @@ import (
 	"time"
 )
 
+const (
+	validationNetworkBlockedProbes    = 3
+	validationNetworkBlockedMaxProbes = 60
+)
+
 var (
 	validationNetworkProbeInterval = time.Second
 	validationNetworkReadGate      = os.ReadFile
@@ -55,8 +60,8 @@ func waitForValidationNetworkAccess(ctx context.Context, args []string) error {
 }
 
 func waitForValidationNetworkPolicy(ctx context.Context, args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("validation network gate requires a gate file and sandbox destination")
+	if len(args) != 2 && len(args) != 3 {
+		return fmt.Errorf("validation network gate requires a gate file, sandbox destination and optional probe address")
 	}
 	gateFile := strings.TrimSpace(args[0])
 	sandboxDestination := strings.TrimSpace(args[1])
@@ -78,8 +83,32 @@ func waitForValidationNetworkPolicy(ctx context.Context, args []string) error {
 			}
 			continue
 		}
+		if len(args) == 3 {
+			if err := waitForValidationNetworkBlocked(ctx, args[2]); err != nil {
+				return err
+			}
+		}
 		return validationNetworkInstallSandbox(sandboxDestination)
 	}
+}
+
+func waitForValidationNetworkBlocked(ctx context.Context, address string) error {
+	blocked := 0
+	for range validationNetworkBlockedMaxProbes {
+		connection, dialErr := validationNetworkDial(ctx, address)
+		if connection != nil {
+			_ = connection.Close()
+		}
+		if dialErr == nil {
+			blocked = 0
+		} else if blocked++; blocked == validationNetworkBlockedProbes {
+			return ctx.Err()
+		}
+		if err := waitForValidationNetworkProbe(ctx); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("NetworkPolicy is not enforced: %s stayed reachable from the verification Pod", address)
 }
 
 func installValidationNetworkSandboxBinary(destination string) error {

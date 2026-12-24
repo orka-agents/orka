@@ -444,6 +444,10 @@ func TestEnvtestConflictingNetworkPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := repositoryMonitorValidationRuntimeJob(t, task, scheme, builder)
+	if gate := job.Spec.Template.Spec.InitContainers[len(job.Spec.Template.Spec.InitContainers)-1]; gate.Name != repositoryMonitorValidationNetworkGateContainer ||
+		gate.Args[len(gate.Args)-1] != "github.com:443" {
+		t.Fatalf("envtest gate container = %s %q, want it to check that the probe address is blocked", gate.Name, gate.Args)
+	}
 	task.Status.Attempts = 1
 	pod := repositoryMonitorValidationRuntimePod(job)
 	for _, name := range []string{workspacePreparationInitContainerName, repositoryMonitorValidationNetworkProbeContainer} {
@@ -1186,6 +1190,7 @@ func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing
 	patchTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch-shell", Namespace: "default"}}
 	finding := &store.Finding{ID: "fnd-shell", ScanRunID: "run-shell"}
 	plan := patchVerificationStep{
+		harness:               security.PoCHarnessShell,
 		image:                 testPatchVerificationImage,
 		command:               "pytest test_poc.py || exit 42",
 		controlCommand:        "pytest test_benign.py",
@@ -1204,15 +1209,16 @@ func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, baseTask).Build()
 	createAttestedPoCVerifyJobAndPod(t, k8sClient, baseTask, testPoCVerifyPodSpec(baseTask), baseTask.Name+"-pod", 42, "Error")
 	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
-	assessment := security.VerificationExitAssessment{
-		Classification: security.VerificationFailureClassAssertionFailed,
+	_, assessment, err := reconciler.assessPatchVerifyTaskPhase(ctx, scan, baseTask, patchVerifyPhaseBase, baseSHA, plan)
+	if err != nil {
+		t.Fatalf("assessPatchVerifyTaskPhase() error = %v", err)
 	}
 	triggered, err := reconciler.basePhaseTriggeredAssertion(ctx, baseTask, plan, assessment)
 	if err != nil {
 		t.Fatalf("basePhaseTriggeredAssertion() error = %v", err)
 	}
 	if !triggered {
-		t.Fatal("expected shell PoC with expected exit code 42 to remain accepted when plan.harness is empty")
+		t.Fatal("expected shell PoC with expected exit code 42 to remain accepted")
 	}
 
 	cargoShellScan := scan.DeepCopy()
@@ -1329,6 +1335,15 @@ func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing
 	}
 	if goZeroTestsAssessment.Classification != security.VerificationFailureClassZeroTests {
 		t.Fatalf("go zero tests classification = %q, want %q", goZeroTestsAssessment.Classification, security.VerificationFailureClassZeroTests)
+	}
+
+	wrappedPlan := goZeroTestsPlan
+	wrappedPlan.command = "cd pkg/auth && go test . -run TestPoC"
+	wrappedPlan.requireFailBeforePass = true
+	reconciler3.ResultStore = &stubPoCResultStore{results: map[string][]byte{goZeroTestsTask.Name: []byte("ok  \texample.com/pkg/auth\t0.012s\n")}}
+	_, wrappedAssessment, err := reconciler3.assessPatchVerifyTaskPhase(ctx, cargoShellScan, goZeroTestsTask, patchVerifyPhasePatched, baseSHA, wrappedPlan)
+	if err != nil || wrappedAssessment.Classification != security.VerificationFailureClassPassed {
+		t.Fatalf("patched wrapped go test = %+v, err=%v, want %q", wrappedAssessment, err, security.VerificationFailureClassPassed)
 	}
 }
 
