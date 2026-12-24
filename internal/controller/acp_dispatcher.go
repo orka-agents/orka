@@ -166,6 +166,7 @@ type ACPDispatcher struct {
 	settledDeliveryRecoveries acpSettledDeliveryRecoveryCache
 	queuedAttemptChecks       map[types.UID]acpQueuedAttemptCheck
 	staleRecoveryMu           sync.Mutex
+	staleRecoveryRetries      map[types.UID]acpStaleRecoveryRetry
 
 	approvalRecoveryMu sync.Mutex
 	approvalRecovery   map[acpMCPApprovalTaskKey]acpMCPApprovalRecoveryProgress
