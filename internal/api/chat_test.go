@@ -1148,7 +1148,7 @@ func TestWrapWithRetryAndFallback(t *testing.T) {
 		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
 
 		primary := &chatMockProvider{name: "primary"}
-		result, err := ch.wrapWithRetryAndFallback(context.Background(), nil, primary, ChatRequest{}, "default")
+		result, err := ch.wrapWithRetryAndFallback(context.Background(), nil, primary, ProviderResolutionInfo{Name: "primary", Namespace: "default"}, ChatRequest{}, "default")
 		require.NoError(t, err)
 		assert.NotNil(t, result)
 	})
@@ -1164,7 +1164,7 @@ func TestWrapWithRetryAndFallback(t *testing.T) {
 		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
 
 		primary := &chatMockProvider{name: "primary"}
-		result, err := ch.wrapWithRetryAndFallback(context.Background(), nil, primary, ChatRequest{AgentRef: "no-fallback-agent"}, "default")
+		result, err := ch.wrapWithRetryAndFallback(context.Background(), nil, primary, ProviderResolutionInfo{Name: "primary", Namespace: "default"}, ChatRequest{AgentRef: "no-fallback-agent"}, "default")
 		require.NoError(t, err)
 		assert.NotNil(t, result)
 	})
@@ -1188,7 +1188,7 @@ func TestWrapWithRetryAndFallback(t *testing.T) {
 		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
 
 		primary := &chatMockProvider{name: "primary"}
-		result, err := ch.wrapWithRetryAndFallback(context.Background(), nil, primary, ChatRequest{AgentRef: "fb-agent"}, "default")
+		result, err := ch.wrapWithRetryAndFallback(context.Background(), nil, primary, ProviderResolutionInfo{Name: "primary", Namespace: "default"}, ChatRequest{AgentRef: "fb-agent"}, "default")
 		require.NoError(t, err)
 		assert.NotNil(t, result)
 		assert.NotEqual(t, "primary", result.Name())
@@ -1233,6 +1233,7 @@ func TestWrapWithRetryAndFallback(t *testing.T) {
 				context.Background(),
 				c,
 				primary,
+				ProviderResolutionInfo{Name: "primary", Namespace: "default"},
 				ChatRequest{AgentRef: "fb-agent-denied"},
 				"default",
 			)

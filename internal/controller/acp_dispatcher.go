@@ -6922,23 +6922,10 @@ func runtimeSessionStartFailureMessage(err error) string {
 	if !errors.As(err, &clientErr) {
 		return fallback
 	}
-	switch clientErr.Message {
-	case "runtime session failed during identity allocation",
-		"runtime session failed during path preparation",
-		"runtime session failed during workspace materialization",
-		"runtime session failed during workspace baseline capture",
-		"runtime session failed during provider home preparation",
-		"runtime session failed during ownership finalization",
-		"runtime session failed during provider proxy setup",
-		"runtime session failed during MCP proxy setup",
-		"runtime session failed during provider environment setup",
-		"runtime session failed during provider adapter initialization",
-		acp.WorkspaceValidationFailedMessage,
-		acp.OpenCodeProjectConfigurationRejectedMessage:
+	if acp.IsSessionCreationFailureMessage(clientErr.Message) || clientErr.Message == acp.OpenCodeProjectConfigurationRejectedMessage {
 		return clientErr.Message
-	default:
-		return fallback
 	}
+	return fallback
 }
 
 const acpWorkspaceValidationFailedReason = "WorkspaceValidationFailed"

@@ -160,13 +160,11 @@ func (s *Server) pruneTombstonesLocked(now time.Time) {
 }
 
 type sessionCreationError struct {
-	stage               string
+	stage               acp.SessionCreationStage
 	cause               error
 	workspaceResumeLost bool
 	rejectedMessage     string
 }
-
-const sessionCreationStageDurableResumeVerification = "durable resume verification"
 
 type failedCreateReplay struct {
 	operationID   harnessv2.OperationID
@@ -178,12 +176,12 @@ type failedCreateReplay struct {
 }
 
 func (e *sessionCreationError) Error() string {
-	return e.stage + ": " + e.cause.Error()
+	return e.stage.String() + ": " + e.cause.Error()
 }
 
 func (e *sessionCreationError) Unwrap() error { return e.cause }
 
-func sessionCreationFailed(stage string, err error) error {
+func sessionCreationFailed(stage acp.SessionCreationStage, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -195,7 +193,7 @@ func sessionCreationResumeLost(err error) error {
 		return nil
 	}
 	return &sessionCreationError{
-		stage:               sessionCreationStageDurableResumeVerification,
+		stage:               acp.SessionStageDurableResumeVerification,
 		cause:               err,
 		workspaceResumeLost: true,
 	}
@@ -217,7 +215,7 @@ func (e *workspaceRejectedError) Error() string {
 
 func mergeCaptureFailure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
-		return sessionCreationFailed("merge workspace capture", ctx.Err())
+		return sessionCreationFailed(acp.SessionStageMergeWorkspaceCapture, ctx.Err())
 	}
 	for _, reason := range []error{
 		workspacedelta.ErrIgnoredMergePath, workspacedelta.ErrUnsupportedMergeConflict, workspacedelta.ErrPathTraversal,
@@ -228,7 +226,7 @@ func mergeCaptureFailure(ctx context.Context, err error) error {
 			return sessionCreationRejected(&workspaceRejectedError{publicMessage: acp.WorkspaceValidationFailedMessage, detail: reason.Error()})
 		}
 	}
-	return sessionCreationFailed("merge workspace capture", err)
+	return sessionCreationFailed(acp.SessionStageMergeWorkspaceCapture, err)
 }
 
 func sessionCreationRejected(err error) error {
@@ -240,7 +238,7 @@ func sessionCreationRejected(err error) error {
 		message = rejected.publicMessage
 		slog.Warn("ACP runtime session workspace rejected", "reason", rejected.detail)
 	}
-	return &sessionCreationError{stage: "workspace validation", cause: err, rejectedMessage: message}
+	return &sessionCreationError{stage: acp.SessionStageWorkspaceValidation, cause: err, rejectedMessage: message}
 }
 
 func validateWorkspaceAsSessionChild(validate func(acp.SessionPaths) error, paths acp.SessionPaths, uid, gid int) func() error {
@@ -275,12 +273,12 @@ func durableWorkspacePreparationFailed(expectResume bool, err error) error {
 	if expectResume && errors.Is(err, acp.ErrDurableWorkspaceCheckpointUnusable) {
 		return sessionCreationResumeLost(err)
 	}
-	return sessionCreationFailed("durable workspace preparation", err)
+	return sessionCreationFailed(acp.SessionStageDurableWorkspacePreparation, err)
 }
 
 func sessionCreationStage(err error) string {
 	if creation, ok := errors.AsType[*sessionCreationError](err); ok {
-		return creation.stage
+		return creation.stage.String()
 	}
 	return "unclassified"
 }
@@ -984,7 +982,7 @@ func (s *Server) admitSessionCreate(
 			writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime pool is rotating before session identity exhaustion", nil, true)
 			return nil, 0, 0
 		}
-		writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, "runtime session identity allocation failed", nil, true)
+		writeError(w, http.StatusInternalServerError, harnessv2.ErrorCodeSessionPoisoned, acp.SessionStageIdentityAllocation.FailureMessage(), nil, true)
 		return nil, 0, 0
 	}
 	state := s.newCreatingSessionState(request, now)
@@ -1054,12 +1052,12 @@ func (s *Server) createSession(
 	resultDiagnosticFilter *AgentDiagnosticFilter, resultErr error,
 ) {
 	if err := s.validateNativeRestoreSize(request); err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("native session size", err)
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageNativeSessionSize, err)
 	}
 	pathID := sessionPathID(request.Metadata.Fence.RuntimeSessionUID, request.Metadata.Fence.RuntimeSessionGeneration)
 	paths, err := acp.PrepareSessionPaths(s.cfg.SessionBaseDir, pathID)
 	if err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("path preparation", err)
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStagePathPreparation, err)
 	}
 	timings.mark("sessionPaths")
 	cleanup := true
@@ -1075,7 +1073,7 @@ func (s *Server) createSession(
 		}
 		if cleanupErr := cleanupFailedNativeCreate(paths, journal.dir, journal.owned); cleanupErr != nil {
 			resultPaths = paths
-			resultErr = sessionCreationFailed("native create filesystem cleanup", &createCleanupUnprovenError{Err: errors.Join(resultErr, cleanupErr)})
+			resultErr = sessionCreationFailed(acp.SessionStageNativeCreateFilesystemCleanup, &createCleanupUnprovenError{Err: errors.Join(resultErr, cleanupErr)})
 		}
 	}()
 	sessionComponent := s.cfg.DurableWorkspaceKey
@@ -1111,13 +1109,13 @@ func (s *Server) createSession(
 	}
 	if s.cfg.Provider.PrepareSession != nil {
 		if err := s.cfg.Provider.PrepareSession(paths); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("provider home preparation", err)
+			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageProviderHomePreparation, err)
 		}
 		timings.mark("providerHome")
 	}
 	providerProxy, proxyBinding, err := s.providerProxy.newSessionForRequest(request)
 	if err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("provider proxy setup", err)
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageProviderProxySetup, err)
 	}
 	cleanupProviderProxy := true
 	defer func() {
@@ -1127,12 +1125,12 @@ func (s *Server) createSession(
 	}()
 	if s.cfg.Provider.BindProviderProxy != nil {
 		if err := s.cfg.Provider.BindProviderProxy(paths, proxyBinding); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("provider home preparation", err)
+			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageProviderHomePreparation, err)
 		}
 	}
 	mcpProxy, mcpServer, err := s.mcpProxy.newSession(request.Metadata.Fence, request.MCPConfiguration)
 	if err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("MCP proxy setup", err)
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageMCPProxySetup, err)
 	}
 	cleanupMCPProxy := true
 	defer func() {
@@ -1146,14 +1144,14 @@ func (s *Server) createSession(
 		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, err
 	}
 	if err := writeToolboxLoginProfile(paths.Home, s.cfg.Toolboxes); err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("toolbox login profile", err)
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageToolboxLoginProfile, err)
 	}
 	if err := materializeSessionSkills(s.cfg.Provider.Kind, s.cfg.Skills, skillMountRoot, paths); err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("skill projection", err)
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageSkillProjection, err)
 	}
 	azureEnvironment, err := s.attachAzureGateway(mcpProxy, request.MCPConfiguration, paths.Home, uid, gid)
 	if err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("Azure gateway setup", err)
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageAzureGatewaySetup, err)
 	}
 	maps.Copy(envValues, azureEnvironment)
 	timings.mark("providerConfiguration")
@@ -1177,13 +1175,13 @@ func (s *Server) createSession(
 		PATH: harnessv2.RuntimeToolboxChildPath(acp.DefaultChildPath, s.cfg.Toolboxes), Values: envValues,
 	})
 	if err != nil {
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("provider environment setup", err)
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageProviderEnvironmentSetup, err)
 	}
 	if resumedFromCheckpoint {
 		if err := acp.MarkDurableSessionWorkspaceResumePending(
 			s.cfg.DurableWorkspaceDir, sessionComponent,
 		); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("durable workspace pending mark", err)
+			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageDurableWorkspacePendingMark, err)
 		}
 	}
 	timings.mark("ownershipAndEnvironment")
@@ -1235,9 +1233,9 @@ func (s *Server) createSession(
 		}
 		if failed && !initialization.Cleanup.Proven {
 			cleanup = false
-			return initialization.RuntimeSession(), harnessv2.RuntimeSessionDescriptor{}, paths, nil, nil, nil, nil, sessionCreationFailed("provider adapter initialization", &createCleanupUnprovenError{Err: err})
+			return initialization.RuntimeSession(), harnessv2.RuntimeSessionDescriptor{}, paths, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageProviderAdapterInitialization, &createCleanupUnprovenError{Err: err})
 		}
-		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("provider adapter initialization", err)
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed(acp.SessionStageProviderAdapterInitialization, err)
 	}
 	timings.recordAdapter(runtimeSession.StartupTimings())
 	relaunched = runtimeSession
@@ -1312,7 +1310,7 @@ func (s *Server) attachDurableWorkspace(
 			acp.StableDurableWorkspaceIdentity(request.Workspace.Baseline.RepositoryIdentity, request.Workspace.Baseline.Revision),
 		) {
 			if err := acp.ReclaimSessionOwnership(paths.Workspace); err != nil {
-				return false, sessionCreationFailed("durable workspace ownership reclaim", err)
+				return false, sessionCreationFailed(acp.SessionStageDurableWorkspaceOwnershipReclaim, err)
 			}
 			return true, nil
 		}
@@ -1336,7 +1334,7 @@ func (s *Server) attachDurableWorkspace(
 func (s *Server) verifyAuthorizedDurableTransition(request harnessv2.CreateRuntimeSessionRequest, sessionComponent string) error {
 	transition, transitionErr := acp.DurableWorkspaceTransitionTarget(s.cfg.DurableWorkspaceDir, sessionComponent)
 	if transitionErr != nil {
-		return sessionCreationFailed("durable workspace transition record", transitionErr)
+		return sessionCreationFailed(acp.SessionStageDurableWorkspaceTransitionRecord, transitionErr)
 	}
 	if transition == nil || !acp.SameDurableWorkspaceIdentity(
 		acp.StableDurableWorkspaceIdentity(transition.RepositoryIdentity, transition.Revision),
@@ -1363,10 +1361,10 @@ func (s *Server) replaceDurableWorkspace(
 		s.cfg.DurableWorkspaceDir, sessionComponent,
 		s.durableWorkspaceBinding(request),
 	); err != nil {
-		return "", sessionCreationFailed("durable workspace transition staging", err)
+		return "", sessionCreationFailed(acp.SessionStageDurableWorkspaceTransitionStaging, err)
 	}
 	if err := acp.WipeDurableSessionWorkspace(s.cfg.DurableWorkspaceDir, sessionComponent); err != nil {
-		return "", sessionCreationFailed("durable workspace transition", err)
+		return "", sessionCreationFailed(acp.SessionStageDurableWorkspaceTransition, err)
 	}
 	workspaceDir, _, durableErr := acp.PrepareDurableSessionWorkspace(
 		s.cfg.DurableWorkspaceDir, sessionComponent, sessionIdentityHighWater,
@@ -1397,7 +1395,7 @@ func (s *Server) materializeSessionWorkspace(ctx context.Context, request harnes
 		materialization.MergeArtifactAuthorization = nil
 	}
 	if err := s.cfg.WorkspaceMaterializer.Materialize(ctx, materialization, workspace); err != nil {
-		return sessionCreationFailed("workspace materialization", err)
+		return sessionCreationFailed(acp.SessionStageWorkspaceMaterialization, err)
 	}
 	return nil
 }
@@ -1418,12 +1416,12 @@ func (s *Server) captureSessionBaseline(
 	} else {
 		if request.Workspace.Intent == harnessv2.WorkspaceIntentRead {
 			if err = acp.PrepareReadOnlyWorkspaceModes(paths.Workspace); err != nil {
-				return nil, sessionCreationFailed("workspace read-only modes", err)
+				return nil, sessionCreationFailed(acp.SessionStageWorkspaceReadOnlyModes, err)
 			}
 		}
 		baseline, err = workspacedelta.CaptureContext(ctx, paths.Workspace, s.baselineCaptureOptions())
 		if err != nil {
-			return nil, sessionCreationFailed("workspace baseline capture", err)
+			return nil, sessionCreationFailed(acp.SessionStageWorkspaceBaselineCapture, err)
 		}
 	}
 	if merge := request.Workspace.Merge; merge != nil {
@@ -1441,22 +1439,22 @@ func (s *Server) reconstructSessionBaseline(
 ) (*workspacedelta.Snapshot, error) {
 	baselineDir := filepath.Join(sessionRoot, "baseline-reconstruction")
 	if err := os.MkdirAll(baselineDir, 0o700); err != nil {
-		return nil, sessionCreationFailed("baseline reconstruction root", err)
+		return nil, sessionCreationFailed(acp.SessionStageBaselineReconstructionRoot, err)
 	}
 	if err := s.cfg.WorkspaceMaterializer.Materialize(ctx, request, baselineDir); err != nil {
-		return nil, sessionCreationFailed("baseline reconstruction materialization", err)
+		return nil, sessionCreationFailed(acp.SessionStageBaselineReconstructionMaterialization, err)
 	}
 	if request.Workspace.Intent == harnessv2.WorkspaceIntentRead {
 		if err := acp.PrepareReadOnlyWorkspaceModes(baselineDir); err != nil {
-			return nil, sessionCreationFailed("baseline reconstruction read-only modes", err)
+			return nil, sessionCreationFailed(acp.SessionStageBaselineReconstructionReadOnlyModes, err)
 		}
 	}
 	baseline, err := workspacedelta.CaptureContext(ctx, baselineDir, s.baselineCaptureOptions())
 	if err != nil {
-		return nil, sessionCreationFailed("baseline reconstruction capture", err)
+		return nil, sessionCreationFailed(acp.SessionStageBaselineReconstructionCapture, err)
 	}
 	if err := os.RemoveAll(baselineDir); err != nil {
-		return nil, sessionCreationFailed("baseline reconstruction cleanup", err)
+		return nil, sessionCreationFailed(acp.SessionStageBaselineReconstructionCleanup, err)
 	}
 	return baseline, nil
 }
@@ -1471,14 +1469,14 @@ func (s *Server) projectProviderSession(
 		var err error
 		projection, err = s.cfg.Provider.ProjectSession(request, paths, proxyBinding)
 		if err != nil {
-			return ProviderSessionProjection{}, nil, sessionCreationFailed("provider session projection", err)
+			return ProviderSessionProjection{}, nil, sessionCreationFailed(acp.SessionStageProviderSessionProjection, err)
 		}
 	}
 	envValues := cloneStringMap(s.cfg.Provider.Environment)
 	if s.cfg.Provider.EnvironmentForSession != nil {
 		values, envErr := s.cfg.Provider.EnvironmentForSession(request, paths, proxyBinding)
 		if envErr != nil {
-			return ProviderSessionProjection{}, nil, sessionCreationFailed("provider environment setup", envErr)
+			return ProviderSessionProjection{}, nil, sessionCreationFailed(acp.SessionStageProviderEnvironmentSetup, envErr)
 		}
 		maps.Copy(envValues, values)
 	}
@@ -1499,23 +1497,23 @@ func (s *Server) restoreNativeSession(
 	journal *nativeInstallJournal,
 ) (retainFiles bool, err error) {
 	if !s.cfg.Capabilities.SupportsNativeSessions || s.cfg.Provider.Kind != providerKindCodex || snapshot.ProviderVersion != acp.CodexCLIVersion {
-		return false, sessionCreationFailed("native session compatibility", fmt.Errorf("native session requires the pinned Codex provider"))
+		return false, sessionCreationFailed(acp.SessionStageNativeSessionCompatibility, fmt.Errorf("native session requires the pinned Codex provider"))
 	}
 	summary, inspectErr := codexstate.Inspect(ctx, snapshot.Data, s.cfg.Capabilities.Limits.EffectiveMaxNativeSessionBytes())
 	if inspectErr != nil || summary.ThreadID != snapshot.ProviderSessionID || summary.DataDigest != snapshot.DataDigest {
-		return false, sessionCreationFailed("native session validation", fmt.Errorf("native bundle does not match restore metadata"))
+		return false, sessionCreationFailed(acp.SessionStageNativeSessionValidation, fmt.Errorf("native bundle does not match restore metadata"))
 	}
 	journal.dir = filepath.Join(s.cfg.SessionBaseDir, ".native-install", pathID)
 	_, journalErr := os.Lstat(journal.dir)
 	if journalErr != nil && !errors.Is(journalErr, os.ErrNotExist) {
-		return false, sessionCreationFailed("native session journal inspection", journalErr)
+		return false, sessionCreationFailed(acp.SessionStageNativeSessionJournalInspection, journalErr)
 	}
 	journal.owned = errors.Is(journalErr, os.ErrNotExist)
 	if _, installErr := codexstate.Install(ctx, snapshot.Data, filepath.Join(paths.Home, ".codex"), paths.Workspace, journal.dir, s.cfg.Capabilities.Limits.EffectiveMaxNativeSessionBytes()); installErr != nil {
 		if isNativeInstallUnknown(installErr) {
-			return true, sessionCreationFailed("native session installation", installErr)
+			return true, sessionCreationFailed(acp.SessionStageNativeSessionInstallation, installErr)
 		}
-		return false, sessionCreationFailed("native session installation", installErr)
+		return false, sessionCreationFailed(acp.SessionStageNativeSessionInstallation, installErr)
 	}
 	return false, nil
 }
@@ -1527,24 +1525,24 @@ func (s *Server) secureSessionTree(
 	uid, gid int,
 ) error {
 	if err := recordSessionWorkspaceIdentity(paths); err != nil {
-		return sessionCreationFailed("workspace identity", err)
+		return sessionCreationFailed(acp.SessionStageWorkspaceIdentity, err)
 	}
 	if err := finalizeSessionOwnership(paths.Root, uid, gid); err != nil {
-		return sessionCreationFailed("ownership finalization", err)
+		return sessionCreationFailed(acp.SessionStageOwnershipFinalization, err)
 	}
 	if instructions != nil {
 		if err := acp.ProjectInstructions(*paths, *instructions, gid); err != nil {
-			return sessionCreationFailed("protected instruction projection", err)
+			return sessionCreationFailed(acp.SessionStageProtectedInstructionProjection, err)
 		}
 	}
 	if s.cfg.DurableWorkspaceDir != "" {
 		if err := finalizeSessionOwnership(paths.Workspace, uid, gid); err != nil {
-			return sessionCreationFailed("durable workspace ownership finalization", err)
+			return sessionCreationFailed(acp.SessionStageDurableWorkspaceOwnershipFinalization, err)
 		}
 	}
 	if intent == harnessv2.WorkspaceIntentRead {
 		if err := acp.ProtectReadOnlySessionWorkspace(*paths, uid, gid); err != nil {
-			return sessionCreationFailed("read-only workspace protection", err)
+			return sessionCreationFailed(acp.SessionStageReadOnlyWorkspaceProtection, err)
 		}
 	}
 	return nil
@@ -1564,11 +1562,11 @@ func (s *Server) commitDurableWorkspace(
 		cleanupResult, deleteErr := runtimeSession.Delete(ctx)
 		if deleteErr != nil || !cleanupResult.Proven {
 			if request.NativeRestore != nil {
-				return true, sessionCreationFailed("durable workspace commit", &createCleanupUnprovenError{Err: errors.Join(commitErr, deleteErr)})
+				return true, sessionCreationFailed(acp.SessionStageDurableWorkspaceCommit, &createCleanupUnprovenError{Err: errors.Join(commitErr, deleteErr)})
 			}
 			s.poisonPool("durable_commit_session_cleanup_unproven")
 		}
-		return false, sessionCreationFailed("durable workspace commit", commitErr)
+		return false, sessionCreationFailed(acp.SessionStageDurableWorkspaceCommit, commitErr)
 	}
 	return false, nil
 }
@@ -1746,7 +1744,7 @@ func defaultDuration(value, fallback time.Duration) time.Duration {
 
 func safeError(err error) string {
 	if creation, ok := errors.AsType[*sessionCreationError](err); ok {
-		return "runtime session failed during " + creation.stage
+		return creation.stage.FailureMessage()
 	}
 	return "runtime operation failed; consult bounded supervisor diagnostics"
 }

@@ -340,6 +340,10 @@ func (unserved) PreviewScanTaskIngestion(context.Context, storagev1.ScanIngestio
 	return nil, unservedFamily("SecurityStore", "PreviewScanTaskIngestion")
 }
 
+func (unserved) ProjectFindingPatchIfCurrent(context.Context, string, string, storagev1.FindingPatchProjection) (bool, error) {
+	return false, unservedFamily("SecurityStore", "ProjectFindingPatchIfCurrent")
+}
+
 func (unserved) PutAHPClient(context.Context, storagev1.AHPClient) error {
 	return unservedFamily("AHPStore", "PutAHPClient")
 }

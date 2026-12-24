@@ -55,8 +55,8 @@ func (s *Server) issuePublisherCredential(c fiber.Ctx) error {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
 	}
 	binding, err := s.frozenPromptCredentialBinding(c.Context(), task, credentialRole, request.ParentOperation)
-	expectedSecretKey := effectiveWorkspaceCredentialKeyForRole(reference, credentialRole)
-	if err != nil || binding.SecretName != reference.Name || binding.SecretKey != expectedSecretKey ||
+	if err != nil || binding.SecretName != reference.Name ||
+		!workspacecredential.KeyMatchesReference(binding.SecretKey, reference.Key, credentialRole != string(publisherservice.CredentialRoleCommitSign)) ||
 		binding.ResourceVersion != frozenResourceVersion {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
 	}
@@ -77,8 +77,7 @@ func (s *Server) issuePublisherCredential(c fiber.Ctx) error {
 	); code != "" {
 		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: code})
 	}
-	key := expectedSecretKey
-	value := bytes.TrimSpace(secret.Data[key])
+	value := bytes.TrimSpace(secret.Data[binding.SecretKey])
 	if request.Reference.Kind == publisherservice.CredentialSSHSigningKey {
 		if len(value) == 0 || len(value) > maxBrokeredCredentialBytes || bytes.ContainsAny(value, "\x00") {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorCredentialMaterialInvalid})
@@ -445,13 +444,6 @@ func (s *Server) frozenPromptCredentialBinding(
 		return nil, fmt.Errorf("prompt credential binding was not found")
 	}
 	return match, nil
-}
-
-func effectiveWorkspaceCredentialKeyForRole(reference *corev1alpha1.WorkspaceCredentialReference, _ string) string {
-	if reference != nil && strings.TrimSpace(reference.Key) != "" {
-		return strings.TrimSpace(reference.Key)
-	}
-	return defaultWorkspaceCredentialKey
 }
 
 func formatPublisherCredential(kind publisherservice.CredentialKind, value []byte) (string, error) {

@@ -22,7 +22,6 @@ import (
 	"github.com/orka-agents/orka/internal/approvals"
 	"github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/store"
-	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/taskwebhook"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -147,7 +146,7 @@ func approvalWebhookTransitions(own []approvals.Approval) []approvalTransition {
 }
 
 func approvalIsParked(approval approvals.Approval) bool {
-	return approval.Binding == nil && approval.Action == taskwait.ParkedApprovalAction
+	return approval.Parked
 }
 
 func approvalExpiryEnforced(approval approvals.Approval) bool {

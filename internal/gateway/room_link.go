@@ -86,7 +86,7 @@ func (s *Service) roomSessionName(g *gatewayv1alpha1.Gateway, b *gatewayv1alpha1
 	if r == nil {
 		return "", errRoomScopeRefused
 	}
-	return stableID("gateway-room-v1", base, r.link.digest()), nil
+	return stableID(strings.TrimSuffix(store.GatewayRoomSessionPrefix, "-"), base, r.link.digest()), nil
 }
 
 func (s *Service) RoomBindingReady(ctx context.Context, g *gatewayv1alpha1.Gateway, b *gatewayv1alpha1.GatewayBinding, a *corev1alpha1.Agent) bool {
@@ -126,7 +126,7 @@ func (s *Service) validateRoom(ctx context.Context, g *gatewayv1alpha1.Gateway, 
 }
 
 func IsRoomTask(task *corev1alpha1.Task) bool {
-	return task != nil && task.Spec.SessionRef != nil && strings.HasPrefix(task.Spec.SessionRef.Name, "gateway-room-v1-")
+	return task != nil && task.Spec.SessionRef != nil && strings.HasPrefix(task.Spec.SessionRef.Name, store.GatewayRoomSessionPrefix)
 }
 
 func (s *Service) ValidateRoomStart(ctx context.Context, task *corev1alpha1.Task, agentUID string, agentGeneration int64) error {
