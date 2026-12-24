@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -1600,4 +1601,54 @@ func TestRepositoryScanRetirementIsolatesFindingActionFailures(t *testing.T) {
 	settled, err := fixture.store.GetFinding(ctx, scan.Namespace, duplicate.ID)
 	require.NoError(t, err)
 	require.Equal(t, findingValidationStatusError, settled.ValidationStatus)
+}
+
+type failingFindingLookupStore struct {
+	store.SecurityStore
+	findingID string
+}
+
+func (s *failingFindingLookupStore) GetFinding(ctx context.Context, namespace, id string) (*store.Finding, error) {
+	if id == s.findingID {
+		return nil, errInjectedFindingLookup
+	}
+	return s.SecurityStore.GetFinding(ctx, namespace, id)
+}
+
+var errInjectedFindingLookup = errors.New("injected finding lookup failure")
+
+func TestRepositoryScanFindingActionsPauseWhenFindingIdentityIsUnknown(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := setupControllerSQLiteStore(t)
+	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: defaultNS, UID: "scan-uid"}}
+	objects := make([]client.Object, 0, 2)
+	for i, id := range []string{"fnd_unknown", "fnd_later"} {
+		require.NoError(t, db.UpsertFinding(ctx, &store.Finding{
+			ID: id, Namespace: scan.Namespace, RepositoryScan: scan.Name, ScanRunID: "run", Fingerprint: id,
+			Title: id, Severity: "medium", Confidence: "high", State: findingStateOpen, ValidationStatus: findingValidationStatusPending,
+		}))
+		objects = append(objects, &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "validate-" + id, Namespace: scan.Namespace, UID: types.UID(id),
+				CreationTimestamp: metav1.NewTime(time.Date(2026, 1, 1, 0, i, 0, 0, time.UTC)),
+				Labels: map[string]string{
+					labels.LabelSecurityTarget: scan.Name, labels.LabelSecurityScanID: "run",
+					labels.LabelSecurityStage: security.StageValidation, labels.LabelSecurityFindingID: id,
+				},
+			},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Message: "prompt failed"},
+		})
+	}
+	cl := repositoryScanRunTestClient(t, repositoryScanTestObjects(scan, objects...)...)
+	r := &RepositoryScanReconciler{
+		Client: cl, APIReader: cl, ResultStore: db,
+		SecurityStore: &failingFindingLookupStore{SecurityStore: db, findingID: "fnd_unknown"},
+	}
+	ingested, err := r.ingestFindingActionTasks(ctx, scan)
+	require.False(t, ingested)
+	require.ErrorIs(t, err, errInjectedFindingLookup)
+	later, err := db.GetFinding(ctx, scan.Namespace, "fnd_later")
+	require.NoError(t, err)
+	require.Equal(t, findingValidationStatusPending, later.ValidationStatus)
 }

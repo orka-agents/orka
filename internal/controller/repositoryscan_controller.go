@@ -2262,13 +2262,23 @@ func (r *RepositoryScanReconciler) ingestFindingActionTasks(ctx context.Context,
 			continue
 		}
 		if len(blocked) > 0 {
-			if _, ok := blocked[r.canonicalFindingIDForTask(ctx, scan, task)]; ok {
+			findingID, err := r.canonicalFindingIDForTask(ctx, scan, task)
+			if err != nil {
+				failures = append(failures, err)
+				break
+			}
+			if _, ok := blocked[findingID]; ok {
 				continue
 			}
 		}
 		if err := ingest(ctx, scan, task); err != nil {
 			failures = append(failures, fmt.Errorf("ingest finding action Task %s: %w", task.Name, err))
-			blocked[r.canonicalFindingIDForTask(ctx, scan, task)] = struct{}{}
+			findingID, err := r.canonicalFindingIDForTask(ctx, scan, task)
+			if err != nil {
+				failures = append(failures, err)
+				break
+			}
+			blocked[findingID] = struct{}{}
 			continue
 		}
 		ingested = true
@@ -2277,17 +2287,20 @@ func (r *RepositoryScanReconciler) ingestFindingActionTasks(ctx context.Context,
 	return ingested, errors.Join(failures...)
 }
 
-func (r *RepositoryScanReconciler) canonicalFindingIDForTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task) string {
+func (r *RepositoryScanReconciler) canonicalFindingIDForTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task) (string, error) {
 	findingID := task.Labels[labels.LabelSecurityFindingID]
 	finding, err := r.SecurityStore.GetFinding(ctx, scan.Namespace, findingID)
+	if errors.Is(err, store.ErrNotFound) {
+		return findingID, nil
+	}
 	if err != nil {
-		return findingID
+		return "", fmt.Errorf("resolve finding for Task %s: %w", task.Name, err)
 	}
 	canonical, err := r.canonicalFindingForUpdate(ctx, scan, finding)
 	if err != nil {
-		return findingID
+		return "", fmt.Errorf("resolve finding for Task %s: %w", task.Name, err)
 	}
-	return canonical.ID
+	return canonical.ID, nil
 }
 
 func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan) error {
