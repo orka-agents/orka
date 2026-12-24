@@ -327,6 +327,46 @@ func TestACPDispatcherResumesDeletedReservedTaskAfterRepeatedRestart(t *testing.
 	}
 }
 
+func TestACPDispatcherRecoveryLeavesDeletedTaskWithPublication(t *testing.T) {
+	t.Parallel()
+	fixture := newACPRecoveryFixtureWithBinding(t, store.PromptExecutionSucceeded, &attemptRuntimeBinding{
+		RuntimeInstanceID: acpRecoveryRuntimeInstanceID, SessionUID: acpRecoveryRuntimeSessionUID, SessionGeneration: 1,
+	})
+	defer fixture.close(t)
+	ctx := fixture.ctx
+	if err := fixture.dispatcher.transitionDelivery(
+		ctx, fixture.attemptID, fixture.fence, store.PromptDeliveryNotRequested, store.PromptDeliveryValidating, "validating", "",
+	); err != nil {
+		t.Fatal(err)
+	}
+	task := deleteACPOutageTestTask(t, fixture, func(task *corev1alpha1.Task) {
+		digest, err := taskScopedRuntimeSessionCleanupDigest(
+			task.UID, task.Status.Execution.Attempt, acpRecoveryRuntimeInstanceID, acpRecoveryRuntimeSessionUID, 1,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task.Status.Execution.RuntimeInstanceID = acpRecoveryRuntimeInstanceID
+		task.Status.Execution.RuntimeSessionUID = acpRecoveryRuntimeSessionUID
+		task.Status.Execution.RuntimeSessionGeneration = 1
+		task.Status.Execution.RuntimeSessionCleanupDigest = digest
+	})
+	if recoverable, err := fixture.dispatcher.deletingTaskRecoverable(ctx, task); err != nil || !recoverable {
+		t.Fatalf("recoverable without a Publication = %t, err %v; want true", recoverable, err)
+	}
+	createACPRecoveryPublication(t, fixture, task, store.PublicationPreparing)
+	if err := fixture.dispatcher.recoverStaleAttempts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt.DeliveryState != store.PromptDeliveryValidating {
+		t.Fatalf("delivery with a durable Publication = %s, want %s", attempt.DeliveryState, store.PromptDeliveryValidating)
+	}
+}
+
 func TestACPDispatcherResumesInterruptedDeletedTaskCompletion(t *testing.T) {
 	t.Parallel()
 	fixture := newACPRecoveryFixtureWithBinding(t, store.PromptExecutionSettling, &attemptRuntimeBinding{

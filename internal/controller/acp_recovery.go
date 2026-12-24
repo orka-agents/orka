@@ -761,7 +761,11 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 		return standaloneRetired, nil
 	case store.PromptExecutionSucceeded:
 		if standaloneRetired && attempt.DeliveryState == store.PromptDeliveryValidating {
-			return true, nil
+			_, err := d.Store.GetPublication(ctx, publicationIDForTaskUID(task, acpTaskControlUID(task)))
+			if errors.Is(err, store.ErrNotFound) {
+				return true, nil
+			}
+			return false, err
 		}
 	case store.PromptExecutionFailed, store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
 	}
