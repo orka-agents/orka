@@ -1,22 +1,7 @@
 import { EmptyState } from '@/components/ui/empty-state'
 import { MessageSquare, Wrench } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import type { TranscriptMessage } from '@/schemas/session'
-
-function parseTranscript(jsonl?: string): TranscriptMessage[] {
-  if (!jsonl) return []
-  return jsonl
-    .split('\n')
-    .filter(Boolean)
-    .flatMap((line) => {
-      try {
-        const parsed: unknown = JSON.parse(line)
-        return parsed && typeof parsed === 'object' ? [parsed as TranscriptMessage] : []
-      } catch {
-        return []
-      }
-    })
-}
+import { parseTranscript } from '@/lib/transcript'
 
 function formatToolContent(content: unknown): string {
   if (typeof content === 'string') return content

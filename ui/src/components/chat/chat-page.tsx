@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChatMessageList } from './chat-message-list'
 import { ChatInput } from './chat-input'
 import { ChatRecent } from './chat-recent'
+import { ChatResume } from './chat-resume'
 import { useSendMessage, useChatConfig } from '@/hooks/use-chat'
 import { useProviderList } from '@/hooks/use-providers'
 import { useDocumentTitle } from '@/hooks/use-document-title'
@@ -17,13 +18,16 @@ import { Plus } from 'lucide-react'
 
 const SERVER_DEFAULT = '__default__'
 
-export function ChatPage() {
+export function ChatPage({ resumeSessionId, onResumed }: { resumeSessionId?: string; onResumed?: () => void } = {}) {
   useDocumentTitle('Chat')
   const sendMessage = useSendMessage()
   const { data: config } = useChatConfig()
   const { data: providersData, error: providersError } = useProviderList()
   const namespace = useUIStore((s) => s.namespace)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const [cancelledResume, setCancelledResume] = useState<string | null>(null)
+  if (!resumeSessionId && cancelledResume) setCancelledResume(null)
+  const pendingResume = resumeSessionId && onResumed && resumeSessionId !== cancelledResume ? resumeSessionId : undefined
   const {
     currentSessionId,
     newSession,
@@ -67,6 +71,7 @@ export function ChatPage() {
   }, [soleReadyProvider, setProvider, setModel])
   const hasServerDefault = Boolean(config?.provider)
   const noProviderSelected = !provider && config !== undefined && !hasServerDefault
+  const resuming = Boolean(pendingResume)
   const providersErrorMessage = providersError
     ? providersForbidden
       ? hasServerDefault
@@ -82,6 +87,10 @@ export function ChatPage() {
 
   const handleNewChat = () => {
     if (useChatStore.getState().isStreaming && !confirm('Stop the current reply and delete this chat?')) return
+    if (pendingResume) {
+      setCancelledResume(pendingResume)
+      onResumed?.()
+    }
     newSession()
     composerRef.current?.focus()
   }
@@ -94,6 +103,9 @@ export function ChatPage() {
 
   return (
     <div className="-m-4 flex h-[calc(100%+2rem)] flex-col md:-m-6 md:h-[calc(100%+3rem)]">
+      {pendingResume && onResumed && (
+        <ChatResume key={pendingResume} sessionId={pendingResume} onDone={onResumed} />
+      )}
       <div className="border-b border-border bg-bar px-4 py-3 md:px-6">
         <PageHeader
           title="Chat"
@@ -141,8 +153,8 @@ export function ChatPage() {
           <ChatInput
             textareaRef={composerRef}
             onSend={sendMessage}
-            disabled={noProviderSelected}
-            disabledHint={noProviderSelected ? 'Choose a provider before sending.' : undefined}
+            disabled={noProviderSelected || resuming}
+            disabledHint={resuming ? 'Opening chat…' : noProviderSelected ? 'Choose a provider before sending.' : undefined}
             controls={
               <>
                 <Select value={provider || (hasServerDefault ? SERVER_DEFAULT : '')} onValueChange={handleProviderChange} disabled={isStreaming}>
