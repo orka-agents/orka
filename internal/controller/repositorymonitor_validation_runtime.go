@@ -421,6 +421,7 @@ func (r *TaskReconciler) validateConfinedVerificationJob(ctx context.Context, ta
 	expected, err := r.JobBuilder.BuildWithOptions(ctx, renderTask, nil, nil, JobBuildOptions{
 		RepositoryMonitorValidation: monitorValidation,
 		ValidationOutputTailBytes:   outputTailBytes,
+		DispatchedJob:               actual,
 	})
 	if err != nil {
 		return repositoryMonitorValidationConfinementErrorf("render expected validation Job: %v", err)
@@ -659,38 +660,48 @@ func repositoryMonitorValidationTerminationExecuted(terminated *corev1.Container
 	}
 }
 
-func (r *TaskReconciler) repositoryMonitorValidationCommandStarted(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
+func (r *TaskReconciler) repositoryMonitorValidationCommandStarted(ctx context.Context, task *corev1alpha1.Task) (bool, *taskWorkloadTermination, error) {
 	validationTask, err := r.repositoryMonitorValidationTask(ctx, task)
 	if err != nil || !validationTask || strings.TrimSpace(task.Status.JobName) == "" {
-		return false, err
+		return false, nil, err
 	}
 	job := &batchv1.Job{}
 	if err := r.Get(ctx, types.NamespacedName{Name: task.Status.JobName, Namespace: task.Namespace}, job); err != nil {
 		if apierrors.IsNotFound(err) {
-			return false, nil
+			return false, nil, nil
 		}
-		return false, err
+		return false, nil, err
 	}
 	if err := r.reconcileRepositoryMonitorValidationConfinement(ctx, task, job); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	pod, err := r.repositoryMonitorValidationPod(ctx, task, job)
 	if err != nil || pod == nil {
-		return false, err
+		return false, nil, err
 	}
 	if repositoryMonitorValidationPodDisrupted(pod) {
-		return false, nil
+		return false, nil, nil
 	}
 	for i := range pod.Status.ContainerStatuses {
 		status := &pod.Status.ContainerStatuses[i]
 		if status.Name != repositoryMonitorValidationWorkerContainer {
 			continue
 		}
-		return status.State.Running != nil && !status.State.Running.StartedAt.IsZero() ||
-			repositoryMonitorValidationTerminationExecuted(status.State.Terminated) ||
-			repositoryMonitorValidationTerminationExecuted(status.LastTerminationState.Terminated), nil
+		if status.State.Running != nil && !status.State.Running.StartedAt.IsZero() {
+			return true, nil, nil
+		}
+		for _, terminated := range []*corev1.ContainerStateTerminated{status.State.Terminated, status.LastTerminationState.Terminated} {
+			if !repositoryMonitorValidationTerminationExecuted(terminated) {
+				continue
+			}
+			if terminated.ExitCode == 0 {
+				return true, nil, nil
+			}
+			return true, newTaskWorkloadTermination(terminated), nil
+		}
+		return false, nil, nil
 	}
-	return false, nil
+	return false, nil, nil
 }
 
 func validateRepositoryMonitorValidationPodAgainstJob(pod *corev1.Pod, job *batchv1.Job) error {

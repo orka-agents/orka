@@ -162,13 +162,7 @@ func mayResolveFrozenACPContinuation(
 		ready != nil && ready.Status == metav1.ConditionFalse &&
 		ready.ObservedGeneration == class.Generation &&
 		ready.Reason == reasonRequiredFeatures
-	if !continuation {
-		return false
-	}
-	if ready.Message == messageACPProfileInvalid {
-		return true
-	}
-	return ready.Message == messageProviderFeaturesMissing &&
+	return continuation && ready.Message == messageProviderFeaturesMissing &&
 		!slices.Contains(requiredFeatures, workspacev1alpha1.WorkspaceFeatureSuspend)
 }
 

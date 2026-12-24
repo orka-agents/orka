@@ -367,7 +367,7 @@ func TestRuntimePoolProbeNegotiatesHostedToolsOnlyForTeammatePools(t *testing.T)
 			if !slices.Equal(capabilityHeaders, test.want) || len(statusHeaders) != 0 {
 				t.Fatalf("negotiation headers = capabilities %q, status %q, want %q only on capabilities", capabilityHeaders, statusHeaders, test.want)
 			}
-			if err := requireTeammateRuntimePoolCapabilities(test.pool, result.Capabilities); err != nil {
+			if err := requireRuntimePoolHostedToolsDenied(test.pool, result.Capabilities); err != nil {
 				t.Fatalf("explicit empty list was not decoded: %v", err)
 			}
 		})

@@ -354,6 +354,18 @@ func (b *ACPMCPBroker) executeTeammateCall(
 	if b.Teammates == nil || !ok {
 		return nil, errTeammateBrokerUnavailable
 	}
+	if descriptor.Source == harnessv2.MCPToolSourceBrokeredCustom && string(request.Call.Arguments) != "{}" {
+		var inputFields map[string]json.RawMessage
+		if json.Unmarshal(descriptor.InputSchema, &inputFields) != nil {
+			return nil, errTeammateBrokerDenied
+		}
+		if maximum, ok := inputFields["maxProperties"]; ok {
+			var count int
+			if json.Unmarshal(maximum, &count) != nil || count <= 0 {
+				return nil, errTeammateBrokerDenied
+			}
+		}
+	}
 	var arguments teammateBrokerReadArguments
 	private := descriptor.Name == teammateBrokerToolName
 	if private {

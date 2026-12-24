@@ -206,6 +206,8 @@ message GatewayEvent {
   google.protobuf.Timestamp created_at = 42;
   google.protobuf.Timestamp updated_at = 43;
   NullableTime completed_at = 44;
+  bool explicit_replies_only = 45;
+  string room_link_digest = 46;
 }
 
 message GatewayEventAdmission {
@@ -449,6 +451,7 @@ message GatewayTerminalProjection {
   SessionMessage message = 2;
   GatewayDelivery delivery = 3;
   google.protobuf.Timestamp completed_at = 4;
+  bool suppress_delivery = 5;
 }
 
 message ProjectGatewayTerminalRequest {

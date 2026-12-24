@@ -43,7 +43,7 @@ func (f upstreamFailureFixture) relayInference(t *testing.T, response *http.Resp
 	}
 	recorder := httptest.NewRecorder()
 	relay := &providerProxy{maxResponseBytes: 1 << 20}
-	relay.relayUpstreamResponse(context.Background(), recorder, f.proxy, f.promptID, providerRequestInference, seq, response)
+	relay.relayUpstreamResponse(context.Background(), recorder, f.proxy, f.promptID, providerRequestInference, seq, response, nil)
 	return recorder.Body.String()
 }
 

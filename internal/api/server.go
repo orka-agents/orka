@@ -471,6 +471,50 @@ func (s *Server) setupRoutes() {
 	s.app.Get("/api/v1/auth/config", s.handlers.GetAuthConfig)
 	s.app.Post("/api/v1/auth/github", s.handlers.SignInWithGitHub)
 
+	externalAuth := s.newExternalAuthMiddleware()
+
+	if s.config.Teammates.Enabled && len(s.config.TeammateEvidenceCallers) > 0 {
+		RegisterTeammateEvidenceRoutes(s.app, TeammateEvidenceConfig{TeammateIdentities: s.config.TeammateIdentities, Client: s.client, Clientset: s.config.Clientset, Store: s.config.Teammates.Store, WatchNamespace: s.config.WatchNamespace, CallerUsernames: s.config.TeammateEvidenceCallers})
+	}
+	api := s.externalAPIGroup("/api/v1", externalAuth)
+
+	s.registerTaskAndApprovalRoutes(api)
+	s.registerSessionRoutes(api)
+	s.registerGatewayRoutes(api)
+	s.registerMemoryRoutes(api)
+	s.registerUsageRoutes(api)
+	s.registerProviderRoutes(api)
+	s.registerToolRoutes(api)
+	s.registerRuntimeRoutes(api)
+	s.registerAgentRoutes(api)
+	s.registerTeammateRoutes(api)
+	s.registerSkillRoutes(api)
+	s.registerSecurityRoutes(api)
+	s.registerRepositoryMonitorRoutes(api)
+	s.registerSubstrateActorPoolRoutes(api)
+	s.registerAuthRoutes(api)
+	s.registerConnectionRoutes(api)
+	s.registerAgentHostRoutes(api)
+	s.registerAHPTokenRoutes(api)
+	api.Get("/secrets", s.handlers.ListSecretNames)
+
+	if s.config.Chat.Enabled {
+		s.registerChatRoutes(api)
+	}
+
+	s.registerOpenAIRoutes(externalAuth)
+	s.registerAnthropicRoutes(externalAuth)
+
+	if s.config.MCP.Enabled {
+		s.registerMCPRoute(externalAuth, mcpChallenge)
+	}
+
+	if s.hasInternalStores() {
+		s.registerInternalRoutes()
+	}
+}
+
+func (s *Server) newExternalAuthMiddleware() fiber.Handler {
 	authConfig := AuthConfig{
 		OIDC: s.config.OIDC, ContextTokens: s.config.ContextTokens,
 		NamespaceIsolationObservers: s.config.NamespaceIsolationObservers,
@@ -479,13 +523,10 @@ func (s *Server) setupRoutes() {
 	if s.config.GitHubSignIn.Enabled {
 		authConfig.Sessions = s.config.GitHubSignIn.authenticateSession
 	}
-	externalAuth := NewAuthMiddleware(s.client, authConfig)
+	return NewAuthMiddleware(s.client, authConfig)
+}
 
-	if s.config.Teammates.Enabled && len(s.config.TeammateEvidenceCallers) > 0 {
-		RegisterTeammateEvidenceRoutes(s.app, TeammateEvidenceConfig{TeammateIdentities: s.config.TeammateIdentities, Client: s.client, Clientset: s.config.Clientset, Store: s.config.Teammates.Store, WatchNamespace: s.config.WatchNamespace, CallerUsernames: s.config.TeammateEvidenceCallers})
-	}
-	api := s.externalAPIGroup("/api/v1", externalAuth)
-
+func (s *Server) registerTaskAndApprovalRoutes(api externalAPIRouter) {
 	api.Post("/tasks", s.handlers.CreateTask)
 	api.Get("/tasks", s.handlers.ListTasks)
 	api.Get("/tasks/:id", s.handlers.ahpTaskPrivate(s.handlers.GetTask))
@@ -510,7 +551,9 @@ func (s *Server) setupRoutes() {
 	api.withPreAuthorization(s.operatorRouteAudit(operatoraccess.OperationExec)).Get("/tasks/:id/exec", s.handlers.ahpTaskPrivate(s.HandleOperatorExec))
 	api.withPreAuthorization(s.operatorRouteAudit(operatoraccess.OperationCopyOut)).Get("/tasks/:id/files", s.handlers.ahpTaskPrivate(s.HandleOperatorFileDownload))
 	api.withPreAuthorization(s.operatorRouteAudit(operatoraccess.OperationCopyIn)).Put("/tasks/:id/files", s.handlers.ahpTaskPrivate(s.HandleOperatorFileUpload))
+}
 
+func (s *Server) registerSessionRoutes(api externalAPIRouter) {
 	api.Get("/sessions", s.handlers.ListSessions)
 	api.Get("/sessions/:id", s.handlers.ahpSessionPrivate(s.handlers.GetSession))
 	api.Get("/sessions/:id/native", s.handlers.ahpSessionPrivate(s.handlers.ExportNativeSession))
@@ -519,7 +562,9 @@ func (s *Server) setupRoutes() {
 	api.Get("/sessions/:id/stream", s.handlers.ahpSessionPrivate(s.handlers.StreamSessionEvents))
 	api.Delete("/sessions/:id", s.handlers.ahpSessionPrivate(s.handlers.DeleteSession))
 	api.Post("/sessions/:id/cancel", s.handlers.ahpSessionPrivate(s.handlers.CancelSession))
+}
 
+func (s *Server) registerGatewayRoutes(api externalAPIRouter) {
 	api.Get("/gatewayclasses", s.handlers.ListGatewayClasses)
 	api.Get("/gatewayclasses/:name", s.handlers.GetGatewayClass)
 	api.Get("/gateways", s.handlers.ListGateways)
@@ -531,7 +576,9 @@ func (s *Server) setupRoutes() {
 	api.Get("/gateway-deliveries", s.handlers.ListGatewayDeliveries)
 	api.Get("/gateway-deliveries/:id", s.handlers.GetGatewayDelivery)
 	api.Post("/gateway-deliveries/:id/retry", s.handlers.RetryGatewayDelivery)
+}
 
+func (s *Server) registerMemoryRoutes(api externalAPIRouter) {
 	api.Get("/memories", s.handlers.ListMemories)
 	api.Post("/memories", s.handlers.CreateMemory)
 	api.Get("/memories/:id", s.handlers.GetMemory)
@@ -545,17 +592,23 @@ func (s *Server) setupRoutes() {
 	api.Post("/memory-proposals/:id/review", s.handlers.ReviewMemoryProposal)
 	api.Post("/memory-proposals/:id/apply", s.handlers.ApplyMemoryProposal)
 	api.Post("/memory-proposals/:id/archive", s.handlers.ArchiveMemoryProposal)
+}
 
+func (s *Server) registerUsageRoutes(api externalAPIRouter) {
 	api.Get("/usage", s.handlers.GetUsageReport)
 	api.Get("/usage/work/:id", s.handlers.GetUsageWork)
 	api.Get("/usage/other/:category", s.handlers.GetUsageOther)
+}
 
+func (s *Server) registerProviderRoutes(api externalAPIRouter) {
 	api.Get("/providers", s.handlers.ListProviders)
 	api.Post("/providers", s.handlers.CreateProvider)
 	api.Get("/providers/:name", s.handlers.GetProvider)
 	api.Put("/providers/:name", s.handlers.UpdateProvider)
 	api.Delete("/providers/:name", s.handlers.DeleteProvider)
+}
 
+func (s *Server) registerToolRoutes(api externalAPIRouter) {
 	api.Get("/tools", s.handlers.ListTools)
 	api.Post("/tools", s.handlers.CreateTool)
 	api.Get("/tools/:name", s.handlers.GetTool)
@@ -563,7 +616,9 @@ func (s *Server) setupRoutes() {
 	api.Delete("/tools/:name", s.handlers.DeleteTool)
 	api.Post("/tools/:name/mcp", s.handlers.ProxySubstrateMCPTool)
 	api.Delete("/tools/:name/mcp", s.handlers.ProxySubstrateMCPTool)
+}
 
+func (s *Server) registerRuntimeRoutes(api externalAPIRouter) {
 	api.Get("/runtime-pools", s.handlers.ListRuntimePools)
 	api.Get("/runtime-pools/:name", s.handlers.GetRuntimePool)
 	api.Get("/agent-runtimes", s.handlers.ListAgentRuntimes)
@@ -571,7 +626,9 @@ func (s *Server) setupRoutes() {
 	api.Get("/agent-runtimes/:name", s.handlers.GetAgentRuntime)
 	api.Put("/agent-runtimes/:name", s.handlers.UpdateAgentRuntime)
 	api.Delete("/agent-runtimes/:name", s.handlers.DeleteAgentRuntime)
+}
 
+func (s *Server) registerAgentRoutes(api externalAPIRouter) {
 	api.Post("/agents", s.handlers.CreateAgent)
 	api.Get("/agents", s.handlers.ListAgents)
 	api.Get("/agents/:name", s.handlers.GetAgent)
@@ -579,21 +636,27 @@ func (s *Server) setupRoutes() {
 	api.Put("/agents/:name", s.handlers.UpdateAgent)
 	api.Put("/agents/:name/spec", s.handlers.UpdateAgentSpec)
 	api.Delete("/agents/:name", s.handlers.DeleteAgent)
+}
 
+func (s *Server) registerTeammateRoutes(api externalAPIRouter) {
 	api.Get("/teammates/:name", s.teammates.Get)
 	api.Post("/teammates/:name/suspend", s.teammates.Suspend)
 	api.Post("/teammates/:name/resume", s.teammates.Resume)
 	api.Get("/teammates/:name/messages", s.teammates.ListMessages)
 	api.Post("/teammates/:name/messages", s.teammates.SendMessage)
 	api.Post("/teammates/:name/events", s.teammates.ReceiveEvent)
+}
 
+func (s *Server) registerSkillRoutes(api externalAPIRouter) {
 	api.Post("/skills", s.handlers.CreateSkill)
 	api.Get("/skills", s.handlers.ListSkills)
 	api.Get("/skills/:name", s.handlers.GetSkill)
 	api.Get("/skills/:name/content", s.handlers.GetSkillContent)
 	api.Put("/skills/:name", s.handlers.UpdateSkill)
 	api.Delete("/skills/:name", s.handlers.DeleteSkill)
+}
 
+func (s *Server) registerSecurityRoutes(api externalAPIRouter) {
 	api.Post("/security/repositories", s.handlers.CreateRepositoryScan)
 	api.Get("/security/repositories", s.handlers.ListRepositoryScans)
 	api.Get("/security/repositories/:name", s.handlers.GetRepositoryScan)
@@ -615,7 +678,9 @@ func (s *Server) setupRoutes() {
 	api.Post("/security/findings/:id/patch", s.handlers.GenerateSecurityPatch)
 	api.Get("/security/findings/:id/patches", s.handlers.ListSecurityPatchProposals)
 	api.Post("/security/findings/:id/pull-request", s.handlers.CreateSecurityPullRequest)
+}
 
+func (s *Server) registerRepositoryMonitorRoutes(api externalAPIRouter) {
 	api.Post("/monitors/repositories", s.handlers.CreateRepositoryMonitor)
 	api.Get("/monitors/repositories", s.handlers.ListRepositoryMonitors)
 	api.Get("/monitors/repositories/:name", s.handlers.GetRepositoryMonitor)
@@ -637,16 +702,22 @@ func (s *Server) setupRoutes() {
 	api.Get("/monitors/mutations", s.handlers.ListRepositoryMonitorGitHubMutations)
 	api.Get("/monitors/mutations/:id", s.handlers.GetRepositoryMonitorGitHubMutation)
 	api.Get("/monitors/events", s.handlers.ListRepositoryMonitorEvents)
+}
 
+func (s *Server) registerSubstrateActorPoolRoutes(api externalAPIRouter) {
 	api.Get("/substrate-actor-pools", s.handlers.ListSubstrateActorPools)
 	api.Post("/substrate-actor-pools", s.handlers.CreateSubstrateActorPool)
 	api.Get("/substrate-actor-pools/:name", s.handlers.GetSubstrateActorPool)
 	api.Put("/substrate-actor-pools/:name", s.handlers.UpdateSubstrateActorPool)
 	api.Delete("/substrate-actor-pools/:name", s.handlers.DeleteSubstrateActorPool)
+}
 
+func (s *Server) registerAuthRoutes(api externalAPIRouter) {
 	api.Get("/auth/validate", s.handleAuthValidate)
 	api.Get("/auth/whoami", s.handleAuthWhoAmI)
+}
 
+func (s *Server) registerConnectionRoutes(api externalAPIRouter) {
 	api.Get("/connectors", s.handlers.ListConnectors)
 	api.Get("/connections", s.handlers.ListConnections)
 	api.Post("/connections", s.handlers.CreateConnection)
@@ -657,89 +728,96 @@ func (s *Server) setupRoutes() {
 	api.Post("/connections/:name/complete", s.handlers.CompleteConnection)
 	api.Post("/auth/session/renew", s.handlers.RenewSession)
 	api.Delete("/auth/session", s.handlers.SignOut)
+}
+
+func (s *Server) registerAgentHostRoutes(api externalAPIRouter) {
 	api.Get("/agent-hosts/me", s.handlers.GetOwnAgentHost)
 	api.Post("/agent-hosts/me/wake", s.handlers.WakeOwnAgentHost)
 	api.Delete("/agent-hosts/me", s.handlers.DeleteOwnAgentHost)
 	api.Post("/agent-hosts/invites", s.handlers.CreateInvite)
 	api.Get("/agent-hosts/invites/:id", s.handlers.GetInvite)
+}
 
+func (s *Server) registerAHPTokenRoutes(api externalAPIRouter) {
 	api.Post("/ahp-tokens", s.handlers.CreateAHPToken)
 	api.Get("/ahp-tokens", s.handlers.ListAHPTokens)
 	api.Delete("/ahp-tokens/:id", s.handlers.RevokeAHPToken)
+}
 
-	api.Get("/secrets", s.handlers.ListSecretNames)
+func (s *Server) registerChatRoutes(api externalAPIRouter) {
+	api.Post("/chat", s.chatHandler.HandleChat)
+	api.Get("/chat/config", s.chatHandler.HandleChatConfig)
+	api.Delete("/chat/:sessionId", s.chatHandler.HandleCancelChat)
+}
 
-	if s.config.Chat.Enabled {
-		api.Post("/chat", s.chatHandler.HandleChat)
-		api.Get("/chat/config", s.chatHandler.HandleChatConfig)
-		api.Delete("/chat/:sessionId", s.chatHandler.HandleCancelChat)
-	}
-
+func (s *Server) registerOpenAIRoutes(externalAuth fiber.Handler) {
 	oai := s.externalAPIGroup("/openai/v1", externalAuth)
 	oai.Post("/chat/completions", s.openaiHandler.HandleChatCompletions)
 	oai.Post("/responses", s.openaiHandler.HandleResponses)
 	oai.Get("/models", s.openaiHandler.HandleListModels)
+}
 
+func (s *Server) registerAnthropicRoutes(externalAuth fiber.Handler) {
 	anthropic := s.externalAPIGroup("/anthropic/v1", externalAuth)
 	anthropic.Post("/messages", s.anthropicHandler.HandleMessages)
 	anthropic.Get("/models", s.anthropicHandler.HandleListModels)
+}
 
-	if s.config.MCP.Enabled {
-		app := s.app
-		s.mcpServer = newMCPServer(func(ctx *fasthttp.RequestCtx) { app.Server().Handler(ctx) }, s.config.MCP)
-		s.mcpServer.replayHeaders = mcpReplayHeaders(s.config.ContextTokens)
-		s.mcpServer.teammates = s.config.Teammates.Enabled
-		mcp := s.externalAPIGroup(mcpEndpointPath, withMCPBearerChallenge(externalAuth, mcpChallenge))
-		mcp.Post("", s.mcpServer.Handle)
-	}
+func (s *Server) registerMCPRoute(externalAuth fiber.Handler, mcpChallenge string) {
+	app := s.app
+	s.mcpServer = newMCPServer(func(ctx *fasthttp.RequestCtx) { app.Server().Handler(ctx) }, s.config.MCP)
+	s.mcpServer.replayHeaders = mcpReplayHeaders(s.config.ContextTokens)
+	s.mcpServer.teammates = s.config.Teammates.Enabled
+	mcp := s.externalAPIGroup(mcpEndpointPath, withMCPBearerChallenge(externalAuth, mcpChallenge))
+	mcp.Post("", s.mcpServer.Handle)
+}
 
-	if s.hasInternalStores() {
-		s.internalHandlers = NewInternalHandlers(
-			s.ResultStore,
-			s.SessionStore,
-			s.PlanStore,
-			s.MessageStore,
-			s.ArtifactStore,
-			InternalHandlersConfig{
-				Client:                   s.client,
-				APIReader:                s.config.APIReader,
-				MemoryStore:              s.MemoryStore,
-				MemoryProposalStore:      s.MemoryProposalStore,
-				MemoryConsolidationStore: s.memoryConsolidationStore,
-				ExecutionEventStore:      s.ExecutionEventStore,
-				GatewayEventStore:        s.GatewayEventStore,
-				GatewayService:           s.config.GatewayService,
-				TaskProvenanceProtected:  s.config.TaskProvenanceProtected,
-				ConnectorTools:           s.config.ConnectorTools,
-				ProviderIdentities:       s.config.Chat.ProviderIdentities,
-			},
-		)
-		internal := s.app.Group("/internal/v1")
-		internal.Get("/tasks/:namespace/:taskName/gateway-messages/origin",
-			NewAuthMiddleware(s.client, AuthConfig{ReportTokenReviewUnavailable: true, TeammateIdentities: s.config.TeammateIdentities}),
-			s.internalHandlers.GetGatewayReplyOrigin)
-		internal.Use(NewAuthMiddleware(s.client, AuthConfig{TeammateIdentities: s.config.TeammateIdentities}))
-		internal.Post("/results/:namespace/:taskName", s.internalHandlers.SubmitResult)
-		internal.Post("/tasks/:namespace/:taskName/connector-tools/:tool", s.internalHandlers.ExecuteConnectorTool)
-		internal.All("/tasks/:namespace/:taskName/providers/:slot/*", s.internalHandlers.RelayProviderRequest)
-		internal.Post("/tasks/:namespace/:taskName/gateway-messages", s.internalHandlers.SubmitGatewayMessage)
-		internal.Post("/tasks/:namespace/:taskName/children/:child/requester-stamp", s.internalHandlers.SealChildRequesterStamp)
-		internal.Post("/tasks/:namespace/:taskName/children/:child/cancel", s.internalHandlers.CancelChildTask)
-		internal.Get("/tasks/:namespace/:taskName/gateway-messages/budget", s.internalHandlers.GetGatewayMessageBudget)
-		internal.Post("/tasks/:namespace/:taskName/execution-workspace/status", s.internalHandlers.UpdateExecutionWorkspaceStatus)
-		internal.Get("/sessions/:namespace/search", s.internalHandlers.SearchTranscript)
-		internal.Get("/sessions/:namespace/:name/transcript", s.internalHandlers.GetSessionTranscript)
-		internal.Post("/plans/:namespace/:taskName", s.internalHandlers.SubmitPlan)
-		internal.Get("/plans/:namespace/:taskName", s.internalHandlers.GetPlan)
-		internal.Post("/messages/:namespace", s.internalHandlers.SendMessage)
-		internal.Get("/messages/:namespace/:taskName", s.internalHandlers.GetMessages)
-		internal.Post("/events/:namespace/:streamType/:streamID", s.internalHandlers.SubmitExecutionEvent)
-		internal.Post("/artifacts/:namespace/:taskName/:filename", s.internalHandlers.UploadArtifact)
-		internal.Get("/memories/:namespace", s.internalHandlers.ListMemories)
-		internal.Post("/memory-proposals/:namespace", s.internalHandlers.CreateMemoryProposal)
-		internal.Post("/memory-consolidation/:namespace/begin", s.internalHandlers.BeginMemoryConsolidation)
-		internal.Post("/memory-consolidation/:namespace/complete", s.internalHandlers.CompleteMemoryConsolidation)
-	}
+func (s *Server) registerInternalRoutes() {
+	s.internalHandlers = NewInternalHandlers(
+		s.ResultStore,
+		s.SessionStore,
+		s.PlanStore,
+		s.MessageStore,
+		s.ArtifactStore,
+		InternalHandlersConfig{
+			Client:                   s.client,
+			APIReader:                s.config.APIReader,
+			MemoryStore:              s.MemoryStore,
+			MemoryProposalStore:      s.MemoryProposalStore,
+			MemoryConsolidationStore: s.memoryConsolidationStore,
+			ExecutionEventStore:      s.ExecutionEventStore,
+			GatewayEventStore:        s.GatewayEventStore,
+			GatewayService:           s.config.GatewayService,
+			TaskProvenanceProtected:  s.config.TaskProvenanceProtected,
+			ConnectorTools:           s.config.ConnectorTools,
+			ProviderIdentities:       s.config.Chat.ProviderIdentities,
+		},
+	)
+	internal := s.app.Group("/internal/v1")
+	internal.Get("/tasks/:namespace/:taskName/gateway-messages/origin",
+		NewAuthMiddleware(s.client, AuthConfig{ReportTokenReviewUnavailable: true, TeammateIdentities: s.config.TeammateIdentities}),
+		s.internalHandlers.GetGatewayReplyOrigin)
+	internal.Use(NewAuthMiddleware(s.client, AuthConfig{TeammateIdentities: s.config.TeammateIdentities}))
+	internal.Post("/results/:namespace/:taskName", s.internalHandlers.SubmitResult)
+	internal.Post("/tasks/:namespace/:taskName/connector-tools/:tool", s.internalHandlers.ExecuteConnectorTool)
+	internal.All("/tasks/:namespace/:taskName/providers/:slot/*", s.internalHandlers.RelayProviderRequest)
+	internal.Post("/tasks/:namespace/:taskName/gateway-messages", s.internalHandlers.SubmitGatewayMessage)
+	internal.Post("/tasks/:namespace/:taskName/children/:child/requester-stamp", s.internalHandlers.SealChildRequesterStamp)
+	internal.Post("/tasks/:namespace/:taskName/children/:child/cancel", s.internalHandlers.CancelChildTask)
+	internal.Get("/tasks/:namespace/:taskName/gateway-messages/budget", s.internalHandlers.GetGatewayMessageBudget)
+	internal.Post("/tasks/:namespace/:taskName/execution-workspace/status", s.internalHandlers.UpdateExecutionWorkspaceStatus)
+	internal.Get("/sessions/:namespace/search", s.internalHandlers.SearchTranscript)
+	internal.Get("/sessions/:namespace/:name/transcript", s.internalHandlers.GetSessionTranscript)
+	internal.Post("/plans/:namespace/:taskName", s.internalHandlers.SubmitPlan)
+	internal.Get("/plans/:namespace/:taskName", s.internalHandlers.GetPlan)
+	internal.Post("/messages/:namespace", s.internalHandlers.SendMessage)
+	internal.Get("/messages/:namespace/:taskName", s.internalHandlers.GetMessages)
+	internal.Post("/events/:namespace/:streamType/:streamID", s.internalHandlers.SubmitExecutionEvent)
+	internal.Post("/artifacts/:namespace/:taskName/:filename", s.internalHandlers.UploadArtifact)
+	internal.Get("/memories/:namespace", s.internalHandlers.ListMemories)
+	internal.Post("/memory-proposals/:namespace", s.internalHandlers.CreateMemoryProposal)
+	internal.Post("/memory-consolidation/:namespace/begin", s.internalHandlers.BeginMemoryConsolidation)
+	internal.Post("/memory-consolidation/:namespace/complete", s.internalHandlers.CompleteMemoryConsolidation)
 }
 
 func (s *Server) hasInternalStores() bool {

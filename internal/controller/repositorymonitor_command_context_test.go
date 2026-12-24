@@ -513,13 +513,13 @@ func TestRepositoryMonitorRecoveryDrainsRecordingsBeyondOnePage(t *testing.T) {
 	old := time.Now().Add(-repositoryMonitorCommandRecordingGrace - time.Minute)
 	command := &store.CommandEvent{ID: "cmd-old", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77,
 		Source: "github_comment", CommentID: "cmd-old", Command: "triage", Intent: "triage", Status: repositoryMonitorCommandRecording, CreatedAt: old}
-	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+	if err := seedHistoricalCommand(ctx, monitorStore, command); err != nil {
 		t.Fatalf("CreateCommandEvent() error = %v", err)
 	}
 	commandContextTestWorkAction(t, monitorStore, monitor, command, RepositoryMonitorCommandContextMetadata(SanitizeRepositoryMonitorCommandContext("look"), "maintainer", ""))
 	for i := range 120 {
 		id := fmt.Sprintf("cmd-fresh-%d", i)
-		if err := monitorStore.CreateCommandEvent(ctx, &store.CommandEvent{ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77,
+		if err := seedHistoricalCommand(ctx, monitorStore, &store.CommandEvent{ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77,
 			Source: "github_comment", CommentID: id, Command: "triage", Intent: "triage", Status: repositoryMonitorCommandRecording, CreatedAt: time.Now()}); err != nil {
 			t.Fatalf("CreateCommandEvent() error = %v", err)
 		}
@@ -541,7 +541,7 @@ func TestRepositoryMonitorRecoverySettlesSeveralPagesOfExpiredRecordings(t *test
 		id := fmt.Sprintf("cmd-expired-%03d", i)
 		command := &store.CommandEvent{ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77,
 			Source: "github_comment", CommentID: id, Command: "triage", Intent: "triage", Status: repositoryMonitorCommandRecording, CreatedAt: old.Add(time.Duration(i) * time.Millisecond)}
-		if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		if err := seedHistoricalCommand(ctx, monitorStore, command); err != nil {
 			t.Fatalf("CreateCommandEvent() error = %v", err)
 		}
 		commandContextTestWorkAction(t, monitorStore, monitor, command, RepositoryMonitorCommandContextMetadata(SanitizeRepositoryMonitorCommandContext(fmt.Sprintf("look %d", i)), "maintainer", ""))
@@ -554,4 +554,16 @@ func TestRepositoryMonitorRecoverySettlesSeveralPagesOfExpiredRecordings(t *test
 	if err != nil || len(left) != 0 {
 		t.Fatalf("recordings left = %d err = %v, want every page of expired recordings settled in one pass", len(left), err)
 	}
+}
+
+func seedHistoricalCommand(ctx context.Context, db interface {
+	CreateCommandEvent(context.Context, *store.CommandEvent) error
+	UpdateCommandEvent(context.Context, *store.CommandEvent) error
+}, command *store.CommandEvent) error {
+	initial := *command
+	initial.Status = "received"
+	if err := db.CreateCommandEvent(ctx, &initial); err != nil {
+		return err
+	}
+	return db.UpdateCommandEvent(ctx, command)
 }

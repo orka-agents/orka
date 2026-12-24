@@ -98,6 +98,9 @@ type GatewayEvent struct {
 	CreatedAt         time.Time         `json:"createdAt"`
 	UpdatedAt         time.Time         `json:"updatedAt"`
 	CompletedAt       *time.Time        `json:"completedAt,omitempty"`
+
+	ExplicitRepliesOnly bool   `json:"-"`
+	RoomLinkDigest      string `json:"-"`
 }
 
 type GatewayEventAdmission struct {
@@ -131,10 +134,11 @@ type GatewayEventFilter struct {
 }
 
 type GatewayTerminalProjection struct {
-	EventID     string
-	Message     SessionMessage
-	Delivery    GatewayDelivery
-	CompletedAt time.Time
+	EventID          string
+	Message          SessionMessage
+	Delivery         GatewayDelivery
+	CompletedAt      time.Time
+	SuppressDelivery bool
 }
 
 type GatewayExpiryProjection struct {

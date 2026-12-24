@@ -63,6 +63,11 @@ func (r *TaskReconciler) recoverTaskJob(ctx context.Context, task *corev1alpha1.
 	}
 	if validationTask {
 		if err := validateRepositoryMonitorValidationJobAgainstExpected(task, existing, expected); err != nil {
+			if metav1.IsControlledBy(existing, task) && task.Status.JobUID != string(existing.UID) {
+				if rejectErr := r.rejectTaskJob(ctx, task, existing, err.Error()); rejectErr != nil {
+					return nil, rejectErr
+				}
+			}
 			return nil, err
 		}
 	}
@@ -76,13 +81,17 @@ func (r *TaskReconciler) recoverTaskJob(ctx context.Context, task *corev1alpha1.
 		return existing, nil
 	}
 	identityErr := fmt.Errorf("%w: %s/%s has no matching recorded UID", errTaskJobIdentity, existing.Namespace, existing.Name)
-	if err := r.recordTaskJobIdentityRejection(ctx, task, existing, identityErr.Error()); err != nil {
-		return nil, err
-	}
-	if err := r.deleteRejectedTaskJob(ctx, existing); err != nil {
+	if err := r.rejectTaskJob(ctx, task, existing, identityErr.Error()); err != nil {
 		return nil, err
 	}
 	return nil, identityErr
+}
+
+func (r *TaskReconciler) rejectTaskJob(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job, message string) error {
+	if err := r.recordTaskJobIdentityRejection(ctx, task, job, message); err != nil {
+		return err
+	}
+	return r.deleteRejectedTaskJob(ctx, job)
 }
 
 func (r *TaskReconciler) recordTaskJobIdentityRejection(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job, message string) error {
@@ -142,10 +151,7 @@ func (r *TaskReconciler) retireAISoulTaskJob(ctx context.Context, task *corev1al
 	if !metav1.IsControlledBy(job, task) {
 		return false, fmt.Errorf("%w: existing AI Job has a different controller owner", errTaskJobIdentity)
 	}
-	if err := r.recordTaskJobIdentityRejection(ctx, task, job, message); err != nil {
-		return false, err
-	}
-	if err := r.deleteRejectedTaskJob(ctx, job); err != nil {
+	if err := r.rejectTaskJob(ctx, task, job, message); err != nil {
 		return false, err
 	}
 	return true, nil

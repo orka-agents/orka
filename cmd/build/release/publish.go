@@ -83,7 +83,7 @@ func (w *workflow) createStorageModuleTag(data candidateBundle) error {
 
 var (
 	missingManifestRE = regexp.MustCompile(`(?i)manifest unknown|manifest_unknown|: not found`)
-	registryDeniedRE  = regexp.MustCompile(`(?i)unauthorized|denied|forbidden|429|401|403`)
+	registryDeniedRE  = regexp.MustCompile(`(?i)unauthorized|denied|forbidden|\b(?:429|401|403)\b`)
 )
 
 func (w *workflow) registryDigest(ref string) (string, error) {

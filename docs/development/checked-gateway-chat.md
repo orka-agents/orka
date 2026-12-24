@@ -323,7 +323,12 @@ steps 2 and 4, it must treat the outcome as unknown. It may return `retryableErr
 when it knows that the platform did not accept the message, and it must check the audience
 again on the next attempt.
 
-This means a reply can be lost, but not posted twice. When an outcome is unknown, look in
+When an adapter returns a delivery error for a checked reply, Orka records
+`adapter did not confirm checked delivery` in place of the adapter's free-form
+message. Check the delivery state to see whether Orka will retry. The recorded
+message alone cannot tell you whether the platform accepted the post.
+
+A reply can be lost, but not posted twice. When an outcome is unknown, look in
 the room. If the reply is missing, ask the question again as a new message.
 `orka gateway deliveries retry` keeps the same ID, so it cannot force a second send. Never
 delete a receipt or invent a new delivery ID. If the receipt store is lost, stop the
