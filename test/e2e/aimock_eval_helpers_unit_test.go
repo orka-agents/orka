@@ -274,3 +274,16 @@ func TestAimockEvalCaptureInFlight(t *testing.T) {
 		t.Fatal("an active request was not reported in flight")
 	}
 }
+
+func TestRuntimeEvalOfferedToolsReadsResponsesAndChatCatalogs(t *testing.T) {
+	responses := mockLLMEvalRequest{capture: mockLLMCaptureEntry{
+		Body: `{"tools":[{"type":"function","name":"bash"},{"type":"function","name":"view"}]}`,
+	}}
+	chat := mockLLMEvalRequest{capture: mockLLMCaptureEntry{
+		Body: `{"tools":[{"type":"function","function":{"name":"create"}}]}`,
+	}}
+	invalid := mockLLMEvalRequest{capture: mockLLMCaptureEntry{Body: `{"tools":`}}
+	offered := runtimeEvalOfferedTools([]mockLLMEvalRequest{responses, chat, invalid})
+	require.Equal(t, map[string]bool{"bash": true, "view": true, "create": true}, offered)
+	require.Empty(t, runtimeEvalOfferedTools(nil))
+}

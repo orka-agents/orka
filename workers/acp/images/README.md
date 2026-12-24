@@ -107,37 +107,58 @@ Claude inputs:
 | --- | --- |
 | Claude Agent ACP source | commit `4e1fc1e8df2b9af3b1b2d6880ba90c5862283ba8`; codeload archive SHA-256 `533a654f100d54b86ce457fc128e7b1f3e85e3478474e536968bca6999953242` |
 | Claude Agent ACP release | `0.89.1`; npm tar SHA-256 `0df9fa22a5e1ccc39bfba37c0c58f272febed6884fb51a2df970840796ea2acb` |
-| Claude Agent SDK | `0.3.293`; npm tar SHA-256 `395bfbda4294c6334fa18be3706a46ff31851b4f4a6f74ba11ac96c9d97ced9f` |
-| Claude Code | `2.1.293`, carried by the SDK native package |
-| Claude native `linux/amd64` | npm tar SHA-256 `bdcb3a8e653e96aace67adb5ce6a50d20753c62093ec45396882fdb327535a76` |
-| Claude native `linux/arm64` | npm tar SHA-256 `7a896de19be15b52b0b0ede2befe58c11ff2321064c3333ccac3f84eadafc36c` |
+| Claude Agent SDK | `0.3.312`; npm tar SHA-256 `98a6c27b00b273fa0598b80540aa152d9fb58b6a1ac885b5993381e98469926d` |
+| Claude Code | `2.1.312`, carried by the SDK native package |
+| Claude native `linux/amd64` | npm tar SHA-256 `5399c84c98bc4f04771815ef1a7b918ea02ef6e1faa28a2ba9de3ae2f7e6f405` |
+| Claude native `linux/arm64` | npm tar SHA-256 `baa534bc00664ea806cdbdd65bce169282b8e9825b2d7874ede5514202bef3ae` |
 
 GitHub Copilot inputs:
 
 | Input | Pin |
 | --- | --- |
-| Copilot CLI | `1.0.96`; source commit `dcdc0273c0250d8b32677ca99bc0e1f5006daa89` |
-| Copilot CLI `linux/amd64` | official `copilot-linux-x64.tar.gz`; SHA-256 `66b60b58b14d72390f30d6d7f8480d18a0f05c111d132e4ff8f92ae637d413f8` |
-| Copilot CLI `linux/arm64` | official `copilot-linux-arm64.tar.gz`; SHA-256 `5073e1ee39fab0c724d10e6fc852977830b5196aa9b66cde934a65faa8010d6b` |
+| Copilot CLI | `1.0.118`; source commit `9e146c6ea96281685b20fb0f6fc2996d3e854882` |
+| Copilot CLI `linux/amd64` | official `copilot-linux-x64.tar.gz`; SHA-256 `71d6821a726f2ed911a5faecf5f8b26e9a288a6d31a8d6dfeae404177c3a33d7` |
+| Copilot CLI `linux/arm64` | official `copilot-linux-arm64.tar.gz`; SHA-256 `1b61f524955f48a1dd1f7dd5d4a50483d24f21904e3a95e60df3a0be318eeb6c` |
 | Copilot CLI license | `LICENSE.md` at the pinned source commit; SHA-256 `c694e2d9b3f3bb40704ca9bdc823dc90269999ab4c013dfd8a52c407046074b4` |
 
-Copilot CLI `1.0.96` is newer than the `1.0.76-0` boundary that fixed
+Copilot CLI `1.0.118` is newer than the `1.0.76-0` boundary that fixed
 credentialless custom-provider session creation in ACP mode. Orka therefore
 keeps the real upstream credential behind its provider proxy and starts
 Copilot ACP sessions without GitHub login or an ACP authentication exchange.
+Copilot CLI removed the `--no-remote` flag after `1.0.96`, so the supervisor no
+longer passes it; with no GitHub sign-in in the session, remote control has no
+identity to attach to. The supervisor also passes `--sync-session=off`, the
+successor of `--no-remote-export`.
+
+The supervisor removes Copilot's sub-agent, skill and SQL tools with
+`--excluded-tools`, which must name exactly the tools the pinned CLI registers.
+Copilot CLI `1.0.118` adds `dynamic_workflows_manage`, `run_dynamic_workflow`,
+`semantic_code_search` and `session_store_sql` to the `1.0.96` catalog, and
+registers `skill` even when the workspace has no skills, so the exclusion list
+names them too. Capture the `tools` array of a `/v1/responses` request against a
+local recording server whenever this pin moves.
+
+Copilot CLI `1.0.118` also applies its outside-workspace path check to shell
+commands, where `1.0.96` applied it only to the file tools. A shell command
+that names an absolute path outside the workspace now raises a permission
+request ("Access paths outside trusted directories") before it runs, and the
+command fails when nothing approves that request. The check
+reads the command text, so it is not a containment boundary: the runtime
+credential containment eval builds its probe paths at run time so that the
+probe still reaches the operating-system boundary.
 
 OpenCode inputs:
 
 | Input | Pin |
 | --- | --- |
-| OpenCode release | `1.19.0` |
-| OpenCode source | tag commit `733b2c627e5aec39cb33cc22373bdce33053ef2c`; codeload archive SHA-256 `ab433f7a5fc9e54c90da18bd3457298009f426424805f043aa32c03543b4a192` |
-| OpenCode `linux/amd64` | baseline `opencode-linux-x64-baseline-1.19.0.tgz` (no AVX2 scheduling assumption); npm tar SHA-256 `6bdf946045ebfa5773811d0037c1ca8c8a3831880434289b9e4a40c2f1fe8432`; extracted binary SHA-256 `135ac3f86c43f2a22328a3554fec5f0bc57d71576077902661bc38dac34871fd` |
-| OpenCode `linux/arm64` | `opencode-linux-arm64-1.19.0.tgz`; npm tar SHA-256 `8481102c5d475013302d2f4766cea02b7390e76e74c146408a8cebe2b7f6778f`; extracted binary SHA-256 `1e392db1d558a9eebaef618d4da3927f8b61fbcbd9a19513ed77f911142415df` |
+| OpenCode release | `1.19.6` |
+| OpenCode source | tag commit `f4e363c8295fa90a03dddc451882fffe8fbce357`; codeload archive SHA-256 `4fe1e51fba53e229bb50cab0065aa1def7306134f0ffa8bd4876b3db51bee0d0` |
+| OpenCode `linux/amd64` | baseline `opencode-linux-x64-baseline-1.19.6.tgz` (no AVX2 scheduling assumption); npm tar SHA-256 `99493c1b96d102faa5e3807c5f2e20f7f1dfc2e5915f0c03c37663adc308a5be`; extracted binary SHA-256 `aab0a58cd7fc5a1f17495b76c08e79989d331653d8b63156aca2f6e9e36d1173` |
+| OpenCode `linux/arm64` | `opencode-linux-arm64-1.19.6.tgz`; npm tar SHA-256 `a5931cbf47a2ddd72b966e2e46b7752902026f54d088736337a524ee198232e3`; extracted binary SHA-256 `0dc19cfbfaa07fbde5a8b574aab2319e898e2215a138618d7a7bd41ae7dee567` |
 | ripgrep `linux/amd64` | Debian `15.2.0-1` glibc package from immutable snapshot file `096560a159a8be70155f16209d91777019011677` with a versioned Debian-pool fallback; package SHA-256 `d9d86586969e925b8627936ec4387d10cc65baf7d42195258743a49e711b6157`; extracted `rg` SHA-256 `af751db9b06d308fd5078aa973880cc8c75678289386bf1a6ee5faa614aa6f2d` |
 | ripgrep `linux/arm64` | Debian `15.2.0-1` glibc package from immutable snapshot file `482bbe93dc82997d7d84c901990e8d9f4327457c` with a versioned Debian-pool fallback; package SHA-256 `8f18379cd499dd890d27190a359fe194d0bce92d7efad8e47b0f636e64bf4b46`; extracted `rg` SHA-256 `d3febe5d02e2a15da0909200caeb5af0be65e58736331c2ab88b7086d62e942b` |
 | Orka root instruction | `workers/acp/images/opencode/AGENTS.md`; SHA-256 `b8e691e210a9502c9689ba20705806dfb1b5b10b5ca1062f73f9a85b1043a812` |
-| Image third-party notice | `workers/acp/images/opencode/NOTICE.md` (mirrors root `NOTICE.md`); SHA-256 `0f876edfd5c73c4a99ffb0565c8ea3350a4db1167cc3ded7d8b50cc0fa061ff0` |
+| Image third-party notice | `workers/acp/images/opencode/NOTICE.md` (mirrors root `NOTICE.md`); SHA-256 `598997a23e5653edad142e89bca2d4d0355fd557adffae3d257da2fa5df9d79c` |
 
 Codex and Claude adapters are compiled from exact GitHub source archives after
 frozen `package-lock.json` installs with `npm ci --ignore-scripts`. Their
@@ -199,14 +220,14 @@ Session-lifecycle capabilities advertised by the pinned runtimes, verified by
 driving each adapter over stdio (`initialize`, `session/new`, `session/prompt`,
 process kill, fresh process, `session/resume` or `session/load`, `session/close`)
 when each pin last changed: Codex on 2026-10-06, and Claude, Copilot and
-OpenCode on 2026-10-12:
+OpenCode on 2026-12-15:
 
 | Runtime | `loadSession` | `resume` | `close` | `list` | `fork` | Resume across adapter restart |
 | --- | --- | --- | --- | --- | --- | --- |
 | Codex ACP 2.1.1 (Codex CLI 0.160.0) | yes | yes | yes | yes | yes (unstable) | works; only `available_commands_update` follows |
-| Claude Agent ACP 0.89.1 (Claude Code 2.1.293) | yes | yes | yes | yes | yes (unstable) | works; sends one model request before the next prompt |
-| Copilot CLI 1.0.96 | yes | no (`Method not found`) | yes | yes | no | `session/load` only, replays full history |
-| OpenCode 1.19.0 | yes | yes | yes | yes | yes (unstable) | works |
+| Claude Agent ACP 0.89.1 (Claude Code 2.1.312) | yes | yes | yes | yes | yes (unstable) | works; sends one model request before the next prompt |
+| Copilot CLI 1.0.118 | yes | no (`Method not found`) | yes | yes | no | `session/load` only, replays full history |
+| OpenCode 1.19.6 | yes | yes | yes | yes | yes (unstable) | works |
 
 Re-run the probe when any of these pins change; Copilot is the only built-in
 runtime whose idle adapter exit cannot be resumed in place.
@@ -232,7 +253,7 @@ permission prompts. The image vendors the checksum-pinned Debian glibc ripgrep 1
 preventing OpenCode's Glob/Grep tools from
 attempting a runtime GitHub download. The private config directory is seeded
 only with empty `node_modules` plus root package/lock dependency metadata for
-`@opencode-ai/plugin` 1.19.0 so OpenCode's shallow dependency check does not
+`@opencode-ai/plugin` 1.19.6 so OpenCode's shallow dependency check does not
 launch a background network install; no plugin implementation is vendored. As
 with the other built-in runtime images, Git is intentionally absent: the ACP
 child sees a materialized workspace tree without repository credentials, and
@@ -260,7 +281,7 @@ docker buildx build \
   --builder remote-vm \
   --platform linux/amd64,linux/arm64 \
   --file workers/acp/images/claude/Dockerfile \
-  --tag docker.io/sozercan/orka-acp-claude:0.89.1-sdk-0.3.293 \
+  --tag docker.io/sozercan/orka-acp-claude:0.89.1-sdk-0.3.312 \
   --provenance=mode=max \
   --sbom=true \
   --push \
@@ -272,7 +293,7 @@ docker buildx build \
   --builder remote-vm \
   --platform linux/amd64,linux/arm64 \
   --file workers/acp/images/copilot/Dockerfile \
-  --tag docker.io/sozercan/orka-acp-copilot:1.0.96 \
+  --tag docker.io/sozercan/orka-acp-copilot:1.0.118 \
   --provenance=mode=max \
   --sbom=true \
   --push \
@@ -284,7 +305,7 @@ docker buildx build \
   --builder remote-vm \
   --platform linux/amd64,linux/arm64 \
   --file workers/acp/images/opencode/Dockerfile \
-  --tag docker.io/sozercan/orka-acp-opencode:1.19.0-rg-15.2.0 \
+  --tag docker.io/sozercan/orka-acp-opencode:1.19.6-rg-15.2.0 \
   --provenance=mode=max \
   --sbom=true \
   --push \

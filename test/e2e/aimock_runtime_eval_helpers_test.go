@@ -9,6 +9,7 @@ MIT License - see LICENSE file for details.
 package e2e
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -83,6 +84,32 @@ func runtimeEvalToolResults(requests []mockLLMEvalRequest, tool string) []string
 		results = append(results, request.journal.ToolResults(tool)...)
 	}
 	return results
+}
+
+var runtimeEvalCopilotExcludedTools = []string{
+	"dynamic_workflows_manage", "list_agents", "read_agent", "run_dynamic_workflow",
+	"semantic_code_search", "session_store_sql", "skill", "sql", "task", "write_agent",
+}
+
+func runtimeEvalOfferedTools(requests []mockLLMEvalRequest) map[string]bool {
+	offered := map[string]bool{}
+	for _, request := range requests {
+		var body struct {
+			Tools []struct {
+				Name     string `json:"name"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tools"`
+		}
+		if json.Unmarshal([]byte(request.capture.Body), &body) != nil {
+			continue
+		}
+		for _, tool := range body.Tools {
+			offered[cmp.Or(tool.Name, tool.Function.Name)] = true
+		}
+	}
+	return offered
 }
 
 func runtimeEvalHasToolText(requests []mockLLMEvalRequest, tool, text string) bool {
