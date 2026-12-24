@@ -134,7 +134,7 @@ if [[ "${AGENTIC}" == "1" ]]; then
     log "Run 'go mod download sigs.k8s.io/agent-sandbox' or deploy a router manually."
   fi
 
-  vekil_script="${repo_root}/.claude/skills/vekil-reverse-proxy-deploy/scripts/deploy_vekil_reverse_proxy.sh"
+  vekil_script="${repo_root}/hack/dev/deploy-vekil.sh"
   if kubectl -n "${VEKIL_NS}" get deploy vekil >/dev/null 2>&1; then
     log "vekil already deployed in ${VEKIL_NS} — reusing it"
   elif [[ -x "${vekil_script}" ]]; then

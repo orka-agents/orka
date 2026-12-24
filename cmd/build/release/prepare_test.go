@@ -246,8 +246,8 @@ func TestReleaseToolingChangesStopBeforeCheckoutGenerationOrDispatch(t *testing.
 		"vendor/modules.txt":                                "# unreviewed vendored toolchain\n",
 		"go.mod":                                            "module untrusted.invalid/release\n", "go.work": "go 1.27\n",
 
-		".agents/skills/kindctl/bin/kindctl":                                              untrustedScript,
-		".agents/skills/vekil-reverse-proxy-deploy/scripts/deploy_vekil_reverse_proxy.sh": untrustedScript,
+		"hack/kindctl/kindctl":     untrustedScript,
+		"hack/dev/deploy-vekil.sh": untrustedScript,
 	}
 	for path, contents := range changes {
 		t.Run(path, func(t *testing.T) { p.requirePreparationStopped(t, p.publishUntrustedFixture(t, path, contents)) })

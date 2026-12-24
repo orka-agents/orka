@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: pr_snapshot.sh [--repo PATH] [--github-repo OWNER/REPO] [--pr NUMBER_OR_URL] [--summary] [--compact]
+Usage: pr-snapshot.sh [--repo PATH] [--github-repo OWNER/REPO] [--pr NUMBER_OR_URL] [--summary] [--compact]
 
 Capture a read-only GitHub PR closeout snapshot as JSON by default.
 

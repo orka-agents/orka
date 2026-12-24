@@ -265,7 +265,7 @@ an isolated envtest API server. To exercise a disposable kind API, run from the
 VM checkout with a kindctl-scoped kubeconfig:
 
 ```bash
-ORKA_NATIVE_CRASH_KUBECONFIG="$(.agents/skills/kindctl/bin/kindctl path --tag native-crash)" \
+ORKA_NATIVE_CRASH_KUBECONFIG="$(hack/kindctl/kindctl path --tag native-crash)" \
   go test ./internal/controller \
     -run '^TestACPDispatcherNativeSessionProcessCrash$' -count=3 -v
 ```

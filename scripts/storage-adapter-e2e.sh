@@ -19,7 +19,7 @@ log() { printf '==> [%4ds] %s\n' "${SECONDS}" "$*" >&2; }
 
 run_tag="$(printf '%s' "${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$$" | tr -c 'a-z0-9-' '-')"
 kind_tag="${STORAGE_E2E_KIND_TAG:-storage-adapter-${run_tag}}"
-kindctl="${STORAGE_E2E_KINDCTL_BIN:-${repo_root}/.agents/skills/kindctl/bin/kindctl}"
+kindctl="${STORAGE_E2E_KINDCTL_BIN:-${repo_root}/hack/kindctl/kindctl}"
 keep_cluster="${STORAGE_E2E_KEEP_CLUSTER:-0}"
 report_dir="${STORAGE_E2E_CLEANUP_REPORT_DIR:-}"
 namespace=orka-system

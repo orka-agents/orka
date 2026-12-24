@@ -11,8 +11,6 @@ on:
     # changes are covered by UI Lint/Tests, Website, Docs Check, and Go Tests.
     paths:
       - "**"
-      - "!.agents/**"
-      - "!.claude/**"
       - "!.github/**"
       - ".github/workflows/live-github-oidc-e2e.yml"
       - ".github/actions/**"

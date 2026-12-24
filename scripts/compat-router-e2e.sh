@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
-kindctl="$repo_root/.agents/skills/kindctl/bin/kindctl"
+kindctl="$repo_root/hack/kindctl/kindctl"
 
 for required_command in docker kind kubectl go python3; do
   command -v "$required_command" >/dev/null || { echo "missing $required_command" >&2; exit 1; }

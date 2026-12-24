@@ -7,7 +7,7 @@ on:
       - .github/workflows/human-approval-v2-e2e.yml
       - .github/actions/free-disk-space/**
       - .github/actions/setup-kind/**
-      - .agents/skills/kindctl/**
+      - hack/kindctl/**
       - .github/actions/build-e2e-images/**
       - scripts/e2e-build-images.sh
       - scripts/e2e-fetch-images.sh
@@ -33,7 +33,7 @@ on:
       - .github/workflows/human-approval-v2-e2e.yml
       - .github/actions/free-disk-space/**
       - .github/actions/setup-kind/**
-      - .agents/skills/kindctl/**
+      - hack/kindctl/**
       - .github/actions/build-e2e-images/**
       - scripts/e2e-build-images.sh
       - scripts/e2e-fetch-images.sh

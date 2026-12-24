@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: deploy_orka_kind.sh [--repo PATH] [--cluster NAME] [--context NAME] [--controller-image IMAGE]
+Usage: deploy-orka-kind.sh [--repo PATH] [--cluster NAME] [--context NAME] [--controller-image IMAGE]
 
 Rebuild all Orka images, load them into a local kind cluster, publish them to
 its local registry, and deploy digest-pinned workloads. Bootstrap test-only

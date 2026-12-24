@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: deploy_vekil_reverse_proxy.sh [options]
+Usage: deploy-vekil.sh [options]
 
 Deploy Vekil as a Kubernetes reverse proxy.
 
@@ -34,12 +34,12 @@ Options:
   -h, --help                        show this help
 
 Examples:
-  deploy_vekil_reverse_proxy.sh --context kind-orka
-  deploy_vekil_reverse_proxy.sh --providers-config ./providers.yaml \
+  deploy-vekil.sh --context kind-orka
+  deploy-vekil.sh --providers-config ./providers.yaml \
     --env-secret AZURE_OPENAI_API_KEY=azure-openai:key
-  deploy_vekil_reverse_proxy.sh \
+  deploy-vekil.sh \
     --env-secret COPILOT_GITHUB_TOKEN=copilot-github-token:token
-  COPILOT_GITHUB_TOKEN=ghu_xxx deploy_vekil_reverse_proxy.sh \
+  COPILOT_GITHUB_TOKEN=ghu_xxx deploy-vekil.sh \
     --create-copilot-token-secret copilot-github-token:token
 USAGE
 }
@@ -420,6 +420,13 @@ EOF_CODEX_ENV
   render_env_secrets
 
   cat <<'EOF_PROBES'
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 180
           readinessProbe:
             httpGet:
               path: /readyz

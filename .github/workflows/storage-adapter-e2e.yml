@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - ".agents/skills/kindctl/**"
+      - "hack/kindctl/**"
       - ".dockerignore"
       - ".github/workflows/storage-adapter-e2e.yml"
       - "Dockerfile"
@@ -29,7 +29,7 @@ on:
       - "test/fixtures/storageadapter/**"
   push:
     paths:
-      - ".agents/skills/kindctl/**"
+      - "hack/kindctl/**"
       - ".dockerignore"
       - ".github/workflows/storage-adapter-e2e.yml"
       - "Dockerfile"

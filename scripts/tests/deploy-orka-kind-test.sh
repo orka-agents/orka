@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-script="${root}/.agents/skills/orka-kind-deploy/scripts/deploy_orka_kind.sh"
+script="${root}/hack/dev/deploy-orka-kind.sh"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 mkdir -p "${work}/bin" "${work}/repo/config/manager" "${work}/repo/scripts"
@@ -239,4 +239,4 @@ if TEST_FAIL_TAG=1 run_script --cluster skill-test; then
   exit 1
 fi
 if grep -F 'make deploy' "${TEST_LOG}" >/dev/null; then exit 1; fi
-printf 'kind deploy skill tests passed\n'
+printf 'deploy-orka-kind tests passed\n'

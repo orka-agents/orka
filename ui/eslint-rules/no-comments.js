@@ -53,12 +53,12 @@ export const noComments = {
     type: "suggestion",
     docs: {
       description:
-        "Disallow code comments. Name things so the code explains itself, file an issue for a known hack, or record the decision in docs/adr.",
+        "Disallow code comments. Name things so the code explains itself, file an issue for a known hack, or explain the decision in the commit message.",
     },
     schema: [],
     messages: {
       comment:
-        "Comments are banned. Rename or restructure so the code explains itself, file an issue for a known hack, or record the decision in docs/adr.",
+        "Comments are banned. Rename or restructure so the code explains itself, file an issue for a known hack, or explain the decision in the commit message.",
     },
   },
   create(context) {

@@ -60,7 +60,7 @@ func TestQuietGrepLines(t *testing.T) {
 func TestShellPipesDoNotEndInQuietGrep(t *testing.T) {
 	root := repoRoot(t)
 	for _, f := range trackedFiles(t, root) {
-		if (f.mode != "100644" && f.mode != "100755") || strings.HasPrefix(f.path, ".agents/skills/autoreview/") {
+		if f.mode != "100644" && f.mode != "100755" {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(root, f.path))

@@ -1,7 +1,7 @@
 name: Repository Rules
 
 # hack/repocheck inspects every tracked file, so this workflow has no path
-# filter: a binary committed under website/ or .agents/ must still fail.
+# filter: a binary committed under website/ or docs/ must still fail.
 on:
   workflow_dispatch:
   push:

@@ -199,7 +199,7 @@ jobs:
           fi
           jq -e --arg tag "${ACP_E2E_KIND_TAG}" '.cluster.tag == $tag' "${ACP_E2E_REPORT_FILE}" >/dev/null
           LIVE_ACP_REPO_ROOT="${GITHUB_WORKSPACE}"
-          LIVE_ACP_KINDCTL_BIN="${GITHUB_WORKSPACE}/.agents/skills/kindctl/bin/kindctl"
+          LIVE_ACP_KINDCTL_BIN="${GITHUB_WORKSPACE}/hack/kindctl/kindctl"
           LIVE_ACP_KIND_TAG="${ACP_E2E_KIND_TAG}"
           LIVE_ACP_KIND_CREATED=1
           LIVE_ACP_KIND_CLUSTER="$(jq -r '.cluster.name // ""' "${ACP_E2E_REPORT_FILE}")"

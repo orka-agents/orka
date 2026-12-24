@@ -39,7 +39,7 @@ An installed Orka admission controller should refuse that status write from
 a test client. Keep those installations for the deployed acceptance suite.
 
 ```sh
-kindctl=.agents/skills/kindctl/bin/kindctl
+kindctl=hack/kindctl/kindctl
 "$kindctl" create --tag inbox-e2e
 "$kindctl" kubectl --tag inbox-e2e apply --server-side -f config/crd/bases
 "$kindctl" exec --tag inbox-e2e -- sh -ec '

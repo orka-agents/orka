@@ -133,7 +133,7 @@ func (w *workflow) checkPreparationAutomation(trusted, candidate string) error {
 		return errors.New("invalid preparation source identity")
 	}
 	paths := []string{
-		".github", "scripts", "cmd/build", ".agents/skills/kindctl", ".agents/skills/vekil-reverse-proxy-deploy",
+		".github", "scripts", "cmd/build", "hack/kindctl", "hack/dev",
 		"bin", "vendor", "go.mod", "go.sum", "go.work", "go.work.sum", makefilePath, "GNUmakefile", "makefile",
 	}
 	args := append([]string{gitCommand, gitDiff, "--name-only", "-z", "--no-renames", trusted, candidate, "--"}, paths...)

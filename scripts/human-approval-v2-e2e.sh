@@ -4,7 +4,7 @@ set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root"
 fixture="$root/scripts/fixtures/human-approval-v2"
-kindctl="$root/.agents/skills/kindctl/bin/kindctl"
+kindctl="$root/hack/kindctl/kindctl"
 run_id="approval-$(date +%s)-$$"
 work="$root/bin/human-approval-v2-e2e/$run_id"
 mkdir -p "$work/evidence" "$work/private"
