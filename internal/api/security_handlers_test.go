@@ -2384,6 +2384,45 @@ func TestSecurityFindingMutationsResolveCanonicalAlias(t *testing.T) {
 		require.Equal(t, "dismissed", alias.State)
 	})
 
+	for _, tt := range []struct {
+		name, state, proposal, want string
+		pr                          *int
+	}{
+		{name: "open pull request", state: "dismissed", proposal: "pr_opened", pr: new(7), want: "pr_open"},
+		{name: "patch ready", state: "dismissed", proposal: "succeeded", want: "patch_ready"},
+		{name: "patch running", state: "dismissed", proposal: "pending", want: "patch_pending"},
+		{name: "patch failed", state: "dismissed", proposal: "failed", want: "open"},
+		{name: "resolved finding came back", state: "resolved", proposal: "pr_opened", pr: new(7), want: "open"},
+	} {
+		t.Run("reopen with "+tt.name, func(t *testing.T) {
+			app, handlers := setup(t, "open", "dismissed")
+			finding, err := handlers.securityStore.GetFinding(t.Context(), "demo", "finding-1")
+			require.NoError(t, err)
+			finding.PatchProposalID, finding.PRNumber = "proposal-1", tt.pr
+			require.NoError(t, handlers.securityStore.UpsertFinding(t.Context(), finding))
+			require.NoError(t, handlers.securityStore.CreatePatchProposal(t.Context(), &store.PatchProposal{
+				ID: "proposal-1", Namespace: "demo", RepositoryScan: finding.RepositoryScan, FindingID: finding.ID, TaskName: "patch-1", Status: tt.proposal,
+			}))
+			require.NoError(t, handlers.securityStore.UpdateFindingState(t.Context(), "demo", finding.ID, tt.state))
+			resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/security/findings/finding-1/reopen?namespace=demo", nil))
+			require.NoError(t, err)
+			require.Equal(t, http.StatusNoContent, resp.StatusCode)
+			finding, err = handlers.securityStore.GetFinding(t.Context(), "demo", finding.ID)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, finding.State)
+
+			if tt.state != findingStateDismissed {
+				return
+			}
+			resp, err = app.Test(httptest.NewRequest(http.MethodPost, "/security/findings/finding-1/reopen?namespace=demo", nil))
+			require.NoError(t, err)
+			require.Equal(t, http.StatusNoContent, resp.StatusCode)
+			finding, err = handlers.securityStore.GetFinding(t.Context(), "demo", finding.ID)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, finding.State, "a repeated reopen changed the state")
+		})
+	}
+
 	t.Run("validate", func(t *testing.T) {
 		app, handlers := setup(t, "open", "open")
 		resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/security/findings/finding-alias/validate?namespace=demo", nil))

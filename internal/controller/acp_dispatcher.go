@@ -21,6 +21,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	gatewayruntime "github.com/orka-agents/orka/internal/gateway"
+
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -116,6 +118,7 @@ const (
 )
 
 type ACPDispatcher struct {
+	GatewayService           *gatewayruntime.Service
 	Identity                 agentidentity.Config
 	Client                   client.Client
 	APIReader                client.Reader
@@ -609,7 +612,7 @@ func (d *ACPDispatcher) reapIdlePoolsWithRetirement(ctx context.Context, tasks [
 			if !retire {
 				continue
 			}
-			if err := d.reapStoppedSupersededPlainPool(ctx, pool, activeByPool[key], now); err != nil {
+			if err := d.reapStoppedRetirablePlainPool(ctx, pool, activeByPool[key], now); err != nil {
 				return err
 			}
 			if err := d.reapStoppedWorkspacePool(ctx, pool, activeByPool[key], now); err != nil {
@@ -658,13 +661,13 @@ func (d *ACPDispatcher) reapIdlePoolsWithRetirement(ctx context.Context, tasks [
 	return nil
 }
 
-func (d *ACPDispatcher) reapStoppedSupersededPlainPool(
+func (d *ACPDispatcher) reapStoppedRetirablePlainPool(
 	ctx context.Context,
 	pool *corev1alpha1.RuntimePool,
 	activeTasks int,
 	now time.Time,
 ) error {
-	if !acpRuntimePoolImageSuperseded(pool, d.ACPRuntimeImages) || activeTasks > 0 ||
+	if (!acpRuntimePoolImageSuperseded(pool, d.ACPRuntimeImages) && !isNamedRoomRuntimePool(pool)) || activeTasks > 0 ||
 		pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleStopped ||
 		pool.Status.ObservedGeneration != pool.Generation || pool.Status.ActiveInstance != nil ||
 		pool.Status.Capacity.QueuedTasks > 0 || pool.Status.Capacity.FinalizingSessions > 0 ||
@@ -827,7 +830,8 @@ func runtimePoolHasActiveDemand(pool *corev1alpha1.RuntimePool, activeTasks int)
 	if pool == nil || pool.Spec.DesiredReplicas == 0 || activeTasks > 0 {
 		return true
 	}
-	residentSessionsBlockScaleDown := pool.Spec.ExecutionWorkspace == nil && pool.Status.Capacity.ResidentSessions > 0
+	residentSessionsBlockScaleDown := pool.Spec.ExecutionWorkspace == nil && !isNamedRoomRuntimePool(pool) &&
+		pool.Status.Capacity.ResidentSessions > 0
 	return residentSessionsBlockScaleDown || pool.Status.Capacity.RunningPrompts > 0 ||
 		pool.Status.Capacity.ReservedSessions > 0 || pool.Status.Capacity.ReservedPrompts > 0 ||
 		pool.Status.Capacity.FinalizingSessions > 0 || pool.Status.Capacity.PendingPermissions > 0
@@ -2017,6 +2021,14 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	if err != nil || requeued {
 		return err
 	}
+	if unavailable == "" {
+		unavailable, requeued, err = d.confirmRoomWhilePlanned(
+			ctx, runtimeCtx, runtimeClient, task, bound, attemptID, fence, sessionExecution,
+		)
+		if err != nil || requeued {
+			return err
+		}
+	}
 	if unavailable != "" {
 		_ = cleanupRuntimeSession("identity_unavailable_before_submission")
 		return recordACPPromptOutcomeIfSettled(
@@ -2104,6 +2116,19 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 						)
 					}
 					return d.requeueRejectedPromptForIdentity(ctx, task, attemptID, fence, lastRejection, reservationLease, sessionExecution, err)
+				}
+			}
+			if unavailable == "" {
+				unavailable, confirmErr = d.roomUnavailableBeforeSubmission(ctx, runtimeCtx, runtimeClient, task, bound)
+				if confirmErr != nil {
+					cancelled, settleErr := d.settleUnconfirmedRoomResubmission(
+						ctx, runtimeCtx, task, attemptID, fence, lastRejection, reservationLease, sessionExecution, confirmErr,
+					)
+					if !cancelled {
+						return settleErr
+					}
+					_ = cleanupRuntimeSession("room_unconfirmed_before_resubmission")
+					return recordACPPromptOutcomeIfSettled(ctx, promptTrace, acpPromptOutcomeCancelled, settleErr)
 				}
 			}
 		}
@@ -6899,23 +6924,10 @@ func runtimeSessionStartFailureMessage(err error) string {
 	if !errors.As(err, &clientErr) {
 		return fallback
 	}
-	switch clientErr.Message {
-	case "runtime session failed during identity allocation",
-		"runtime session failed during path preparation",
-		"runtime session failed during workspace materialization",
-		"runtime session failed during workspace baseline capture",
-		"runtime session failed during provider home preparation",
-		"runtime session failed during ownership finalization",
-		"runtime session failed during provider proxy setup",
-		"runtime session failed during MCP proxy setup",
-		"runtime session failed during provider environment setup",
-		"runtime session failed during provider adapter initialization",
-		acp.WorkspaceValidationFailedMessage,
-		acp.OpenCodeProjectConfigurationRejectedMessage:
+	if acp.IsSessionCreationFailureMessage(clientErr.Message) || clientErr.Message == acp.OpenCodeProjectConfigurationRejectedMessage {
 		return clientErr.Message
-	default:
-		return fallback
 	}
+	return fallback
 }
 
 const acpWorkspaceValidationFailedReason = "WorkspaceValidationFailed"

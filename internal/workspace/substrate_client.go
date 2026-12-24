@@ -378,18 +378,6 @@ func latestSubstrateSnapshot(snapshots []*ateapipb.Snapshot) *ateapipb.Snapshot 
 	return latest
 }
 
-func substrateSnapshotScope(fidelity ateapipb.SnapshotFidelity) SubstrateSnapshotContentScope {
-	switch fidelity {
-	case ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES:
-		return SubstrateSnapshotContentScopeData
-	case ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY:
-		return SubstrateSnapshotContentScopeFull
-	case ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_UNSPECIFIED,
-		ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS:
-	}
-	return ""
-}
-
 func substrateActorFromProto(actor *ateapipb.Actor) *substrateActor {
 	if actor == nil {
 		return nil
@@ -406,7 +394,6 @@ func substrateActorFromProto(actor *ateapipb.Actor) *substrateActor {
 	}
 	if latest := latestSubstrateSnapshot(state.GetSnapshots()); latest != nil {
 		converted.TemplateUID = latest.GetActorTemplateUid()
-		converted.SnapshotScope = substrateSnapshotScope(latest.GetFidelity())
 		durable := latest.GetDurableSnapshot()
 		if durable.GetState() == ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED {
 			converted.LastSnapshot = durable.GetObject().GetSnapshotUri()

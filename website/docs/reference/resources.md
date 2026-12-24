@@ -1063,7 +1063,8 @@ spec:
 | `triggers.github.labels.issues.implement` | string | No | Label that starts the issue workflow. Defaults to `orka:implement`. |
 | `triggers.github.comments.enabled` | bool | No | Accept issue and pull request comment commands from signed GitHub webhooks. Requires `forgeCredentialRef`. Pull request comments can start only `ask`, and only when pull request monitoring is enabled. |
 | `triggers.github.comments.prefix` | string | When comments are enabled | First word of a command comment, such as `/orka`. Matched case-insensitively. |
-| `triggers.github.comments.requireActorPermission` | string | No | Minimum GitHub permission of the comment author for every comment command: `write`, `maintain` (default), or `admin`. |
+| `triggers.github.comments.requireActorPermission` | string | No | Minimum GitHub permission of the comment author for every comment command. Choose `write`, `maintain` (default), or `admin`. For `ask`, Orka checks access again before creating the Task and before posting the answer. If access is revoked or comments are disabled, Orka blocks the pending action. If GitHub cannot confirm access, Orka waits and retries. |
+| `policy.askReplyPolicySecretRef.name` | string | No | Names a Secret in the same namespace for checking `ask` replies. See the comment command limits below. |
 | `triggers.github.comments.commands` | list | No | Command words (`name`) and the intents they start (`intent`: `ask`, `triage`, `research`, `plan`, `implement`, `decompose`, `stop`, or `resume`). When empty, each intent is its own word; `ask` needs `agents.researcher`. |
 | `agents.reviewer` | AgentReference | When PR monitoring is enabled | Agent for read-only pull request review. It must use a built-in `claude`, `codex`, or `opencode` runtime and omit `spec.secretRef`; the runtime proxy supplies model credentials. |
 | `agents.triager`, `agents.researcher`, `agents.planner` | AgentReference | No | Agents for read-only issue triage, research, and planning. |
@@ -1128,6 +1129,33 @@ Before upgrading a monitor that uses the former `validation.mode` and `validatio
 `status.phase`, `status.lastRunID`, `status.lastRunTime`, `status.lastSuccessfulRunTime`, `status.observedGeneration`, `status.openPullRequests`, `status.pendingReviews`, `status.activeRepairs`, `status.blockedItems`, `status.mergeReadyItems`, and `status.conditions` summarize the monitor lifecycle and current queue. Dynamic runs, PR items, review records, repair records, command events, and audit events are stored by the controller and surfaced through the monitor API/UI rather than embedded directly in CRD status.
 
 See [Repository Monitors](../guides/repository-monitors.md) for the workflow, API examples, and current limits.
+
+### Comment command limits
+
+GitHub association can reject a comment before a permission lookup. An
+organization member with private membership may appear as `CONTRIBUTOR`
+or `NONE` and be ignored. A passing association alone never grants access.
+When multiple monitors match the same command, the oldest matching monitor
+handles it.
+
+SQLite admits at most 20 pending comment commands per monitor and 5 per author.
+The hourly limits are 10 per author and 20 per target per monitor. These caps
+exclude stop requests. Over-limit commands produce no public reply.
+
+To check outgoing `ask` replies, set `spec.policy.askReplyPolicySecretRef.name`.
+Gated asks require a built-in Claude or OpenCode researcher restricted to
+read-only file tools. Orka checks the runtime again before execution and
+compares the execution binding with the current researcher before replying.
+Removing or renaming the policy while an ask runs withholds its answer.
+Supply `denied-terms` or `identifier-patterns` in the named Secret, one term
+or Go regular expression per line. Use `agent-configuration: public` only
+for configuration that can be shared publicly. The `internal` label limits
+configured Agents to internal and private repositories. Orka withholds
+replies if it cannot verify scope, visibility or configuration, or if the text
+matches a credential or content rule. The monitor records a withheld reply
+without its text. These checks cannot detect every disclosure. Namespace
+readers can still see Task results. With no policy reference, the existing
+reply sanitizer remains in effect.
 
 ## SubstrateActorPool
 

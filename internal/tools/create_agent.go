@@ -308,50 +308,11 @@ func configureCreatedAgentRuntime(agent *corev1alpha1.Agent, runtimeArgs *Runtim
 
 //nolint:gocyclo // Keep Agent construction and coordination-policy validation in one flow.
 func (t *CreateAgentTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
-	var a CreateAgentArgs
-	if err := json.Unmarshal(args, &a); err != nil {
-		return "", fmt.Errorf("invalid arguments: %w", err)
-	}
-
-	if a.Role == "" {
-		return "", fmt.Errorf("role is required")
-	}
-	runtimeType := ""
-	if a.Runtime != nil {
-		runtimeType = strings.TrimSpace(a.Runtime.Type)
-		if runtimeType == "" {
-			return "", fmt.Errorf("runtime.type is required when runtime is provided")
-		}
-		if !isBuiltInACPRuntime(corev1alpha1.AgentRuntimeType(runtimeType)) {
-			return "", fmt.Errorf("unsupported runtime type %q; supported built-in runtimes are copilot, claude, codex, and opencode", runtimeType)
-		}
-	}
-	if err := agentcontext.ValidateSource(a.Soul); err != nil {
+	a, runtimeType, err := parseCreateAgentArgs(args)
+	if err != nil {
 		return "", err
 	}
-	if runtimeType != string(corev1alpha1.AgentRuntimeOpencode) && strings.TrimSpace(a.SystemPrompt) == "" && a.Soul == nil {
-		return "", fmt.Errorf("systemPrompt is required")
-	}
-	if a.Model != nil {
-		if a.Model.ContextWindow != nil && *a.Model.ContextWindow < 1 {
-			return "", fmt.Errorf("model.contextWindow must be at least 1")
-		}
-		if a.Model.MaxTokens != nil && *a.Model.MaxTokens < 1 {
-			return "", fmt.Errorf("model.maxTokens must be at least 1")
-		}
-	}
-	effectiveModel := a.Model
-	if runtimeType != string(corev1alpha1.AgentRuntimeOpencode) &&
-		(effectiveModel == nil || strings.TrimSpace(effectiveModel.Name) == "") {
-		if inheritedModel := strings.TrimSpace(os.Getenv(workerenv.AIModel)); inheritedModel != "" {
-			modelCopy := ModelArgs{Name: inheritedModel}
-			if effectiveModel != nil {
-				modelCopy = *effectiveModel
-				modelCopy.Name = inheritedModel
-			}
-			effectiveModel = &modelCopy
-		}
-	}
+	effectiveModel := inheritCreateAgentModel(runtimeType, a.Model)
 	requestedModel, err := normalizedCreateAgentModel(a.Runtime, effectiveModel)
 	if err != nil {
 		return "", err
@@ -374,92 +335,12 @@ func (t *CreateAgentTool) Execute(ctx context.Context, args json.RawMessage) (st
 		return "", fmt.Errorf("failed to get parent task: %w", err)
 	}
 
-	model := &corev1alpha1.ModelConfig{}
-	if effectiveModel != nil {
-		model.Name = requestedModel
-		model.ContextWindow = effectiveModel.ContextWindow
-		model.MaxTokens = effectiveModel.MaxTokens
-	}
-	if model.Name == "" {
-		model.Name = os.Getenv(workerenv.AIModel)
-	}
-
-	providerRefName := ""
-	if parentTask.Spec.AgentRef != nil {
-		parentAgent := &corev1alpha1.Agent{}
-		agentNS := parentTask.Spec.AgentRef.Namespace
-		if agentNS == "" {
-			agentNS = ns
-		}
-		if err := t.k8sClient.Get(ctx, types.NamespacedName{Name: parentTask.Spec.AgentRef.Name, Namespace: agentNS}, parentAgent); err == nil {
-			if parentAgent.Spec.ProviderRef != nil {
-				providerRefName = parentAgent.Spec.ProviderRef.Name
-			}
-		}
-	}
-	if providerRefName == "" {
-		providerRefName = a.ProviderRef
-	}
-	if providerRefName == "" {
-		providerRefName = os.Getenv(workerenv.AIProvider)
-	}
-	if providerRefName == "" {
-		providerRefName = defaultNamespace
-	}
-
-	toolRefs := make([]corev1alpha1.ToolReference, 0, len(a.Tools))
-	for _, name := range a.Tools {
-		toolRefs = append(toolRefs, corev1alpha1.ToolReference{Name: name})
-	}
-
-	skillRefs := make([]corev1alpha1.SkillReference, 0, len(a.Skills))
-	for _, name := range a.Skills {
-		skillRefs = append(skillRefs, corev1alpha1.SkillReference{
-			Name: name,
-		})
-	}
-
-	agent := &corev1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      agentName,
-			Namespace: ns,
-			Labels: map[string]string{
-				labels.LabelParentTask: labels.SelectorValue(parentName),
-				labels.LabelCreatedBy:  createAgentToolName,
-				labels.LabelAgentRole:  a.Role,
-			},
-			Annotations: map[string]string{
-				labels.AnnotationParentTaskName: parentName,
-			},
-		},
-		Spec: corev1alpha1.AgentSpec{
-			ProviderRef: &corev1alpha1.ProviderReference{Name: providerRefName},
-			Model:       model,
-			Tools:       toolRefs,
-			Skills:      skillRefs,
-		},
-	}
-	agent.Spec.Soul = a.Soul
-	if strings.TrimSpace(a.SystemPrompt) != "" {
-		agent.Spec.SystemPrompt = &corev1alpha1.PromptSource{Inline: a.SystemPrompt}
-	}
-
-	if a.Coordination != nil {
-		coord := &corev1alpha1.CoordinationConfig{
-			Enabled:               a.Coordination.Enabled,
-			MaxDepth:              a.Coordination.MaxDepth,
-			MaxConcurrentChildren: a.Coordination.MaxConcurrentChildren,
-		}
-		for i, aa := range a.Coordination.AllowedAgents {
-			if strings.TrimSpace(aa.Name) == "" {
-				return "", fmt.Errorf("coordination.allowedAgents[%d].name is required", i)
-			}
-			coord.AllowedAgents = append(coord.AllowedAgents, corev1alpha1.AllowedAgent{
-				Name:      aa.Name,
-				Namespace: aa.Namespace,
-			})
-		}
-		agent.Spec.Coordination = coord
+	model := createdAgentModel(effectiveModel, requestedModel)
+	providerRefName := t.createdAgentProviderRef(ctx, parentTask, ns, a.ProviderRef)
+	agent := newCreatedAgent(a, agentName, ns, parentName, providerRefName, model)
+	agent.Spec.Coordination, err = createdAgentCoordination(a.Coordination)
+	if err != nil {
+		return "", err
 	}
 
 	configureCreatedAgentRuntime(agent, a.Runtime)
@@ -498,6 +379,166 @@ func (t *CreateAgentTool) Execute(ctx context.Context, args json.RawMessage) (st
 		return "", err
 	}
 	return string(output), nil
+}
+
+func parseCreateAgentArgs(args json.RawMessage) (CreateAgentArgs, string, error) {
+	var a CreateAgentArgs
+	if err := json.Unmarshal(args, &a); err != nil {
+		return CreateAgentArgs{}, "", fmt.Errorf("invalid arguments: %w", err)
+	}
+
+	if a.Role == "" {
+		return CreateAgentArgs{}, "", fmt.Errorf("role is required")
+	}
+	runtimeType := ""
+	if a.Runtime != nil {
+		runtimeType = strings.TrimSpace(a.Runtime.Type)
+		if runtimeType == "" {
+			return CreateAgentArgs{}, "", fmt.Errorf("runtime.type is required when runtime is provided")
+		}
+		if !isBuiltInACPRuntime(corev1alpha1.AgentRuntimeType(runtimeType)) {
+			return CreateAgentArgs{}, "", fmt.Errorf("unsupported runtime type %q; supported built-in runtimes are copilot, claude, codex, and opencode", runtimeType)
+		}
+	}
+	if err := agentcontext.ValidateSource(a.Soul); err != nil {
+		return CreateAgentArgs{}, "", err
+	}
+	if runtimeType != string(corev1alpha1.AgentRuntimeOpencode) && strings.TrimSpace(a.SystemPrompt) == "" && a.Soul == nil {
+		return CreateAgentArgs{}, "", fmt.Errorf("systemPrompt is required")
+	}
+	if a.Model != nil {
+		if a.Model.ContextWindow != nil && *a.Model.ContextWindow < 1 {
+			return CreateAgentArgs{}, "", fmt.Errorf("model.contextWindow must be at least 1")
+		}
+		if a.Model.MaxTokens != nil && *a.Model.MaxTokens < 1 {
+			return CreateAgentArgs{}, "", fmt.Errorf("model.maxTokens must be at least 1")
+		}
+	}
+	return a, runtimeType, nil
+}
+
+func inheritCreateAgentModel(runtimeType string, model *ModelArgs) *ModelArgs {
+	effectiveModel := model
+	if runtimeType != string(corev1alpha1.AgentRuntimeOpencode) &&
+		(effectiveModel == nil || strings.TrimSpace(effectiveModel.Name) == "") {
+		if inheritedModel := strings.TrimSpace(os.Getenv(workerenv.AIModel)); inheritedModel != "" {
+			modelCopy := ModelArgs{Name: inheritedModel}
+			if effectiveModel != nil {
+				modelCopy = *effectiveModel
+				modelCopy.Name = inheritedModel
+			}
+			effectiveModel = &modelCopy
+		}
+	}
+	return effectiveModel
+}
+
+func createdAgentModel(effectiveModel *ModelArgs, requestedModel string) *corev1alpha1.ModelConfig {
+	model := &corev1alpha1.ModelConfig{}
+	if effectiveModel != nil {
+		model.Name = requestedModel
+		model.ContextWindow = effectiveModel.ContextWindow
+		model.MaxTokens = effectiveModel.MaxTokens
+	}
+	if model.Name == "" {
+		model.Name = os.Getenv(workerenv.AIModel)
+	}
+	return model
+}
+
+func (t *CreateAgentTool) createdAgentProviderRef(
+	ctx context.Context,
+	parentTask *corev1alpha1.Task,
+	ns, requested string,
+) string {
+	providerRefName := ""
+	if parentTask.Spec.AgentRef != nil {
+		parentAgent := &corev1alpha1.Agent{}
+		agentNS := parentTask.Spec.AgentRef.Namespace
+		if agentNS == "" {
+			agentNS = ns
+		}
+		if err := t.k8sClient.Get(ctx, types.NamespacedName{Name: parentTask.Spec.AgentRef.Name, Namespace: agentNS}, parentAgent); err == nil {
+			if parentAgent.Spec.ProviderRef != nil {
+				providerRefName = parentAgent.Spec.ProviderRef.Name
+			}
+		}
+	}
+	if providerRefName == "" {
+		providerRefName = requested
+	}
+	if providerRefName == "" {
+		providerRefName = os.Getenv(workerenv.AIProvider)
+	}
+	if providerRefName == "" {
+		providerRefName = defaultNamespace
+	}
+	return providerRefName
+}
+
+func newCreatedAgent(
+	a CreateAgentArgs,
+	agentName, ns, parentName, providerRefName string,
+	model *corev1alpha1.ModelConfig,
+) *corev1alpha1.Agent {
+	toolRefs := make([]corev1alpha1.ToolReference, 0, len(a.Tools))
+	for _, name := range a.Tools {
+		toolRefs = append(toolRefs, corev1alpha1.ToolReference{Name: name})
+	}
+
+	skillRefs := make([]corev1alpha1.SkillReference, 0, len(a.Skills))
+	for _, name := range a.Skills {
+		skillRefs = append(skillRefs, corev1alpha1.SkillReference{
+			Name: name,
+		})
+	}
+
+	agent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      agentName,
+			Namespace: ns,
+			Labels: map[string]string{
+				labels.LabelParentTask: labels.SelectorValue(parentName),
+				labels.LabelCreatedBy:  createAgentToolName,
+				labels.LabelAgentRole:  a.Role,
+			},
+			Annotations: map[string]string{
+				labels.AnnotationParentTaskName: parentName,
+			},
+		},
+		Spec: corev1alpha1.AgentSpec{
+			ProviderRef: &corev1alpha1.ProviderReference{Name: providerRefName},
+			Model:       model,
+			Tools:       toolRefs,
+			Skills:      skillRefs,
+		},
+	}
+	agent.Spec.Soul = a.Soul
+	if strings.TrimSpace(a.SystemPrompt) != "" {
+		agent.Spec.SystemPrompt = &corev1alpha1.PromptSource{Inline: a.SystemPrompt}
+	}
+	return agent
+}
+
+func createdAgentCoordination(args *CoordinationArgs) (*corev1alpha1.CoordinationConfig, error) {
+	if args == nil {
+		return nil, nil
+	}
+	coord := &corev1alpha1.CoordinationConfig{
+		Enabled:               args.Enabled,
+		MaxDepth:              args.MaxDepth,
+		MaxConcurrentChildren: args.MaxConcurrentChildren,
+	}
+	for i, aa := range args.AllowedAgents {
+		if strings.TrimSpace(aa.Name) == "" {
+			return nil, fmt.Errorf("coordination.allowedAgents[%d].name is required", i)
+		}
+		coord.AllowedAgents = append(coord.AllowedAgents, corev1alpha1.AllowedAgent{
+			Name:      aa.Name,
+			Namespace: aa.Namespace,
+		})
+	}
+	return coord, nil
 }
 
 var _ Tool = (*CreateAgentTool)(nil)

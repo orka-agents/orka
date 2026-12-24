@@ -2624,6 +2624,22 @@ func (p *stateProvider) PreviewScanTaskIngestion(ctx context.Context, a1 storage
 	return r0, err
 }
 
+func (p *stateProvider) ProjectFindingPatchIfCurrent(ctx context.Context, a1 string, a2 string, a3 storagev1.FindingPatchProjection) (bool, error) {
+	var r0 bool
+	injected, err := p.injector.call(ctx, p.contract, "ProjectFindingPatchIfCurrent", func(ctx context.Context) (err error) {
+		if responseWillBeLost(ctx) {
+			a3 = cloneArgument(a3)
+		}
+		r0, err = p.inner.ProjectFindingPatchIfCurrent(ctx, a1, a2, a3)
+		return err
+	})
+	if injected {
+		var z0 bool
+		return z0, err
+	}
+	return r0, err
+}
+
 func (p *stateProvider) ProjectGatewayTerminal(ctx context.Context, a1 storagev1.GatewayTerminalProjection) (*storagev1.GatewayDelivery, bool, error) {
 	var r0 *storagev1.GatewayDelivery
 	var r1 bool

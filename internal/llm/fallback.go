@@ -10,17 +10,18 @@ import (
 )
 
 type FallbackEntry struct {
-	Provider Provider
-	Model    string
+	CooldownKey string
+	Provider    Provider
+	Model       string
 }
 
 type FallbackProvider struct {
-	primary   Provider
+	primary   FallbackEntry
 	fallbacks []FallbackEntry
 	tracker   *CooldownTracker
 }
 
-func NewFallbackProvider(primary Provider, fallbacks []FallbackEntry, tracker *CooldownTracker) *FallbackProvider {
+func NewFallbackProvider(primary FallbackEntry, fallbacks []FallbackEntry, tracker *CooldownTracker) *FallbackProvider {
 	if tracker == nil {
 		tracker = NewCooldownTracker()
 	}
@@ -32,25 +33,25 @@ func NewFallbackProvider(primary Provider, fallbacks []FallbackEntry, tracker *C
 }
 
 func (f *FallbackProvider) Name() string {
-	return fmt.Sprintf("fallback(%s)", f.primary.Name())
+	return fmt.Sprintf("fallback(%s)", f.primary.Provider.Name())
 }
 
 func (f *FallbackProvider) TelemetryProviderName() string {
-	return ProviderTelemetryName(f.primary)
+	return ProviderTelemetryName(f.primary.Provider)
 }
 
 func (f *FallbackProvider) candidates() []FallbackEntry {
 	candidates := make([]FallbackEntry, 0, 1+len(f.fallbacks))
-	if !f.tracker.IsCoolingDown(f.primary.Name()) {
-		candidates = append(candidates, FallbackEntry{Provider: f.primary})
+	if !f.tracker.IsCoolingDown(f.primary.CooldownKey) {
+		candidates = append(candidates, f.primary)
 	}
 	for _, fb := range f.fallbacks {
-		if !f.tracker.IsCoolingDown(fb.Provider.Name()) {
+		if !f.tracker.IsCoolingDown(fb.CooldownKey) {
 			candidates = append(candidates, fb)
 		}
 	}
 	if len(candidates) == 0 {
-		candidates = append(candidates, FallbackEntry{Provider: f.shortestCooldown()})
+		candidates = append(candidates, f.shortestCooldown())
 	}
 	return candidates
 }
@@ -72,7 +73,7 @@ func (f *FallbackProvider) Complete(ctx context.Context, req *CompletionRequest)
 			if resp != nil && strings.TrimSpace(resp.Provider) == "" {
 				resp.Provider = ProviderTelemetryName(c.Provider)
 			}
-			f.tracker.Reset(c.Provider.Name())
+			f.tracker.Reset(c.CooldownKey)
 			return resp, nil
 		}
 
@@ -82,7 +83,7 @@ func (f *FallbackProvider) Complete(ctx context.Context, req *CompletionRequest)
 
 		var pe *ProviderError
 		if errors.As(err, &pe) && pe.StatusCode == 429 {
-			f.tracker.MarkCooldown(c.Provider.Name())
+			f.tracker.MarkCooldown(c.CooldownKey)
 		}
 
 		if !ShouldFallback(err) && !ShouldRetry(err) {
@@ -136,7 +137,7 @@ func (f *FallbackProvider) Stream(ctx context.Context, req *CompletionRequest) (
 
 			var pe *ProviderError
 			if errors.As(firstChunk.Error, &pe) && pe.StatusCode == 429 {
-				f.tracker.MarkCooldown(c.Provider.Name())
+				f.tracker.MarkCooldown(c.CooldownKey)
 			}
 
 			logger.Info("provider stream error on first chunk, trying fallback",
@@ -144,7 +145,7 @@ func (f *FallbackProvider) Stream(ctx context.Context, req *CompletionRequest) (
 			continue
 		}
 
-		f.tracker.Reset(c.Provider.Name())
+		f.tracker.Reset(c.CooldownKey)
 		providerName := ProviderTelemetryName(c.Provider)
 		modelName := requestModel(callReq)
 		outCh := make(chan StreamChunk)
@@ -185,15 +186,15 @@ func withStreamTelemetry(chunk StreamChunk, providerName, modelName string) Stre
 	return chunk
 }
 
-func (f *FallbackProvider) shortestCooldown() Provider {
+func (f *FallbackProvider) shortestCooldown() FallbackEntry {
 	shortest := f.primary
-	shortestDur := f.tracker.CooldownRemaining(f.primary.Name())
+	shortestDur := f.tracker.CooldownRemaining(f.primary.CooldownKey)
 
 	for _, fb := range f.fallbacks {
-		dur := f.tracker.CooldownRemaining(fb.Provider.Name())
+		dur := f.tracker.CooldownRemaining(fb.CooldownKey)
 		if dur < shortestDur {
 			shortestDur = dur
-			shortest = fb.Provider
+			shortest = fb
 		}
 	}
 	return shortest

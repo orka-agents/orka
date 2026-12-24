@@ -105,3 +105,22 @@ func TestResolvedBoundsDecisionReason(t *testing.T) {
 		t.Fatalf("Reason was not bounded")
 	}
 }
+
+func TestDeriveMarksParkedApprovalsByTheirRecordNotTheirWording(t *testing.T) {
+	const wording = "Agent sign-off (parked turn)"
+	now := time.Now().UTC()
+	event := func(seq int64, content string) store.ExecutionEvent {
+		return store.ExecutionEvent{Seq: seq, Type: events.ExecutionEventTypeApprovalRequested, CreatedAt: now, Content: json.RawMessage(content)}
+	}
+	derived := Derive([]store.ExecutionEvent{
+		event(1, `{"approvalID":"parked","action":"any wording","parked":true}`),
+		event(2, `{"approvalID":"worker","action":"`+wording+`"}`),
+		event(3, `{"approvalID":"brokered","action":"`+wording+`","parked":true,"binding":{"promptID":"p"}}`),
+	}, now)
+	if len(derived) != 3 || !derived[0].Parked || derived[1].Parked || derived[2].Parked {
+		t.Fatalf("derived approvals = %+v, want only the parked record marked", derived)
+	}
+	if !derived[0].Operational().Parked {
+		t.Fatal("the operational view must keep the parked mark")
+	}
+}

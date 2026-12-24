@@ -144,7 +144,6 @@ type substrateActor struct {
 	WorkerName         string
 	WorkerPool         string
 	TemplateUID        string
-	SnapshotScope      SubstrateSnapshotContentScope
 	ActorID            string
 	TemplateNamespace  string
 	TemplateName       string

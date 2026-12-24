@@ -39,6 +39,7 @@ type ACPRuntimePlan struct {
 	Digest    harnessv2.ProfileDigest
 	Workspace *ACPRuntimeWorkspaceBinding
 	Teammate  ACPRuntimeTeammate
+	Room      string
 }
 
 type acpRuntimeDeliverySelection struct {
@@ -216,6 +217,9 @@ func acpRuntimePoolImageRequiresHistoricalRecovery(pool *corev1alpha1.RuntimePoo
 	}
 	if runtimePoolDedicatedToTeammate(pool) {
 		return teammateRuntimePoolImageSuperseded(pool, images)
+	}
+	if runtimePoolDedicatedToRoom(pool) {
+		return roomRuntimePoolImageSuperseded(pool, images)
 	}
 	if pool.Spec.ExecutionWorkspace == nil {
 		identity, err := acpDomainDigest("runtime-pool-identity", map[string]string{

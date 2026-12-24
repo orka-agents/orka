@@ -2,12 +2,8 @@ package sqlite
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base32"
-	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/orka-agents/orka/internal/store"
 )
@@ -47,12 +43,6 @@ func resolveGatewaySessionNameTx(ctx context.Context, tx *sql.Tx, event *store.G
 		if sessionExists {
 			return "", store.ConflictErrorf("reclaimed Gateway session %s/%s still exists", event.Namespace, name)
 		}
-		name = gatewaySessionSuccessorName(event.Namespace, event.SessionName, completion.OperationDigest)
+		name = store.GatewaySessionSuccessorName(event.Namespace, event.SessionName, completion.OperationDigest)
 	}
-}
-
-func gatewaySessionSuccessorName(namespace, logicalName, operationDigest string) string {
-	encoded, _ := json.Marshal([]string{"orka.gateway.session-continuation.v1", namespace, logicalName, operationDigest})
-	digest := sha256.Sum256(encoded)
-	return "gateway-" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest[:]))
 }

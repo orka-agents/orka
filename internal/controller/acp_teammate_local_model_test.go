@@ -29,6 +29,7 @@ type acpTeammateLocalRuntime struct {
 	t         *testing.T
 	model     *teammateModel
 	transport *http.Transport
+	respond   func(context.Context, []harnessv2.ContentBlock) (string, error)
 	upstream  *url.URL
 	expected  atomic.Pointer[[]storagev1.TeammateMessage]
 	answer    atomic.Pointer[string]
@@ -131,7 +132,7 @@ func (l *acpTeammateLocalRuntime) relay(
 		if err := http.NewResponseController(w).Flush(); err != nil {
 			return err
 		}
-		answer, err = l.complete(ctx, prompt.Input.Content)
+		answer, err = l.respond(ctx, prompt.Input.Content)
 		if err != nil {
 			l.t.Error(err)
 		}
@@ -217,9 +218,9 @@ func newACPTeammateLocalConversation(t *testing.T) *acpTeammateLocalConversation
 	})
 	run.reconcile()
 	require.Equal(t, teammateClaimHeld, run.claim().State)
-	return &acpTeammateLocalConversation{
-		acpTeammateSQLiteRun: run, runtime: &acpTeammateLocalRuntime{t: t, model: model, transport: transport},
-	}
+	runtime := &acpTeammateLocalRuntime{t: t, model: model, transport: transport}
+	runtime.respond = runtime.complete
+	return &acpTeammateLocalConversation{acpTeammateSQLiteRun: run, runtime: runtime}
 }
 
 func (c *acpTeammateLocalConversation) messages() []storagev1.TeammateMessage {

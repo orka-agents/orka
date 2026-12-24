@@ -24,7 +24,7 @@ const maxProxyCreatedTasks = 20
 type compatProxyToolContextProfile struct {
 	SourceLabel       string
 	TaskCreateAction  string
-	TaskDeleteAction  string
+	TaskCancelAction  string
 	AgentCreateAction string
 	AgentUpdateAction string
 	AgentDeleteAction string
@@ -34,7 +34,7 @@ type compatProxyToolContextProfile struct {
 var openAICompatProxyToolContextProfile = compatProxyToolContextProfile{
 	SourceLabel:       "openai-proxy",
 	TaskCreateAction:  "openAIToolCreateTask",
-	TaskDeleteAction:  "openAIToolDeleteTask",
+	TaskCancelAction:  "openAIToolCancelTask",
 	AgentCreateAction: "openAIToolCreateAgent",
 	AgentUpdateAction: "openAIToolUpdateAgent",
 	AgentDeleteAction: "openAIToolDeleteAgent",
@@ -44,6 +44,7 @@ var openAICompatProxyToolContextProfile = compatProxyToolContextProfile{
 var anthropicCompatProxyToolContextProfile = compatProxyToolContextProfile{
 	SourceLabel:       "anthropic-proxy",
 	TaskCreateAction:  "anthropicToolCreateTask",
+	TaskCancelAction:  "anthropicToolCancelTask",
 	AgentCreateAction: "anthropicToolCreateAgent",
 	SecretReadAction:  "anthropicToolReadSecret",
 }
@@ -114,14 +115,9 @@ func newCompatProxyToolContext(cfg compatProxyToolContextConfig) *tools.ToolCont
 		}
 		toolCtx.SealTaskCreate = requesterStampSealer
 	}
-	if cfg.Profile.TaskDeleteAction != "" {
-		toolCtx.AuthorizeTaskDelete = func(ctx context.Context, task *corev1alpha1.Task) *tools.ChatToolError {
-			authorize := func(ctx context.Context, task *corev1alpha1.Task) error {
-				return authorizeContextTokenTaskDeleteObject(ctx, authorizationReader, cfg.AuthContext, cfg.AuthorizationConfig, cfg.Profile.TaskDeleteAction, task)
-			}
-			return chatToolAuthorizationError(authorize, ctx, task, "Use a task authorized by the context token")
-		}
-	}
+	toolCtx.CancelTask = toolTaskCanceller(authorizationReader, cfg.Client, cfg.UserInfo, func(ctx context.Context, task *corev1alpha1.Task) error {
+		return authorizeContextTokenTaskCancelObject(ctx, authorizationReader, cfg.AuthContext, cfg.AuthorizationConfig, cfg.Profile.TaskCancelAction, task)
+	})
 	if cfg.Profile.AgentCreateAction != "" {
 		toolCtx.AuthorizeAgentCreate = func(ctx context.Context, agent *corev1alpha1.Agent) *tools.ChatToolError {
 			authorize := func(ctx context.Context, agent *corev1alpha1.Agent) error {

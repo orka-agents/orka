@@ -314,7 +314,7 @@ func TestAttentionRanksSafeSummariesAndReadsOnlyCandidateStreams(t *testing.T) {
 		"expiresAt": now.Add(2 * time.Hour).Format(time.RFC3339), "binding": binding,
 	})
 	f.appendApproval("worker", map[string]any{
-		"approvalID": "worker-approval", "taskUID": "uid-worker", "action": "create_pr", "targetTool": "github\u0000_pr",
+		"approvalID": "worker-approval", "taskUID": "uid-worker", "action": taskwait.ParkedApprovalAction, "targetTool": "github\u0000_pr",
 		"riskSummary": attentionFreeText, "severity": attentionFreeText,
 	})
 	f.appendApproval("worker-identifier", map[string]any{

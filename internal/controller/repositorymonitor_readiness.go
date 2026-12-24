@@ -254,7 +254,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorNeedsChangesReadiness(ctx
 	if err != nil || eligible {
 		return "", "", err
 	}
-	return repositoryMonitorStatusFailure, "Review requires changes that automation cannot repair.", nil
+	if full, _, _ := repositoryMonitorPullRequestRepairScope(monitor.Spec, pr); monitor.Spec.Repair.Enabled && full {
+		return repositoryMonitorStatusFailure, "Changes requested that need a person. See Orka's review.", nil
+	}
+	return repositoryMonitorStatusFailure, "Changes requested. See Orka's review.", nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorAwaitingReviewDescription(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem) (string, error) {

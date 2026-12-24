@@ -46,6 +46,10 @@ type ProviderResolutionInfo struct {
 	Type      string
 }
 
+func (i ProviderResolutionInfo) cooldownKey() string {
+	return i.Namespace + "/" + i.Name
+}
+
 func NewProviderResolver(c client.Client, config ChatConfig) *ProviderResolver {
 	return &ProviderResolver{client: c, config: config}
 }

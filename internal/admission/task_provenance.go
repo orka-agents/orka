@@ -87,6 +87,9 @@ var (
 
 	controllerManagedTaskAnnotationKeys = []string{
 		labels.AnnotationCancelRequested,
+		labels.AnnotationNativeSessionCapture,
+		labels.AnnotationNativeSessionInstallUnresolved,
+		labels.AnnotationACPQueuedAt,
 		labels.AnnotationMonitorCommandID,
 		labels.AnnotationMonitorReviewCreated,
 		labels.AnnotationMonitorReviewLabelRequest,

@@ -293,14 +293,10 @@ func runtimeSessionControlHasUpgradeDrainWork(control *corev1alpha1.RuntimeSessi
 	if control.Status.MutationLease != nil {
 		return true
 	}
-	if control.Status.Availability == corev1alpha1.RuntimeSessionControlAvailability(store.SessionAvailable) &&
-		strings.TrimSpace(control.Status.BlockedReason) == "" && control.Status.RelatedPromptAttemptID == "" && control.Status.RelatedPublicationID == "" {
-		return false
-	}
-	switch control.Status.Lifecycle {
-	case corev1alpha1.RuntimeSessionControlLifecycle("Idle"),
-		corev1alpha1.RuntimeSessionControlLifecycle("Poisoned"),
-		corev1alpha1.RuntimeSessionControlLifecycle("Deleted"):
+	switch store.SessionAvailability(control.Status.Availability) {
+	case store.SessionAvailable:
+		return strings.TrimSpace(control.Status.BlockedReason) != "" || control.Status.RelatedPromptAttemptID != "" || control.Status.RelatedPublicationID != ""
+	case store.SessionReconciliationBlocked:
 		return false
 	default:
 		return true
@@ -1256,9 +1252,6 @@ func (c *ACPUpgradeDrainCoordinator) initialize() error {
 		if strings.TrimSpace(c.Options.WatchNamespace) == "" {
 			c.initErr = fmt.Errorf("ACP upgrade drain watch namespace is required")
 			return
-		}
-		if observer, ok := c.Barriers.(*KubernetesACPUpgradeDrainBarrierObserver); ok && strings.TrimSpace(observer.Namespace) == "" {
-			observer.Namespace = strings.TrimSpace(c.Options.WatchNamespace)
 		}
 		if c.Options.PollInterval >= c.Options.Timeout {
 			c.initErr = fmt.Errorf("ACP upgrade drain poll interval must be shorter than its timeout")

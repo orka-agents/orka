@@ -147,6 +147,10 @@ func TestACPReplyFrozenPolicy(t *testing.T) {
 		want   bool
 	}{
 		{"implicit", func(*corev1alpha1.Task, *corev1alpha1.Agent) {}, true},
+		{"disabled native tool leaves the ACP broker policy unchanged", func(_ *corev1alpha1.Task, a *corev1alpha1.Agent) {
+			disabled := false
+			a.Spec.Tools = []corev1alpha1.ToolReference{{Name: aitools.GatewayReplyToolName, Enabled: &disabled}}
+		}, true},
 		{"explicit empty", func(t *corev1alpha1.Task, a *corev1alpha1.Agent) {
 			t.Spec.AgentRuntime = &corev1alpha1.AgentRuntimeSpec{AllowedTools: []string{}}
 		}, false},

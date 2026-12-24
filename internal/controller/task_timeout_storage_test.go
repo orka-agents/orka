@@ -108,7 +108,7 @@ func TestOverdueAutonomousTaskDefersOnAgentLookupFailure(t *testing.T) {
 	}
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: task.Spec.AgentRef.Name, Namespace: task.Namespace},
-		Spec:       corev1alpha1.AgentSpec{Coordination: &corev1alpha1.CoordinationConfig{Autonomous: true}},
+		Spec:       corev1alpha1.AgentSpec{Coordination: &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true}},
 	}
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: task.Status.JobName, Namespace: task.Namespace, UID: "job-uid"},

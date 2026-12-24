@@ -1128,7 +1128,7 @@ func (s *Store) loadTranscriptThroughUnfenced(
 			return err
 		}
 		var err error
-		messages, err = loadTranscriptFrom(ctx, q, namespace, name, throughOrder, maxMessages)
+		messages, err = loadConversationFrom(ctx, q, namespace, name, throughOrder, maxMessages)
 		return err
 	})
 	return messages, err
