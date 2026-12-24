@@ -806,9 +806,9 @@ spec:
                     properties:
                       codeOwners:
                         description: |-
-                          CodeOwners admits code owners from the CODEOWNERS file on the pull
-                          request's base branch (.github/CODEOWNERS, CODEOWNERS, then
-                          docs/CODEOWNERS). Repository admits an account named as an owner on any
+                          CodeOwners reads CODEOWNERS on the monitored base branch for pull
+                          requests and the repository default branch for issue comments. It
+                          checks .github/CODEOWNERS, CODEOWNERS, then docs/CODEOWNERS. Repository admits an account named as an owner on any
                           rule, or an active member of a team named as an owner on any rule, when
                           that account has write, maintain or admin permission on the repository.
                           Email owners are ignored. Reading the file requires Contents read
@@ -1031,6 +1031,41 @@ spec:
                             maxLength: 64
                             pattern: ^[^\s]+$
                             type: string
+                          requesters:
+                            description: |-
+                              Requesters restricts all comment commands to named team members or
+                              repository code owners who also pass the permission check. A lookup
+                              failure blocks admission. Label commands use separate settings.
+                            properties:
+                              codeOwners:
+                                description: |-
+                                  CodeOwners reads CODEOWNERS on the monitored base branch for pull
+                                  requests and the repository default branch for issue comments. It
+                                  checks .github/CODEOWNERS, CODEOWNERS, then docs/CODEOWNERS. Repository admits an account named as an owner on any
+                                  rule, or an active member of a team named as an owner on any rule, when
+                                  that account has write, maintain or admin permission on the repository.
+                                  Email owners are ignored. Reading the file requires Contents read
+                                  permission, and team owners require organization Members read permission.
+                                enum:
+                                - Repository
+                                type: string
+                              teams:
+                                description: |-
+                                  Teams admits active members of these GitHub teams, written as
+                                  org/team-slug. Membership checks require organization Members read
+                                  permission, and the team must be visible to the monitor credential.
+                                items:
+                                  pattern: ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$
+                                  type: string
+                                maxItems: 16
+                                type: array
+                                x-kubernetes-list-type: set
+                            type: object
+                            x-kubernetes-validations:
+                            - message: requesters must set codeOwners or at least
+                                one team
+                              rule: has(self.codeOwners) || (has(self.teams) && size(self.teams)
+                                > 0)
                           requireActorPermission:
                             default: maintain
                             description: |-

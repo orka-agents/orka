@@ -26,6 +26,7 @@ const (
 )
 
 type repositoryMonitorAskReply struct {
+	target     *repositoryMonitorAskTarget
 	monitor    *corev1alpha1.RepositoryMonitor
 	command    *store.CommandEvent
 	action     *store.WorkAction
@@ -207,10 +208,10 @@ func repositoryMonitorAskReplyInScope(reply repositoryMonitorAskReply) bool {
 		return false
 	}
 	commentURL := repositoryMonitorAskCommentURL(command.CommentURL, reply.owner, reply.repository)
-	if !strings.Contains(commentURL, fmt.Sprintf("/%d#issuecomment-", command.Number)) {
+	if !strings.Contains(commentURL, fmt.Sprintf("/%d#issuecomment-", command.Number)) || !repositoryMonitorAskReadLabelledSource(reply) {
 		return false
 	}
-	expected := (&RepositoryMonitorReconciler{}).buildRepositoryMonitorAskTask(reply.monitor, command, &repositoryMonitorAskTarget{Kind: command.Kind, Number: command.Number}, reply.owner, reply.repository, corev1alpha1.AgentReference{}, nil)
+	expected := expectedRepositoryMonitorAskTask(reply.monitor, command, reply.owner, reply.repository, task)
 	for key, value := range expected.Labels {
 		if task.Labels[key] != value {
 			return false
@@ -224,6 +225,35 @@ func repositoryMonitorAskReplyInScope(reply repositoryMonitorAskReply) bool {
 	candidate := task.DeepCopy()
 	candidate.Labels, candidate.Annotations = expected.Labels, expected.Annotations
 	return repositoryMonitorAskTaskKeepsContract(reply.monitor, command, reply.owner, reply.repository, candidate)
+}
+
+func repositoryMonitorAskReadLabelledSource(reply repositoryMonitorAskReply) bool {
+	target, workspace := reply.target, reply.task.Spec.Workspace
+	if target == nil || workspace == nil || target.Kind != reply.command.Kind || target.Number != reply.command.Number ||
+		target.GitRepo == "" || workspace.GitRepo != target.GitRepo || workspace.Ref != reply.action.TargetSHA {
+		return false
+	}
+	switch target.Kind {
+	case repositoryMonitorIssueKind:
+		if target.pr != nil || target.BaseBranch == "" || workspace.Ref != "" {
+			return false
+		}
+	case repositoryMonitorPullRequestKind:
+		if target.pr == nil || workspace.Ref == "" {
+			return false
+		}
+	default:
+		return false
+	}
+	expected := repositoryMonitorAskWorkspace(reply.monitor, target, reply.owner, reply.repository)
+	if workspace.Branch != expected.Branch {
+		return false
+	}
+	got, want := workspace.ReadCredentialRef, expected.ReadCredentialRef
+	if got == nil || want == nil {
+		return got == want
+	}
+	return got.Name == want.Name && (got.Key == "" || got.Key == repositoryMonitorTokenKey)
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorAskRepositoryVisibility(ctx context.Context, owner, repository, token string) string {

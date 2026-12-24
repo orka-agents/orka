@@ -101,6 +101,10 @@ func withRepositoryMonitorRequestersCache(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(repositoryMonitorRequestersCacheKey{}).(*repositoryMonitorRequestersCache); ok {
 		return ctx
 	}
+	return withFreshRepositoryMonitorRequestersCache(ctx)
+}
+
+func withFreshRepositoryMonitorRequestersCache(ctx context.Context) context.Context {
 	return context.WithValue(ctx, repositoryMonitorRequestersCacheKey{}, &repositoryMonitorRequestersCache{
 		codeOwners: map[string]*repositoryMonitorCodeOwners{},
 		teams:      map[string]error{},
@@ -280,7 +284,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestDecision(ctx
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterAdmitted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, baseURL, token, owner, repo, baseRef, login string) (bool, *repositoryMonitorRequestersError, error) {
-	requesters := monitor.Spec.Review.Requesters
+	return r.repositoryMonitorRequesterPolicyAdmitted(ctx, monitor.Spec.Review.Requesters, baseURL, token, owner, repo, baseRef, login)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterPolicyAdmitted(ctx context.Context, requesters *corev1alpha1.RepositoryMonitorReviewRequestersSpec, baseURL, token, owner, repo, baseRef, login string) (bool, *repositoryMonitorRequestersError, error) {
 	login = strings.TrimSpace(login)
 	if requesters == nil || login == "" {
 		return false, nil, nil
