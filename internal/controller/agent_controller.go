@@ -163,9 +163,8 @@ func (r *AgentReconciler) validateAgent(ctx context.Context, agent *corev1alpha1
 		return err
 	}
 
-	if agent.Spec.Model != nil && agent.Spec.Model.ToolOutputTokenLimit != nil &&
-		(agent.Spec.Runtime == nil || agent.Spec.Runtime.RuntimeRef != nil) {
-		return fmt.Errorf("spec.model.toolOutputTokenLimit is only supported by built-in ACP runtimes that advertise it")
+	if err := validateAgentRuntimeModelControls(agent); err != nil {
+		return err
 	}
 
 	if agent.Spec.Runtime == nil {
@@ -748,4 +747,17 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Named("agent").
 		WithOptions(controllerpkg.Options{MaxConcurrentReconciles: 1}).
 		Complete(r)
+}
+
+func validateAgentRuntimeModelControls(agent *corev1alpha1.Agent) error {
+	if agent.Spec.Model == nil || (agent.Spec.Runtime != nil && agent.Spec.Runtime.RuntimeRef == nil) {
+		return nil
+	}
+	if agent.Spec.Model.ToolOutputTokenLimit != nil {
+		return fmt.Errorf("spec.model.toolOutputTokenLimit is only supported by built-in ACP runtimes that advertise it")
+	}
+	if agent.Spec.Model.AutoCompactTokenLimit != nil {
+		return fmt.Errorf("spec.model.autoCompactTokenLimit is only supported by built-in ACP runtimes that advertise it")
+	}
+	return nil
 }

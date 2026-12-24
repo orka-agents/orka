@@ -465,6 +465,14 @@ projects the value to its `tool_output_token_limit` setting. Admission rejects a
 that sets the field for a runtime that does not, because a cap that is silently ignored
 is worse than none.
 
+`spec.model.autoCompactTokenLimit` (16384–1000000) is the context size in tokens at which
+the runtime compacts its conversation history. A runtime resends the whole context on every
+model call, so a lower threshold bounds the input tokens each later call carries, at the cost
+of a summarization call and some lost detail. Omit it to keep the runtime default. The same
+`supportsAutoCompactTokenLimit` capability gating and admission rejection apply as for the
+tool output cap; Codex projects the value to its `model_auto_compact_token_limit` setting,
+which the runtime itself bounds by the model's context window.
+
 Operator-owned runtimes outside the built-in set can use `orka.harness.v2`
 `AgentRuntime` registration and conformance. A current-generation ready,
 strict-governed registration can be selected through `runtime.runtimeRef`;
