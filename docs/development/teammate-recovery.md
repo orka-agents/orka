@@ -2,7 +2,7 @@
 
 Use this page when a store was lost or restored, a Teammate's claim is missing, or you
 need an older release. [Adopt Teammates](teammates.md) covers provisioning, and
-[ADR 0091](../adr/0091-teammates.md) explains the design.
+[ADR 0091](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0091-teammates.md) explains the design.
 
 The commands assume the Kustomize install in `orka-system` with SQLite at
 `/data/orka.db`. Helm names differ. For another storage provider, use its own backup and

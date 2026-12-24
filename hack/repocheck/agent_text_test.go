@@ -14,7 +14,7 @@ import (
 )
 
 var agentTextPattern = regexp.MustCompile(
-	`(^|/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$|\.mdc$|(^|/)\.cursorrules$|(^|/)copilot-instructions\.md$|^\.github/instructions/`,
+	`(^|/)(AGENTS|CLAUDE|GEMINI|SKILL|copilot-instructions)\.md$|\.mdc$|(^|/)\.cursorrules$|^\.github/instructions/`,
 )
 
 var agentTextBudgets = map[string]int64{

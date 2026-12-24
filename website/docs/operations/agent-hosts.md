@@ -9,7 +9,7 @@ An `AgentHost` runs one long-lived agent host for one user: a daemon that serves
 (AHP) to clients such as the GitHub Copilot desktop app. Sessions, tools, approvals and
 worktrees stay inside the host; the client is a UI. Orka admits the host, runs it from an
 operator's `AgentHostTemplate`, restarts it, suspends and wakes it, and cleans it up. The
-design is [ADR 0035](https://github.com/orka-agents/orka/blob/main/docs/adr/0035-agent-hosts.md).
+design is [ADR 0035](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0035-agent-hosts.md).
 
 Each host is one Pod, a PersistentVolumeClaim for its state, a NetworkPolicy and Secrets in
 a dedicated host namespace. Orka does not see the host's turns; it governs who may run a

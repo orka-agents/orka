@@ -208,7 +208,7 @@ An observer, such as an audit collector, an oversight or policy monitor, a SIEM
 exporter or a dashboard backend, reads Task evidence and writes nothing. It can
 run in its own namespace and read the routes marked `Observer read` in the
 watched namespace, with Kubernetes RBAC as the grant
-([ADR 0084](https://github.com/orka-agents/orka/blob/main/docs/adr/0084-namespace-isolation-observers.md)).
+([ADR 0084](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0084-namespace-isolation-observers.md)).
 The list is empty by default, and every caller and route then behaves as
 described above.
 

@@ -163,4 +163,4 @@ phase `Pending` with a `WaitingForCapacity` reason instead of failing.
   `runtimeRef` agents.
 
 The design and its safety boundaries are recorded in
-[ADR 0041](https://github.com/orka-agents/orka/blob/main/docs/adr/0041-data-only-parked-turns.md).
+[ADR 0041](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0041-data-only-parked-turns.md).

@@ -88,5 +88,5 @@ or continued. See [Operator workspace access](../guides/operator-workspace-acces
 
 - [Agent Sandbox workspaces](agent-sandbox.md) — installation, startup ownership, suspension, and deletion.
 - [Agent Substrate workspaces](substrate.md) — provider setup, cold suspension, checkpoints, forks, and recovery.
-- [Architecture decision records](https://github.com/orka-agents/orka/tree/main/docs/adr) 0024–0031 —
+- [Architecture decision records](https://github.com/orka-agents/orka/tree/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr) 0024–0031 —
   the full provider-neutral contract.

@@ -275,5 +275,5 @@ a credential is recorded as `[REDACTED]`.
 | `not supported for native-process (Substrate) execution workspaces` | Not available yet for Substrate. |
 | `runtime supervisor does not support operator access` | The runtime image predates this feature. Upgrade it. |
 
-See [ADR 0044](https://github.com/orka-agents/orka/blob/main/docs/adr/0044-operator-workspace-access.md)
+See [ADR 0044](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0044-operator-workspace-access.md)
 for the design rationale.

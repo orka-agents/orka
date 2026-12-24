@@ -13,7 +13,7 @@ controller obtains short-lived tokens and adds them to the requests it sends.
 
 Keyless Providers serve chat, the compatibility APIs, and
 `type: ai` Tasks. The design is
-[ADR 0058](https://github.com/orka-agents/orka/blob/main/docs/adr/0058-keyless-azure-openai-providers.md).
+[ADR 0058](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0058-keyless-azure-openai-providers.md).
 
 ## How it fits together
 
