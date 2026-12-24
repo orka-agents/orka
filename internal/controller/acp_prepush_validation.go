@@ -29,6 +29,7 @@ const (
 	prePushDeltaCapabilityTTL       = artifactcap.MaxCapabilityTTL
 	prePushDeltaPollInterval        = 2 * time.Second
 	prePushDeltaWaitTimeout         = 30 * time.Minute
+	prePushDeltaWaitAllowance       = 5 * time.Minute
 	prePushValidationInvalidReason  = "PrePushPatchValidationInvalid"
 	prePushValidationConflictReason = "PrePushPatchValidationConflict"
 	prePushResolverFailedReason     = "PrePushDependencyResolutionFailed"
@@ -722,6 +723,13 @@ func (d *ACPDispatcher) prePushDeltaGrantRenewal(
 	}
 }
 
+func prePushWaitTimeout(task *corev1alpha1.Task) time.Duration {
+	if task.Spec.Timeout == nil {
+		return prePushDeltaWaitTimeout
+	}
+	return max(prePushDeltaWaitTimeout, task.Spec.Timeout.Duration+prePushDeltaWaitAllowance)
+}
+
 func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
@@ -729,7 +737,8 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 	expectedUID types.UID,
 	expected prePushExpectation,
 ) error {
-	waitCtx, cancel := context.WithTimeout(ctx, prePushDeltaWaitTimeout)
+	waitTimeout := prePushWaitTimeout(desired)
+	waitCtx, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
 	reader := d.APIReader
 	if reader == nil {
@@ -790,7 +799,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 								state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 								outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
 								reason:  prePushValidationFailedReason,
-								message: fmt.Sprintf("pre-push patch validation task %s did not yield a readable result within %s", desired.Name, prePushDeltaWaitTimeout),
+								message: fmt.Sprintf("pre-push patch validation task %s did not yield a readable result within %s", desired.Name, waitTimeout),
 							}
 						case <-ticker.C:
 							continue

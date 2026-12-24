@@ -754,7 +754,7 @@ type pytestSummaryCounts struct {
 	noTestsRan bool
 }
 
-func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+func classifyPytestOutput(stdout string, singleRun, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
 	var lastSummary pytestSummaryCounts
 	sawSummary := false
 	anyZeroTests := false
@@ -769,6 +769,9 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 		counts, ok := parsePytestSummaryCounts(trimmed)
 		if !ok {
 			continue
+		}
+		if singleRun {
+			anyZeroTests, anyErrors, anyFailed, totalExecuted = false, 0, 0, 0
 		}
 		sawSummary = true
 		lastSummary = counts
@@ -983,7 +986,7 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 		if strings.TrimSpace(input.Stdout) == "" {
 			return VerificationExitAssessment{}, false
 		}
-		return classifyPytestOutput(input.Stdout, input.Succeeded, input.ExitCode)
+		return classifyPytestOutput(input.Stdout, directTestHarness(input.Command) == PoCHarnessPytest, input.Succeeded, input.ExitCode)
 	default:
 		return VerificationExitAssessment{}, false
 	}

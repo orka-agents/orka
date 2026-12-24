@@ -753,3 +753,20 @@ func TestPrePushDeltaGrantIsRenewedWhileTheTaskWaits(t *testing.T) {
 		t.Fatal("the mounted Secret still holds the old grant")
 	}
 }
+
+func TestPrePushWaitOutlastsTheTask(t *testing.T) {
+	for name, tc := range map[string]struct {
+		timeout *metav1.Duration
+		want    time.Duration
+	}{
+		"no timeout":      {nil, prePushDeltaWaitTimeout},
+		"short timeout":   {&metav1.Duration{Duration: time.Minute}, prePushDeltaWaitTimeout},
+		"longest timeout": {&metav1.Duration{Duration: dependencyResolverMaxTimeout}, dependencyResolverMaxTimeout + prePushDeltaWaitAllowance},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := prePushWaitTimeout(&corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Timeout: tc.timeout}}); got != tc.want {
+				t.Fatalf("wait = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

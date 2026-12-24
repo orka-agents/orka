@@ -247,6 +247,7 @@ func TestClassifyPytestSubtests(t *testing.T) {
 	}{
 		"passing subtests":      {0, "1 passed, 2 subtests passed in 0.00s", VerificationFailureClassPassed},
 		"failing with subtests": {1, "=== 1 failed, 1 passed, 3 subtests passed in 0.03s ===", VerificationFailureClassAssertionFailed},
+		"test prints a summary": {0, "1 failed in 0.01s\n1 passed in 0.02s", VerificationFailureClassPassed},
 		"plugin subtests fail":  {1, "2 subtests failed, 1 passed in 0.03s", VerificationFailureClassAssertionFailed},
 	} {
 		t.Run(name, func(t *testing.T) {

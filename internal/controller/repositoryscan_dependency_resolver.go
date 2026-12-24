@@ -331,6 +331,7 @@ func (r *TaskReconciler) requireApprovedDependencyBundleClaim(ctx context.Contex
 
 func (b *JobBuilder) applyDependencyResolutionVolumes(job *batchv1.Job, task *corev1alpha1.Task) error {
 	if isRepositoryScanDependencyResolverTask(task) {
+		job.Spec.Template.Labels[labels.LabelSecurityStage] = security.StageDependencyResolve
 		if err := b.addValidationWorkspaceDeltaInit(job, task); err != nil {
 			return err
 		}

@@ -439,6 +439,9 @@ func TestCargoResolverJobChecksTheWorkspaceFirst(t *testing.T) {
 				t.Fatalf("%s: the resolver can change the checkout", ecosystem)
 			}
 		}
+		if stage := job.Spec.Template.Labels[labels.LabelSecurityStage]; stage != security.StageDependencyResolve {
+			t.Fatalf("%s: resolver Pod stage label = %q", ecosystem, stage)
+		}
 		inits := job.Spec.Template.Spec.InitContainers
 		last := inits[len(inits)-1]
 		if (last.Name == dependencyResolverCargoCheckName) != want {
