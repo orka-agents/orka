@@ -17,15 +17,18 @@ touches() {
   grep -Eq "$1" <<<"${changed}"
 }
 
+failed=()
 run() {
   echo "==> $*" >&2
-  "$@"
+  "$@" || failed+=("$*")
 }
 
 if [[ -z "${changed}" ]]; then
   echo "No changes since ${base}." >&2
   exit 0
 fi
+
+run go test -count=1 ./hack/repocheck
 
 while IFS= read -r script; do
   if [[ -n "${script}" ]]; then run bash -n "${script}"; fi
@@ -56,7 +59,11 @@ if touches '^cmd/cli/|^website/docs/reference/cli-commands\.md$'; then
 fi
 
 if touches '^ui/'; then
-  (cd ui && run bun run lint && run bun run test)
+  run bun --cwd=ui run lint
+  run bun --cwd=ui run test
 fi
 
-run go test -count=1 ./hack/repocheck
+if ((${#failed[@]})); then
+  printf 'Failed: %s\n' "${failed[@]}" >&2
+  exit 1
+fi
