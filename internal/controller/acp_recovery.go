@@ -744,21 +744,50 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 	if !taskScopedRuntimeSessionCleanupComplete(task) {
 		return false, nil
 	}
+	standaloneRetired := standaloneRuntimeSessionRetired(task, attempt)
 	switch attempt.ExecutionState {
 	case store.PromptExecutionQueued, store.PromptExecutionReserved,
 		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned:
 		if !acpTaskExecutionBeforeSubmission(task.Status.Execution.State) {
 			return false, nil
 		}
+		if standaloneRetired {
+			return true, nil
+		}
 		bound, err := promptAttemptSessionBound(attempt)
 		return err == nil && !bound, err
 	case store.PromptExecutionSubmitting, store.PromptExecutionSubmittedUnknown,
-		store.PromptExecutionAccepted, store.PromptExecutionRunning, store.PromptExecutionSettling,
-		store.PromptExecutionSucceeded, store.PromptExecutionFailed, store.PromptExecutionCancelled,
-		store.PromptExecutionOutcomeUnknown:
+		store.PromptExecutionAccepted, store.PromptExecutionRunning, store.PromptExecutionSettling:
+		return standaloneRetired, nil
+	case store.PromptExecutionSucceeded:
+		if standaloneRetired && attempt.DeliveryState == store.PromptDeliveryValidating {
+			_, err := d.Store.GetPublication(ctx, publicationIDForTaskUID(task, acpTaskControlUID(task)))
+			if errors.Is(err, store.ErrNotFound) {
+				return true, nil
+			}
+			return false, err
+		}
+	case store.PromptExecutionFailed, store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
 	}
 	return task.Spec.SessionRef == nil && store.IsTerminalPromptExecutionState(attempt.ExecutionState) &&
 		store.IsTerminalPromptDeliveryState(attempt.DeliveryState), nil
+}
+
+func standaloneRuntimeSessionRetired(task *corev1alpha1.Task, attempt *store.PromptAttempt) bool {
+	if task.Spec.SessionRef != nil {
+		return false
+	}
+	if strings.TrimSpace(attempt.SessionUID) == "" {
+		if strings.TrimSpace(task.Status.Execution.RuntimeSessionUID) == "" {
+			return false
+		}
+	} else {
+		task = task.DeepCopy()
+		task.Status.Execution.RuntimeInstanceID = attempt.RuntimeInstanceID
+		task.Status.Execution.RuntimeSessionUID = attempt.SessionUID
+		task.Status.Execution.RuntimeSessionGeneration = attempt.SessionLeaseGeneration
+	}
+	return runtimeSessionCleanupCompleteForUID(task, acpTaskControlUID(task))
 }
 
 func (d *ACPDispatcher) handOffSettledDeletingTask(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence) error {
@@ -800,6 +829,10 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		return err
 	}
 	if err := d.clearTerminalTaskMissingAttemptHold(ctx, task, attempt, fence); err != nil {
+		return err
+	}
+	attempt, err = d.resumeRecoveredWorkspaceValidation(ctx, task, attempt, fence)
+	if err != nil {
 		return err
 	}
 	sessionBound, err := promptAttemptSessionBound(attempt)
@@ -945,6 +978,54 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 	default:
 		return fmt.Errorf("unsupported stale prompt attempt state %s", attempt.ExecutionState)
 	}
+}
+
+const recoveredJournalSucceededOperation = "recover-journal-terminal-succeeded"
+
+func (d *ACPDispatcher) resumeRecoveredWorkspaceValidation(
+	ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence,
+) (*store.PromptAttempt, error) {
+	if attempt.ExecutionState != store.PromptExecutionSucceeded || attempt.DeliveryState != store.PromptDeliveryNotRequested ||
+		!strings.HasPrefix(attempt.LastOperationID, recoveredJournalSucceededOperation+"-") {
+		return attempt, nil
+	}
+	if recorded, err := d.recoveredTerminalOutcomeRecorded(ctx, task, attempt); err != nil || recorded {
+		return attempt, err
+	}
+	if err := d.transitionDelivery(
+		ctx, attempt.ID, fence, store.PromptDeliveryNotRequested, store.PromptDeliveryValidating,
+		"recover-journal-terminal-workspace-validation", "",
+	); err != nil {
+		return nil, err
+	}
+	return d.Store.GetPromptAttempt(ctx, attempt.ID)
+}
+
+func (d *ACPDispatcher) recoveredTerminalOutcomeRecorded(
+	ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt,
+) (bool, error) {
+	bound, err := promptAttemptSessionBound(attempt)
+	if err != nil {
+		return false, err
+	}
+	if task.Spec.SessionRef == nil || !bound {
+		return d.validateExistingStandaloneTaskProjection(ctx, task, attempt)
+	}
+	turnID, err := store.SessionTurnKey{
+		SessionUID: attempt.SessionUID, LeaseGeneration: attempt.SessionLeaseGeneration,
+		TaskUID: attempt.Key.TaskUID, Attempt: attempt.Key.Attempt, PromptID: attempt.Key.PromptID,
+	}.CanonicalID()
+	if err != nil {
+		return false, err
+	}
+	turn, err := d.Store.GetSessionTurn(ctx, turnID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return turn.State != store.SessionTurnOpen, nil
 }
 
 func (d *ACPDispatcher) recoverArchivedTerminalSession(
@@ -1274,7 +1355,7 @@ func (d *ACPDispatcher) recoverJournaledPromptTerminal(
 	}
 	if err := d.transitionAttempt(
 		ctx, attempt.ID, fence, store.PromptExecutionSettling, store.PromptExecutionSucceeded,
-		"recover-journal-terminal-succeeded", nil,
+		recoveredJournalSucceededOperation, nil,
 	); err != nil {
 		return true, err
 	}
