@@ -17,10 +17,13 @@ import (
 const (
 	VerificationProfileGoV1        = "go-v1"
 	VerificationProfileGoEnvtestV1 = "go-envtest-v1"
+	VerificationProfileRustV1      = "rust-v1"
 
 	VerificationProfileCatalogEnvVar = "ORKA_VERIFICATION_PROFILE_CATALOG"
 	maxVerificationProfileNameLength = 128
 	defaultVerificationPlatform      = "linux/amd64"
+	verificationCapabilityOffline    = "offline"
+	verificationLanguageRust         = "rust"
 )
 
 var verificationProfileNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
@@ -137,7 +140,7 @@ func BuiltinVerificationProfileTemplate(name, image string) (VerificationProfile
 			Platform:            defaultVerificationPlatform,
 			SupportsCGO:         true,
 			RequiresOfflineDeps: true,
-			Capabilities:        []string{"offline", "go-test-json", "cgo", "race"},
+			Capabilities:        []string{verificationCapabilityOffline, "go-test-json", "cgo", "race"},
 		})
 	case VerificationProfileGoEnvtestV1:
 		return normalizeVerificationProfile(VerificationProfile{
@@ -150,7 +153,20 @@ func BuiltinVerificationProfileTemplate(name, image string) (VerificationProfile
 			Platform:            defaultVerificationPlatform,
 			SupportsCGO:         true,
 			RequiresOfflineDeps: true,
-			Capabilities:        []string{"offline", "go-test-json", "cgo", "race", "envtest", "k8s-apiserver", "etcd"},
+			Capabilities:        []string{verificationCapabilityOffline, "go-test-json", "cgo", "race", "envtest", "k8s-apiserver", "etcd"},
+		})
+	case VerificationProfileRustV1:
+		return normalizeVerificationProfile(VerificationProfile{
+			Name:                VerificationProfileRustV1,
+			Language:            verificationLanguageRust,
+			Harness:             PoCHarnessCargoTest,
+			Backend:             VerificationBackendConfinedK8sJob,
+			Image:               image,
+			Command:             "cargo test --offline",
+			Platform:            defaultVerificationPlatform,
+			SupportsCGO:         true,
+			RequiresOfflineDeps: true,
+			Capabilities:        []string{verificationCapabilityOffline, "cargo-test", "c-toolchain"},
 		})
 	default:
 		return VerificationProfile{}, fmt.Errorf("unsupported built-in verification profile %q", name)
@@ -341,6 +357,8 @@ func verificationProfileForManifestFile(filename string) (string, bool) {
 	switch filename {
 	case "go.mod":
 		return VerificationProfileGoV1, true
+	case "Cargo.toml":
+		return VerificationProfileRustV1, true
 	default:
 		return "", false
 	}

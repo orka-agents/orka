@@ -902,6 +902,23 @@ func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
 			t.Fatalf("expected valid pytest command %q to be allowed", cmd)
 		}
 	}
+	for _, cmd := range []string{
+		"cargo test --config target.x86_64-unknown-linux-gnu.runner=sh",
+		"cargo test --manifest-path /tmp/Cargo.toml",
+		"cargo test --offline; id",
+	} {
+		if pocCommandMatchesHarness(security.PoCHarnessCargoTest, cmd) {
+			t.Fatalf("expected cargo-test harness to reject override command %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"cargo test --offline",
+		"cargo test --offline --locked -p demo-crate -- --exact auth::tests::rejects_guest",
+	} {
+		if !pocCommandMatchesHarness(security.PoCHarnessCargoTest, cmd) {
+			t.Fatalf("expected valid cargo test command %q to be allowed", cmd)
+		}
+	}
 	pytestUsageTask := &corev1alpha1.Task{
 		Status: corev1alpha1.TaskStatus{
 			Phase:   corev1alpha1.TaskPhaseFailed,
@@ -1148,5 +1165,289 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 	reconciler = &RepositoryScanReconciler{Client: errClient, APIReader: errClient, Scheme: scheme}
 	if executed, err := reconciler.pocTaskWorkerPodExecuted(ctx, task); !errors.Is(err, transientErr) || executed {
 		t.Fatalf("expected transient Job GET error to propagate, got executed=%v err=%v", executed, err)
+	}
+}
+
+type stubPoCResultStore struct {
+	results map[string][]byte
+	err     error
+}
+
+func (s *stubPoCResultStore) SaveResult(context.Context, string, string, []byte) error { return nil }
+func (s *stubPoCResultStore) GetResult(_ context.Context, _, name string) ([]byte, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.results[name], nil
+}
+func (s *stubPoCResultStore) DeleteResult(context.Context, string, string) error { return nil }
+
+func TestEvaluateControllerPoCVerificationCargoTestLifecycle(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	commitSHA := strings.Repeat("a", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "cargo-poc", Namespace: "default", UID: types.UID("cargo-poc-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            testPatchVerificationImage,
+				AllowedHarnesses: []string{security.PoCHarnessCargoTest},
+			},
+		},
+	}
+	validationTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "val-cargo", Namespace: "default"},
+	}
+	finding := &store.Finding{ID: "fnd-cargo", ScanRunID: "run-cargo", CommitSHA: commitSHA}
+	baseArtifact := func(controlCmd string) *security.ValidationArtifact {
+		return &security.ValidationArtifact{
+			Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
+			PoC: &security.ValidationPoC{
+				Harness:          security.PoCHarnessCargoTest,
+				Command:          "cargo test --offline auth::tests::rejects_guest",
+				ControlCommand:   controlCmd,
+				ExpectedExitCode: 101,
+			},
+		}
+	}
+
+	buildPoCTask := func(k8sClient client.Client, phase corev1alpha1.TaskPhase, exitCode int32, reason string, cmd string, stepPhase string) *corev1alpha1.Task {
+		task := buildDesiredPoCVerifyTask(scan, validationTask, finding, stepPhase, commitSHA, testPatchVerificationImage, cmd)
+		task.UID = types.UID("uid-" + stepPhase)
+		task.Status = corev1alpha1.TaskStatus{
+			Phase:     phase,
+			JobName:   task.Name + "-job",
+			JobUID:    "job-uid-" + stepPhase,
+			ResultRef: &corev1alpha1.ResultReference{Available: true},
+		}
+		if err := k8sClient.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		createAttestedPoCVerifyJobAndPod(t, k8sClient, task, testPoCVerifyPodSpec(task), task.Name+"-pod", exitCode, reason)
+		return task
+	}
+
+	t.Run("exit 101 with failing assertion output verifies PoC", func(t *testing.T) {
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+		pocTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseFailed, 101, "Error", "cargo test --offline auth::tests::rejects_guest", pocVerifyPhasePoC)
+		resStore := &stubPoCResultStore{results: map[string][]byte{
+			pocTask.Name: []byte("running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"),
+		}}
+		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: resStore}
+		pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, baseArtifact(""))
+		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusVerified {
+			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_verified", pending, ver, err)
+		}
+	})
+
+	t.Run("exit 101 with compile error fails PoC verification", func(t *testing.T) {
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+		pocTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseFailed, 101, "Error", "cargo test --offline auth::tests::rejects_guest", pocVerifyPhasePoC)
+		resStore := &stubPoCResultStore{results: map[string][]byte{
+			pocTask.Name: []byte("error[E0425]: cannot find value `x`\nerror: could not compile `demo` (lib test) due to 1 previous error\n"),
+		}}
+		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: resStore}
+		pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, baseArtifact(""))
+		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusFailed {
+			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_failed", pending, ver, err)
+		}
+		if !strings.Contains(ver.Reason, security.VerificationFailureClassBuildFailed) || strings.Contains(ver.Reason, "did not exit with the expected non-zero code") {
+			t.Fatalf("expected build_failed classifier reason instead of exit-mismatch reason, got %q", ver.Reason)
+		}
+	})
+
+	t.Run("exit 101 with missing offline dependencies maps to poc_skipped", func(t *testing.T) {
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+		pocTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseFailed, 101, "Error", "cargo test --offline auth::tests::rejects_guest", pocVerifyPhasePoC)
+		resStore := &stubPoCResultStore{results: map[string][]byte{
+			pocTask.Name: []byte("error: failed to download `serde v1.0.219`\nCaused by:\n  attempting to make an HTTP request, but --offline was specified\n"),
+		}}
+		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: resStore}
+		pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, baseArtifact(""))
+		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusSkipped {
+			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_skipped", pending, ver, err)
+		}
+	})
+
+	t.Run("result store read error propagates for controller retry", func(t *testing.T) {
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+		buildPoCTask(k8sClient, corev1alpha1.TaskPhaseFailed, 101, "Error", "cargo test --offline auth::tests::rejects_guest", pocVerifyPhasePoC)
+		readErr := errors.New("temporary result store error")
+		resStore := &stubPoCResultStore{err: readErr}
+		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: resStore}
+		pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, baseArtifact(""))
+		if !errors.Is(err, readErr) || pending || ver != nil {
+			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want propagated error without receipt", pending, ver, err)
+		}
+	})
+
+	t.Run("cargo control command executing zero tests is rejected as poc_failed", func(t *testing.T) {
+		controlCmd := "cargo test --offline -- --exact nonexistent_test"
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+		pocTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseFailed, 101, "Error", "cargo test --offline auth::tests::rejects_guest", pocVerifyPhasePoC)
+		ctrlTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseSucceeded, 0, "Completed", controlCmd, pocVerifyPhaseControl)
+		resStore := &stubPoCResultStore{results: map[string][]byte{
+			pocTask.Name:  []byte("running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"),
+			ctrlTask.Name: []byte("running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"),
+		}}
+		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: resStore}
+		pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, baseArtifact(controlCmd))
+		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusFailed {
+			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_failed for zero-test control", pending, ver, err)
+		}
+	})
+
+	t.Run("cargo control command without available result maps to poc_skipped", func(t *testing.T) {
+		controlCmd := "cargo test --offline -- --exact auth::tests::allows_admin"
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+		pocTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseFailed, 101, "Error", "cargo test --offline auth::tests::rejects_guest", pocVerifyPhasePoC)
+		ctrlTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseSucceeded, 0, "Completed", controlCmd, pocVerifyPhaseControl)
+		ctrlTask.Status.ResultRef = nil
+		if err := k8sClient.Update(ctx, ctrlTask); err != nil {
+			t.Fatal(err)
+		}
+		resStore := &stubPoCResultStore{results: map[string][]byte{
+			pocTask.Name: []byte("running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"),
+		}}
+		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: resStore}
+		pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, baseArtifact(controlCmd))
+		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusSkipped {
+			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_skipped when control output is unavailable", pending, ver, err)
+		}
+	})
+}
+
+func TestPoCHarnessAllowedDefaultsExcludeCargoTest(t *testing.T) {
+	spec := &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image: testPatchVerificationImage,
+	}
+	if pocHarnessAllowed(spec, security.PoCHarnessCargoTest) {
+		t.Fatal("expected omitted allowedHarnesses to reject cargo-test")
+	}
+	if !pocHarnessAllowed(spec, security.PoCHarnessGoTest) ||
+		!pocHarnessAllowed(spec, security.PoCHarnessPytest) ||
+		!pocHarnessAllowed(spec, security.PoCHarnessShell) {
+		t.Fatal("expected omitted allowedHarnesses to preserve go-test, pytest, and sh defaults")
+	}
+	spec.AllowedHarnesses = []string{security.PoCHarnessCargoTest}
+	if !pocHarnessAllowed(spec, security.PoCHarnessCargoTest) {
+		t.Fatal("expected explicit allowedHarnesses entry to permit cargo-test")
+	}
+}
+
+func TestPoCTaskWorkerPodExitCodeRejectsAmbiguousPods(t *testing.T) {
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	ctx := context.Background()
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "scan-pod-select",
+			Namespace: "default",
+			UID:       types.UID("scan-pod-select-uid"),
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/rust-app.git",
+			Branch:  "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            testPatchVerificationImage,
+				AllowedHarnesses: []string{security.PoCHarnessCargoTest},
+			},
+		},
+	}
+	validationTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "val-pod-select", Namespace: "default"},
+	}
+	task := buildDesiredPoCVerifyTask(scan, validationTask, &store.Finding{ID: "fnd-pod-select"}, pocVerifyPhasePoC, "0123456789abcdef0123456789abcdef01234567", testPatchVerificationImage, "cargo test --offline")
+	task.UID = types.UID("task-pod-select-uid")
+	task.Status = corev1alpha1.TaskStatus{
+		Phase:   corev1alpha1.TaskPhaseFailed,
+		JobName: task.Name + "-job",
+		JobUID:  "job-pod-select-uid",
+	}
+	podSpec := testPoCVerifyPodSpec(task)
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      task.Status.JobName,
+			Namespace: task.Namespace,
+			UID:       types.UID(task.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(task, corev1alpha1.GroupVersion.WithKind("Task")),
+			},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{Spec: podSpec},
+		},
+	}
+	now := time.Now().UTC()
+	olderPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "a-older-pod",
+			Namespace:         task.Namespace,
+			CreationTimestamp: metav1.NewTime(now.Add(-2 * time.Minute)),
+			Labels:            map[string]string{batchv1.JobNameLabel: job.Name},
+			OwnerReferences:   []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: podSpec,
+		Status: corev1.PodStatus{
+			Phase: corev1.PodFailed,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{
+						ExitCode:   2,
+						Reason:     "Error",
+						StartedAt:  metav1.NewTime(now.Add(-2 * time.Minute)),
+						FinishedAt: metav1.NewTime(now.Add(-time.Minute)),
+					},
+				},
+			}},
+		},
+	}
+	newerPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "z-newer-pod",
+			Namespace:         task.Namespace,
+			CreationTimestamp: metav1.NewTime(now.Add(-30 * time.Second)),
+			Labels:            map[string]string{batchv1.JobNameLabel: job.Name},
+			OwnerReferences:   []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: podSpec,
+		Status: corev1.PodStatus{
+			Phase: corev1.PodFailed,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{
+						ExitCode:   101,
+						Reason:     "Error",
+						StartedAt:  metav1.NewTime(now.Add(-30 * time.Second)),
+						FinishedAt: metav1.NewTime(now.Add(-5 * time.Second)),
+					},
+				},
+			}},
+		},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, task, job, olderPod, newerPod).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	code, ok, err := reconciler.pocTaskWorkerPodExitCode(ctx, task)
+	if err != nil {
+		t.Fatalf("pocTaskWorkerPodExitCode(two controlled pods) error = %v", err)
+	}
+	if ok || code != 0 {
+		t.Fatalf("pocTaskWorkerPodExitCode(two controlled pods) = (%d, %v), want (0, false) to fail closed on ambiguous pods", code, ok)
+	}
+
+	uncontrolledPod := newerPod.DeepCopy()
+	uncontrolledPod.Name = "z-uncontrolled-pod"
+	uncontrolledPod.OwnerReferences = nil
+	k8sClient2 := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, task, job, olderPod, uncontrolledPod).Build()
+	reconciler2 := &RepositoryScanReconciler{Client: k8sClient2, APIReader: k8sClient2, Scheme: scheme}
+	code, ok, err = reconciler2.pocTaskWorkerPodExitCode(ctx, task)
+	if err != nil {
+		t.Fatalf("pocTaskWorkerPodExitCode(uncontrolled pod) error = %v", err)
+	}
+	if ok || code != 0 {
+		t.Fatalf("pocTaskWorkerPodExitCode(uncontrolled pod) = (%d, %v), want (0, false) when extra labeled pod exists", code, ok)
 	}
 }

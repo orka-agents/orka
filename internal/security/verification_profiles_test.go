@@ -86,6 +86,15 @@ func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
 			t.Fatalf("expected %q in go-envtest-v1 summary %q", want, envtestSummary)
 		}
 	}
+
+	rustImage := "ghcr.io/orka-agents/orka/verify-rust@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	rustProfile, err := BuiltinVerificationProfileTemplate(VerificationProfileRustV1, rustImage)
+	if err != nil {
+		t.Fatalf("BuiltinVerificationProfileTemplate(rust-v1) failed: %v", err)
+	}
+	if rustProfile.Language != "rust" || rustProfile.Harness != PoCHarnessCargoTest || rustProfile.Command != "cargo test --offline" {
+		t.Fatalf("unexpected rust-v1 profile: %+v", rustProfile)
+	}
 }
 
 func TestDefaultVerificationProfileCatalogFromEnv(t *testing.T) {
@@ -177,6 +186,31 @@ func TestDetectVerificationProfileInSubPath(t *testing.T) {
 	}
 	if none.Profile != "" || none.Ambiguous || none.Reason == "" {
 		t.Fatalf("expected empty detection reason without sh fallback, got %+v", none)
+	}
+}
+
+func TestDetectVerificationProfileRustAndMixedManifests(t *testing.T) {
+	rustDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rustDir, "Cargo.toml"), []byte("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rustDet, err := DetectVerificationProfileInSubPath(rustDir, "")
+	if err != nil {
+		t.Fatalf("DetectVerificationProfileInSubPath(rust) failed: %v", err)
+	}
+	if rustDet.Ambiguous || rustDet.Profile != VerificationProfileRustV1 {
+		t.Fatalf("expected rust-v1 detection, got %+v", rustDet)
+	}
+
+	if err := os.WriteFile(filepath.Join(rustDir, "go.mod"), []byte("module example.com/mixed\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mixedDet, err := DetectVerificationProfileInSubPath(rustDir, "")
+	if err != nil {
+		t.Fatalf("DetectVerificationProfileInSubPath(mixed) failed: %v", err)
+	}
+	if !mixedDet.Ambiguous || mixedDet.Profile != "" {
+		t.Fatalf("expected ambiguity when both Cargo.toml and go.mod exist, got %+v", mixedDet)
 	}
 }
 
