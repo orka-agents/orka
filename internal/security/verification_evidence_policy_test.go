@@ -299,6 +299,8 @@ func TestClassifyGoJSONCrashOutsideATest(t *testing.T) {
 	}{
 		"failure only":                          {failed + end, true},
 		"crash after the tests":                 {failed + panicIn("x") + end, false},
+		"same package failed after a clean run": {strings.ReplaceAll(other, `"y"`, `"x"`) + panicIn("x") + `{"Action":"pass","Package":"x"}` + "\n" + failed + end, true},
+		"crash, then a clean failing run":       {failed + panicIn("x") + end + failed + end, false},
 		"passing package prints a panic header": {other + panicIn("y") + `{"Action":"pass","Package":"y"}` + "\n" + failed + end, true},
 	} {
 		t.Run(name, func(t *testing.T) {

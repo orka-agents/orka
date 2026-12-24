@@ -485,6 +485,7 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 			decrementActiveCount(summary.activePackages, ev.Package)
 			delete(summary.pkgTestsRun, ev.Package)
 			delete(summary.pkgTestsFailed, ev.Package)
+			delete(summary.pkgCrashes, ev.Package)
 		}
 	case "skip":
 		if ev.Test != "" {
@@ -493,6 +494,7 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 			decrementActiveCount(summary.activePackages, ev.Package)
 			delete(summary.pkgTestsRun, ev.Package)
 			delete(summary.pkgTestsFailed, ev.Package)
+			delete(summary.pkgCrashes, ev.Package)
 		}
 	case "fail":
 		if ev.Test != "" {
@@ -515,6 +517,7 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 			}
 			delete(summary.pkgTestsRun, ev.Package)
 			delete(summary.pkgTestsFailed, ev.Package)
+			delete(summary.pkgCrashes, ev.Package)
 		}
 	}
 }
