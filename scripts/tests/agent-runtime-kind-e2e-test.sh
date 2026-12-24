@@ -244,7 +244,7 @@ if kill -0 "${port_forward_pid}" >/dev/null 2>&1; then
   exit 1
 fi
 if find "${catalog_root}" -maxdepth 1 \( -name 'vekil-port-forward.*' -o -name 'vekil-wire-*.??????' \) \
-    -print | grep -q .; then
+    -print | grep . >/dev/null; then
   echo 'Vekil wire probes left temporary payload, error, or port-forward log files behind' >&2
   exit 1
 fi
@@ -263,7 +263,7 @@ if kill -0 "${port_forward_pid}" >/dev/null 2>&1; then
   exit 1
 fi
 if find "${catalog_root}" -maxdepth 1 \( -name 'vekil-port-forward.*' -o -name 'vekil-wire-*.??????' \) \
-    -print | grep -q .; then
+    -print | grep . >/dev/null; then
   echo 'terminal stream failure left temporary probe files behind' >&2
   exit 1
 fi

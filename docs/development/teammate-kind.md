@@ -1,6 +1,6 @@
 # Teammate acceptance on kind
 
-`scripts/teammate-kind-e2e.sh` checks a real [Teammate](../adr/0091-teammates.md) on a kind
+`scripts/teammate-kind-e2e.sh` checks a real [Teammate](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0091-teammates.md) on a kind
 cluster you already set up. It is opt-in and is not part of CI. It does not create the
 cluster, deploy Orka, enroll an owner, sign anyone in or read a credential.
 

@@ -31,17 +31,17 @@
     },
     {
       "name": "Kind Up",
-      "command": ".agents/skills/kindctl/bin/kindctl create",
+      "command": "hack/kindctl/kindctl create",
       "icon": "configure"
     },
     {
       "name": "Kind Deploy",
-      "command": ".agents/skills/kindctl/bin/kindctl exec -- sh -c '.agents/skills/orka-kind-deploy/scripts/deploy_orka_kind.sh --cluster \"$(basename \"$KUBECONFIG\" .kubeconfig)\"'",
+      "command": "hack/kindctl/kindctl exec -- sh -c 'hack/dev/deploy-orka-kind.sh --cluster \"$(basename \"$KUBECONFIG\" .kubeconfig)\"'",
       "icon": "build"
     },
     {
       "name": "Kind Down",
-      "command": ".agents/skills/kindctl/bin/kindctl delete",
+      "command": "hack/kindctl/kindctl delete",
       "icon": "configure"
     }
   ]

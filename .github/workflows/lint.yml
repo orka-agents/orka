@@ -9,16 +9,12 @@ on:
     branches:
       - main
     paths-ignore:
-      - ".agents/**"
-      - ".claude/**"
       - "website/**"
       - '**.md'
       - 'LICENSE'
       - '.gitignore'
   pull_request:
     paths-ignore:
-      - ".agents/**"
-      - ".claude/**"
       - "website/**"
       - '**.md'
       - 'LICENSE'

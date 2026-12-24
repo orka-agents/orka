@@ -1,7 +1,7 @@
 # A recurring documentation reviewer
 
 Run two hourly reviews, then ask a question in the same Session. This is the
-first experiment in [ADR 0091](../../docs/adr/0091-teammates.md).
+first experiment in [ADR 0091](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0091-teammates.md).
 It uses an Agent and ordinary Tasks. Anyone allowed to read these Tasks or
 the Session may see the conversation. Use public sample material in an
 isolated test namespace. Keep private messages out of this example.

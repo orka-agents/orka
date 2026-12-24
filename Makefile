@@ -219,6 +219,10 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -timeout $(GO_TEST_TIMEOUT) -coverprofile cover.out
 	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
 
+.PHONY: check
+check: ensure-ui-embed setup-envtest ## Regenerate, lint and test only what changed since BASE (default origin/main).
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" MAKE="$(MAKE)" scripts/check-changed.sh $(BASE)
+
 GO_TEST_SHARD ?= 1
 GO_TEST_SHARDS ?= 6
 GO_TEST_COVERPROFILE ?= cover.out

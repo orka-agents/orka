@@ -171,12 +171,7 @@ func fileLanguage(full, path string) string {
 	return language(path, head[:n])
 }
 
-var vendoredDirs = []string{".agents/skills/autoreview/"}
-
 func skipped(path string) bool {
-	if slices.ContainsFunc(vendoredDirs, func(dir string) bool { return strings.HasPrefix(path, dir) }) {
-		return true
-	}
 	for part := range strings.SplitSeq(path, "/") {
 		if part == "testdata" || part == "third_party" || part == "vendor" || part == "node_modules" {
 			return true
@@ -852,7 +847,7 @@ func LoadBaseline(root string) (map[string]int, error) {
 }
 
 const fixAdvice = "Delete the new comments: name things so the code explains itself, " +
-	"file an issue for a known hack, or record a decision in docs/adr."
+	"file an issue for a known hack, or explain the decision in the commit message."
 
 type Violation struct {
 	File     string

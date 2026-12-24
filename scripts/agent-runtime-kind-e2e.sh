@@ -82,8 +82,8 @@ image_tag="$(printf '%s' "${run_id}" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '-' | cut -
 export ACP_E2E_RUN_ID="${run_id}"
 
 LIVE_ACP_REPO_ROOT="${repo_root}"
-LIVE_ACP_KINDCTL_BIN="${ACP_E2E_KINDCTL_BIN:-${repo_root}/.agents/skills/kindctl/bin/kindctl}"
-LIVE_ACP_VEKIL_DEPLOY_SCRIPT="${ACP_E2E_VEKIL_DEPLOY_SCRIPT:-${repo_root}/.agents/skills/vekil-reverse-proxy-deploy/scripts/deploy_vekil_reverse_proxy.sh}"
+LIVE_ACP_KINDCTL_BIN="${ACP_E2E_KINDCTL_BIN:-${repo_root}/hack/kindctl/kindctl}"
+LIVE_ACP_VEKIL_DEPLOY_SCRIPT="${ACP_E2E_VEKIL_DEPLOY_SCRIPT:-${repo_root}/hack/dev/deploy-vekil.sh}"
 LIVE_ACP_VALIDATOR_SCRIPT="${ACP_E2E_VALIDATOR_SCRIPT:-${repo_root}/scripts/agent-runtime-e2e.sh}"
 LIVE_ACP_KIND_TAG="${ACP_E2E_KIND_TAG:-agent-runtime-${image_tag}}"
 LIVE_ACP_KIND_CONFIG="${ACP_E2E_KIND_CONFIG:-}"

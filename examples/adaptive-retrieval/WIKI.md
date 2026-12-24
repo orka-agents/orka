@@ -6,7 +6,7 @@ one edit. A different editor approves the exact change. Neither signing key
 belongs in a Task, model session, reader pod or desk database.
 
 Use synthetic or approved public information first. See the
-[policy and proposed native write path](../../docs/development/teammate-wiki-policy.md)
+[policy and proposed native write path](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/development/teammate-wiki-policy.md)
 for the decisions a production rollout still needs.
 
 ## Prepare the desk

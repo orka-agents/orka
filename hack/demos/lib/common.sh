@@ -904,11 +904,11 @@ assert_real_pr_result() {
       printf 'error: chat session produced an empty result\n' >&2
       return 1
     fi
-    if printf '%s\n' "${result}" | grep -Eiq 'implementation failed|did not create a pull request|did not open a pull request|pull request[^\n]*(not created|not opened)|PR:[[:space:]]*not created|not create a pull request|no pull request|VALIDATION_CONFIG_BLOCKED|VALIDATION_BLOCKED|REVIEW_BLOCKED|CI_BLOCKED|CI_PENDING|CI_NO_CHECKS|CI_CLOSED|CI_UNKNOWN|status[=:][[:space:]]*(no_checks|closed|unknown)|CI:[[:space:]]*(no_checks|closed|unknown)'; then
+    if printf '%s\n' "${result}" | grep -Ei 'implementation failed|did not create a pull request|did not open a pull request|pull request[^\n]*(not created|not opened)|PR:[[:space:]]*not created|not create a pull request|no pull request|VALIDATION_CONFIG_BLOCKED|VALIDATION_BLOCKED|REVIEW_BLOCKED|CI_BLOCKED|CI_PENDING|CI_NO_CHECKS|CI_CLOSED|CI_UNKNOWN|status[=:][[:space:]]*(no_checks|closed|unknown)|CI:[[:space:]]*(no_checks|closed|unknown)' >/dev/null; then
       printf 'error: chat session result is not a successful PR handoff:\n%s\n' "${result}" >&2
       return 1
     fi
-    if printf '%s\n' "${result}" | grep -Eq '(^|[^[:alnum:]_])(FAILED|BLOCKED)([^[:alnum:]_]|$)'; then
+    if printf '%s\n' "${result}" | grep -E '(^|[^[:alnum:]_])(FAILED|BLOCKED)([^[:alnum:]_]|$)' >/dev/null; then
       printf 'error: chat session result contains a failure/blocker marker:\n%s\n' "${result}" >&2
       return 1
     fi
@@ -926,9 +926,9 @@ assert_real_pr_result() {
       | "\(.metadata.name) agent=\(.spec.agentRef.name // "-") phase=\($phase)"
     ' <<<"${children_json}")"
     if [[ -n "${failed_children}" ]]; then
-      if printf '%s\n' "${result}" | grep -Eiq '(^|[[:space:]-])((Final[[:space:]]+)?Validation([[:space:]]+status)?):[[:space:]]*(PASS(ED)?|GREEN)([^[:alnum:]_]|$)' \
-        && printf '%s\n' "${result}" | grep -Eiq '(^|[[:space:]-])((Final[[:space:]]+)?Review(ers)?([[:space:]]+status)?):[[:space:]]*([0-9]+[[:space:]]+)?(LGTM|APPROVED)([^[:alnum:]_]|$)' \
-        && printf '%s\n' "${result}" | grep -Eiq '(^|[[:space:]-])((Final[[:space:]]+)?CI([[:space:]]+status)?):[[:space:]]*(PASS(ED)?|SUCCESS|GREEN)([^[:alnum:]_]|$)'; then
+      if printf '%s\n' "${result}" | grep -Ei '(^|[[:space:]-])((Final[[:space:]]+)?Validation([[:space:]]+status)?):[[:space:]]*(PASS(ED)?|GREEN)([^[:alnum:]_]|$)' >/dev/null \
+        && printf '%s\n' "${result}" | grep -Ei '(^|[[:space:]-])((Final[[:space:]]+)?Review(ers)?([[:space:]]+status)?):[[:space:]]*([0-9]+[[:space:]]+)?(LGTM|APPROVED)([^[:alnum:]_]|$)' >/dev/null \
+        && printf '%s\n' "${result}" | grep -Ei '(^|[[:space:]-])((Final[[:space:]]+)?CI([[:space:]]+status)?):[[:space:]]*(PASS(ED)?|SUCCESS|GREEN)([^[:alnum:]_]|$)' >/dev/null; then
         local failed_count
         failed_count="$(printf '%s\n' "${failed_children}" | grep -c . || true)"
         printf '🔁 self-healed %d intermediate proxy child failure(s) before success\n' "${failed_count}" >&2
@@ -961,11 +961,11 @@ assert_real_pr_result() {
     return 1
   fi
 
-  if printf '%s\n' "${result}" | grep -Eiq 'implementation failed|did not create a pull request|did not open a pull request|pull request[^\n]*(not created|not opened)|PR:[[:space:]]*not created|not create a pull request|no pull request|VALIDATION_CONFIG_BLOCKED|VALIDATION_BLOCKED|REVIEW_BLOCKED|CI_BLOCKED|CI_PENDING|CI_NO_CHECKS|CI_CLOSED|CI_UNKNOWN|status[=:][[:space:]]*(no_checks|closed|unknown)|CI:[[:space:]]*(no_checks|closed|unknown)'; then
+  if printf '%s\n' "${result}" | grep -Ei 'implementation failed|did not create a pull request|did not open a pull request|pull request[^\n]*(not created|not opened)|PR:[[:space:]]*not created|not create a pull request|no pull request|VALIDATION_CONFIG_BLOCKED|VALIDATION_BLOCKED|REVIEW_BLOCKED|CI_BLOCKED|CI_PENDING|CI_NO_CHECKS|CI_CLOSED|CI_UNKNOWN|status[=:][[:space:]]*(no_checks|closed|unknown)|CI:[[:space:]]*(no_checks|closed|unknown)' >/dev/null; then
     printf 'error: task %s result is not a successful PR handoff:\n%s\n' "${task_name}" "${result}" >&2
     return 1
   fi
-  if printf '%s\n' "${result}" | grep -Eq '(^|[^[:alnum:]_])(FAILED|BLOCKED)([^[:alnum:]_]|$)'; then
+  if printf '%s\n' "${result}" | grep -E '(^|[^[:alnum:]_])(FAILED|BLOCKED)([^[:alnum:]_]|$)' >/dev/null; then
     printf 'error: task %s result contains a failure/blocker marker:\n%s\n' "${task_name}" "${result}" >&2
     return 1
   fi
@@ -984,9 +984,9 @@ assert_real_pr_result() {
     | "\(.metadata.name) agent=\(.spec.agentRef.name // "-") phase=\($phase)"
   ' <<<"${children_json}")"
   if [[ -n "${failed_children}" ]]; then
-    if printf '%s\n' "${result}" | grep -Eiq '(^|[[:space:]-])((Final[[:space:]]+)?Validation([[:space:]]+status)?):[[:space:]]*PASS(ED)?([^[:alnum:]_]|$)' \
-      && printf '%s\n' "${result}" | grep -Eiq '(^|[[:space:]-])((Final[[:space:]]+)?Review([[:space:]]+status)?):[[:space:]]*APPROVED([^[:alnum:]_]|$)' \
-      && printf '%s\n' "${result}" | grep -Eiq '(^|[[:space:]-])((Final[[:space:]]+)?CI([[:space:]]+status)?):[[:space:]]*(PASS(ED)?|NO_CHECKS|NOT_APPLICABLE|NONE)([^[:alnum:]_]|$)'; then
+    if printf '%s\n' "${result}" | grep -Ei '(^|[[:space:]-])((Final[[:space:]]+)?Validation([[:space:]]+status)?):[[:space:]]*PASS(ED)?([^[:alnum:]_]|$)' >/dev/null \
+      && printf '%s\n' "${result}" | grep -Ei '(^|[[:space:]-])((Final[[:space:]]+)?Review([[:space:]]+status)?):[[:space:]]*APPROVED([^[:alnum:]_]|$)' >/dev/null \
+      && printf '%s\n' "${result}" | grep -Ei '(^|[[:space:]-])((Final[[:space:]]+)?CI([[:space:]]+status)?):[[:space:]]*(PASS(ED)?|NO_CHECKS|NOT_APPLICABLE|NONE)([^[:alnum:]_]|$)' >/dev/null; then
       local failed_count
       failed_count="$(printf '%s\n' "${failed_children}" | grep -c . || true)"
       if declare -F demo_profile_is >/dev/null 2>&1 && demo_profile_is presenter; then

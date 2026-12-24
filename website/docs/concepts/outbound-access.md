@@ -41,7 +41,7 @@ spec:
       name: github
 ```
 
-The credential belongs to the Task's verified requester, never to the namespace or the Agent. The controller looks up that person's Connection at call time, refreshes the token if it is about to expire, and injects it. Nothing falls back: a missing, revoked, or expired Connection, a Task without a verified requester, or a Connection that changed since the Task was dispatched all fail the call. Tools behind such a policy execute only in the controller, so runtime Pods and worker Pods never see the token: ACP runtimes reach them through the MCP broker, and native `type: ai` workers call an internal controller endpoint that re-checks the caller, the tool, and the frozen Connection. A `readOnly` Connection hides the provider's write tools from the agent, and write tools always ask for approval through the existing approval prompt. See [ADR 0033](https://github.com/orka-agents/orka/blob/main/docs/adr/0033-user-connectors.md).
+The credential belongs to the Task's verified requester, never to the namespace or the Agent. The controller looks up that person's Connection at call time, refreshes the token if it is about to expire, and injects it. Nothing falls back: a missing, revoked, or expired Connection, a Task without a verified requester, or a Connection that changed since the Task was dispatched all fail the call. Tools behind such a policy execute only in the controller, so runtime Pods and worker Pods never see the token: ACP runtimes reach them through the MCP broker, and native `type: ai` workers call an internal controller endpoint that re-checks the caller, the tool, and the frozen Connection. A `readOnly` Connection hides the provider's write tools from the agent, and write tools always ask for approval through the existing approval prompt. See [ADR 0033](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0033-user-connectors.md).
 
 Orka's built-in GitHub tools use the same links without a policy: a `ConnectorProvider` declares them with `source: Builtin`, and the controller's MCP broker runs them under the requester's frozen Connection for ACP runtimes (write tools only where brokered approval exists). Native worker Pods keep the Task's own credential Secrets for those tools. The [Connectors guide](../guides/connectors.md) covers the setup.
 
@@ -79,7 +79,7 @@ Disabling the identity in Entra stops new tokens, but a token Orka already cache
 be used for up to five minutes, and whether the resource accepts it until it expires depends
 on that resource. To set it up, follow
 [Agent identities with Microsoft Entra](../guides/agent-identities.md); the design is
-[ADR 0039](https://github.com/orka-agents/orka/blob/main/docs/adr/0039-agent-identities.md).
+[ADR 0039](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0039-agent-identities.md).
 
 ### Acting for the requester (Delegated)
 

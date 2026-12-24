@@ -6,7 +6,7 @@ on:
       - main
     paths:
       - ".github/workflows/harness-v2-smoke.yml"
-      - ".agents/skills/orka-kind-deploy/**"
+      - "hack/dev/**"
       - "Makefile"
       - "api/**"
       - "cmd/main.go"
@@ -34,7 +34,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/harness-v2-smoke.yml"
-      - ".agents/skills/orka-kind-deploy/**"
+      - "hack/dev/**"
       - "Makefile"
       - "api/**"
       - "cmd/main.go"

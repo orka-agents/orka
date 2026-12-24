@@ -1,4 +1,0 @@
-interface:
-  display_name: "Agent Sandbox Deploy"
-  short_description: "Stand up agent-sandbox and the external Sandbox provider on kind for Orka"
-  default_prompt: "Use $agent-sandbox-deploy to stand up the kubernetes-sigs agent-sandbox backend and the external orka-workspace Sandbox provider on a local kind cluster, then validate class-backed ACP workspace Tasks and the external proof harnesses."

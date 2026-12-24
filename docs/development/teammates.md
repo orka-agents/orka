@@ -1,7 +1,7 @@
 # Adopt and roll back Teammates
 
 A Teammate gives one person a private, ordered conversation with a dedicated Agent.
-[ADR 0091](../adr/0091-teammates.md) explains why. This page covers how to turn the
+[ADR 0091](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0091-teammates.md) explains why. This page covers how to turn the
 feature on, provision one Teammate, check it, and back out. Teammates are off by default.
 
 The examples use `orka-system`. Replace it with the namespace your controller watches.

@@ -50,7 +50,7 @@ if [[ "${AGENTIC}" == "1" ]]; then
 fi
 
 registry_cluster=""
-if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${cluster_name}"; then
+if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -x "${cluster_name}" >/dev/null; then
   log "Selecting kubectl context kind-${cluster_name}"
   kubectl config use-context "kind-${cluster_name}" >/dev/null
   registry_cluster="${cluster_name}"
@@ -58,7 +58,7 @@ else
   current_context="$(kubectl config current-context)"
   log "kind cluster ${cluster_name} not found; using current context ${current_context}"
   if [[ "${current_context}" == kind-* ]] && command -v kind >/dev/null 2>&1 \
-     && kind get clusters 2>/dev/null | grep -qx "${current_context#kind-}"; then
+     && kind get clusters 2>/dev/null | grep -x "${current_context#kind-}" >/dev/null; then
     registry_cluster="${current_context#kind-}"
   fi
 fi
@@ -134,7 +134,7 @@ if [[ "${AGENTIC}" == "1" ]]; then
     log "Run 'go mod download sigs.k8s.io/agent-sandbox' or deploy a router manually."
   fi
 
-  vekil_script="${repo_root}/.claude/skills/vekil-reverse-proxy-deploy/scripts/deploy_vekil_reverse_proxy.sh"
+  vekil_script="${repo_root}/hack/dev/deploy-vekil.sh"
   if kubectl -n "${VEKIL_NS}" get deploy vekil >/dev/null 2>&1; then
     log "vekil already deployed in ${VEKIL_NS} — reusing it"
   elif [[ -x "${vekil_script}" ]]; then

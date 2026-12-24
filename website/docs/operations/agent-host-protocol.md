@@ -8,7 +8,7 @@ Orka serves the [Agent Host Protocol](https://microsoft.github.io/agent-host-pro
 the models of Orka's built-in runtimes, picks a repository, and chats. Each message runs as an
 agent Task in an Orka Session, governed like any other Task: Orka's policy, credentials,
 provider proxy and audit trail apply. The design is
-[ADR 0034](https://github.com/orka-agents/orka/blob/main/docs/adr/0034-agent-host-protocol-api.md).
+[ADR 0034](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0034-agent-host-protocol-api.md).
 
 Setting it up takes three steps: an operator turns the endpoint on and exposes it over TLS,
 and each person mints a connection token with the CLI and pastes the URL it prints into

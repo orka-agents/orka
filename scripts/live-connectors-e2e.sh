@@ -149,7 +149,7 @@ for cmd in make go docker kind kubectl curl jq openssl; do require_cmd "${cmd}";
 cd "${repo_root}"
 cp "${kustomization}" "${backup}"
 
-if kind get clusters 2>/dev/null | grep -qx "${cluster}"; then
+if kind get clusters 2>/dev/null | grep -x "${cluster}" >/dev/null; then
   die "kind cluster ${cluster} already exists; delete it or set KIND_CLUSTER to an unused name"
 fi
 log "Creating kind cluster ${cluster}"
@@ -266,7 +266,7 @@ kubectl -n "${namespace}" get deployment "${deployment}" -o json | jq \
   ' | kubectl apply -f - >/dev/null
 log "Deploying fail-closed Orka admission (task provenance webhook) with the controller image under test"
 orka_e2e_deploy_admission "${manager_ref}" kubectl "${namespace}"
-kubectl get validatingwebhookconfiguration orka-admission -o jsonpath='{.webhooks[*].name}' 2>/dev/null | grep -q . \
+kubectl get validatingwebhookconfiguration orka-admission -o jsonpath='{.webhooks[*].name}' 2>/dev/null | grep . >/dev/null \
   || die "the Orka admission webhook configuration is not installed; external provenance protection would be a lie"
 
 kubectl -n "${namespace}" set env deployment/"${deployment}" \

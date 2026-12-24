@@ -226,7 +226,7 @@ The Gateway Live E2E workflow (`.github/workflows/gateway-e2e.yml`) runs on manu
 
 The Kind-based lanes are the slowest checks, so they skip changes that cannot affect them. `E2E Tests`
 and `Live GitHub OIDC E2E` run for any change except `ui/`, `website/`, `docs/`, `examples/`,
-Markdown, `.agents/`, `.claude/`, `LICENSE`, `.gitignore`, and `.github/` (a change to the lane's own workflow or to
+Markdown, `LICENSE`, `.gitignore`, and `.github/` (a change to the lane's own workflow or to
 `.github/actions/` still runs it). `Gateway Live E2E` and the other path-listed lanes run only for the paths in their
 workflow. A UI change is covered by `UI Lint`, `UI Tests`, and the `Website` workflow, whose dashboard build runs `tsc -b`;
 example and docs changes are covered by `Docs Check` and `Go Tests`. `Go Tests` and `Lint` still run on UI changes

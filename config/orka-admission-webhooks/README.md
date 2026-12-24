@@ -30,7 +30,7 @@ controller accepts one startup mode and one labeled watch namespace; the two
 releases do not share a Task population.
 
 The four `teammate*` webhooks and the Task provenance webhook enforce
-[ADR 0091](../../docs/adr/0091-teammates.md). They stay installed while
+[ADR 0091](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0091-teammates.md). They stay installed while
 `--teammates-enabled` is off. Before installing them:
 
 - list every Agent and ServiceAccount that already carries

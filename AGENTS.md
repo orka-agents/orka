@@ -2,24 +2,7 @@
 
 Orka is a Kubernetes-native task execution platform.
 
-## Non-negotiables
-
-- Never commit, log, or print credentials, API keys, tokens, or secrets. Use Kubernetes Secrets or env vars.
-- Never push to `main` or merge/enable auto-merge unless asked. Sign off commits with `git commit -s`.
-- Never edit generated files (`make verify-generated`); `deploy/**` and `charts/orka/**` are release snapshots and `manifest_staging/` is generated, so edit `config/` or `cmd/build/helmify/`. Preserve kubebuilder scaffold markers (`go test -count=1 ./hack/repocheck`).
-- No code comments ([ADR 0062](docs/adr/0062-code-carries-no-comments.md)); enforced by `go test -count=1 ./hack/repocheck` and `cd ui && bun run lint`.
-- UI follows the tokens in `ui/src/index.css` and primitives in `ui/src/components/ui/`; don't introduce new colors, fonts, or visual styles.
-
-## Verification
-
-- `make ensure-ui-embed` before raw `go build`/`go vet`/`go test` in a fresh checkout.
-- `make manifests generate` after `*_types.go` or marker edits; `make verify-generated` before pushing.
-- `make lint-fix && make test` after Go edits (`go test ./internal/tools -run TestToolEvalSchemaLimitsEnforced` after tool schema edits); `cd ui && bun run lint && bun run test` after UI edits.
-- Use `orka.ai`/`ai.orka.*` domains; `go test -count=1 ./hack/repocheck` also enforces no binaries and skill symlinks.
-- Run `$autoreview` before landing non-trivial code changes and `$pr-closeout` after creating or updating an agent-authored PR unless the human opts out.
-
-## High-risk areas
-
-- Before editing execution workspace admission, RBAC, runtime auth, checkpoints, or cleanup, read `docs/adr/README.md`, ADRs 0024–0031, and 0049.
-- Transaction-token integration is fail-closed ([ADR 0011](docs/adr/0011-vendor-neutral-transaction-and-outbound-access.md)): never store raw TxTokens in Task specs/status/logs; use owner-referenced Secrets for child tokens and subset checks for child scopes.
-- When `$vekil-reverse-proxy-deploy` or `$agent-sandbox-deploy` falls back to GitHub Copilot device-code login, surface the URL and code to the user and wait — never complete login on their behalf.
+- Run `make check` before you finish. It regenerates, lints and tests what changed, and each failure says how to fix it.
+- Never commit, log or print credentials or tokens, including in Task specs and status.
+- When a step starts a device-code login, show the user the URL and code and wait. Never complete it for them.
+- Never merge or enable auto-merge unless asked.

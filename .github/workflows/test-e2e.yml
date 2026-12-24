@@ -10,8 +10,6 @@ on:
       - main
     paths:
       - "**"
-      - "!.agents/**"
-      - "!.claude/**"
       - "!.github/**"
       - ".github/workflows/test-e2e.yml"
       - ".github/actions/**"
@@ -25,8 +23,6 @@ on:
   pull_request:
     paths:
       - "**"
-      - "!.agents/**"
-      - "!.claude/**"
       - "!.github/**"
       - ".github/workflows/test-e2e.yml"
       - ".github/actions/**"

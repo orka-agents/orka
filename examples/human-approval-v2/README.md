@@ -82,7 +82,7 @@ cluster and watched namespace already exist.
 ```bash
 DEMO="$PWD/examples/human-approval-v2"
 OUT="$PWD/bin/human-approval-v2"
-KINDCTL="$PWD/.agents/skills/kindctl/bin/kindctl"
+KINDCTL="$PWD/hack/kindctl/kindctl"
 APPROVAL_NAMESPACE=your-harness-v2-namespace
 APPROVAL_CONTEXT="$("$KINDCTL" kubectl config current-context)"
 mkdir -p "$OUT"

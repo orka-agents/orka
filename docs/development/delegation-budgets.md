@@ -293,7 +293,7 @@ orka task cancel review-auth --reason "wrong scope"
 - **Access to child Agents.** Anyone who may run the coordinator can reach every Agent in its
   `allowedAgents` without separate `use` on them. Keep that list short.
 
-Budgets do not apply to Teammates. [ADR 0091](../adr/0091-teammates.md) excludes coordination
+Budgets do not apply to Teammates. [ADR 0091](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0091-teammates.md) excludes coordination
 tools and delegates from a Teammate's private turns, and a budget does not change that. Do not
 use an Agent marked `orka.ai/teammate-only` as a coordinator or a child.
 
