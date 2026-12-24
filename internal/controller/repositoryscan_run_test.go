@@ -1493,6 +1493,12 @@ func TestRepositoryScanRetirementIsolatesFindingActionFailures(t *testing.T) {
 		State: findingStateOpen, ValidationStatus: findingValidationStatusPending,
 	}
 	require.NoError(t, fixture.store.UpsertFinding(ctx, other))
+	duplicate := &store.Finding{
+		ID: "fnd_duplicate", Namespace: scan.Namespace, RepositoryScan: scan.Name, ScanRunID: fixture.finding.ScanRunID,
+		Fingerprint: "fp_duplicate", Title: "Duplicate", Severity: "medium", Confidence: "high",
+		State: findingStateOpen, ValidationStatus: findingValidationStatusPending, DuplicateOf: fixture.finding.ID,
+	}
+	require.NoError(t, fixture.store.UpsertFinding(ctx, duplicate))
 	validationTask := func(name, findingID string) *corev1alpha1.Task {
 		return &corev1alpha1.Task{
 			ObjectMeta: metav1.ObjectMeta{
@@ -1523,7 +1529,7 @@ func TestRepositoryScanRetirementIsolatesFindingActionFailures(t *testing.T) {
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(scan).WithObjects(repositoryScanTestObjects(
 		scan, patchTaskForFixture(fixture, true), review, &secret, repositoryScanTestAgent("analysis"),
-		validationTask("validate-other", other.ID), validationTask("validate-same", fixture.finding.ID),
+		validationTask("validate-other", other.ID), validationTask("validate-duplicate", duplicate.ID),
 	)...).Build()
 	r := fixture.reconciler
 	r.Client, r.APIReader, r.Scheme = cl, cl, scheme
@@ -1540,5 +1546,15 @@ func TestRepositoryScanRetirementIsolatesFindingActionFailures(t *testing.T) {
 	ingested, err := r.ingestFindingActionTasks(ctx, current)
 	require.True(t, ingested)
 	require.ErrorIs(t, err, errRepositoryScanPublishedCommitTransient)
-	require.NotContains(t, err.Error(), "validate-same")
+	held, err := fixture.store.GetFinding(ctx, scan.Namespace, duplicate.ID)
+	require.NoError(t, err)
+	require.Equal(t, findingValidationStatusPending, held.ValidationStatus)
+
+	response.diffStatus = http.StatusOK
+	ingested, err = r.ingestFindingActionTasks(ctx, current)
+	require.True(t, ingested)
+	require.NoError(t, err)
+	settled, err := fixture.store.GetFinding(ctx, scan.Namespace, duplicate.ID)
+	require.NoError(t, err)
+	require.Equal(t, findingValidationStatusError, settled.ValidationStatus)
 }
