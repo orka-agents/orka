@@ -76,18 +76,26 @@ func parseDirectTest(command string) (harness string, words []shellWord, args in
 	case "pytest":
 		return PoCHarnessPytest, words, at
 	case "python", "python3":
+		for next("-B", "-I", "-s", "-u") {
+			at++
+		}
 		if next("-m") && at+1 < len(words) && words[at+1].value == "pytest" {
 			return PoCHarnessPytest, words, at + 2
 		}
 	case "go":
-		if next("-C") {
+		if next("-C", "--C") {
 			at += 2
+		} else if at < len(words) && (strings.HasPrefix(words[at].value, "-C=") || strings.HasPrefix(words[at].value, "--C=")) {
+			at++
 		}
 		if next(verificationTestSubcommand) {
 			return PoCHarnessGoTest, words, at + 1
 		}
 	case "cargo":
 		if at < len(words) && strings.HasPrefix(words[at].value, "+") {
+			at++
+		}
+		for next("--offline", "--locked", "--frozen", "-q", "--quiet", "-v", "--verbose") {
 			at++
 		}
 		if next(verificationTestSubcommand, "t") {

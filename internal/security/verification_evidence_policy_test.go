@@ -127,6 +127,7 @@ func TestWithGoTestJSON(t *testing.T) {
 		"CGO_ENABLED=0 go test ./...":           "CGO_ENABLED=0 go test -json ./...",
 		"GOFLAGS='-count=1 -v' go test ./a":     "GOFLAGS='-count=1 -v' go test -json ./a",
 		"A= go -C sub test ./a":                 "A= go -C sub test -json ./a",
+		"go -C=sub test ./a":                    "go -C=sub test -json ./a",
 		"go -C test build ./a":                  "go -C test build ./a",
 		"go test ./a -run TestX -args --custom": "go test ./a -run TestX -args --custom",
 	} {
@@ -187,6 +188,14 @@ func TestDirectTestHarness(t *testing.T) {
 	for command, want := range map[string]string{
 		"go test ./...": PoCHarnessGoTest,
 		"CGO_ENABLED=1 go test -run '^TestX$' ./...": PoCHarnessGoTest,
+		"go -C=sub test ./...":                       PoCHarnessGoTest,
+		"go --C sub test ./...":                      PoCHarnessGoTest,
+		"go --C=sub test ./...":                      PoCHarnessGoTest,
+		"go -C":                                      "",
+		"cargo --offline --locked test":              PoCHarnessCargoTest,
+		"cargo --offline build":                      "",
+		"python3 -B -m pytest -q":                    PoCHarnessPytest,
+		"python3 -B script.py":                       "",
 		"go -C sub test ./...":                       PoCHarnessGoTest,
 		"/usr/local/go/bin/go test .":                PoCHarnessGoTest,
 		"python3 -m pytest -q":                       PoCHarnessPytest,
