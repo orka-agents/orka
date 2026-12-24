@@ -202,16 +202,19 @@ func TestResolverScriptRetriesDownloadsAndPrunesOldBundles(t *testing.T) {
 }
 
 func TestPruneRestoresABundleRefreshedAfterSelection(t *testing.T) {
-	bundle := filepath.Join(t.TempDir(), "bundle")
-	marker := filepath.Join(bundle, ".orka-bundle-ready")
 	for name, tc := range map[string]struct {
-		age  time.Duration
-		kept bool
+		age      time.Duration
+		replaced bool
+		bundles  int
 	}{
-		"refreshed": {time.Minute, true},
-		"expired":   {(DependencyBundleRetentionDays + 1) * 24 * time.Hour, false},
+		"refreshed":              {time.Minute, false, 1},
+		"refreshed and replaced": {time.Minute, true, 2},
+		"expired":                {(DependencyBundleRetentionDays + 1) * 24 * time.Hour, false, 0},
+		"expired and replaced":   {(DependencyBundleRetentionDays + 1) * 24 * time.Hour, true, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
+			bundle := filepath.Join(t.TempDir(), "bundle")
+			marker := filepath.Join(bundle, ".orka-bundle-ready")
 			if err := os.MkdirAll(bundle, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -226,17 +229,20 @@ func TestPruneRestoresABundleRefreshedAfterSelection(t *testing.T) {
 				t.Fatal(err)
 			}
 			concurrentSweep := "find '" + filepath.Dir(bundle) + "' -mindepth 1 -maxdepth 1 -name '*.tmp.*' -mtime +0 | grep . && exit 9"
+			if tc.replaced {
+				concurrentSweep += "\n  mkdir '" + bundle + "'; touch '" + marker + "'"
+			}
 			script := "set -eu\n" + strings.Replace(dependencyBundlePruneFunction, "|| return 0\n", "|| return 0\n  "+concurrentSweep+"\n", 1) +
 				"\nprune_bundle '" + bundle + "'"
 			if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
 				t.Fatalf("prune_bundle: %v: %s", err, out)
 			}
-			if _, err := os.Stat(marker); (err == nil) != tc.kept {
-				t.Fatalf("bundle kept = %v, want %v", err == nil, tc.kept)
+			if _, err := os.Stat(marker); (err == nil) != (tc.bundles > 0) {
+				t.Fatalf("published bundle exists = %v, want %v", err == nil, tc.bundles > 0)
 			}
-			entries, err := os.ReadDir(filepath.Dir(bundle))
-			if err != nil || (tc.kept && len(entries) != 1) || (!tc.kept && len(entries) != 0) {
-				t.Fatalf("unexpected leftovers %v, %v", entries, err)
+			markers, err := filepath.Glob(filepath.Join(filepath.Dir(bundle), "*", ".orka-bundle-ready"))
+			if err != nil || len(markers) != tc.bundles {
+				t.Fatalf("bundles left = %v, %v, want %d", markers, err, tc.bundles)
 			}
 		})
 	}

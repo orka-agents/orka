@@ -35,7 +35,7 @@ var dependencyBundlePruneFunction = strings.Join([]string{
 	"  retired=\"$1.tmp.retired-$$\"",
 	"  touch -c \"$1\" 2>/dev/null || true",
 	"  mv -T \"$1\" \"$retired\" 2>/dev/null || return 0",
-	fmt.Sprintf("  if [ -z \"$(find \"$retired/.orka-bundle-ready\" -mtime +%d 2>/dev/null)\" ] && mv -T \"$retired\" \"$1\" 2>/dev/null; then return 0; fi", DependencyBundleRetentionDays-1),
+	fmt.Sprintf("  if [ -z \"$(find \"$retired/.orka-bundle-ready\" -mtime +%d 2>/dev/null)\" ]; then mv -T \"$retired\" \"$1\" 2>/dev/null || true; return 0; fi", DependencyBundleRetentionDays-1),
 	"  remove_tree \"$retired\"",
 	"}",
 	"prune_bundles() {",
