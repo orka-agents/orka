@@ -100,7 +100,7 @@ fi
 
 vekil_owns_port() {
   if command -v ss >/dev/null 2>&1; then
-    ss -H -ltnp "sport = :${vekil_port}" 2>/dev/null | grep -Fq "pid=${vekil_pid},"
+    ss -H -ltnp "sport = :${vekil_port}" 2>/dev/null | grep -F "pid=${vekil_pid}," >/dev/null
     return $?
   fi
   lsof -nP -a -p "${vekil_pid}" -iTCP:"${vekil_port}" -sTCP:LISTEN >/dev/null 2>&1
@@ -141,7 +141,7 @@ if [[ "${ready}" -ne 1 ]]; then
   exit 1
 fi
 
-curl -fsS "http://127.0.0.1:${vekil_port}/v1/models" | grep -Fq "\"${eval_model}\"" || {
+curl -fsS "http://127.0.0.1:${vekil_port}/v1/models" | grep -F "\"${eval_model}\"" >/dev/null || {
   echo "Model ${eval_model} not advertised by Vekil /v1/models" >&2
   exit 1
 }

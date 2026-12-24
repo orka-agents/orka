@@ -729,7 +729,7 @@ if RUNNER_TEMP="${preflight_root}" PATH="${preflight_bin}" /bin/bash "${security
   exit 1
 fi
 grep -Fq 'missing required command: go' "${preflight_error}"
-if find "${preflight_root}" -mindepth 1 -maxdepth 1 -name 'security-scan-e2e.*' -print -quit | grep -q .; then
+if find "${preflight_root}" -mindepth 1 -maxdepth 1 -name 'security-scan-e2e.*' -print -quit | grep . >/dev/null; then
   echo "SecurityScan preflight failure leaked its work directory" >&2
   exit 1
 fi

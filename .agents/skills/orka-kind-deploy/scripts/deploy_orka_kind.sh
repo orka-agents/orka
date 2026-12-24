@@ -145,7 +145,7 @@ elif [[ -z "$context_kind_cluster" || "$context_kind_cluster" != "$cluster_name"
   exit 1
 fi
 
-if ! kind get clusters | grep -Fxq "$cluster_name"; then
+if ! kind get clusters | grep -Fx "$cluster_name" >/dev/null; then
   echo "kind cluster '$cluster_name' not found" >&2
   exit 1
 fi

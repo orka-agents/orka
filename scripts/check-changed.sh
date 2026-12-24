@@ -32,7 +32,7 @@ while IFS= read -r script; do
 done < <(grep -E '\.sh$' <<<"${present}" || true)
 
 if touches '^(api|config|cmd/build/helmify|manifest_staging)/|^pkg/storage/|zz_generated|_gen\.go$' ||
-  git diff "${base}" -- '*.go' | grep -q '^[+-]\s*//\s*+kubebuilder'; then
+  git diff "${base}" -- '*.go' | grep '^[+-]\s*//\s*+kubebuilder' >/dev/null; then
   run "${make_cmd}" generate manifests
 fi
 

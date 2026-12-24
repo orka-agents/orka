@@ -3664,7 +3664,7 @@ prepare_release_gate_environment
 acp_report_update '.stage = "validation" | .validation = "running"'
 
 log "Preflight for context ${context}"
-k config get-contexts "${context}" -o name | grep -Fxq "${context}" || die "kubectl context ${context} was not found"
+k config get-contexts "${context}" -o name | grep -Fx "${context}" >/dev/null || die "kubectl context ${context} was not found"
 for crd in tasks.core.orka.ai agents.core.orka.ai runtimepools.core.orka.ai promptattempts.core.orka.ai \
   runtimesessioncontrols.core.orka.ai branchclaims.core.orka.ai publications.core.orka.ai \
   controllerepochs.core.orka.ai externaleffects.core.orka.ai; do

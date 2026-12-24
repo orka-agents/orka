@@ -438,7 +438,7 @@ duration_to_seconds() {
 }
 
 kind_cluster_exists() {
-  kind get clusters | grep -Fxq "${kind_cluster}"
+  kind get clusters | grep -Fx "${kind_cluster}" >/dev/null
 }
 
 write_default_kind_config() {
