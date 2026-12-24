@@ -398,6 +398,8 @@ type goTestJSONSummary struct {
 	timedOut        bool
 	truncated       bool
 	crashed         bool
+	pkgCrashes      map[string]bool
+	pkgCrashed      bool
 	firstFailedTest string
 	firstPassedTest string
 	firstRunTest    string
@@ -409,6 +411,7 @@ func parseGoTestJSONSummary(stdout string) goTestJSONSummary {
 		pkgTestsFailed: map[string]int{},
 		activePackages: map[string]int{},
 		activeTests:    map[string]int{},
+		pkgCrashes:     map[string]bool{},
 		truncated:      hasTruncatedVerificationLogMarker(stdout),
 	}
 	for line := range strings.SplitSeq(stdout, "\n") {
@@ -435,6 +438,9 @@ func parseGoTestJSONSummary(stdout string) goTestJSONSummary {
 		}
 		if ev.Action == "output" && isGoTestCrashLine(ev.Output) {
 			summary.crashed = true
+			if ev.Test == "" {
+				summary.pkgCrashes[ev.Package] = true
+			}
 		}
 		recordGoTestJSONEvent(&summary, ev)
 	}
@@ -498,6 +504,7 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 			}
 		} else {
 			summary.packageFailed = true
+			summary.pkgCrashed = summary.pkgCrashed || summary.pkgCrashes[ev.Package]
 			if ev.Package != "" {
 				decrementActiveCount(summary.activePackages, ev.Package)
 			}
@@ -550,6 +557,9 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 	case !summary.truncated && summary.crashed && summary.packageFailed && len(summary.activeTests) > 0:
 		result.Classification = VerificationFailureClassSetupFailed
 		result.Message = goTestCrashMessage
+	case !summary.truncated && summary.pkgCrashed:
+		result.Classification = VerificationFailureClassSetupFailed
+		result.Message = "go test process crashed outside a test, so its failures are not evidence"
 	case summary.truncated || len(summary.activeTests) > 0 || len(summary.activePackages) > 0:
 		result.Classification = VerificationFailureClassSetupFailed
 		result.Message = "go test JSON stream was truncated or ended with incomplete test or package execution"

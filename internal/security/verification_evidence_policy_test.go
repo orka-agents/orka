@@ -275,3 +275,28 @@ func TestRewritesKeepTheOriginalArguments(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
+
+func TestClassifyGoJSONCrashOutsideATest(t *testing.T) {
+	one := 1
+	failed := `{"Action":"start","Package":"x"}` + "\n" + `{"Action":"run","Package":"x","Test":"T"}` + "\n" + `{"Action":"fail","Package":"x","Test":"T"}` + "\n"
+	other := `{"Action":"start","Package":"y"}` + "\n" + `{"Action":"run","Package":"y","Test":"T"}` + "\n" + `{"Action":"pass","Package":"y","Test":"T"}` + "\n"
+	panicIn := func(pkg string) string {
+		return `{"Action":"output","Package":"` + pkg + `","Output":"panic: after\n"}` + "\n"
+	}
+	end := `{"Action":"fail","Package":"x"}` + "\n"
+	for name, tc := range map[string]struct {
+		stdout string
+		proof  bool
+	}{
+		"failure only":                          {failed + end, true},
+		"crash after the tests":                 {failed + panicIn("x") + end, false},
+		"passing package prints a panic header": {other + panicIn("y") + `{"Action":"pass","Package":"y"}` + "\n" + failed + end, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := ClassifyVerificationExit(VerificationExitInput{Harness: PoCHarnessGoTest, Command: "go test -json ./...", ExitCode: &one, Stdout: tc.stdout})
+			if got.ValidAssertionProof != tc.proof || (!tc.proof && got.Classification != VerificationFailureClassSetupFailed) {
+				t.Fatalf("got %+v, want proof %v", got, tc.proof)
+			}
+		})
+	}
+}
