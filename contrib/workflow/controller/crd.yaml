@@ -1,0 +1,49 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: workflows.workflow.orka.ai
+spec:
+  group: workflow.orka.ai
+  scope: Namespaced
+  names:
+    plural: workflows
+    singular: workflow
+    kind: Workflow
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Template
+          type: string
+          jsonPath: .spec.template
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [template, digest]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: A run's template and digest are immutable
+              properties:
+                template:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$'
+                digest:
+                  type: string
+                  pattern: '^sha256:[0-9a-f]{64}$'
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
