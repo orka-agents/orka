@@ -1,6 +1,6 @@
 # Optional permissions for callers of the external Orka API.
 # Bind this ClusterRole with a RoleBinding in the installation namespace.
-# Secret access and workspace-class use require separate grants.
+# Secret access, workspace-class use and dependency bundle PVC use require separate grants.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

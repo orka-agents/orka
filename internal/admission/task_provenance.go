@@ -113,6 +113,10 @@ var (
 		labels.AnnotationValidationDeltaRelativeRoot,
 		labels.AnnotationValidationDeltaRequestDigest,
 		labels.AnnotationValidationDeltaCapabilitySecret,
+		labels.AnnotationDependencyBundleClaim,
+		labels.AnnotationDependencyBundleDigest,
+		labels.AnnotationDependencyBundleEcosystem,
+		labels.AnnotationDependencyResolverMirrorURL,
 	}
 )
 
@@ -359,7 +363,8 @@ func isPrePushSecurityValidator(task *corev1alpha1.Task) bool {
 		return false
 	}
 	mode := strings.TrimSpace(task.Labels[labels.LabelSecurityMode])
-	return mode == "prepush" || mode == "prepush-base"
+	stage := strings.TrimSpace(task.Labels[labels.LabelSecurityStage])
+	return mode == "prepush" || mode == "prepush-base" || stage == "dependency-resolve"
 }
 
 func hasSecurityProvenanceLabel(values map[string]string) bool {
