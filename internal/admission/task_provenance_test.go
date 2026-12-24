@@ -596,6 +596,35 @@ func withImage(task *corev1alpha1.Task, image string) *corev1alpha1.Task {
 	return task
 }
 
+func TestTaskProvenanceProtectsACPSettlementAndQueueAnnotations(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	validator := NewTaskProvenanceValidator(scheme, NewTaskProvenanceConfig(true, "", "", "", "orka-system"), nil)
+	for _, key := range []string{
+		labels.AnnotationNativeSessionCapture, labels.AnnotationNativeSessionInstallUnresolved, labels.AnnotationACPQueuedAt,
+	} {
+		plain, marked := newAdmissionTestTask(), newAdmissionTestTask()
+		marked.Annotations = map[string]string{key: "value"}
+		for _, change := range []struct {
+			name         string
+			operation    admissionv1.Operation
+			task, before *corev1alpha1.Task
+		}{
+			{"create", admissionv1.Create, marked, nil},
+			{"add", admissionv1.Update, marked, plain},
+			{"remove", admissionv1.Update, plain, marked},
+		} {
+			t.Run(key+"/"+change.name, func(t *testing.T) {
+				denied := validator.Handle(t.Context(), admissionRequest(t, change.operation, untrustedUsername, change.task, change.before, ""))
+				require.False(t, denied.Allowed)
+				require.Contains(t, denied.Result.Message, key)
+				allowed := validator.Handle(t.Context(), admissionRequest(t, change.operation, trustedControllerUser, change.task, change.before, ""))
+				require.True(t, allowed.Allowed)
+			})
+		}
+	}
+}
+
 func TestNewTaskProvenanceConfigDefaults(t *testing.T) {
 	cfg := NewTaskProvenanceConfig(true, "", "", "", "orka-system")
 	require.True(t, cfg.Enabled)

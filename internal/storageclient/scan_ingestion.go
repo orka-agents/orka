@@ -355,6 +355,10 @@ func (r *scanIngestionRecorder) ResolveFindingIfCurrent(context.Context, string,
 	return false, r.unsupported()
 }
 
+func (r *scanIngestionRecorder) ProjectFindingPatchIfCurrent(context.Context, string, string, store.FindingPatchProjection) (bool, error) {
+	return false, r.unsupported()
+}
+
 func (r *scanIngestionRecorder) CreatePatchProposal(context.Context, *store.PatchProposal) error {
 	return r.unsupported()
 }

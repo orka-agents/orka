@@ -6329,6 +6329,7 @@ type GitHubMutationRecord struct {
 	Error             string                 `protobuf:"bytes,19,opt,name=error,proto3" json:"error,omitempty"`
 	PendingAt         *NullableTime          `protobuf:"bytes,20,opt,name=pending_at,json=pendingAt,proto3" json:"pending_at,omitempty"`
 	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	ProvenanceJson    string                 `protobuf:"bytes,22,opt,name=provenance_json,json=provenanceJson,proto3" json:"provenance_json,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -6508,6 +6509,13 @@ func (x *GitHubMutationRecord) GetCreatedAt() *timestamppb.Timestamp {
 		return x.CreatedAt
 	}
 	return nil
+}
+
+func (x *GitHubMutationRecord) GetProvenanceJson() string {
+	if x != nil {
+		return x.ProvenanceJson
+	}
+	return ""
 }
 
 type GitHubMutationRecordFilter struct {
@@ -8651,7 +8659,7 @@ const file_orka_storage_v1_monitors_proto_rawDesc = "" +
 	"\x1eCountImplementationJobsRequest\x12@\n" +
 	"\x06filter\x18\x01 \x01(\v2(.orka.storage.v1.ImplementationJobFilterR\x06filter\"7\n" +
 	"\x1fCountImplementationJobsResponse\x12\x14\n" +
-	"\x05count\x18\x01 \x01(\x03R\x05count\"\x9b\x06\n" +
+	"\x05count\x18\x01 \x01(\x03R\x05count\"\xc4\x06\n" +
 	"\x14GitHubMutationRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
 	"\x11monitor_namespace\x18\x02 \x01(\tR\x10monitorNamespace\x12!\n" +
@@ -8680,7 +8688,8 @@ const file_orka_storage_v1_monitors_proto_rawDesc = "" +
 	"\n" +
 	"pending_at\x18\x14 \x01(\v2\x1d.orka.storage.v1.NullableTimeR\tpendingAt\x129\n" +
 	"\n" +
-	"created_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xcd\x02\n" +
+	"created_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12'\n" +
+	"\x0fprovenance_json\x18\x16 \x01(\tR\x0eprovenanceJson\"\xcd\x02\n" +
 	"\x1aGitHubMutationRecordFilter\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12%\n" +
 	"\x0eall_namespaces\x18\x02 \x01(\bR\rallNamespaces\x12!\n" +

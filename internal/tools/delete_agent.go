@@ -12,11 +12,12 @@ import (
 	"fmt"
 	"os"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
-	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/workerenv"
 )
 
 type DeleteAgentTool struct {
@@ -46,7 +47,7 @@ func (t *DeleteAgentTool) Name() string {
 }
 
 func (t *DeleteAgentTool) Description() string {
-	return "Delete a dynamically created agent. Removes the Agent CR from the cluster."
+	return "Delete an agent this task created with create_agent. Removes the Agent CR from the cluster."
 }
 
 func (t *DeleteAgentTool) Parameters() json.RawMessage {
@@ -92,15 +93,11 @@ func (t *DeleteAgentTool) Execute(ctx context.Context, args json.RawMessage) (st
 		return "", fmt.Errorf("failed to get agent %s/%s: %w", namespace, a.Name, err)
 	}
 
-	currentTask := os.Getenv(envOrkaTaskName)
-	if currentTask != "" {
-		ownerLabel := agent.Labels[labels.LabelCreatedBy]
-		if ownerLabel != "" && ownerLabel != currentTask {
-			return "", fmt.Errorf("cannot delete agent %s/%s: not owned by current task (owner: %q, current: %q)", namespace, a.Name, ownerLabel, currentTask)
-		}
+	if currentTask := os.Getenv(envOrkaTaskName); currentTask != "" && !agentCreatedByTask(&agent, currentTask, os.Getenv(workerenv.TaskUID)) {
+		return "", fmt.Errorf("cannot delete agent %s/%s: it was not created by the current task %q", namespace, a.Name, currentTask)
 	}
 
-	if err := t.k8sClient.Delete(ctx, &agent); err != nil {
+	if err := t.k8sClient.Delete(ctx, &agent, client.Preconditions{UID: &agent.UID}); err != nil {
 		return "", fmt.Errorf("failed to delete agent %s/%s: %w", namespace, a.Name, err)
 	}
 
@@ -113,4 +110,10 @@ func (t *DeleteAgentTool) Execute(ctx context.Context, args json.RawMessage) (st
 		return "", fmt.Errorf("failed to marshal result: %w", err)
 	}
 	return string(resultJSON), nil
+}
+
+func agentCreatedByTask(agent *corev1alpha1.Agent, taskName, taskUID string) bool {
+	owner := metav1.GetControllerOf(agent)
+	return owner != nil && owner.APIVersion == corev1alpha1.GroupVersion.String() && owner.Kind == taskKindString &&
+		owner.Name == taskName && (taskUID == "" || string(owner.UID) == taskUID)
 }

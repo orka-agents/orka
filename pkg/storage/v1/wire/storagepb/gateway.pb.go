@@ -24,53 +24,55 @@ const (
 )
 
 type GatewayEvent struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Id                string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Namespace         string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
-	NamespaceUid      string                 `protobuf:"bytes,3,opt,name=namespace_uid,json=namespaceUid,proto3" json:"namespace_uid,omitempty"`
-	GatewayUid        string                 `protobuf:"bytes,4,opt,name=gateway_uid,json=gatewayUid,proto3" json:"gateway_uid,omitempty"`
-	GatewayGeneration int64                  `protobuf:"varint,5,opt,name=gateway_generation,json=gatewayGeneration,proto3" json:"gateway_generation,omitempty"`
-	GatewayName       string                 `protobuf:"bytes,6,opt,name=gateway_name,json=gatewayName,proto3" json:"gateway_name,omitempty"`
-	BindingName       string                 `protobuf:"bytes,7,opt,name=binding_name,json=bindingName,proto3" json:"binding_name,omitempty"`
-	BindingUid        string                 `protobuf:"bytes,8,opt,name=binding_uid,json=bindingUid,proto3" json:"binding_uid,omitempty"`
-	BindingGeneration int64                  `protobuf:"varint,9,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	AgentName         string                 `protobuf:"bytes,10,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
-	AgentUid          string                 `protobuf:"bytes,11,opt,name=agent_uid,json=agentUid,proto3" json:"agent_uid,omitempty"`
-	ExternalEventId   string                 `protobuf:"bytes,12,opt,name=external_event_id,json=externalEventId,proto3" json:"external_event_id,omitempty"`
-	ProtocolVersion   string                 `protobuf:"bytes,13,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
-	EventType         string                 `protobuf:"bytes,14,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
-	State             string                 `protobuf:"bytes,15,opt,name=state,proto3" json:"state,omitempty"`
-	StateMessage      string                 `protobuf:"bytes,16,opt,name=state_message,json=stateMessage,proto3" json:"state_message,omitempty"`
-	AccountId         string                 `protobuf:"bytes,17,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	ContextId         string                 `protobuf:"bytes,18,opt,name=context_id,json=contextId,proto3" json:"context_id,omitempty"`
-	ThreadId          string                 `protobuf:"bytes,19,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
-	SenderId          string                 `protobuf:"bytes,20,opt,name=sender_id,json=senderId,proto3" json:"sender_id,omitempty"`
-	SenderDisplayName string                 `protobuf:"bytes,21,opt,name=sender_display_name,json=senderDisplayName,proto3" json:"sender_display_name,omitempty"`
-	Text              string                 `protobuf:"bytes,22,opt,name=text,proto3" json:"text,omitempty"`
-	ReplyTarget       string                 `protobuf:"bytes,23,opt,name=reply_target,json=replyTarget,proto3" json:"reply_target,omitempty"`
-	Metadata          map[string]string      `protobuf:"bytes,24,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	SessionName       string                 `protobuf:"bytes,25,opt,name=session_name,json=sessionName,proto3" json:"session_name,omitempty"`
-	TaskName          string                 `protobuf:"bytes,26,opt,name=task_name,json=taskName,proto3" json:"task_name,omitempty"`
-	TaskUid           string                 `protobuf:"bytes,27,opt,name=task_uid,json=taskUid,proto3" json:"task_uid,omitempty"`
-	TaskAllowedTools  []string               `protobuf:"bytes,28,rep,name=task_allowed_tools,json=taskAllowedTools,proto3" json:"task_allowed_tools,omitempty"`
-	TaskPolicyFrozen  bool                   `protobuf:"varint,29,opt,name=task_policy_frozen,json=taskPolicyFrozen,proto3" json:"task_policy_frozen,omitempty"`
-	DeliveryId        string                 `protobuf:"bytes,30,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
-	ProviderMessageId string                 `protobuf:"bytes,31,opt,name=provider_message_id,json=providerMessageId,proto3" json:"provider_message_id,omitempty"`
-	TraceParent       string                 `protobuf:"bytes,32,opt,name=trace_parent,json=traceParent,proto3" json:"trace_parent,omitempty"`
-	TraceState        string                 `protobuf:"bytes,33,opt,name=trace_state,json=traceState,proto3" json:"trace_state,omitempty"`
-	TranscriptOrder   int64                  `protobuf:"varint,34,opt,name=transcript_order,json=transcriptOrder,proto3" json:"transcript_order,omitempty"`
-	AttemptCount      int64                  `protobuf:"varint,35,opt,name=attempt_count,json=attemptCount,proto3" json:"attempt_count,omitempty"`
-	ClaimOwner        string                 `protobuf:"bytes,36,opt,name=claim_owner,json=claimOwner,proto3" json:"claim_owner,omitempty"`
-	ClaimUntil        *NullableTime          `protobuf:"bytes,37,opt,name=claim_until,json=claimUntil,proto3" json:"claim_until,omitempty"`
-	NextAttemptAt     *timestamppb.Timestamp `protobuf:"bytes,38,opt,name=next_attempt_at,json=nextAttemptAt,proto3" json:"next_attempt_at,omitempty"`
-	OccurredAt        *NullableTime          `protobuf:"bytes,39,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
-	ReceivedAt        *timestamppb.Timestamp `protobuf:"bytes,40,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
-	ExpiresAt         *timestamppb.Timestamp `protobuf:"bytes,41,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,42,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt         *timestamppb.Timestamp `protobuf:"bytes,43,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	CompletedAt       *NullableTime          `protobuf:"bytes,44,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Id                  string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Namespace           string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	NamespaceUid        string                 `protobuf:"bytes,3,opt,name=namespace_uid,json=namespaceUid,proto3" json:"namespace_uid,omitempty"`
+	GatewayUid          string                 `protobuf:"bytes,4,opt,name=gateway_uid,json=gatewayUid,proto3" json:"gateway_uid,omitempty"`
+	GatewayGeneration   int64                  `protobuf:"varint,5,opt,name=gateway_generation,json=gatewayGeneration,proto3" json:"gateway_generation,omitempty"`
+	GatewayName         string                 `protobuf:"bytes,6,opt,name=gateway_name,json=gatewayName,proto3" json:"gateway_name,omitempty"`
+	BindingName         string                 `protobuf:"bytes,7,opt,name=binding_name,json=bindingName,proto3" json:"binding_name,omitempty"`
+	BindingUid          string                 `protobuf:"bytes,8,opt,name=binding_uid,json=bindingUid,proto3" json:"binding_uid,omitempty"`
+	BindingGeneration   int64                  `protobuf:"varint,9,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
+	AgentName           string                 `protobuf:"bytes,10,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
+	AgentUid            string                 `protobuf:"bytes,11,opt,name=agent_uid,json=agentUid,proto3" json:"agent_uid,omitempty"`
+	ExternalEventId     string                 `protobuf:"bytes,12,opt,name=external_event_id,json=externalEventId,proto3" json:"external_event_id,omitempty"`
+	ProtocolVersion     string                 `protobuf:"bytes,13,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
+	EventType           string                 `protobuf:"bytes,14,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	State               string                 `protobuf:"bytes,15,opt,name=state,proto3" json:"state,omitempty"`
+	StateMessage        string                 `protobuf:"bytes,16,opt,name=state_message,json=stateMessage,proto3" json:"state_message,omitempty"`
+	AccountId           string                 `protobuf:"bytes,17,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	ContextId           string                 `protobuf:"bytes,18,opt,name=context_id,json=contextId,proto3" json:"context_id,omitempty"`
+	ThreadId            string                 `protobuf:"bytes,19,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	SenderId            string                 `protobuf:"bytes,20,opt,name=sender_id,json=senderId,proto3" json:"sender_id,omitempty"`
+	SenderDisplayName   string                 `protobuf:"bytes,21,opt,name=sender_display_name,json=senderDisplayName,proto3" json:"sender_display_name,omitempty"`
+	Text                string                 `protobuf:"bytes,22,opt,name=text,proto3" json:"text,omitempty"`
+	ReplyTarget         string                 `protobuf:"bytes,23,opt,name=reply_target,json=replyTarget,proto3" json:"reply_target,omitempty"`
+	Metadata            map[string]string      `protobuf:"bytes,24,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	SessionName         string                 `protobuf:"bytes,25,opt,name=session_name,json=sessionName,proto3" json:"session_name,omitempty"`
+	TaskName            string                 `protobuf:"bytes,26,opt,name=task_name,json=taskName,proto3" json:"task_name,omitempty"`
+	TaskUid             string                 `protobuf:"bytes,27,opt,name=task_uid,json=taskUid,proto3" json:"task_uid,omitempty"`
+	TaskAllowedTools    []string               `protobuf:"bytes,28,rep,name=task_allowed_tools,json=taskAllowedTools,proto3" json:"task_allowed_tools,omitempty"`
+	TaskPolicyFrozen    bool                   `protobuf:"varint,29,opt,name=task_policy_frozen,json=taskPolicyFrozen,proto3" json:"task_policy_frozen,omitempty"`
+	DeliveryId          string                 `protobuf:"bytes,30,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
+	ProviderMessageId   string                 `protobuf:"bytes,31,opt,name=provider_message_id,json=providerMessageId,proto3" json:"provider_message_id,omitempty"`
+	TraceParent         string                 `protobuf:"bytes,32,opt,name=trace_parent,json=traceParent,proto3" json:"trace_parent,omitempty"`
+	TraceState          string                 `protobuf:"bytes,33,opt,name=trace_state,json=traceState,proto3" json:"trace_state,omitempty"`
+	TranscriptOrder     int64                  `protobuf:"varint,34,opt,name=transcript_order,json=transcriptOrder,proto3" json:"transcript_order,omitempty"`
+	AttemptCount        int64                  `protobuf:"varint,35,opt,name=attempt_count,json=attemptCount,proto3" json:"attempt_count,omitempty"`
+	ClaimOwner          string                 `protobuf:"bytes,36,opt,name=claim_owner,json=claimOwner,proto3" json:"claim_owner,omitempty"`
+	ClaimUntil          *NullableTime          `protobuf:"bytes,37,opt,name=claim_until,json=claimUntil,proto3" json:"claim_until,omitempty"`
+	NextAttemptAt       *timestamppb.Timestamp `protobuf:"bytes,38,opt,name=next_attempt_at,json=nextAttemptAt,proto3" json:"next_attempt_at,omitempty"`
+	OccurredAt          *NullableTime          `protobuf:"bytes,39,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
+	ReceivedAt          *timestamppb.Timestamp `protobuf:"bytes,40,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	ExpiresAt           *timestamppb.Timestamp `protobuf:"bytes,41,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	CreatedAt           *timestamppb.Timestamp `protobuf:"bytes,42,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt           *timestamppb.Timestamp `protobuf:"bytes,43,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	CompletedAt         *NullableTime          `protobuf:"bytes,44,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	ExplicitRepliesOnly bool                   `protobuf:"varint,45,opt,name=explicit_replies_only,json=explicitRepliesOnly,proto3" json:"explicit_replies_only,omitempty"`
+	RoomLinkDigest      string                 `protobuf:"bytes,46,opt,name=room_link_digest,json=roomLinkDigest,proto3" json:"room_link_digest,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *GatewayEvent) Reset() {
@@ -409,6 +411,20 @@ func (x *GatewayEvent) GetCompletedAt() *NullableTime {
 		return x.CompletedAt
 	}
 	return nil
+}
+
+func (x *GatewayEvent) GetExplicitRepliesOnly() bool {
+	if x != nil {
+		return x.ExplicitRepliesOnly
+	}
+	return false
+}
+
+func (x *GatewayEvent) GetRoomLinkDigest() string {
+	if x != nil {
+		return x.RoomLinkDigest
+	}
+	return ""
 }
 
 type GatewayEventAdmission struct {
@@ -2777,13 +2793,14 @@ func (*MarkExpiredGatewayEventDeadLetteredResponse) Descriptor() ([]byte, []int)
 }
 
 type GatewayTerminalProjection struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	Message       *SessionMessage        `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
-	Delivery      *GatewayDelivery       `protobuf:"bytes,3,opt,name=delivery,proto3" json:"delivery,omitempty"`
-	CompletedAt   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	EventId          string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	Message          *SessionMessage        `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Delivery         *GatewayDelivery       `protobuf:"bytes,3,opt,name=delivery,proto3" json:"delivery,omitempty"`
+	CompletedAt      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	SuppressDelivery bool                   `protobuf:"varint,5,opt,name=suppress_delivery,json=suppressDelivery,proto3" json:"suppress_delivery,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GatewayTerminalProjection) Reset() {
@@ -2842,6 +2859,13 @@ func (x *GatewayTerminalProjection) GetCompletedAt() *timestamppb.Timestamp {
 		return x.CompletedAt
 	}
 	return nil
+}
+
+func (x *GatewayTerminalProjection) GetSuppressDelivery() bool {
+	if x != nil {
+		return x.SuppressDelivery
+	}
+	return false
 }
 
 type ProjectGatewayTerminalRequest struct {
@@ -5542,7 +5566,7 @@ var File_orka_storage_v1_gateway_proto protoreflect.FileDescriptor
 
 const file_orka_storage_v1_gateway_proto_rawDesc = "" +
 	"\n" +
-	"\x1dorka/storage/v1/gateway.proto\x12\x0forka.storage.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1corka/storage/v1/common.proto\x1a\x1dorka/storage/v1/control.proto\x1a\x1dorka/storage/v1/options.proto\x1a\x1eorka/storage/v1/sessions.proto\"\xca\x0e\n" +
+	"\x1dorka/storage/v1/gateway.proto\x12\x0forka.storage.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1corka/storage/v1/common.proto\x1a\x1dorka/storage/v1/control.proto\x1a\x1dorka/storage/v1/options.proto\x1a\x1eorka/storage/v1/sessions.proto\"\xa8\x0f\n" +
 	"\fGatewayEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12#\n" +
@@ -5603,7 +5627,9 @@ const file_orka_storage_v1_gateway_proto_rawDesc = "" +
 	"created_at\x18* \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18+ \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12@\n" +
-	"\fcompleted_at\x18, \x01(\v2\x1d.orka.storage.v1.NullableTimeR\vcompletedAt\x1a;\n" +
+	"\fcompleted_at\x18, \x01(\v2\x1d.orka.storage.v1.NullableTimeR\vcompletedAt\x122\n" +
+	"\x15explicit_replies_only\x18- \x01(\bR\x13explicitRepliesOnly\x12(\n" +
+	"\x10room_link_digest\x18. \x01(\tR\x0eroomLinkDigest\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x87\x02\n" +
@@ -5794,12 +5820,13 @@ const file_orka_storage_v1_gateway_proto_rawDesc = "" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12,\n" +
 	"\x03now\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x03now\"-\n" +
-	"+MarkExpiredGatewayEventDeadLetteredResponse\"\xee\x01\n" +
+	"+MarkExpiredGatewayEventDeadLetteredResponse\"\x9b\x02\n" +
 	"\x19GatewayTerminalProjection\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x129\n" +
 	"\amessage\x18\x02 \x01(\v2\x1f.orka.storage.v1.SessionMessageR\amessage\x12<\n" +
 	"\bdelivery\x18\x03 \x01(\v2 .orka.storage.v1.GatewayDeliveryR\bdelivery\x12=\n" +
-	"\fcompleted_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\"k\n" +
+	"\fcompleted_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x12+\n" +
+	"\x11suppress_delivery\x18\x05 \x01(\bR\x10suppressDelivery\"k\n" +
 	"\x1dProjectGatewayTerminalRequest\x12J\n" +
 	"\n" +
 	"projection\x18\x01 \x01(\v2*.orka.storage.v1.GatewayTerminalProjectionR\n" +

@@ -225,6 +225,62 @@ The role no longer grants `operator-access`, the verb required to opt a class in
 enable operator access; see
 [Operator workspace access](../guides/operator-workspace-access.md).
 
+## Ask reply decisions are recorded {#ask-reply-decisions}
+
+When an `ask` uses a
+[reply policy](../reference/resources.md#comment-command-limits), Orka now stores its
+decision with the GitHub mutation record before it posts anything. The decision holds the
+result, the names of the rules that matched, the ask and Task IDs, and digests. It holds
+no answer text or policy terms, and the API does not return it. If the decision cannot be
+stored, Orka does not post the reply. Asks without a reply policy store no decision.
+
+- **SQLite:** the first start upgrades the database to schema version 13 after an
+  [automatic backup](#automatic-pre-upgrade-backup), even if no monitor has a reply
+  policy. Existing mutation records are kept without a decision.
+- **Storage adapter:** the adapter must implement contract revision 22 and wire protocol
+  revision 16. Back up its dataset with the provider's own tools and upgrade the adapter
+  before the controller. An older adapter stops startup with
+  [`AdapterIncompatible`](../reference/configuration.md#connecting-to-a-storage-adapter).
+
+### Restore an earlier SQLite snapshot {#restore-ask-replies}
+
+Restore the database together with its key, configuration and Kubernetes state. Starting
+this release on an older supported layout upgrades it again. The snapshot lacks every
+decision and mutation record written after it was taken. An ask that was still open in
+the snapshot can therefore be decided and answered again: Orka does not search GitHub for
+its earlier reply.
+
+1. Keep every controller stopped while you restore.
+2. Before starting one, set `spec.triggers.github.comments.enabled: false` on each
+   RepositoryMonitor that accepts comment commands. Open asks then end without a reply.
+3. Start the controller and resolve any
+   [storage recovery hold](runbook.md#storage-recovery-holds). Do not rely on a hold to
+   stop repeated replies: a database restored with matching Kubernetes state may not
+   raise one.
+4. Turn comment commands on again after the open asks have finished. Anyone still
+   waiting for an answer must ask again.
+
+## Object identity and state fixes {#object-identity-fixes}
+
+Orka now tracks several states by owner, UID or typed field instead of by name. Check
+these before upgrading:
+
+- **Autonomous Agents:** the autonomous loop needs `coordination.enabled: true` as well as
+  `coordination.autonomous: true`. An Agent with only `autonomous: true` now runs once.
+- **`delete_agent`:** a Task can delete only Agents that it created.
+- **Git Secrets:** a container Task whose Git Secret is missing, or has none of the
+  `token`, `password` and `GITHUB_TOKEN` keys, fails once it is two minutes old and names
+  the Secret.
+- **Repository scans:** changing `schedule`, `timeZone` or `suspend` no longer cancels a
+  running scan. A scan that was already running during the upgrade keeps the old rule.
+- **SQLite:** the first start upgrades the database to schema version 14 after an
+  [automatic backup](#automatic-pre-upgrade-backup). Earlier releases refuse the upgraded
+  database. Going back means restoring that backup and then resolving the
+  [storage recovery hold](runbook.md#storage-recovery-holds) it raises.
+- **Storage adapter:** the adapter must implement contract revision 23. Upgrade it before
+  the controller. An older adapter stops startup with
+  [`AdapterIncompatible`](../reference/configuration.md#connecting-to-a-storage-adapter).
+
 ## Supported database layout
 
 Orka creates its SQLite database on first startup. Restarts reuse that database
@@ -235,6 +291,9 @@ definition, before upgrading. These immutable main-branch revisions identify
 supported source layouts; they are **unreleased baselines**, not release-version
 compatibility promises. Other commits with the exact same layout are equivalent.
 Object counts alone do not establish compatibility.
+
+Rows for layouts older than schema version 10 list only the steps up to that version.
+Those upgrades then continue with the steps in the version 10 row, in the same transaction.
 
 | Source layout | Representative revision | Transition |
 | --- | --- | --- |
@@ -252,7 +311,11 @@ Object counts alone do not establish compatibility.
 | 165 objects, schema version 7 | Memory consolidation run layout | Add the empty Agent Host Protocol tables and indexes, the empty sign-in session table and the write watermark columns starting at zero; keep the dataset identity, binding, records, write stamps, receipts and key bootstrap state. |
 | 174 objects, schema version 8 | Agent Host Protocol layout | Add the empty sign-in session table and index and the write watermark columns starting at zero; keep the dataset identity, binding, records, write stamps, receipts and key bootstrap state. |
 | 176 objects, schema version 9 | GitHub sign-in layout | Add the write watermark columns, starting at zero; keep the dataset identity, binding, records, write stamps, receipts, controller epoch and key bootstrap state. |
-| 176 objects (current), schema version 10 | Write watermark layout | Validate schema, version, identity and binding; no migration or automatic backup. |
+| 176 objects, schema version 10 | Write watermark layout | Add the empty Teammate tables and their indexes, then the gateway event reply columns with explicit replies off, then the empty GitHub mutation decision column, then the empty scan run spec digest column; keep the dataset identity, binding, records, write stamps, write watermark, receipts and key bootstrap state. |
+| 193 objects, schema version 11 | Teammate layout | Add the gateway event reply columns with explicit replies off, then the empty GitHub mutation decision column, then the empty scan run spec digest column; keep everything listed for version 10. |
+| 193 objects, schema version 12 | Gateway reply layout | Add the empty GitHub mutation decision column, then the empty scan run spec digest column; keep everything listed for version 10. |
+| 193 objects, schema version 13 | GitHub mutation decision layout | Add the empty scan run spec digest column; keep everything listed for version 10. |
+| 193 objects (current), schema version 14 | Scan run spec digest layout | Validate schema, version, identity and binding; no migration or automatic backup. |
 
 A harness v2 store never writes the harness v1 tables or harness v1 Session
 lineages. If either table holds records, or a Session lineage uses
@@ -261,8 +324,8 @@ lineages. If either table holds records, or a Session lineage uses
 installation.
 
 The five historical source layouts have SQLite `user_version = 0` and upgrade
-to the current layout in one transaction, ending with the schema version 10
-objects. A schema version 1, 2, 3, 4, 5, 6, 7, 8 or 9 store keeps its identity row and upgrades in
+to the current layout in one transaction, ending with the schema version 14
+objects. A schema version 1 through 13 store keeps its identity row and upgrades in
 place through each later version, after the same automatic backup. A nonzero marker on any other layout is
 refused rather than adopted.
 
@@ -270,7 +333,7 @@ refused rather than adopted.
 
 The current database records a stable dataset UUID, whether it was freshly
 created or adopted during upgrade, and whether key bootstrap completed.
-`PRAGMA user_version = 10` records this metadata layout; the controller also checks
+`PRAGMA user_version = 14` records this metadata layout; the controller also checks
 every actual schema definition. Unknown versions and missing or malformed
 established identity are refused without regenerating metadata or replacing data.
 
@@ -348,7 +411,8 @@ apart, with a one-second request timeout). Kubernetes holds off the existing
 liveness and readiness probes until startup succeeds; their checks are unchanged.
 
 Before upgrading a large database or a slow persistent volume, increase the
-budget as needed. Helm exposes `controller.startupProbe.failureThreshold`,
+budget as needed. As a guide, a 1.8 GB database took just over six minutes on a standard
+cloud disk. Helm exposes `controller.startupProbe.failureThreshold`,
 `periodSeconds`, and `timeoutSeconds`; for example,
 `--set controller.startupProbe.failureThreshold=120` allows about twenty minutes
 at the default ten-second interval. For Kustomize, patch the manager container's

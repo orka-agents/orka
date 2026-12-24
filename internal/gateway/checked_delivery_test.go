@@ -61,6 +61,7 @@ func updateCheckedDeliveryBinding(t *testing.T, s *Service, update func(*gateway
 func newCheckedDeliveryService(t *testing.T) (*Service, *sqlite.Store, *referenceadapter.Server) {
 	t.Helper()
 	s, db, adapter := newGatewayServiceFixture(t)
+	s.SessionCleanupCompletions = db
 	setGatewayAgentNativeAI(t, s, true)
 	updateMessageGateway(t, s, func(g *gatewayv1alpha1.Gateway) {
 		g.Spec.ReplyGate = "Checked"

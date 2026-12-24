@@ -327,6 +327,7 @@ func (f *v2ApprovalAPIFixture) start(t *testing.T) v2ApprovalAPIBrokerCall {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, harnessv2.MCPBrokerCallPath, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+strings.Repeat("b", 32))
+	f.call.SetPoolHeaders(req.Header)
 	req.Header.Set(harnessv2.OperationCapabilityHeader, capability)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	finished := make(chan struct{})

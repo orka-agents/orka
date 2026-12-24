@@ -2006,7 +2006,6 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 		return false, err
 	}
 	sessionDeletion := sessionCleanup != nil
-	runtimeCleanup := sessionCleanup
 	if runtimeSessionCleanupCompleteForUID(task, taskUID) {
 		return true, nil
 	}
@@ -2018,184 +2017,31 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 		return false, retirementErr
 	}
 	if retired {
-		if !deleteAfterSettlement || sessionCleanup != nil {
-			return true, nil
-		}
-		fence, err := d.Epochs.CurrentFence(ctx)
-		if err != nil {
-			return false, err
-		}
-		if store.StrictCallerDeadline(ctx) {
-			err := d.recordScheduledRuntimeCleanup(ctx, task, taskUID, fence, nil)
-			return err == nil, err
-		}
-		err = agentRuntimeRecoveryGuard(ctx, d.Store, fence, func(writeCtx context.Context) error {
-			e := task.Status.Execution
-			return d.markTaskScopedRuntimeSessionCleanupComplete(writeCtx, task, taskUID, e.RuntimeInstanceID, e.RuntimeSessionUID, e.RuntimeSessionGeneration)
-		})
-		return err == nil, err
+		return d.completeRetiredRecoveredSessionCleanup(ctx, task, taskUID, deleteAfterSettlement, sessionCleanup)
 	}
 	if task.Status.Execution.RuntimeSessionGeneration < 1 {
 		return false, fmt.Errorf("%w: RuntimeSession cleanup generation is missing", store.ErrConflict)
 	}
 	execution := task.Status.Execution
-	var target acpDispatchTarget
-	var mcpConfiguration harnessv2.MCPPolicyConfiguration
-	var runtimeClient *harnessv2.Client
-	var runtimeFence harnessv2.Fence
-	var externalEndpointRotated bool
+	var target *recoveredSessionCleanupTarget
+	var ready bool
+	var err error
 	if poolName := strings.TrimSpace(execution.RuntimePoolName); poolName != "" {
-		pool := &corev1alpha1.RuntimePool{}
-		if err := d.APIReader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: poolName}, pool); err != nil {
-			if apierrors.IsNotFound(err) {
-				if sessionDeletion {
-					return false, fmt.Errorf("%w: Session runtime cleanup cannot prove the missing RuntimePool was retired", store.ErrConflict)
-				}
-				if !deleteAfterSettlement {
-					return true, nil
-				}
-				if markErr := d.markTaskScopedRuntimeSessionCleanupComplete(ctx, task, taskUID, execution.RuntimeInstanceID, execution.RuntimeSessionUID, execution.RuntimeSessionGeneration); markErr != nil {
-					return false, markErr
-				}
-				return true, nil
-			}
-			return false, err
-		}
-		active := pool.Status.ActiveInstance
-		currentFence, err := d.Epochs.CurrentFence(ctx)
-		if err != nil {
-			return false, err
-		}
-		if active == nil || active.RuntimeInstanceID != execution.RuntimeInstanceID {
-			if sessionDeletion {
-				return false, fmt.Errorf("%w: Session runtime cleanup requires the frozen RuntimePool instance", store.ErrConflict)
-			}
-			if !deleteAfterSettlement {
-				return true, nil
-			}
-			if markErr := d.markTaskScopedRuntimeSessionCleanupComplete(ctx, task, taskUID, execution.RuntimeInstanceID, execution.RuntimeSessionUID, execution.RuntimeSessionGeneration); markErr != nil {
-				return false, markErr
-			}
-			return true, nil
-		}
-		stale := active.ControllerEpoch != currentFence.Epoch
-		abandoned := abandonedValidationRecoveryTask(task)
-		standalone := stale && !sessionDeletion && !abandoned && retainedReadTask(task, active.ControllerEpoch)
-		if stale && (pool.Spec.ExecutionWorkspace != nil || (!sessionDeletion && !abandoned && !standalone)) {
-			return false, nil
-		}
-		if pool.Spec.ExecutionWorkspace == nil && (stale || abandoned) {
-			runtimeClient, runtimeFence, err = d.runtimePoolRetainedCleanupClient(ctx, task, taskUID, pool, currentFence, sessionDeletion || standalone)
-			if err != nil {
-				return false, err
-			}
-			if standalone {
-				runtimeCleanup = &sessionRuntimeCleanupFence{controller: currentFence, runtimeEpoch: runtimeFence.ControllerEpoch}
-			}
-		}
-		if sessionDeletion && (string(pool.UID) != execution.RuntimePoolUID ||
-			active.BootID != execution.RuntimeSessionSupervisorBootID ||
-			pool.Spec.Runtime.Profile.Digest != execution.RuntimeSessionProfileDigest ||
-			active.ProfileDigest != execution.RuntimeSessionProfileDigest) {
-			return false, fmt.Errorf("%w: Session RuntimePool cleanup authority changed", store.ErrConflict)
-		}
-		target.pool = pool
+		target, ready, err = d.recoveredSessionPoolTarget(ctx, task, taskUID, deleteAfterSettlement, sessionCleanup, poolName)
 	} else if runtimeName := strings.TrimSpace(execution.AgentRuntimeName); runtimeName != "" {
-		runtime := &corev1alpha1.AgentRuntime{}
-		if err := d.APIReader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: runtimeName}, runtime); err != nil {
-			if apierrors.IsNotFound(err) && taskHasAgentRuntimeDrainCleanupProofForUID(task, taskUID) {
-				return true, nil
-			}
-			return false, fmt.Errorf("load external AgentRuntime for RuntimeSession cleanup: %w", err)
-		}
-		if string(runtime.UID) != execution.AgentRuntimeUID {
-			if sessionDeletion {
-				return false, fmt.Errorf("%w: Session AgentRuntime cleanup identity changed", store.ErrConflict)
-			}
-			if !deleteAfterSettlement {
-				return true, nil
-			}
-			return false, fmt.Errorf("%w: external AgentRuntime cleanup identity changed", store.ErrConflict)
-		}
-		frozenRuntime, frozenProfile, frozenMCPConfiguration, err := d.verifiedExternalRuntimeRecoveryTarget(ctx, task, taskUID, runtime)
-		if err != nil {
-			return false, err
-		}
-		mcpConfiguration = frozenMCPConfiguration
-		endpointRotated := strings.TrimSpace(runtime.Spec.Deployment.Endpoint) != strings.TrimSpace(frozenRuntime.Endpoint)
-		externalEndpointRotated = endpointRotated
-		observed := runtime.Status.ObservedCapabilities
-		if !endpointRotated && !agentRuntimeObservedStatusIdentityComplete(observed) {
-			return false, nil
-		}
-		if !endpointRotated && (observed == nil ||
-			observed.RuntimeInstanceID != execution.RuntimeInstanceID ||
-			observed.SupervisorBootID != execution.RuntimeSessionSupervisorBootID) {
-			if !deleteAfterSettlement {
-				return true, nil
-			}
-			return false, nil
-		}
-		currentFence, err := d.Epochs.CurrentFence(ctx)
-		if err != nil {
-			return false, err
-		}
-		expectedRuntimeEpoch := uint64(currentFence.Epoch)
-		if runtimeCleanup == nil && deleteAfterSettlement &&
-			(endpointRotated || observed.ControllerEpoch != currentFence.Epoch) {
-			runtimeCleanup, err = d.standaloneRuntimeCleanupFence(ctx, task, taskUID, currentFence)
-			if err != nil {
-				return false, err
-			}
-		}
-		if runtimeCleanup != nil {
-			expectedRuntimeEpoch, err = d.externalRuntimeCleanupEpoch(ctx, runtimeCleanup)
-			if err != nil {
-				return false, err
-			}
-		}
-		if !endpointRotated && uint64(observed.ControllerEpoch) != expectedRuntimeEpoch {
-			return false, nil
-		}
-		if frozenRuntime.RuntimeInstanceID != execution.RuntimeInstanceID ||
-			strings.TrimSpace(execution.RuntimeSessionSupervisorBootID) == "" {
-			return false, errors.New("external RuntimeSession recovery instance or boot identity does not match the immutable snapshot")
-		}
-		profileDigest, err := harnessv2.CanonicalProfileDigest(frozenProfile)
-		if err != nil {
-			return false, fmt.Errorf("canonicalize frozen external RuntimeSession recovery profile: %w", err)
-		}
-		if endpointRotated {
-			runtimeClient, runtimeFence, err = d.externalRuntimeRotatedEndpointCleanupClient(
-				ctx, runtime, frozenRuntime, profileDigest, frozenRuntime.Limits,
-				harnessv2.RuntimeInstanceID(execution.RuntimeInstanceID),
-				harnessv2.SupervisorBootID(execution.RuntimeSessionSupervisorBootID), runtimeCleanup,
-			)
-		} else {
-			runtimeClient, runtimeFence, err = d.externalRuntimeCleanupClient(
-				ctx, runtime, frozenRuntime, profileDigest, frozenRuntime.Limits,
-				harnessv2.RuntimeInstanceID(execution.RuntimeInstanceID),
-				harnessv2.SupervisorBootID(execution.RuntimeSessionSupervisorBootID), runtimeCleanup,
-			)
-		}
-		if err != nil {
-			return false, err
-		}
+		target, ready, err = d.recoveredSessionAgentRuntimeTarget(ctx, task, taskUID, deleteAfterSettlement, sessionCleanup, runtimeName)
 	} else {
 		if sessionDeletion {
 			return false, fmt.Errorf("%w: Session runtime cleanup target is missing", store.ErrConflict)
 		}
-		if !deleteAfterSettlement {
-			return true, nil
-		}
-		if markErr := d.markTaskScopedRuntimeSessionCleanupComplete(ctx, task, taskUID, execution.RuntimeInstanceID, execution.RuntimeSessionUID, execution.RuntimeSessionGeneration); markErr != nil {
-			return false, markErr
-		}
-		return true, nil
+		return d.completeRecoveredSessionCleanupWithoutRuntime(ctx, task, taskUID, deleteAfterSettlement)
 	}
+	if err != nil || target == nil {
+		return ready, err
+	}
+	runtimeClient, runtimeFence, runtimeCleanup := target.client, target.fence, target.cleanup
 	if runtimeClient == nil {
-		var err error
-		runtimeClient, runtimeFence, _, _, err = d.runtimeClient(ctx, target, mcpConfiguration, false)
+		runtimeClient, runtimeFence, _, _, err = d.runtimeClient(ctx, acpDispatchTarget{pool: target.pool}, target.mcpConfiguration, false)
 		if err != nil {
 			return false, err
 		}
@@ -2211,7 +2057,7 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 			return false, err
 		}
 	}
-	if externalEndpointRotated {
+	if target.endpointRotated {
 		if err := validateExternalRuntimeRotatedEndpointCleanupStatus(runtimeFence, status); err != nil {
 			return false, err
 		}
@@ -2228,6 +2074,209 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 	}
 	return d.reconcileObservedRecoverySession(ctx, task, taskUID, target.pool, runtimeClient, runtimeFence, observed,
 		deleteAfterSettlement, sessionDeletion, runtimeCleanup)
+}
+
+func (d *ACPDispatcher) completeRetiredRecoveredSessionCleanup(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	taskUID types.UID,
+	deleteAfterSettlement bool,
+	sessionCleanup *sessionRuntimeCleanupFence,
+) (bool, error) {
+	if !deleteAfterSettlement || sessionCleanup != nil {
+		return true, nil
+	}
+	fence, err := d.Epochs.CurrentFence(ctx)
+	if err != nil {
+		return false, err
+	}
+	if store.StrictCallerDeadline(ctx) {
+		err := d.recordScheduledRuntimeCleanup(ctx, task, taskUID, fence, nil)
+		return err == nil, err
+	}
+	err = agentRuntimeRecoveryGuard(ctx, d.Store, fence, func(writeCtx context.Context) error {
+		e := task.Status.Execution
+		return d.markTaskScopedRuntimeSessionCleanupComplete(writeCtx, task, taskUID, e.RuntimeInstanceID, e.RuntimeSessionUID, e.RuntimeSessionGeneration)
+	})
+	return err == nil, err
+}
+
+type recoveredSessionCleanupTarget struct {
+	pool             *corev1alpha1.RuntimePool
+	mcpConfiguration harnessv2.MCPPolicyConfiguration
+	client           *harnessv2.Client
+	fence            harnessv2.Fence
+	endpointRotated  bool
+	cleanup          *sessionRuntimeCleanupFence
+}
+
+func (d *ACPDispatcher) recoveredSessionPoolTarget(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	taskUID types.UID,
+	deleteAfterSettlement bool,
+	sessionCleanup *sessionRuntimeCleanupFence,
+	poolName string,
+) (*recoveredSessionCleanupTarget, bool, error) {
+	execution := task.Status.Execution
+	sessionDeletion := sessionCleanup != nil
+	target := &recoveredSessionCleanupTarget{cleanup: sessionCleanup}
+	pool := &corev1alpha1.RuntimePool{}
+	if err := d.APIReader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: poolName}, pool); err != nil {
+		if apierrors.IsNotFound(err) {
+			if sessionDeletion {
+				return nil, false, fmt.Errorf("%w: Session runtime cleanup cannot prove the missing RuntimePool was retired", store.ErrConflict)
+			}
+			ready, cleanupErr := d.completeRecoveredSessionCleanupWithoutRuntime(ctx, task, taskUID, deleteAfterSettlement)
+			return nil, ready, cleanupErr
+		}
+		return nil, false, err
+	}
+	active := pool.Status.ActiveInstance
+	currentFence, err := d.Epochs.CurrentFence(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if active == nil || active.RuntimeInstanceID != execution.RuntimeInstanceID {
+		if sessionDeletion {
+			return nil, false, fmt.Errorf("%w: Session runtime cleanup requires the frozen RuntimePool instance", store.ErrConflict)
+		}
+		ready, cleanupErr := d.completeRecoveredSessionCleanupWithoutRuntime(ctx, task, taskUID, deleteAfterSettlement)
+		return nil, ready, cleanupErr
+	}
+	stale := active.ControllerEpoch != currentFence.Epoch
+	abandoned := abandonedValidationRecoveryTask(task)
+	standalone := stale && !sessionDeletion && !abandoned && retainedReadTask(task, active.ControllerEpoch)
+	if stale && (pool.Spec.ExecutionWorkspace != nil || (!sessionDeletion && !abandoned && !standalone)) {
+		return nil, false, nil
+	}
+	if pool.Spec.ExecutionWorkspace == nil && (stale || abandoned) {
+		target.client, target.fence, err = d.runtimePoolRetainedCleanupClient(ctx, task, taskUID, pool, currentFence, sessionDeletion || standalone)
+		if err != nil {
+			return nil, false, err
+		}
+		if standalone {
+			target.cleanup = &sessionRuntimeCleanupFence{controller: currentFence, runtimeEpoch: target.fence.ControllerEpoch}
+		}
+	}
+	if sessionDeletion && (string(pool.UID) != execution.RuntimePoolUID ||
+		active.BootID != execution.RuntimeSessionSupervisorBootID ||
+		pool.Spec.Runtime.Profile.Digest != execution.RuntimeSessionProfileDigest ||
+		active.ProfileDigest != execution.RuntimeSessionProfileDigest) {
+		return nil, false, fmt.Errorf("%w: Session RuntimePool cleanup authority changed", store.ErrConflict)
+	}
+	target.pool = pool
+	return target, false, nil
+}
+
+func (d *ACPDispatcher) recoveredSessionAgentRuntimeTarget(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	taskUID types.UID,
+	deleteAfterSettlement bool,
+	sessionCleanup *sessionRuntimeCleanupFence,
+	runtimeName string,
+) (*recoveredSessionCleanupTarget, bool, error) {
+	execution := task.Status.Execution
+	sessionDeletion := sessionCleanup != nil
+	target := &recoveredSessionCleanupTarget{cleanup: sessionCleanup}
+	runtime := &corev1alpha1.AgentRuntime{}
+	if err := d.APIReader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: runtimeName}, runtime); err != nil {
+		if apierrors.IsNotFound(err) && taskHasAgentRuntimeDrainCleanupProofForUID(task, taskUID) {
+			return nil, true, nil
+		}
+		return nil, false, fmt.Errorf("load external AgentRuntime for RuntimeSession cleanup: %w", err)
+	}
+	if string(runtime.UID) != execution.AgentRuntimeUID {
+		if sessionDeletion {
+			return nil, false, fmt.Errorf("%w: Session AgentRuntime cleanup identity changed", store.ErrConflict)
+		}
+		if !deleteAfterSettlement {
+			return nil, true, nil
+		}
+		return nil, false, fmt.Errorf("%w: external AgentRuntime cleanup identity changed", store.ErrConflict)
+	}
+	frozenRuntime, frozenProfile, frozenMCPConfiguration, err := d.verifiedExternalRuntimeRecoveryTarget(ctx, task, taskUID, runtime)
+	if err != nil {
+		return nil, false, err
+	}
+	target.mcpConfiguration = frozenMCPConfiguration
+	endpointRotated := strings.TrimSpace(runtime.Spec.Deployment.Endpoint) != strings.TrimSpace(frozenRuntime.Endpoint)
+	target.endpointRotated = endpointRotated
+	observed := runtime.Status.ObservedCapabilities
+	if !endpointRotated && !agentRuntimeObservedStatusIdentityComplete(observed) {
+		return nil, false, nil
+	}
+	if !endpointRotated && (observed == nil ||
+		observed.RuntimeInstanceID != execution.RuntimeInstanceID ||
+		observed.SupervisorBootID != execution.RuntimeSessionSupervisorBootID) {
+		if !deleteAfterSettlement {
+			return nil, true, nil
+		}
+		return nil, false, nil
+	}
+	currentFence, err := d.Epochs.CurrentFence(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	expectedRuntimeEpoch := uint64(currentFence.Epoch)
+	if target.cleanup == nil && deleteAfterSettlement &&
+		(endpointRotated || observed.ControllerEpoch != currentFence.Epoch) {
+		target.cleanup, err = d.standaloneRuntimeCleanupFence(ctx, task, taskUID, currentFence)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if target.cleanup != nil {
+		expectedRuntimeEpoch, err = d.externalRuntimeCleanupEpoch(ctx, target.cleanup)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if !endpointRotated && uint64(observed.ControllerEpoch) != expectedRuntimeEpoch {
+		return nil, false, nil
+	}
+	if frozenRuntime.RuntimeInstanceID != execution.RuntimeInstanceID ||
+		strings.TrimSpace(execution.RuntimeSessionSupervisorBootID) == "" {
+		return nil, false, errors.New("external RuntimeSession recovery instance or boot identity does not match the immutable snapshot")
+	}
+	profileDigest, err := harnessv2.CanonicalProfileDigest(frozenProfile)
+	if err != nil {
+		return nil, false, fmt.Errorf("canonicalize frozen external RuntimeSession recovery profile: %w", err)
+	}
+	if endpointRotated {
+		target.client, target.fence, err = d.externalRuntimeRotatedEndpointCleanupClient(
+			ctx, runtime, frozenRuntime, profileDigest, frozenRuntime.Limits,
+			harnessv2.RuntimeInstanceID(execution.RuntimeInstanceID),
+			harnessv2.SupervisorBootID(execution.RuntimeSessionSupervisorBootID), target.cleanup,
+		)
+	} else {
+		target.client, target.fence, err = d.externalRuntimeCleanupClient(
+			ctx, runtime, frozenRuntime, profileDigest, frozenRuntime.Limits,
+			harnessv2.RuntimeInstanceID(execution.RuntimeInstanceID),
+			harnessv2.SupervisorBootID(execution.RuntimeSessionSupervisorBootID), target.cleanup,
+		)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return target, false, nil
+}
+
+func (d *ACPDispatcher) completeRecoveredSessionCleanupWithoutRuntime(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	taskUID types.UID,
+	deleteAfterSettlement bool,
+) (bool, error) {
+	execution := task.Status.Execution
+	if !deleteAfterSettlement {
+		return true, nil
+	}
+	if markErr := d.markTaskScopedRuntimeSessionCleanupComplete(ctx, task, taskUID, execution.RuntimeInstanceID, execution.RuntimeSessionUID, execution.RuntimeSessionGeneration); markErr != nil {
+		return false, markErr
+	}
+	return true, nil
 }
 
 func (d *ACPDispatcher) reconcileObservedRecoverySession(

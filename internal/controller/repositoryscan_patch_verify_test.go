@@ -650,7 +650,7 @@ func completeVerifyTaskAndIngest(t *testing.T, ctx context.Context, fixture patc
 	}
 }
 
-func TestPatchTaskMatchesCurrentFindingOccurrenceRejectsStaleScanRunAndAcceptsGenericBaseJobFailed(t *testing.T) {
+func TestPatchTaskMatchesCurrentFindingOccurrenceAndAcceptsGenericBaseJobFailed(t *testing.T) {
 	staleTask := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "patch-old-run",
@@ -665,8 +665,18 @@ func TestPatchTaskMatchesCurrentFindingOccurrenceRejectsStaleScanRunAndAcceptsGe
 		CommitSHA:       strings.Repeat("b", 40),
 		PatchProposalID: "prop-1",
 	}
-	if patchTaskMatchesCurrentFindingOccurrence(staleTask, proposal, rescannedFinding) {
-		t.Fatal("expected stale patch task from older ScanRunID to be rejected even when PatchProposalID is retained")
+	if !patchTaskMatchesCurrentFindingOccurrence(staleTask, proposal, rescannedFinding) {
+		t.Fatal("a rescan that keeps the finding's patch proposal must keep accepting that proposal's Task")
+	}
+	unassigned := *rescannedFinding
+	unassigned.PatchProposalID = ""
+	if patchTaskMatchesCurrentFindingOccurrence(staleTask, proposal, &unassigned) {
+		t.Fatal("a Task from an older scan run must not be adopted by a finding without patch work")
+	}
+	replaced := *rescannedFinding
+	replaced.PatchProposalID = "prop-2"
+	if patchTaskMatchesCurrentFindingOccurrence(staleTask, proposal, &replaced) {
+		t.Fatal("a replaced proposal's Task must not change the finding")
 	}
 	currentTask := staleTask.DeepCopy()
 	currentTask.Labels[labels.LabelSecurityScanID] = "run-2"

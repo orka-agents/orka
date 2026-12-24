@@ -762,6 +762,15 @@ func TestRuntimeSessionStartFailureMessageAllowsOnlyKnownStages(t *testing.T) {
 	if got := runtimeSessionStartFailureMessage(allowed); got != allowed.Message {
 		t.Fatalf("known stage message = %q", got)
 	}
+	for _, stage := range []acp.SessionCreationStage{
+		acp.SessionStageDurableWorkspacePreparation, acp.SessionStageMergeWorkspaceCapture,
+		acp.SessionStageNativeSessionInstallation, acp.SessionStageIdentityAllocation,
+	} {
+		reported := &harnessv2.ClientError{StatusCode: http.StatusInternalServerError, Code: harnessv2.ErrorCodeSessionPoisoned, Message: stage.FailureMessage()}
+		if got := runtimeSessionStartFailureMessage(reported); got != "runtime session failed during "+stage.String() {
+			t.Fatalf("stage %q message = %q", stage, got)
+		}
+	}
 	status, code, diagnostic := runtimeSessionStartDiagnostic(allowed)
 	if status != http.StatusInternalServerError || code != harnessv2.ErrorCodeSessionPoisoned || diagnostic != allowed.Message {
 		t.Fatalf("known stage diagnostic = %d/%s/%q", status, code, diagnostic)
@@ -781,7 +790,7 @@ func TestRuntimeSessionStartFailureMessageAllowsOnlyKnownStages(t *testing.T) {
 	if got := runtimeSessionStartFailureMessage(errors.New("raw-secret")); got != fallback {
 		t.Fatalf("raw error message = %q", got)
 	}
-	for _, message := range []string{acp.WorkspaceValidationFailedMessage, acp.OpenCodeProjectConfigurationRejectedMessage} {
+	for _, message := range []string{acp.SessionStageWorkspaceValidation.FailureMessage(), acp.WorkspaceValidationFailedMessage, acp.OpenCodeProjectConfigurationRejectedMessage} {
 		rejected := &harnessv2.ClientError{StatusCode: http.StatusBadRequest, Code: harnessv2.ErrorCodeInvalidRequest, Message: message}
 		if got := runtimeSessionStartFailureMessage(rejected); got != message {
 			t.Fatalf("workspace rejection message = %q, want %q", got, message)

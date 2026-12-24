@@ -109,18 +109,19 @@ func TestACPMCPBrokerErrorResponsesCarryTypedCodes(t *testing.T) {
 }
 
 type taskStateACPMCPResolver struct {
-	err error
+	preAuthErr error
+	err        error
 }
 
 func (r taskStateACPMCPResolver) PreAuthenticateACPMCPBroker(context.Context, string, string, string) error {
-	return nil
+	return r.preAuthErr
 }
 
 func (r taskStateACPMCPResolver) ResolveACPMCPBrokerCredentials(context.Context, harnessv2.MCPBrokerCallRequest) (ACPMCPBrokerCredentials, error) {
 	return ACPMCPBrokerCredentials{}, r.err
 }
 
-func performPreAuthenticatedMCPBrokerCall(t *testing.T, broker http.Handler, request harnessv2.MCPBrokerCallRequest) *httptest.ResponseRecorder {
+func performPoolMCPBrokerCall(t *testing.T, broker http.Handler, request harnessv2.MCPBrokerCallRequest) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(request)
 	if err != nil {
@@ -129,8 +130,7 @@ func performPreAuthenticatedMCPBrokerCall(t *testing.T, broker http.Handler, req
 	httpRequest := httptest.NewRequest(http.MethodPost, harnessv2.MCPBrokerCallPath, bytes.NewReader(body))
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+strings.Repeat("b", 32))
-	httpRequest.Header.Set(harnessv2.MCPBrokerPoolNamespaceHeader, request.Namespace)
-	httpRequest.Header.Set(harnessv2.MCPBrokerPoolUIDHeader, string(request.Metadata.Fence.RuntimePoolUID))
+	request.SetPoolHeaders(httpRequest.Header)
 	response := httptest.NewRecorder()
 	broker.ServeHTTP(response, httpRequest)
 	return response
@@ -169,7 +169,7 @@ func TestACPMCPBrokerReportsTaskStateRefusalOnlyAfterPoolAuthentication(t *testi
 		Effects: effects, ValidationRefusals: effects, ValidationReader: reader,
 	}
 
-	response := performPreAuthenticatedMCPBrokerCall(t, broker, request)
+	response := performPoolMCPBrokerCall(t, broker, request)
 	if response.Code != http.StatusGone {
 		t.Fatalf("identity change status = %d body=%s, want 410", response.Code, response.Body.String())
 	}
@@ -184,12 +184,10 @@ func TestACPMCPBrokerReportsTaskStateRefusalOnlyAfterPoolAuthentication(t *testi
 
 	freshRefusals, _ := newMCPBrokerControlStore(t)
 	broker.ValidationRefusals = freshRefusals
-	broker.Credentials = ACPMCPBrokerCredentialResolverFunc(func(context.Context, harnessv2.MCPBrokerCallRequest) (ACPMCPBrokerCredentials, error) {
-		return ACPMCPBrokerCredentials{}, stateErr
-	})
-	unauthenticated := performMCPBrokerCall(t, broker, request, strings.Repeat("b", 32), []byte(strings.Repeat("c", 32)))
+	broker.Credentials = taskStateACPMCPResolver{preAuthErr: errors.New("pool bearer mismatch"), err: stateErr}
+	unauthenticated := performPoolMCPBrokerCall(t, broker, request)
 	if unauthenticated.Code != http.StatusUnauthorized || decodeACPMCPBrokerErrorCode(t, unauthenticated) != harnessv2.MCPBrokerErrorAuthenticationFailed {
-		t.Fatalf("task state without pool pre-authentication = %d %s, want authentication failure", unauthenticated.Code, unauthenticated.Body.String())
+		t.Fatalf("task state after failed pool pre-authentication = %d %s, want authentication failure", unauthenticated.Code, unauthenticated.Body.String())
 	}
 	if recorded, err := tools.FindRepositoryValidationRefusal(context.Background(), freshRefusals, request.Namespace, tools.RepositoryValidationTaskName(reviewTask), string(reviewTask.UID)); err != nil || recorded != nil {
 		t.Fatalf("unauthenticated refusal was recorded: %#v err=%v", recorded, err)

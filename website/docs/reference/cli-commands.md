@@ -5884,11 +5884,12 @@ Usage:
   orka teammate [command]
 
 Available Commands:
-  messages    Read your private conversation with a Teammate
-  resume      Let a suspended Teammate accept new work
-  send        Send a private message, read from stdin, to your Teammate
-  status      Show a Teammate's status without its messages
-  suspend     Ask a Teammate to stop working
+  messages      Read your private conversation with a Teammate
+  resume        Let a suspended Teammate accept new work
+  send          Send a private message, read from stdin, to your Teammate
+  status        Show a Teammate's status without its messages
+  suspend       Ask a Teammate to stop working
+  wiki-proposal Preview or release one private reply as a wiki proposal
 
 Flags:
   -h, --help   help for teammate
@@ -6037,6 +6038,47 @@ Usage:
 Flags:
   -h, --help         help for suspend
       --uid string   Require the Teammate to have this UID (default: its current UID)
+
+Global Flags:
+      --kubeconfig string       Path to kubeconfig file
+  -n, --namespace string        Kubernetes namespace, or set ORKA_NAMESPACE (default: from config, else the namespace the Orka server watches)
+  -s, --server string           Orka server URL, or set ORKA_SERVER (default: the Orka Service reached through kubeconfig, else "http://localhost:8080")
+  -t, --token string            Bearer token for authentication (prefer --token-file or ORKA_TOKEN, which keep it out of process arguments)
+      --token-file string       Path to file containing the bearer token (use - for stdin)
+      --txn-token string        Transaction token to send via Txn-Token header
+      --txn-token-file string   Path to file containing a Transaction token (use - for stdin)
+```
+
+## `orka teammate wiki-proposal`
+
+```text
+Turn one reply from a Teammate you own into a wiki proposal file. The reply must
+be a single JSON object with the string keys audience, page, base and text.
+
+The reply must answer a message you sent. That message must still be retained and
+belong to the same conversation epoch. Replies to scheduled and event inputs are
+refused.
+
+Without --release the command prints a private preview and the SHA256 of the
+export. Text is quoted line by line, and characters outside printable ASCII are
+shown as escapes. Pass that SHA256 to --release to write exactly those bytes to
+stdout. The release is refused if anything in the export changed.
+
+Nothing is published or signed.
+
+Usage:
+  orka teammate wiki-proposal <name> [flags]
+
+Examples:
+  orka teammate wiki-proposal installation --uid <uid> --message <id>
+  umask 077
+  orka teammate wiki-proposal installation --uid <uid> --message <id> --release <sha256> > proposal.json
+
+Flags:
+  -h, --help             help for wiki-proposal
+      --message string   ID of the reply to export (required)
+      --release string   SHA256 from the preview; writes the export to stdout
+      --uid string       UID the Teammate must have (required)
 
 Global Flags:
       --kubeconfig string       Path to kubeconfig file

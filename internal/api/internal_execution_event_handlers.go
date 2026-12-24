@@ -80,6 +80,9 @@ func (h *InternalHandlers) SubmitExecutionEvent(c fiber.Ctx) error {
 		if jsonObjectHasField(eventContent, "harnessV2") {
 			return fiber.NewError(fiber.StatusForbidden, "harness events must use the controller journal")
 		}
+		if event.Type == events.ExecutionEventTypeApprovalRequested && jsonObjectHasField(eventContent, "parked") {
+			return fiber.NewError(fiber.StatusForbidden, "parked approvals must use the controller's park_until path")
+		}
 		if jsonObjectHasField(eventContent, "usage") {
 			if err := authorizer.verifyUsageWriter(c.Context(), GetUserInfo(c), writerTask); err != nil {
 				return err

@@ -63,10 +63,12 @@ type taskListQuery struct {
 	active *bool
 	group  string
 	since  time.Time
+
+	failedSince time.Time
 }
 
 func parseTaskListQuery(c fiber.Ctx) (*taskListQuery, error) {
-	query := &taskListQuery{view: taskListViewFull}
+	query := &taskListQuery{view: taskListViewFull, failedSince: time.Now().Add(-attentionDefaultSince)}
 	switch view := strings.TrimSpace(c.Query("view", "")); view {
 	case "", taskListViewFull:
 	case taskListViewSummary, taskListViewCounts:
@@ -147,7 +149,7 @@ func (q *taskListQuery) matches(task *corev1alpha1.Task) bool {
 	if q.active != nil && taskListActive(task, phase) != *q.active {
 		return false
 	}
-	if q.group != "" && taskListGroup(task, phase) != q.group {
+	if q.group != "" && taskListGroup(task, phase, q.failedSince) != q.group {
 		return false
 	}
 	if !q.since.IsZero() && !taskListActiveSince(task, phase, q.since) {
@@ -202,9 +204,10 @@ func taskListActive(task *corev1alpha1.Task, phase corev1alpha1.TaskPhase) bool 
 	return meta.IsStatusConditionTrue(task.Status.Conditions, corev1alpha1.TaskConditionWaitingForCapacity)
 }
 
-func taskListGroup(task *corev1alpha1.Task, phase corev1alpha1.TaskPhase) string {
+func taskListGroup(task *corev1alpha1.Task, phase corev1alpha1.TaskPhase, failedSince time.Time) string {
 	switch {
-	case phase == corev1alpha1.TaskPhaseFailed, taskListAwaitsApproval(task, phase),
+	case phase == corev1alpha1.TaskPhaseFailed && !attentionTaskEndedAt(task).Before(failedSince),
+		taskListAwaitsApproval(task, phase),
 		phase == corev1alpha1.TaskPhaseRunning && strings.HasPrefix(task.Status.Message, attentionPodWaitingPrefix):
 		return taskListGroupNeedsYou
 	case phase.IsTerminal():
@@ -234,14 +237,18 @@ type taskListCursor struct {
 	Created   int64  `json:"t,omitempty"`
 	Namespace string `json:"n"`
 	Name      string `json:"k"`
+
+	FailedSince int64 `json:"f,omitempty"`
 }
 
 func isTaskListCursor(token string) bool {
 	return strings.HasPrefix(token, taskListCursorPrefix)
 }
 
-func encodeTaskListCursor(sortMode, scope string, task *corev1alpha1.Task) string {
-	cursor := taskListCursor{Sort: sortMode, Scope: scope, Namespace: task.Namespace, Name: task.Name}
+func encodeTaskListCursor(sortMode, scope string, failedSince time.Time, task *corev1alpha1.Task) string {
+	cursor := taskListCursor{
+		Sort: sortMode, Scope: scope, Namespace: task.Namespace, Name: task.Name, FailedSince: failedSince.UnixNano(),
+	}
 	if sortMode == taskListSortNewest {
 		cursor.Created = task.CreationTimestamp.Unix()
 	}
@@ -405,6 +412,9 @@ func (h *Handlers) listTasksFromCache(
 			return nil, "", err
 		}
 		cursor = decoded
+		if cursor.FailedSince != 0 {
+			query.failedSince = time.Unix(0, cursor.FailedSince)
+		}
 	}
 	snapshot, err := h.cachedTaskSnapshot(c, opts)
 	if err != nil {
@@ -438,7 +448,7 @@ func (h *Handlers) listTasksFromCache(
 	if err != nil || end < 1 || end > len(matching) {
 		return nil, "", fiber.NewError(fiber.StatusInternalServerError, "failed to list tasks: invalid snapshot position")
 	}
-	return tasks, encodeTaskListCursor(sortMode, opts.Namespace, matching[end-1]), nil
+	return tasks, encodeTaskListCursor(sortMode, opts.Namespace, query.failedSince, matching[end-1]), nil
 }
 
 type taskListCounts struct {
@@ -477,7 +487,7 @@ func (h *Handlers) countTasks(
 	for _, task := range visible {
 		phase := taskListPhase(task)
 		counts.Phases[phase]++
-		counts.Groups[taskListGroup(task, phase)]++
+		counts.Groups[taskListGroup(task, phase, query.failedSince)]++
 		if taskListActive(task, phase) {
 			counts.Active++
 		}

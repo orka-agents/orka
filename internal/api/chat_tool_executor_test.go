@@ -70,6 +70,7 @@ func (e *ToolExecutor) executeTool(ctx context.Context, name string, args map[st
 		EnforceNamespaceIsolation: e.enforceNamespaceIsolation,
 		ResultStore:               e.resultStore,
 		SessionDeleter:            e.sessionManager,
+		CancelTask:                e.cancelTask,
 		GenerateTaskName:          func() string { return e.generateTaskName(ctx) },
 		TaskLabels:                e.taskLabels,
 		CheckTaskLimit: func() *tools.ChatToolError {
@@ -150,6 +151,7 @@ func newTestExecutor(objs ...runtime.Object) *ToolExecutor {
 	sm := controller.NewSessionManager(&fakeSessionStore{})
 	executor := NewToolExecutor(c, sm, testDefaultNamespace, "sess-12345678", "", false, 5, 30*time.Second, &fakeResultStore{})
 	executor.SetExecutionMode(executionmode.HarnessV2)
+	executor.SetTaskCanceller(toolTaskCanceller(c, c, nil, func(context.Context, *corev1alpha1.Task) error { return nil }))
 	return executor
 }
 
@@ -833,13 +835,13 @@ func TestExecute_CreateAgentUsesAgentCreateAuthorizer(t *testing.T) {
 	}
 }
 
-func TestExecute_CancelTaskUsesTaskDeleteAuthorizer(t *testing.T) {
+func TestExecute_CancelTaskUsesTaskCancelAuthorizer(t *testing.T) {
 	t.Parallel()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "blocked-task", Namespace: "default"}}
 	e := newTestExecutor(task)
-	e.SetTaskDeleteAuthorizer(func(context.Context, *corev1alpha1.Task) error {
-		return errors.New("task delete denied")
-	})
+	e.SetTaskCanceller(toolTaskCanceller(e.client, e.client, nil, func(context.Context, *corev1alpha1.Task) error {
+		return errors.New("task cancel denied")
+	}))
 
 	result, err := e.Execute(context.Background(), llm.ToolCall{
 		ID:        "1",
@@ -855,7 +857,29 @@ func TestExecute_CancelTaskUsesTaskDeleteAuthorizer(t *testing.T) {
 
 	var remaining corev1alpha1.Task
 	if err := e.client.Get(context.Background(), apitypes.NamespacedName{Name: "blocked-task", Namespace: "default"}, &remaining); err != nil {
-		t.Fatalf("task should not have been deleted: %v", err)
+		t.Fatalf("task should still exist: %v", err)
+	}
+	if _, requested := remaining.Annotations[labels.AnnotationCancelRequested]; requested {
+		t.Fatalf("denied cancellation was recorded: %v", remaining.Annotations)
+	}
+}
+
+func TestExecute_CancelTaskRefusesWithoutCanceller(t *testing.T) {
+	t.Parallel()
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "unguarded-task", Namespace: "default"}}
+	e := newTestExecutor(task)
+	e.SetTaskCanceller(nil)
+
+	r := e.executeTool(context.Background(), "cancel_task", map[string]any{"name": "unguarded-task"})
+	if r.Success || !strings.Contains(r.Error, "not available") {
+		t.Fatalf("cancel without a canceller = %+v, want refusal", r)
+	}
+	var remaining corev1alpha1.Task
+	if err := e.client.Get(context.Background(), apitypes.NamespacedName{Name: "unguarded-task", Namespace: "default"}, &remaining); err != nil {
+		t.Fatalf("task should still exist: %v", err)
+	}
+	if _, requested := remaining.Annotations[labels.AnnotationCancelRequested]; requested {
+		t.Fatalf("cancellation was recorded without a canceller: %v", remaining.Annotations)
 	}
 }
 
@@ -1412,13 +1436,20 @@ func TestExecuteCancelTask_Success(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(task)
-	r := e.executeTool(context.Background(), "cancel_task", map[string]any{"name": "cancel-me"})
+	r := e.executeTool(context.Background(), "cancel_task", map[string]any{"name": "cancel-me", "reason": "no longer needed"})
 	if !r.Success {
 		t.Fatalf("expected success: %s", r.Error)
 	}
 	data := r.Data.(map[string]any)
-	if !strings.Contains(data["message"].(string), "cancelled") {
-		t.Errorf("message = %v", data["message"])
+	if data["requested"] != true || data["message"] != "cancelled: no longer needed" {
+		t.Fatalf("cancellation = %v, want a recorded request with the reason", data)
+	}
+	var cancelled corev1alpha1.Task
+	if err := e.client.Get(context.Background(), apitypes.NamespacedName{Name: "cancel-me", Namespace: "default"}, &cancelled); err != nil {
+		t.Fatalf("cancel_task must keep the task: %v", err)
+	}
+	if got := cancelled.Annotations[labels.AnnotationCancelRequested]; got != "cancelled: no longer needed" {
+		t.Fatalf("cancel annotation = %q", got)
 	}
 }
 

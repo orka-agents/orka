@@ -100,6 +100,28 @@ Origin is separate from adapter availability: a proven gateway execution retains
 
 ACP does not use those native HTTP routes or create a Job. Its sender uses the signed broker call's active prompt/session guard and the authorized task data access, independently for budget and enqueue. Frozen policy, exact Task identity, prompt authority, and durable gateway origin all remain required. Live preparation occurs outside the SQLite writer, with durable admission and mutation fences inside it. No approval or terminal-lifecycle behavior is added.
 
+### Send only intentional replies
+
+Set `spec.explicitRepliesOnly: true` on a GatewayBinding to keep the Task's
+successful final answer out of the conversation. The default is false.
+The adapter must advertise `interimDelivery` and the Agent must be allowed to
+call `reply_in_conversation`. Explain that tool to the Agent in its instructions.
+Without a tool call, a successful turn ends quietly. Failure notices still go
+through the usual delivery checks.
+
+The binding setting is pinned when Orka accepts the event. On success Orka
+completes the turn and releases the Session without creating a final delivery.
+Session history records completion. The delivery records retain intentional
+posts and their actual delivery state under the normal retention policy.
+An unconfirmed post stays unconfirmed until the adapter acknowledges it.
+Do not send the same text with a new ID. The Task result still exists and
+remains visible to readers with access to that Task.
+
+Upgrade storage and drain old writers before using the setting. Check that all
+controllers understand storage contract 21 and wire revision 15 or later. Back up SQLite
+before upgrading it to schema version 12 or later. Downgrading a controller alone cannot
+undo a database migration.
+
 ## Task and Session access
 
 Gateway-created Tasks remain ordinary Orka Task objects for controller execution, but their CRs contain no external message text; the prompt is loaded from the bounded, task-owned Session transcript. Public Task list/get/log/result/event/trace/fork surfaces require both the ordinary Task permission and gateway-read authorization for the owning Gateway. Destructive Task actions and approval decisions additionally require gateway-operate authorization. The default Helm and Kustomize installs also create a fail-closed `ValidatingAdmissionPolicy` that permits direct Kubernetes create/update/delete of gateway-owned Tasks only from the owning Orka controller or trusted worker ServiceAccounts. Namespace-isolated Helm releases scope the policy by the immutable Gateway namespace encoded in `requestedBy.issuer`, so multiple releases do not deny one another and coordinated workers can create inherited child Tasks. Canonical gateway Sessions are hidden from generic Session, Session-event, transcript-search, and chat-loading surfaces; gateway event/delivery APIs are the supported operator view.
@@ -236,7 +258,9 @@ A binary-only rollback requires the prior release to support the retained SQLite
 
 :::danger[A controller that starts is not a controller that is safe]
 Use a controller release that supports the restored database layout and Kubernetes
-resources. This release provides no SQLite schema conversion in either direction.
+resources. SQLite upgrades are forward-only: Orka cannot convert a database back to an
+older layout. If monitors answer `ask` comments, also follow
+[Restore an earlier SQLite snapshot](upgrading.md#restore-ask-replies).
 :::
 
 ## Cleanup

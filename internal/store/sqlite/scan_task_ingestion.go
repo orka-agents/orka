@@ -160,7 +160,8 @@ func (s *Store) commitScanTaskIngestionWrite(ctx context.Context, commit store.S
 
 func sameScanRunIdentity(a, b store.ScanRun) bool {
 	return a.ID == b.ID && a.Namespace == b.Namespace && a.RepositoryScan == b.RepositoryScan &&
-		a.RepositoryScanUID == b.RepositoryScanUID && a.RepositoryScanGeneration == b.RepositoryScanGeneration
+		a.RepositoryScanUID == b.RepositoryScanUID && a.RepositoryScanGeneration == b.RepositoryScanGeneration &&
+		a.RepositoryScanSpecDigest == b.RepositoryScanSpecDigest
 }
 
 func validateScanIngestionSteps(namespace, repositoryScan string, steps []store.ScanIngestionStep, commit bool) error {
