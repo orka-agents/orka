@@ -733,3 +733,132 @@ func TestParseValidationResultAttackTraceCounterevidenceAndGitHistory(t *testing
 		}
 	}
 }
+
+func TestParseValidationResultStructuredAttackTraceEndpointsAndCounterevidence(t *testing.T) {
+	t.Parallel()
+	expected := AgentResultBinding{
+		RepositoryScan: "orka",
+		ScanID:         "scan_1",
+		PolicyDigest:   "sha256:policy",
+	}
+	finding := &store.Finding{
+		ID:       "finding_1",
+		FilePath: "internal/api/handler.go",
+		Line:     42,
+		Evidence: []store.FindingEvidenceRef{{
+			Kind:      fileLocationKind,
+			Path:      "internal/api/handler.go",
+			StartLine: 30,
+			EndLine:   60,
+		}},
+	}
+	validEnvelope := ValidationResultEnvelope{
+		SchemaVersion:  AgentResultSchemaVersion,
+		Kind:           AgentResultKindValidation,
+		RepositoryScan: expected.RepositoryScan,
+		ScanID:         expected.ScanID,
+		FindingID:      finding.ID,
+		PolicyDigest:   expected.PolicyDigest,
+		Validation: ValidationArtifact{
+			Version:   1,
+			FindingID: finding.ID,
+			Status:    validationStatusValidated,
+			Summary:   "Confirmed unauthenticated handler reaches privileged store write.",
+			AttackTrace: &ValidationAttackTrace{
+				EntryPoint: "POST /api/v1/admin/reset",
+				Hops: []ValidationTraceHop{
+					{Role: "entry", Path: "internal/api/router.go", Line: 18, Symbol: "registerRoutes", Note: "route registered without auth middleware"},
+					{Role: "sink", Path: "internal/api/handler.go", Line: 42, Symbol: "resetState", Note: "writes directly to store"},
+				},
+				Sink: "store.ResetAll",
+			},
+			CounterevidenceChecks: []string{
+				"Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group.",
+			},
+		},
+	}
+	expectation := ValidationResultExpectation{
+		Binding: expected,
+		Finding: finding,
+	}
+	baseJSON := string(mustMarshalSecurityResult(t, validEnvelope))
+
+	structuredTraceJSON := strings.Replace(
+		baseJSON,
+		`"entry_point":"POST /api/v1/admin/reset"`,
+		`"entry_point":{"path":"internal/api/router.go","line":18,"symbol":"registerRoutes","note":"unauthenticated admin endpoint"}`,
+		1,
+	)
+	structuredTraceJSON = strings.Replace(
+		structuredTraceJSON,
+		`"sink":"store.ResetAll"`,
+		`"sink":{"path":"internal/api/handler.go","line":42,"symbol":"resetState","note":"writes directly to store"}`,
+		1,
+	)
+	structuredTraceJSON = strings.Replace(
+		structuredTraceJSON,
+		`"counterevidence_checked":["Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group."]`,
+		`"counterevidence_checked":[{"path":"internal/api/router.go","line":10,"symbol":"middleware","note":"route is outside auth group"}]`,
+		1,
+	)
+	structuredGot, err := ParseValidationResult([]byte(structuredTraceJSON), expectation)
+	if err != nil {
+		t.Fatalf("ParseValidationResult(structured trace endpoints & counterevidence) error = %v", err)
+	}
+	if structuredGot.AttackTrace == nil ||
+		!strings.Contains(structuredGot.AttackTrace.EntryPoint, "internal/api/router.go:18") ||
+		!strings.Contains(structuredGot.AttackTrace.Sink, "internal/api/handler.go:42") {
+		t.Fatalf("structured AttackTrace = %#v, want formatted entry_point and sink", structuredGot.AttackTrace)
+	}
+	if len(structuredGot.CounterevidenceChecks) != 1 || !strings.Contains(structuredGot.CounterevidenceChecks[0], "internal/api/router.go:10") {
+		t.Fatalf("structured CounterevidenceChecks = %#v, want formatted trace hop string", structuredGot.CounterevidenceChecks)
+	}
+
+	zeroLineEndpointJSON := strings.Replace(
+		baseJSON,
+		`"entry_point":"POST /api/v1/admin/reset"`,
+		`"entry_point":{"path":"internal/api/router.go","line":0,"symbol":"registerRoutes"}`,
+		1,
+	)
+	if _, err := ParseValidationResult([]byte(zeroLineEndpointJSON), expectation); err != nil {
+		t.Fatalf("ParseValidationResult(zero line endpoint) error = %v, want nil", err)
+	}
+
+	invalidCases := []struct {
+		name    string
+		old     string
+		replace string
+		wantErr string
+	}{
+		{
+			name:    "bad endpoint object",
+			old:     `"entry_point":"POST /api/v1/admin/reset"`,
+			replace: `"entry_point":{"unexpected":"value"}`,
+			wantErr: "validation.attack_trace.entry_point",
+		},
+		{
+			name:    "negative line endpoint",
+			old:     `"entry_point":"POST /api/v1/admin/reset"`,
+			replace: `"entry_point":{"path":"internal/api/router.go","line":-1}`,
+			wantErr: "validation.attack_trace.entry_point.line must be non-negative",
+		},
+		{
+			name:    "unsafe sink path",
+			old:     `"sink":"store.ResetAll"`,
+			replace: `"sink":{"path":"../secrets.go","line":5}`,
+			wantErr: "validation.attack_trace.sink.path must be a safe repo-relative path",
+		},
+		{
+			name:    "negative line counterevidence",
+			old:     `"counterevidence_checked":["Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group."]`,
+			replace: `"counterevidence_checked":[{"path":"internal/api/router.go","line":-1,"note":"invalid line"}]`,
+			wantErr: "validation.counterevidence_checked.line must be non-negative",
+		},
+	}
+	for _, tc := range invalidCases {
+		raw := strings.Replace(baseJSON, tc.old, tc.replace, 1)
+		if _, err := ParseValidationResult([]byte(raw), expectation); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("ParseValidationResult(%s) error = %v, want %q", tc.name, err, tc.wantErr)
+		}
+	}
+}
