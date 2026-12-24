@@ -192,6 +192,8 @@ func receiptFieldAddedLater(record reflect.Type, name string) bool {
 		return name == "RoomLinkDigest" || name == "ExplicitRepliesOnly"
 	case reflect.TypeFor[store.GitHubMutationRecord]():
 		return name == "ProvenanceJSON"
+	case reflect.TypeFor[store.ScanRun]():
+		return name == "RepositoryScanSpecDigest"
 	default:
 		return false
 	}

@@ -201,7 +201,7 @@ keeps its validation, triage decision, and patch. Two findings whose `sink` evid
 different code are never merged this way, even when they cite the same shared code first, such
 as a request dispatcher or auth middleware. Sinks are the same code when they are in the same
 file, their lines overlap or are at most 5 lines apart, and their symbols do not name different
-functions. See [ADR 0072](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0072-security-finding-sink-identity.md).
+functions. See [ADR 0072](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0072-security-finding-sink-identity.md).
 
 Review slices run as concurrent Tasks, up to the smaller of the controller's ACP dispatch
 limit (`controller.acpRuntime.dispatch.maxConcurrentTasks`) and the RuntimePool's

@@ -22,7 +22,7 @@ do not cover it. If a room gets both notices and chat, the chat adapter must ign
 messages posted by apps, including its own. Otherwise a notice can start a turn.
 
 **Do not connect a Teammate to a room.** Its inbox belongs to one person, and
-[ADR 0091](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0091-teammates.md) keeps it away from Gateways. Create a separate Agent
+[ADR 0091](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0091-teammates.md) keeps it away from Gateways. Create a separate Agent
 for the room, without the `orka.ai/teammate-only` annotation. Do not copy Teammate
 messages into the room's prompts, and do not bridge the two with a script.
 
@@ -310,7 +310,7 @@ A platform can accept a message and then drop the connection before confirming i
 adapter cannot tell whether the room saw the reply, so it must not send again.
 
 The controller can call the adapter more than once with the same delivery ID
-([ADR 0012](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0012-gateway-inbox-outbox-semantics.md)). The adapter turns that into at
+([ADR 0012](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0012-gateway-inbox-outbox-semantics.md)). The adapter turns that into at
 most one send:
 
 1. Check the pinned audience.

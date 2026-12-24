@@ -32,7 +32,9 @@ type WorkspaceCredentialReference struct {
 	Name string `json:"name"`
 
 	// Key is the Secret data key containing one bearer token or one complete
-	// Authorization header. It defaults to "token" when omitted.
+	// Authorization header. It defaults to "token" when omitted. A Secret without
+	// a "token" key may hold the token under "password" or "GITHUB_TOKEN" instead;
+	// commit signing keys always use the named key.
 	// +optional
 	// +kubebuilder:default=token
 	// +kubebuilder:validation:MinLength=1

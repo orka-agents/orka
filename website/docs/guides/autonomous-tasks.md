@@ -16,7 +16,7 @@ coordinator, planner, reviewer, and Task with complete setup instructions.
 
 ## Overview
 
-When a task's agent has `coordination.autonomous: true`, the controller runs a loop:
+When a task's agent has both `coordination.enabled: true` and `coordination.autonomous: true`, the controller runs a loop:
 
 1. Creates a Job for the coordinator agent
 2. The agent reads the current plan, delegates sub-tasks, and updates the plan

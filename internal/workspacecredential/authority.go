@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"regexp"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -14,6 +16,7 @@ import (
 const (
 	AuthorityAnnotation = "orka.ai/credential-authority"
 	AuthorityBindingKey = "orka-credential-binding"
+	DefaultKey          = "token"
 	SchemeV1            = "v1"
 	FingerprintKeyInfo  = "orka.ai/workspace-credential-fingerprint-key/v1"
 
@@ -28,6 +31,8 @@ const (
 )
 
 var (
+	tokenKeyAliases = []string{"password", "GITHUB_TOKEN"}
+
 	authorityPattern   = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	fingerprintPattern = regexp.MustCompile(`^hmac-sha256:[a-f0-9]{64}$`)
 	bindingPattern     = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -50,6 +55,35 @@ func IsTerminalCode(code string) bool {
 	default:
 		return false
 	}
+}
+
+func SelectKey(data map[string][]byte, referenceKey string, tokenRole bool) string {
+	key := effectiveKey(referenceKey)
+	if !tokenRole || key != DefaultKey || len(bytes.TrimSpace(data[key])) > 0 {
+		return key
+	}
+	for _, alias := range tokenKeyAliases {
+		if len(bytes.TrimSpace(data[alias])) > 0 {
+			return alias
+		}
+	}
+	return key
+}
+
+func KeyMatchesReference(frozenKey, referenceKey string, tokenRole bool) bool {
+	key := effectiveKey(referenceKey)
+	return frozenKey == key || (tokenRole && key == DefaultKey && slices.Contains(tokenKeyAliases, frozenKey))
+}
+
+func UsesDefaultKey(referenceKey string) bool {
+	return effectiveKey(referenceKey) == DefaultKey
+}
+
+func effectiveKey(referenceKey string) string {
+	if key := strings.TrimSpace(referenceKey); key != "" {
+		return key
+	}
+	return DefaultKey
 }
 
 func ValidAuthority(value string) bool {

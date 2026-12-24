@@ -6,7 +6,7 @@ description: "Building, running, and regenerating Orka locally."
 # Development
 
 Pages that cite an ADR by number mean the
-[decision records at commit e68231c](https://github.com/orka-agents/orka/tree/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr),
+[decision records at commit 9de3aaa](https://github.com/orka-agents/orka/tree/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr),
 which are no longer kept on `main`.
 
 ## Prerequisites
@@ -372,7 +372,7 @@ If the UI isn't built, the `ensure-ui-embed` Makefile target creates a stub `int
 
 `pkg/storage` is a nested Go module that the root module requires through a `replace` directive. Root `./...` patterns skip it, so run its tests with `go -C pkg/storage test ./...`; `make fmt`, `make vet`, `make test` and `make lint` already do. A Dockerfile that runs `go mod download` must copy `pkg/storage/go.mod` and `pkg/storage/go.sum` first.
 
-`make generate` also runs `make generate-storage`, which installs pinned buf and protoc plugins into `bin/storage-proto` on first use and regenerates the storage wire code from `pkg/storage/proto`. It needs no `protoc` install. `make verify-storage-generated` checks the committed code without changing the tree. See [storage contracts](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/development/storage-contracts.md#wire-protocol).
+`make generate` also runs `make generate-storage`, which installs pinned buf and protoc plugins into `bin/storage-proto` on first use and regenerates the storage wire code from `pkg/storage/proto`. It needs no `protoc` install. `make verify-storage-generated` checks the committed code without changing the tree. See [storage contracts](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/development/storage-contracts.md#wire-protocol).
 
 ### CLI version injection
 

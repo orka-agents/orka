@@ -31,7 +31,8 @@ func requireWorkflowTime(t *testing.T, want, got time.Time) {
 
 func workflowScanRun(id, phase string) *storagev1.ScanRun {
 	return &storagev1.ScanRun{ID: id, Namespace: workflowNamespace, RepositoryScan: workflowScan, TaskName: "scan-" + id,
-		Mode: "full", Phase: phase, StartedAt: workflowBase, RepositoryScanUID: "scan-uid", RepositoryScanGeneration: 1}
+		Mode: "full", Phase: phase, StartedAt: workflowBase, RepositoryScanUID: "scan-uid", RepositoryScanGeneration: 1,
+		RepositoryScanSpecDigest: "sha256:scan-spec"}
 }
 
 func workflowFinding(fingerprint, severity string) *storagev1.Finding {
@@ -75,7 +76,9 @@ func runSecurity(t *testing.T, newProvider StateFactory) {
 		require.ErrorIs(t, err, storagev1.ErrNotFound)
 
 		run.Phase, run.SliceCount = "running", 3
-		require.NoError(t, p.UpdateScanRun(ctx, run))
+		update := *run
+		update.RepositoryScanSpecDigest = "sha256:edited"
+		require.NoError(t, p.UpdateScanRun(ctx, &update))
 		stale := *run
 		stale.RepositoryScanUID = "replaced-scan-uid"
 		require.ErrorIs(t, p.UpdateScanRun(ctx, &stale), storagev1.ErrConflict)
@@ -84,6 +87,7 @@ func runSecurity(t *testing.T, newProvider StateFactory) {
 		require.NoError(t, err)
 		require.Len(t, active, 1)
 		require.Equal(t, 3, active[0].SliceCount)
+		require.Equal(t, "sha256:scan-spec", active[0].RepositoryScanSpecDigest, "an update cannot change what a run was admitted to scan")
 
 		require.NoError(t, p.RequestScanRunCancellation(ctx, run, "operator cancelled"))
 		require.Equal(t, int64(1), run.CancellationVersion)
@@ -295,6 +299,44 @@ func runSecurity(t *testing.T, newProvider StateFactory) {
 		got, err = p.GetFinding(ctx, workflowNamespace, "fp-pr")
 		require.NoError(t, err)
 		require.Equal(t, "open", got.State, "a current observation reopens a remediated finding")
+	})
+
+	t.Run("a patch projects only onto the finding that still names it", func(t *testing.T) {
+		p, ctx := newProvider(t), t.Context()
+		require.NoError(t, p.UpsertFinding(ctx, workflowFinding("fp-patch", "high")))
+		pr := 9
+		for _, step := range []struct {
+			name            string
+			projection      storagev1.FindingPatchProjection
+			applied         bool
+			state, proposal string
+			afterwards      string
+		}{
+			{"another occurrence", storagev1.FindingPatchProjection{ScanRunID: "run-0", PatchProposalID: "patch-1", State: "patch_pending"}, false, "open", "", ""},
+			{"an unclaimed finding", storagev1.FindingPatchProjection{ScanRunID: "run-1", PatchProposalID: "patch-1", State: "patch_pending"}, true, "patch_pending", "patch-1", ""},
+			{"another proposal", storagev1.FindingPatchProjection{ScanRunID: "run-1", PatchProposalID: "patch-2", State: "open"}, false, "patch_pending", "patch-1", ""},
+			{"a failed patch", storagev1.FindingPatchProjection{PatchProposalID: "patch-1", State: "open"}, true, "open", "patch-1", ""},
+			{"an opened pull request", storagev1.FindingPatchProjection{PatchProposalID: "patch-1", State: "pr_open", PRNumber: &pr, PRURL: "https://example.com/pull/9"}, true, "pr_open", "patch-1", "dismissed"},
+			{"a dismissed finding", storagev1.FindingPatchProjection{PatchProposalID: "patch-1", State: "patch_ready"}, true, "dismissed", "patch-1", ""},
+		} {
+			applied, err := p.ProjectFindingPatchIfCurrent(ctx, workflowNamespace, "fp-patch", step.projection)
+			require.NoError(t, err, step.name)
+			require.Equal(t, step.applied, applied, step.name)
+			got := requireWorkflowFinding(t, p, "fp-patch")
+			require.Equal(t, step.state, got.State, step.name)
+			require.Equal(t, step.proposal, got.PatchProposalID, step.name)
+			require.Equal(t, "high", got.Severity, step.name)
+			if step.afterwards != "" {
+				require.NoError(t, p.UpdateFindingState(ctx, workflowNamespace, "fp-patch", step.afterwards))
+			}
+		}
+		got := requireWorkflowFinding(t, p, "fp-patch")
+		require.Equal(t, &pr, got.PRNumber, "a projection without a pull request keeps the stored one")
+		require.Equal(t, "https://example.com/pull/9", got.PRURL)
+		for _, invalid := range []storagev1.FindingPatchProjection{{State: "open"}, {PatchProposalID: "patch-1", State: "dismissed"}} {
+			_, err := p.ProjectFindingPatchIfCurrent(ctx, workflowNamespace, "fp-patch", invalid)
+			require.ErrorIs(t, err, storagev1.ErrValidation)
+		}
 	})
 
 	t.Run("findings filter by scan run", func(t *testing.T) {

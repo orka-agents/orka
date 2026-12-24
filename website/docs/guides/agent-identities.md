@@ -21,7 +21,7 @@ There are two ways to use it:
   person may do.
 
 This guide sets up both end to end. The design is
-[ADR 0039](https://github.com/orka-agents/orka/blob/e68231cc977e28247f250cfc1585cb4acb6e888a/docs/adr/0039-agent-identities.md).
+[ADR 0039](https://github.com/orka-agents/orka/blob/9de3aaa7dbc2bc442f1a648ebd111cb5b9b49677/docs/adr/0039-agent-identities.md).
 
 :::note Delegated mode is read-only today
 

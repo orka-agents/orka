@@ -519,8 +519,23 @@ func runtimePoolWorkspaceSuspendableAnnotationPresent(workspace *workspacev1alph
 		workspace.Annotations[acpWorkspaceDetachActionAnnotation] == string(workspacev1alpha1.WorkspaceOnDetachSuspend)
 }
 
+func workspaceDurableDataAbsent(workspace *workspacev1alpha1.ExecutionWorkspace) bool {
+	if workspace == nil || workspace.Status.Disposition == nil {
+		return false
+	}
+	disposition := workspace.Status.Disposition
+	for _, state := range []workspacev1alpha1.ExecutionWorkspaceDispositionState{
+		disposition.WorkspaceData, disposition.PersistentVolumes, disposition.Checkpoints,
+	} {
+		if state != workspacev1alpha1.DispositionDeleted && state != workspacev1alpha1.DispositionNotApplicable {
+			return false
+		}
+	}
+	return true
+}
+
 func runtimePoolWorkspaceMayContainDurableData(workspace *workspacev1alpha1.ExecutionWorkspace) bool {
-	if workspace == nil || workspace.Annotations[acpWorkspaceDurableDataAbsentAnnotation] == booleanTrueValue {
+	if workspace == nil || workspaceDurableDataAbsent(workspace) {
 		return false
 	}
 	if _, present := workspace.Annotations[acpWorkspaceDurableAnnotation]; present {
@@ -1304,7 +1319,7 @@ func workspaceConsumesSuspendedQuota(workspace *workspacev1alpha1.ExecutionWorks
 	if workspace == nil {
 		return false
 	}
-	durableDataAbsent := workspace.Annotations[acpWorkspaceDurableDataAbsentAnnotation] == booleanTrueValue
+	durableDataAbsent := workspaceDurableDataAbsent(workspace)
 	mayContainDurableData := runtimePoolWorkspaceMayContainDurableData(workspace)
 	if workspace.Status.State == workspacev1alpha1.ExecutionWorkspaceStateFailed &&
 		!mayContainDurableData {
