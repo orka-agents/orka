@@ -431,15 +431,34 @@ func (b *ahpBackend) authorizeTerminalAction(principal ahphost.Principal, channe
 	}
 }
 
-func (b *ahpBackend) ReleaseClientAction(_ context.Context, principal ahphost.Principal, channel string, action ahptypes.StateAction) {
-	input, ok := action.Value.(*ahptypes.TerminalInputAction)
-	if !ok {
+func (b *ahpBackend) ReleaseClientAction(ctx context.Context, principal ahphost.Principal, channel string, action ahptypes.StateAction) {
+	switch a := action.Value.(type) {
+	case *ahptypes.ChatTurnStartedAction:
+		if record, err := b.sessionForChannel(ctx, principal.UserKey, channel); err == nil {
+			b.releaseTurn(principal.UserKey, record.Session)
+		}
+	case *ahptypes.TerminalInputAction:
+		if term := b.terminal(principal.UserKey, channel); term != nil {
+			term.pending.Add(-1)
+			term.pendingBytes.Add(-int64(len(a.Data)))
+		}
+	}
+}
+
+func (b *ahpBackend) abandonTerminalAction(ctx context.Context, principal ahphost.Principal, channel string, action ahptypes.StateAction, emit ahphost.Emitter) {
+	if _, ok := action.Value.(*ahptypes.TerminalTitleChangedAction); !ok {
 		return
 	}
-	if term := b.terminal(principal.UserKey, channel); term != nil {
-		term.pending.Add(-1)
-		term.pendingBytes.Add(-int64(len(input.Data)))
+	term := b.terminal(principal.UserKey, channel)
+	if term == nil {
+		return
 	}
+	b.mu.Lock()
+	title := term.title
+	b.mu.Unlock()
+	_ = emit.Emit(ctx, channel, ahptypes.StateAction{Value: &ahptypes.TerminalTitleChangedAction{
+		Type: ahptypes.ActionTypeTerminalTitleChanged, Title: title,
+	}})
 }
 
 func (b *ahpBackend) handleTerminalAction(principal ahphost.Principal, channel string, action ahptypes.StateAction) {
