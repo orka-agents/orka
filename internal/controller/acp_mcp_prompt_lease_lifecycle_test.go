@@ -87,6 +87,7 @@ func startFiberMCPApproval(t *testing.T, f *mcpApprovalFixture) <-chan *httptest
 	incoming := httptest.NewRequest(http.MethodPost, harnessv2.MCPBrokerCallPath, bytes.NewReader(body))
 	incoming.Header.Set("Content-Type", "application/json")
 	incoming.Header.Set("Authorization", "Bearer "+strings.Repeat("b", 32))
+	f.request.SetPoolHeaders(incoming.Header)
 	incoming.Header.Set(harnessv2.OperationCapabilityHeader, token)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {

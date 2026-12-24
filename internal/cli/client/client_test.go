@@ -871,17 +871,39 @@ func TestGetChatConfig(t *testing.T) {
 
 func TestStreamTaskLogs(t *testing.T) {
 	tests := []struct {
-		name    string
-		status  int
-		body    string
-		wantOut string
-		wantErr bool
+		name        string
+		status      int
+		contentType string
+		body        string
+		wantOut     string
+		wantErr     bool
 	}{
 		{
 			name:    "success",
 			status:  http.StatusOK,
 			body:    "data: line1\ndata: line2\n",
 			wantOut: "line1\nline2\n",
+		},
+		{
+			name:        "finished task",
+			status:      http.StatusOK,
+			contentType: "application/json; charset=utf-8",
+			body:        `{"logs":"line1\nline2"}`,
+			wantOut:     "line1\nline2\n",
+		},
+		{
+			name:        "finished task without logs",
+			status:      http.StatusOK,
+			contentType: "application/json",
+			body:        `{"message":"no logs available"}`,
+			wantOut:     "no logs available\n",
+		},
+		{
+			name:        "malformed finished task",
+			status:      http.StatusOK,
+			contentType: "application/json",
+			body:        `{"logs":`,
+			wantErr:     true,
 		},
 		{
 			name:    "server error",
@@ -893,6 +915,9 @@ func TestStreamTaskLogs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.contentType != "" {
+					w.Header().Set("Content-Type", tt.contentType)
+				}
 				w.WriteHeader(tt.status)
 				w.Write([]byte(tt.body)) //nolint:errcheck
 			}))

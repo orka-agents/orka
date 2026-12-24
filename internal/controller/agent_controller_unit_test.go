@@ -1093,7 +1093,7 @@ func TestCountActiveTasks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := setupAgentReconciler(tt.objs...)
-			got, err := r.countActiveTasks(context.Background(), agent)
+			got, err := r.countActiveTasks(context.Background(), r.Client, agent)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1287,7 +1287,10 @@ func TestCheckTTLExpiry(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := setupAgentReconciler(tt.agent)
-			_, deleted := r.checkTTLExpiry(context.Background(), tt.agent, tt.activeTasks)
+			deleted, err := r.checkTTLExpiry(context.Background(), tt.agent, tt.activeTasks)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
 			if deleted != tt.wantDeleted {
 				t.Errorf("deleted = %v, want %v", deleted, tt.wantDeleted)
 			}

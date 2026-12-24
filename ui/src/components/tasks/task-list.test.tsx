@@ -259,7 +259,7 @@ describe('TaskList paging and access', () => {
 
   it('loads one full page of every task, newest first, without group previews', async () => {
     const requests: TaskListRequestLog = []
-    server.use(serveTasks([...numbered(1500, 'Succeeded'), ...numbered(40, 'Running', 'run'), ...numbered(30, 'Failed', 'bad')], requests))
+    server.use(serveTasks([...numbered(1500, 'Succeeded'), ...numbered(40, 'Running', 'run'), ...numbered(30, 'Failed', 'bad').map((task) => ({ ...task, status: { ...task.status, completionTime: new Date().toISOString() } }))], requests))
     render(<TaskList />)
     await screen.findByText('task-1499')
     expect(screen.getByRole('radio', { name: 'All 1,570' })).toBeInTheDocument()
@@ -383,7 +383,7 @@ describe('TaskList paging and access', () => {
 
   describe('status filter', () => {
     const items = [
-      { metadata: { name: 'broke', namespace: 'default', uid: '1', creationTimestamp: '2026-03-01T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Failed', message: 'Container exited with code 1' } },
+      { metadata: { name: 'broke', namespace: 'default', uid: '1', creationTimestamp: '2026-03-01T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Failed', message: 'Container exited with code 1', completionTime: new Date().toISOString() } },
       { metadata: { name: 'busy', namespace: 'default', uid: '2', creationTimestamp: '2026-03-02T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Running', message: 'working hard' } },
       { metadata: { name: 'done', namespace: 'default', uid: '3', creationTimestamp: '2026-03-03T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Succeeded', message: 'all good' } },
     ]
@@ -541,6 +541,28 @@ describe('TaskList paging and access', () => {
       expect(dataRows().map((row) => row.querySelector('a')?.textContent)).toEqual(['busy'])
       await user.type(screen.getByLabelText('Filter tasks'), 'zzz')
       expect(await screen.findByText('No tasks match "zzz".')).toBeInTheDocument()
+    })
+
+    it('keeps the reason and Run again on an old failure under Finished and All', async () => {
+      const user = userEvent.setup()
+      const old = {
+        ...items[0],
+        spec: { type: 'container', image: 'busybox' },
+        status: { ...items[0].status, completionTime: new Date(Date.now() - 25 * 3_600_000).toISOString() },
+      }
+      const requests: TaskListRequestLog = []
+      server.use(serveTasks([old] as Task[], requests))
+      render(<TaskList />)
+      await screen.findByText('broke')
+      expect(screen.getByRole('radio', { name: 'Needs you 0' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Run again broke' })).toBeInTheDocument()
+      expect(screen.getByText('Container exited with code 1')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('radio', { name: 'Finished 1' }))
+      expect(await screen.findByRole('button', { name: 'Run again broke' })).toBeInTheDocument()
+      expect(screen.getByText('Container exited with code 1')).toBeInTheDocument()
+      expect(screen.getByText('Failed')).toBeInTheDocument()
+      expect(requests.filter((params) => params.get('group') === 'finished').map((params) => params.get('view'))).toEqual(['full'])
     })
 
     it('says so when a chosen group is empty', async () => {

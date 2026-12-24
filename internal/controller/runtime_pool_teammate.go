@@ -160,8 +160,12 @@ func teammateRuntimePoolImageSuperseded(pool *corev1alpha1.RuntimePool, images A
 	return err == nil && approved != strings.TrimSpace(pool.Spec.Runtime.Image)
 }
 
+func runtimePoolDeniesHostedTools(pool *corev1alpha1.RuntimePool) bool {
+	return runtimePoolDedicatedToTeammate(pool) || runtimePoolDedicatedToRoom(pool)
+}
+
 func runtimePoolHostedToolsDeniedDigest(pool *corev1alpha1.RuntimePool) string {
-	if !runtimePoolDedicatedToTeammate(pool) {
+	if !runtimePoolDeniesHostedTools(pool) {
 		return ""
 	}
 	return pool.Spec.Runtime.Profile.Digest
@@ -175,12 +179,12 @@ func runtimePoolHostedToolsEnvironment(pool *corev1alpha1.RuntimePool) []corev1.
 	return []corev1.EnvVar{{Name: runtimePoolHostedToolsDeniedDigestEnv, Value: digest}}
 }
 
-func requireTeammateRuntimePoolCapabilities(pool *corev1alpha1.RuntimePool, capabilities harnessv2.CapabilitiesResponse) error {
-	if !runtimePoolDedicatedToTeammate(pool) {
+func requireRuntimePoolHostedToolsDenied(pool *corev1alpha1.RuntimePool, capabilities harnessv2.CapabilitiesResponse) error {
+	if !runtimePoolDeniesHostedTools(pool) {
 		return nil
 	}
 	if err := capabilities.RequireNoProviderHostedTools(harnessv2.ProfileDigest(pool.Spec.Runtime.Profile.Digest)); err != nil {
-		return fmt.Errorf("dedicated Teammate runtime did not prove that provider-hosted tools are denied: %w", err)
+		return fmt.Errorf("dedicated runtime did not prove that provider-hosted tools are denied: %w", err)
 	}
 	return nil
 }

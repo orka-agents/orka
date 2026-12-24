@@ -92,7 +92,7 @@ func TestAzureDeploymentChatFallbackRouting(t *testing.T) {
 			agent := makeAgent("fallback-agent", nil, &corev1alpha1.ModelConfig{Fallbacks: []corev1alpha1.ModelFallback{{ProviderRef: crd.Name, Model: "fallback-logical"}}})
 			kube := fake.NewClientBuilder().WithScheme(newScheme()).WithObjects(crd, agent, makeSecret("fixture", "default", "api-key", "placeholder")).Build()
 			ch := newTestChatHandler(t, kube, newTestSessionStore(t), newTestResultStore(t), DefaultChatConfig())
-			provider, err := ch.wrapWithRetryAndFallback(t.Context(), nil, &chatMockProvider{name: "unavailable", err: &llm.ProviderError{StatusCode: 401, Message: "unavailable"}}, ChatRequest{AgentRef: agent.Name}, "default")
+			provider, err := ch.wrapWithRetryAndFallback(t.Context(), nil, &chatMockProvider{name: "unavailable", err: &llm.ProviderError{StatusCode: 401, Message: "unavailable"}}, ProviderResolutionInfo{Name: "primary", Namespace: "default"}, ChatRequest{AgentRef: agent.Name}, "default")
 			require.NoError(t, err)
 			req := &llm.CompletionRequest{Model: "primary-logical", Messages: []llm.Message{{Role: "user", Content: "hello"}}}
 			_, err = provider.Complete(t.Context(), req)

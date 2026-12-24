@@ -125,19 +125,11 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 	if !externalProviderServesBinding(provider, w) {
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "workspace provider is not usable")
 	}
-	cfg, err := r.runtimePoolConfig(pool)
-	if err != nil && acpRuntimePoolImageRequiresHistoricalRecovery(pool, r.AllowedImages) {
-		if historicalConfig, historicalErr := r.runtimePoolConfigForDrain(pool); historicalErr == nil {
-			authorized, authorizationErr := r.historicalRuntimePoolImageAuthorized(ctx, pool, historicalConfig)
-			if authorizationErr != nil {
-				return ctrl.Result{}, authorizationErr
-			}
-			if authorized {
-				cfg, err = historicalConfig, nil
-			}
-		}
-	}
+	cfg, admitted, err := r.externalPoolRuntimeConfig(ctx, pool)
 	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !admitted {
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "runtime configuration is not admitted")
 	}
 	if len(cfg.profile.Toolboxes) > 0 {
@@ -147,44 +139,8 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "execution-workspace RuntimePools cannot mount skills")
 	}
 	if w.Spec.Workload != nil && (w.Status.Allocation == nil || w.Status.Allocation.State != workspacev1alpha1.AllocationStopped) {
-		if err := workspaceprovider.ValidateWorkspaceWorkload(w); err != nil || w.Spec.Workload.Runtime == nil {
-			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "persisted workload failed its immutable binding")
-		}
-		frozenPool, frozen, err := runtimePoolPodTemplateValidationTarget(pool, w.Spec.Workload.Runtime.Template)
-		if err != nil {
-			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "persisted runtime fence is invalid")
-		}
-		retireMessage := "retiring the old runtime fence before credential rotation"
-		retire := frozen.controllerEpoch != cfg.controllerEpoch || frozen.providerProxy.tokenGeneration != cfg.providerProxy.tokenGeneration || frozenPool.Generation != pool.Generation || frozenPool.Spec.Runtime.Profile.Digest != pool.Spec.Runtime.Profile.Digest
-		if !retire && r.ClusterDNS && !slices.Contains(w.Spec.Workload.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) &&
-			!runtimePoolUsesClusterDNS(w.Spec.Workload.Runtime.Template.Spec) {
-			retire, retireMessage = true, "retiring the runtime whose name resolution settings changed"
-		}
-		if !retire && !r.ClusterDNS && !slices.Contains(w.Spec.Workload.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) {
-			aliases, err := r.runtimePoolHostAliases(ctx, cfg)
-			if err != nil && !runtimePoolServiceAddressUnavailable(err) {
-				return ctrl.Result{}, err
-			}
-			switch {
-			case err != nil && runtimePoolUsesClusterDNS(w.Spec.Workload.Runtime.Template.Spec):
-				retire, retireMessage = true, "retiring the runtime whose name resolution settings changed"
-			case err != nil:
-				return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "runtime Service addresses are unavailable: "+err.Error())
-			case !runtimePoolDNSIsolated(w.Spec.Workload.Runtime.Template.Spec, aliases):
-				retire, retireMessage = true, "retiring the runtime whose controller or provider proxy Service addresses changed"
-			}
-		}
-		if retire {
-			before := pool.DeepCopy()
-			if pool.Annotations == nil {
-				pool.Annotations = map[string]string{}
-			}
-			pool.Annotations[externalRuntimeRetirementRequestedAnnotation] = booleanTrueValue
-			if err := r.Patch(ctx, pool, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
-				return ctrl.Result{}, err
-			}
-			r.externalTimings.observeRetirement(pool.UID, w.Spec.Workload.Sequence, true, r.now())
-			return r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDraining, retireMessage)
+		if result, retiring, err := r.retireStaleExternalPoolWorkload(ctx, pool, w, cfg); err != nil || retiring {
+			return result, err
 		}
 	}
 	if err := r.ensureRuntimePoolNamespace(ctx, cfg); err != nil {
@@ -204,33 +160,7 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 		}
 	}
 	if w.Spec.Workload == nil || (w.Status.Allocation != nil && w.Status.Allocation.State == workspacev1alpha1.AllocationStopped) {
-		if externalPublishedSuccessorAwaitsProvider(w) {
-			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleStarting,
-				"public workload request published; waiting for provider materialization")
-		}
-		if w.Spec.Workload != nil {
-			a := w.Status.Allocation
-			if err := workspaceprovider.ValidateWorkspaceWorkload(w); err != nil || a.Key != w.Spec.Workload.Key || a.Sequence != w.Spec.Workload.Sequence || a.Identity.RequestRevision != w.Spec.Workload.Revision || !a.Identity.Valid() || a.Startup != nil || w.Status.ObservedGeneration != w.Generation {
-				return r.externalPoolRequestProgress(ctx, pool, w.Spec.Workload, corev1alpha1.RuntimePoolLifecycleDegraded, "stopped allocation does not prove the current runtime terminated")
-			}
-			if terminated, err := r.externalObservedInstanceTerminated(ctx, pool, w); err != nil || !terminated {
-				return r.externalPoolRequestProgress(ctx, pool, w.Spec.Workload, corev1alpha1.RuntimePoolLifecycleStopping, "waiting for independent observation of the retired Pod's absence")
-			}
-			r.noteExternalRuntimeStopProven(pool, w)
-		}
-		if externalEvictionSettlementPending(pool, w) {
-			return r.externalPoolStopped(ctx, pool, w)
-		}
-		if w.Spec.Workload != nil {
-			rotating, err := r.rotateConsumedWorkspaceRuntimePoolAuthSecret(ctx, pool, cfg, auth)
-			if err != nil {
-				return ctrl.Result{}, err
-			}
-			if rotating {
-				return r.externalPoolRequestProgress(ctx, pool, w.Spec.Workload, corev1alpha1.RuntimePoolLifecycleStarting, "rotating private credentials before cold boot")
-			}
-		}
-		return r.publishExternalWorkspaceWorkload(ctx, pool, cfg, w, auth, providerSecret, pendingResume)
+		return r.startExternalPoolWorkload(ctx, pool, w, cfg, auth, providerSecret, pendingResume)
 	}
 	if err := workspaceprovider.ValidateWorkspaceWorkload(w); err != nil {
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "persisted workload failed its immutable binding")
@@ -248,13 +178,7 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 	if err := workspacev1alpha1.ValidateStartup(*request, allocationOrEmpty(w)); err != nil ||
 		w.Status.ObservedGeneration != w.Generation || !workspaceCurrentlyAdmittedByCore(w) {
 		if err == nil && attachmentOnlyLag {
-			if _, attestErr := r.attestExternalWorkspaceStartup(ctx, request, w.Status.Allocation.Startup); attestErr != nil {
-				if eviction := (*externalWorkerEvictionError)(nil); errors.As(attestErr, &eviction) {
-					return r.beginExternalRuntimeEviction(ctx, pool, w, externalEvictionSourceWorker, eviction.signaledAt, eviction.deadline)
-				}
-				return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "external workload failed independent materialization verification")
-			}
-			return ctrl.Result{RequeueAfter: time.Second}, nil
+			return r.serveExternalPoolDuringAttachmentLag(ctx, pool, w, request)
 		}
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleStarting, "waiting for current exact-instance startup evidence")
 	}
@@ -298,18 +222,7 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 	r.deriveExternalRuntimeTelemetryReady(pool, &status, request)
 	result, err := r.reconcileRuntimePoolServingWithPostProbeFence(ctx, pool, cfg, []corev1.Pod{*pod}, []corev1.Pod{*pod}, auth, status,
 		func(ctx context.Context, _ *corev1alpha1.RuntimePoolActiveInstanceStatus) (ctrl.Result, bool, error) {
-			current, err := r.externalPoolWorkspace(ctx, pool)
-			lagging := err == nil && (current.Status.ObservedGeneration != current.Generation || !workspaceCurrentlyAdmittedByCore(current)) &&
-				!externalAttachmentOnlyLag(pool, current)
-			if err != nil || current.Spec.Workload == nil || current.Spec.Workload.Revision != request.Revision || !reflect.DeepEqual(current.Status.Allocation, w.Status.Allocation) || lagging {
-				result, err := r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDegraded, "provider evidence changed during authenticated runtime verification")
-				return result, true, err
-			}
-			if _, err := r.attestExternalWorkspaceStartup(ctx, request, current.Status.Allocation.Startup); err != nil {
-				result, err := r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDegraded, "runtime materialization changed during authenticated verification")
-				return result, true, err
-			}
-			return ctrl.Result{}, false, nil
+			return r.verifyExternalPoolAfterProbe(ctx, pool, w, request)
 		})
 	if err == nil {
 		refreshed := &corev1alpha1.RuntimePool{}
@@ -321,6 +234,124 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 		acpRuntimeAdmission.served(ctx, uncachedReader(r.APIReader, r.Client), pool, request.Sequence)
 	}
 	return result, err
+}
+
+func (r *RuntimePoolReconciler) externalPoolRuntimeConfig(ctx context.Context, pool *corev1alpha1.RuntimePool) (runtimePoolConfig, bool, error) {
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil && acpRuntimePoolImageRequiresHistoricalRecovery(pool, r.AllowedImages) {
+		if historicalConfig, historicalErr := r.runtimePoolConfigForDrain(pool); historicalErr == nil {
+			authorized, authorizationErr := r.historicalRuntimePoolImageAuthorized(ctx, pool, historicalConfig)
+			if authorizationErr != nil {
+				return runtimePoolConfig{}, false, authorizationErr
+			}
+			if authorized {
+				cfg, err = historicalConfig, nil
+			}
+		}
+	}
+	return cfg, err == nil, nil
+}
+
+func (r *RuntimePoolReconciler) retireStaleExternalPoolWorkload(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace, cfg runtimePoolConfig) (ctrl.Result, bool, error) {
+	if err := workspaceprovider.ValidateWorkspaceWorkload(w); err != nil || w.Spec.Workload.Runtime == nil {
+		result, progressErr := r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "persisted workload failed its immutable binding")
+		return result, true, progressErr
+	}
+	frozenPool, frozen, err := runtimePoolPodTemplateValidationTarget(pool, w.Spec.Workload.Runtime.Template)
+	if err != nil {
+		result, progressErr := r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "persisted runtime fence is invalid")
+		return result, true, progressErr
+	}
+	retireMessage := "retiring the old runtime fence before credential rotation"
+	retire := frozen.controllerEpoch != cfg.controllerEpoch || frozen.providerProxy.tokenGeneration != cfg.providerProxy.tokenGeneration || frozenPool.Generation != pool.Generation || frozenPool.Spec.Runtime.Profile.Digest != pool.Spec.Runtime.Profile.Digest
+	if !retire && r.ClusterDNS && !slices.Contains(w.Spec.Workload.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) &&
+		!runtimePoolUsesClusterDNS(w.Spec.Workload.Runtime.Template.Spec) {
+		retire, retireMessage = true, "retiring the runtime whose name resolution settings changed"
+	}
+	if !retire && !r.ClusterDNS && !slices.Contains(w.Spec.Workload.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) {
+		aliases, err := r.runtimePoolHostAliases(ctx, cfg)
+		if err != nil && !runtimePoolServiceAddressUnavailable(err) {
+			return ctrl.Result{}, true, err
+		}
+		switch {
+		case err != nil && runtimePoolUsesClusterDNS(w.Spec.Workload.Runtime.Template.Spec):
+			retire, retireMessage = true, "retiring the runtime whose name resolution settings changed"
+		case err != nil:
+			result, progressErr := r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "runtime Service addresses are unavailable: "+err.Error())
+			return result, true, progressErr
+		case !runtimePoolDNSIsolated(w.Spec.Workload.Runtime.Template.Spec, aliases):
+			retire, retireMessage = true, "retiring the runtime whose controller or provider proxy Service addresses changed"
+		}
+	}
+	if retire {
+		before := pool.DeepCopy()
+		if pool.Annotations == nil {
+			pool.Annotations = map[string]string{}
+		}
+		pool.Annotations[externalRuntimeRetirementRequestedAnnotation] = booleanTrueValue
+		if err := r.Patch(ctx, pool, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+			return ctrl.Result{}, true, err
+		}
+		r.externalTimings.observeRetirement(pool.UID, w.Spec.Workload.Sequence, true, r.now())
+		result, progressErr := r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDraining, retireMessage)
+		return result, true, progressErr
+	}
+	return ctrl.Result{}, false, nil
+}
+
+func (r *RuntimePoolReconciler) startExternalPoolWorkload(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace, cfg runtimePoolConfig, auth, providerSecret *corev1.Secret, pendingResume bool) (ctrl.Result, error) {
+	if externalPublishedSuccessorAwaitsProvider(w) {
+		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleStarting,
+			"public workload request published; waiting for provider materialization")
+	}
+	if w.Spec.Workload != nil {
+		a := w.Status.Allocation
+		if err := workspaceprovider.ValidateWorkspaceWorkload(w); err != nil || a.Key != w.Spec.Workload.Key || a.Sequence != w.Spec.Workload.Sequence || a.Identity.RequestRevision != w.Spec.Workload.Revision || !a.Identity.Valid() || a.Startup != nil || w.Status.ObservedGeneration != w.Generation {
+			return r.externalPoolRequestProgress(ctx, pool, w.Spec.Workload, corev1alpha1.RuntimePoolLifecycleDegraded, "stopped allocation does not prove the current runtime terminated")
+		}
+		if terminated, err := r.externalObservedInstanceTerminated(ctx, pool, w); err != nil || !terminated {
+			return r.externalPoolRequestProgress(ctx, pool, w.Spec.Workload, corev1alpha1.RuntimePoolLifecycleStopping, "waiting for independent observation of the retired Pod's absence")
+		}
+		r.noteExternalRuntimeStopProven(pool, w)
+	}
+	if externalEvictionSettlementPending(pool, w) {
+		return r.externalPoolStopped(ctx, pool, w)
+	}
+	if w.Spec.Workload != nil {
+		rotating, err := r.rotateConsumedWorkspaceRuntimePoolAuthSecret(ctx, pool, cfg, auth)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if rotating {
+			return r.externalPoolRequestProgress(ctx, pool, w.Spec.Workload, corev1alpha1.RuntimePoolLifecycleStarting, "rotating private credentials before cold boot")
+		}
+	}
+	return r.publishExternalWorkspaceWorkload(ctx, pool, cfg, w, auth, providerSecret, pendingResume)
+}
+
+func (r *RuntimePoolReconciler) serveExternalPoolDuringAttachmentLag(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace, request *workspacev1alpha1.WorkloadRequest) (ctrl.Result, error) {
+	if _, attestErr := r.attestExternalWorkspaceStartup(ctx, request, w.Status.Allocation.Startup); attestErr != nil {
+		if eviction := (*externalWorkerEvictionError)(nil); errors.As(attestErr, &eviction) {
+			return r.beginExternalRuntimeEviction(ctx, pool, w, externalEvictionSourceWorker, eviction.signaledAt, eviction.deadline)
+		}
+		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "external workload failed independent materialization verification")
+	}
+	return ctrl.Result{RequeueAfter: time.Second}, nil
+}
+
+func (r *RuntimePoolReconciler) verifyExternalPoolAfterProbe(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace, request *workspacev1alpha1.WorkloadRequest) (ctrl.Result, bool, error) {
+	current, err := r.externalPoolWorkspace(ctx, pool)
+	lagging := err == nil && (current.Status.ObservedGeneration != current.Generation || !workspaceCurrentlyAdmittedByCore(current)) &&
+		!externalAttachmentOnlyLag(pool, current)
+	if err != nil || current.Spec.Workload == nil || current.Spec.Workload.Revision != request.Revision || !reflect.DeepEqual(current.Status.Allocation, w.Status.Allocation) || lagging {
+		result, err := r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDegraded, "provider evidence changed during authenticated runtime verification")
+		return result, true, err
+	}
+	if _, err := r.attestExternalWorkspaceStartup(ctx, request, current.Status.Allocation.Startup); err != nil {
+		result, err := r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDegraded, "runtime materialization changed during authenticated verification")
+		return result, true, err
+	}
+	return ctrl.Result{}, false, nil
 }
 
 func externalPublishedSuccessorAwaitsProvider(w *workspacev1alpha1.ExecutionWorkspace) bool {

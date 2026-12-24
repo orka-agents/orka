@@ -879,6 +879,7 @@ message GitHubMutationRecord {
   string error = 19;
   NullableTime pending_at = 20;
   google.protobuf.Timestamp created_at = 21;
+  string provenance_json = 22;
 }
 
 message GitHubMutationRecordFilter {

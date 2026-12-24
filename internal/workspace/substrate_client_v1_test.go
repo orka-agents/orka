@@ -128,7 +128,6 @@ func TestSubstrateActorSnapshotMapping(t *testing.T) {
 		snapshot(1, ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED),
 	}
 	converted := substrateActorFromProto(actor)
-	require.Equal(t, SubstrateSnapshotContentScopeData, converted.SnapshotScope, "the newest generation decides the scope")
 	require.Equal(t, "template-uid-2", converted.TemplateUID)
 	require.Equal(t, "s3://bucket/2", converted.LastSnapshot)
 	require.Empty(t, converted.InProgressSnapshot)
@@ -136,12 +135,9 @@ func TestSubstrateActorSnapshotMapping(t *testing.T) {
 	actor.Status.Snapshots = append(actor.Status.Snapshots,
 		snapshot(3, ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS, ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING))
 	converted = substrateActorFromProto(actor)
-	require.Empty(t, converted.SnapshotScope, "ROOTFS is not data-only and must stay unclassified")
 	require.Equal(t, "snapshot-3", converted.InProgressSnapshot)
 	require.Empty(t, converted.LastSnapshot)
 
-	actor.Status.Snapshots[2].Fidelity = ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
-	require.Equal(t, SubstrateSnapshotContentScopeFull, substrateActorFromProto(actor).SnapshotScope)
 }
 
 func TestSubstrateBootedActorTemplateUIDComesFromImmutableTemplate(t *testing.T) {

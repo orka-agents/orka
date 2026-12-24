@@ -43,6 +43,7 @@ func newTeammateCmd() *cobra.Command {
 	cmd.AddCommand(newTeammateStatusCmd())
 	cmd.AddCommand(newTeammateSuspendCmd())
 	cmd.AddCommand(newTeammateResumeCmd())
+	cmd.AddCommand(newTeammateWikiProposalCmd())
 	return cmd
 }
 

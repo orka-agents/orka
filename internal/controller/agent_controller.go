@@ -38,6 +38,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/executionmode"
 	"github.com/orka-agents/orka/internal/outboundaccess"
+	"github.com/orka-agents/orka/internal/taskwait"
 )
 
 const (
@@ -128,13 +129,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		validationErr = identity.err
 	}
 
-	activeTasks, err := r.countActiveTasks(ctx, agent)
+	activeTasks, err := r.countActiveTasks(ctx, r.Client, agent)
 	if err != nil {
-		logger.Error(err, "Failed to count active tasks")
+		return ctrl.Result{}, fmt.Errorf("count active Tasks: %w", err)
 	}
 
-	if result, deleted := r.checkTTLExpiry(ctx, agent, activeTasks); deleted {
-		return result, nil
+	if deleted, err := r.checkTTLExpiry(ctx, agent, activeTasks); err != nil || deleted {
+		return ctrl.Result{}, err
 	}
 
 	result, err := r.updateStatus(ctx, agent, activeTasks, validationErr, claim, identity)
@@ -488,22 +489,28 @@ func (r *AgentReconciler) validateCoordination(ctx context.Context, agent *corev
 	return nil
 }
 
-func (r *AgentReconciler) countActiveTasks(ctx context.Context, agent *corev1alpha1.Agent) (int32, error) {
+func (r *AgentReconciler) countActiveTasks(ctx context.Context, reader client.Reader, agent *corev1alpha1.Agent) (int32, error) {
 	taskList := &corev1alpha1.TaskList{}
-	if err := r.List(ctx, taskList, client.InNamespace(agent.Namespace)); err != nil {
+	if err := reader.List(ctx, taskList, client.InNamespace(agent.Namespace), client.UnsafeDisableDeepCopy); err != nil {
 		return 0, err
 	}
 
 	var count int32
 	for i := range taskList.Items {
 		task := &taskList.Items[i]
-		if task.Spec.AgentRef != nil && task.Spec.AgentRef.Name == agent.Name {
-			if !task.Status.Phase.IsTerminal() {
-				count++
-			}
+		if localTaskAgentName(task) == agent.Name && !taskwait.Settled(task) {
+			count++
 		}
 	}
 	return count, nil
+}
+
+func localTaskAgentName(task *corev1alpha1.Task) string {
+	if task == nil || task.Spec.AgentRef == nil ||
+		(task.Spec.AgentRef.Namespace != "" && task.Spec.AgentRef.Namespace != task.Namespace) {
+		return ""
+	}
+	return task.Spec.AgentRef.Name
 }
 
 func (r *AgentReconciler) updateStatus(ctx context.Context, agent *corev1alpha1.Agent, activeTasks int32, validationErr error, claim *corev1alpha1.AgentIdentityClaim, identity agentIdentityState) (ctrl.Result, error) {
@@ -584,31 +591,43 @@ func (r *AgentReconciler) updateStatus(ctx context.Context, agent *corev1alpha1.
 
 const agentValidationRecheckInterval = 30 * time.Second
 
-func (r *AgentReconciler) checkTTLExpiry(ctx context.Context, agent *corev1alpha1.Agent, activeTasks int32) (ctrl.Result, bool) {
+func agentTTLExpired(agent *corev1alpha1.Agent) bool {
 	if agent.Spec.TTLAfterLastTask == nil || agent.Spec.TTLAfterLastTask.Duration <= 0 {
-		return ctrl.Result{}, false
+		return false
 	}
-	if activeTasks > 0 {
-		return ctrl.Result{}, false
-	}
-
 	if agent.Status.LastUsed == nil {
 		agent.Status.LastUsed = &metav1.Time{Time: agent.CreationTimestamp.Time}
 	}
+	return time.Since(agent.Status.LastUsed.Time) >= agent.Spec.TTLAfterLastTask.Duration
+}
 
-	elapsed := time.Since(agent.Status.LastUsed.Time)
-	ttl := agent.Spec.TTLAfterLastTask.Duration
-	if elapsed < ttl {
-		return ctrl.Result{}, false
+func (r *AgentReconciler) checkTTLExpiry(ctx context.Context, agent *corev1alpha1.Agent, activeTasks int32) (bool, error) {
+	if activeTasks > 0 || !agentTTLExpired(agent) {
+		return false, nil
 	}
 
-	logger := log.FromContext(ctx)
-	logger.Info("TTL expired, deleting agent", "agent", agent.Name, "ttl", ttl, "lastUsed", agent.Status.LastUsed.Time)
-	if err := r.Delete(ctx, agent); err != nil {
-		logger.Error(err, "Failed to delete expired agent")
-		return ctrl.Result{RequeueAfter: time.Second}, false //nolint:staticcheck
+	reader := uncachedReader(r.APIReader, r.Client)
+	current := &corev1alpha1.Agent{}
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(agent), current); err != nil {
+		return errors.IsNotFound(err), client.IgnoreNotFound(err)
 	}
-	return ctrl.Result{}, true
+	if current.UID != agent.UID || !agentTTLExpired(current) {
+		return false, nil
+	}
+	active, err := r.countActiveTasks(ctx, reader, current)
+	if err != nil {
+		return false, fmt.Errorf("recheck active Tasks before deleting an expired Agent: %w", err)
+	}
+	if active > 0 {
+		return false, nil
+	}
+
+	log.FromContext(ctx).Info("TTL expired, deleting agent", "agent", current.Name,
+		"ttl", current.Spec.TTLAfterLastTask.Duration, "lastUsed", current.Status.LastUsed.Time)
+	if err := r.Delete(ctx, current, client.Preconditions{UID: &current.UID, ResourceVersion: &current.ResourceVersion}); err != nil {
+		return errors.IsNotFound(err), client.IgnoreNotFound(err)
+	}
+	return true, nil
 }
 
 func agentValidatesDefaultInstructions(agent *corev1alpha1.Agent) bool {
@@ -713,15 +732,14 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1alpha1.Task{}, handler.EnqueueRequestsFromMapFunc(
 			func(ctx context.Context, obj client.Object) []reconcile.Request {
 				task, ok := obj.(*corev1alpha1.Task)
-				if !ok || task.Spec.AgentRef == nil {
+				if !ok {
 					return nil
 				}
-				return []reconcile.Request{{
-					NamespacedName: types.NamespacedName{
-						Name:      task.Spec.AgentRef.Name,
-						Namespace: task.Namespace,
-					},
-				}}
+				name := localTaskAgentName(task)
+				if name == "" {
+					return nil
+				}
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: task.Namespace, Name: name}}}
 			})).
 		Watches(&corev1alpha1.AgentRuntime{}, handler.EnqueueRequestsFromMapFunc(r.agentsForAgentRuntime),
 			builder.WithPredicates(predicate.Funcs{UpdateFunc: func(event.UpdateEvent) bool { return false }})).

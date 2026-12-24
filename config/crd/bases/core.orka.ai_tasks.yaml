@@ -1844,7 +1844,9 @@ spec:
                         default: token
                         description: |-
                           Key is the Secret data key containing one bearer token or one complete
-                          Authorization header. It defaults to "token" when omitted.
+                          Authorization header. It defaults to "token" when omitted. A Secret without
+                          a "token" key may hold the token under "password" or "GITHUB_TOKEN" instead;
+                          commit signing keys always use the named key.
                         maxLength: 253
                         minLength: 1
                         pattern: ^[A-Za-z0-9._-]+$
@@ -1887,7 +1889,9 @@ spec:
                         default: token
                         description: |-
                           Key is the Secret data key containing one bearer token or one complete
-                          Authorization header. It defaults to "token" when omitted.
+                          Authorization header. It defaults to "token" when omitted. A Secret without
+                          a "token" key may hold the token under "password" or "GITHUB_TOKEN" instead;
+                          commit signing keys always use the named key.
                         maxLength: 253
                         minLength: 1
                         pattern: ^[A-Za-z0-9._-]+$
@@ -2028,7 +2032,9 @@ spec:
                                 default: token
                                 description: |-
                                   Key is the Secret data key containing one bearer token or one complete
-                                  Authorization header. It defaults to "token" when omitted.
+                                  Authorization header. It defaults to "token" when omitted. A Secret without
+                                  a "token" key may hold the token under "password" or "GITHUB_TOKEN" instead;
+                                  commit signing keys always use the named key.
                                 maxLength: 253
                                 minLength: 1
                                 pattern: ^[A-Za-z0-9._-]+$
@@ -2057,7 +2063,9 @@ spec:
                         default: token
                         description: |-
                           Key is the Secret data key containing one bearer token or one complete
-                          Authorization header. It defaults to "token" when omitted.
+                          Authorization header. It defaults to "token" when omitted. A Secret without
+                          a "token" key may hold the token under "password" or "GITHUB_TOKEN" instead;
+                          commit signing keys always use the named key.
                         maxLength: 253
                         minLength: 1
                         pattern: ^[A-Za-z0-9._-]+$
@@ -2089,7 +2097,9 @@ spec:
                         default: token
                         description: |-
                           Key is the Secret data key containing one bearer token or one complete
-                          Authorization header. It defaults to "token" when omitted.
+                          Authorization header. It defaults to "token" when omitted. A Secret without
+                          a "token" key may hold the token under "password" or "GITHUB_TOKEN" instead;
+                          commit signing keys always use the named key.
                         maxLength: 253
                         minLength: 1
                         pattern: ^[A-Za-z0-9._-]+$
@@ -2143,7 +2153,9 @@ spec:
                         default: token
                         description: |-
                           Key is the Secret data key containing one bearer token or one complete
-                          Authorization header. It defaults to "token" when omitted.
+                          Authorization header. It defaults to "token" when omitted. A Secret without
+                          a "token" key may hold the token under "password" or "GITHUB_TOKEN" instead;
+                          commit signing keys always use the named key.
                         maxLength: 253
                         minLength: 1
                         pattern: ^[A-Za-z0-9._-]+$

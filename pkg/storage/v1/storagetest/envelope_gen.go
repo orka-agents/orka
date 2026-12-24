@@ -930,6 +930,16 @@ func (p envelopedState) PrepareSessionCleanup(ctx context.Context, a1 storagev1.
 	return r0, err
 }
 
+func (p envelopedState) ProjectFindingPatchIfCurrent(ctx context.Context, a1 string, a2 string, a3 storagev1.FindingPatchProjection) (bool, error) {
+	var r0 bool
+	err := p.ops.run(ctx, writeCall{method: "ProjectFindingPatchIfCurrent", contract: storagev1.StateContract, args: []any{a1, a2, a3}}, func(ctx context.Context) error {
+		var err error
+		r0, err = p.StateProvider.ProjectFindingPatchIfCurrent(ctx, a1, a2, a3)
+		return err
+	})
+	return r0, err
+}
+
 func (p envelopedState) ProjectGatewayTerminal(ctx context.Context, a1 storagev1.GatewayTerminalProjection) (*storagev1.GatewayDelivery, bool, error) {
 	var r0 *storagev1.GatewayDelivery
 	var r1 bool

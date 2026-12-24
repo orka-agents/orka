@@ -119,20 +119,11 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	live := false
-	if rawLive := strings.TrimSpace(c.Query("live", "")); rawLive != "" {
-		if live, err = strconv.ParseBool(rawLive); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "live must be a boolean")
-		}
+	live, err := parseExecutionEventLiveQuery(c)
+	if err != nil {
+		return err
 	}
-	pollInterval := h.eventStreamPollInterval
-	if pollInterval <= 0 {
-		pollInterval = defaultEventStreamPollInterval
-	}
-	heartbeatEvery := h.eventStreamHeartbeatEvery
-	if heartbeatEvery <= 0 {
-		heartbeatEvery = defaultEventStreamHeartbeatEvery
-	}
+	intervals := h.executionEventStreamIntervals()
 	streamStore := h.executionEventStore
 	namespace = strings.Clone(namespace)
 	taskName = strings.Clone(taskName)
@@ -177,24 +168,6 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				terminalScanSeq = max(terminalScanSeq, terminalEvent.Seq)
 			}
 		}
-		taskDeleted := func() *store.ExecutionEvent {
-			return &store.ExecutionEvent{
-				Namespace:  namespace,
-				StreamType: events.ExecutionEventStreamTypeTask,
-				StreamID:   taskName,
-				Seq:        lastSeq,
-				Type:       "TaskDeleted",
-				Severity:   events.ExecutionEventSeverityInfo,
-				TaskName:   taskName,
-				Summary:    "task deleted",
-			}
-		}
-		completeDeleted := func() bool {
-			if !writeExecutionEventStreamCompleteSSEFrame(w, *taskDeleted(), lastSeq) || w.Flush() != nil {
-				metrics.RecordExecutionEventStreamError("task", "write")
-			}
-			return false
-		}
 		authorizedTaskCurrent := func() (bool, bool) {
 			current, err := h.taskCurrentForEventStream(ctx, namespace, taskName, taskUID)
 			if err != nil {
@@ -218,17 +191,7 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				log.Error(err, "failed to list execution events for stream", "namespace", namespace, "task", taskName)
 				return true
 			}
-			nextSeq := lastSeq
-			nextTerminal := pendingTerminal
-			for _, event := range listed {
-				if event.Seq > nextSeq {
-					nextSeq = event.Seq
-				}
-				if nextTerminal == nil && events.IsTerminalTaskEventType(event.Type) {
-					terminalCopy := event
-					nextTerminal = &terminalCopy
-				}
-			}
+			nextSeq, nextTerminal := advanceTaskEventCursor(listed, lastSeq, pendingTerminal)
 			nextScanSeq := terminalScanSeq
 			var discovered *store.ExecutionEvent
 			if nextTerminal == nil && len(listed) < store.MaxExecutionEventLimit {
@@ -248,7 +211,8 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				return true
 			}
 			if !current {
-				return completeDeleted()
+				writeDeletedTaskStreamComplete(w, namespace, taskName, lastSeq)
+				return false
 			}
 			for _, event := range listed {
 				if !writeEvent(w, event) {
@@ -292,41 +256,116 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 			return
 		}
 
-		poll := time.NewTicker(pollInterval)
-		defer poll.Stop()
-		heartbeat := time.NewTicker(heartbeatEvery)
-		defer heartbeat.Stop()
-		for {
-			select {
-			case <-ctx.Done():
+		followTaskEventStream(ctx, w, taskUID, liveC, intervals, writeAvailable)
+	})
+}
+
+func parseExecutionEventLiveQuery(c fiber.Ctx) (bool, error) {
+	rawLive := strings.TrimSpace(c.Query("live", ""))
+	if rawLive == "" {
+		return false, nil
+	}
+	live, err := strconv.ParseBool(rawLive)
+	if err != nil {
+		return false, fiber.NewError(fiber.StatusBadRequest, "live must be a boolean")
+	}
+	return live, nil
+}
+
+type executionEventStreamIntervals struct {
+	poll      time.Duration
+	heartbeat time.Duration
+}
+
+func (h *Handlers) executionEventStreamIntervals() executionEventStreamIntervals {
+	pollInterval := h.eventStreamPollInterval
+	if pollInterval <= 0 {
+		pollInterval = defaultEventStreamPollInterval
+	}
+	heartbeatEvery := h.eventStreamHeartbeatEvery
+	if heartbeatEvery <= 0 {
+		heartbeatEvery = defaultEventStreamHeartbeatEvery
+	}
+	return executionEventStreamIntervals{poll: pollInterval, heartbeat: heartbeatEvery}
+}
+
+func advanceTaskEventCursor(
+	listed []store.ExecutionEvent,
+	lastSeq int64,
+	pendingTerminal *store.ExecutionEvent,
+) (int64, *store.ExecutionEvent) {
+	nextSeq := lastSeq
+	nextTerminal := pendingTerminal
+	for _, event := range listed {
+		if event.Seq > nextSeq {
+			nextSeq = event.Seq
+		}
+		if nextTerminal == nil && events.IsTerminalTaskEventType(event.Type) {
+			terminalCopy := event
+			nextTerminal = &terminalCopy
+		}
+	}
+	return nextSeq, nextTerminal
+}
+
+func writeDeletedTaskStreamComplete(w *bufio.Writer, namespace, taskName string, lastSeq int64) {
+	taskDeleted := store.ExecutionEvent{
+		Namespace:  namespace,
+		StreamType: events.ExecutionEventStreamTypeTask,
+		StreamID:   taskName,
+		Seq:        lastSeq,
+		Type:       "TaskDeleted",
+		Severity:   events.ExecutionEventSeverityInfo,
+		TaskName:   taskName,
+		Summary:    "task deleted",
+	}
+	if !writeExecutionEventStreamCompleteSSEFrame(w, taskDeleted, lastSeq) || w.Flush() != nil {
+		metrics.RecordExecutionEventStreamError("task", "write")
+	}
+}
+
+func followTaskEventStream(
+	ctx context.Context,
+	w *bufio.Writer,
+	taskUID string,
+	liveC <-chan liveevents.Event,
+	intervals executionEventStreamIntervals,
+	writeAvailable func() bool,
+) {
+	poll := time.NewTicker(intervals.poll)
+	defer poll.Stop()
+	heartbeat := time.NewTicker(intervals.heartbeat)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event, ok := <-liveC:
+			if ok && event.TaskUID != taskUID {
+				continue
+			}
+			if !writeLiveExecutionEventSSEFrame(w, event, ok) {
+				metrics.RecordExecutionEventStreamError("task", "write")
 				return
-			case event, ok := <-liveC:
-				if ok && event.TaskUID != taskUID {
-					continue
-				}
-				if !writeLiveExecutionEventSSEFrame(w, event, ok) {
-					metrics.RecordExecutionEventStreamError("task", "write")
-					return
-				}
-				if !ok {
-					liveC = nil
-				}
-			case <-poll.C:
-				if !writeAvailable() {
-					return
-				}
-			case <-heartbeat.C:
-				if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
-					metrics.RecordExecutionEventStreamError("task", "write")
-					return
-				}
-				if err := w.Flush(); err != nil {
-					metrics.RecordExecutionEventStreamError("task", "write")
-					return
-				}
+			}
+			if !ok {
+				liveC = nil
+			}
+		case <-poll.C:
+			if !writeAvailable() {
+				return
+			}
+		case <-heartbeat.C:
+			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
+				metrics.RecordExecutionEventStreamError("task", "write")
+				return
+			}
+			if err := w.Flush(); err != nil {
+				metrics.RecordExecutionEventStreamError("task", "write")
+				return
 			}
 		}
-	})
+	}
 }
 
 type LiveExecutionEventResponse struct {

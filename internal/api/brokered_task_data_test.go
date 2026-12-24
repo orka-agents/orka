@@ -272,6 +272,7 @@ func (f *brokeredDataFixture) call(t *testing.T) *httptest.ResponseRecorder {
 	require.NoError(t, err)
 	request := httptest.NewRequest(http.MethodPost, harnessv2.MCPBrokerCallPath, bytes.NewReader(body))
 	request.Header.Set("Authorization", "Bearer "+f.credentials.ControllerBearerToken)
+	f.request.SetPoolHeaders(request.Header)
 	request.Header.Set(harnessv2.OperationCapabilityHeader, capability)
 	response := httptest.NewRecorder()
 	f.broker.ServeHTTP(response, request)

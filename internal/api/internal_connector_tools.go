@@ -332,7 +332,10 @@ func (h *InternalHandlers) runConnectorToolEffect(
 		liveResult = result
 		return connectorToolOutcomeFor(result), nil
 	}
-	outcome, replayed, err := controller.RunExternalEffectWithReplayCallTimeout(ctx, cfg.ExternalEffects, fence, identity, request, connectorToolTimeout(run.tool), recordedCall)
+	outcome, replayed, err := controller.RunExternalEffect(
+		ctx, cfg.ExternalEffects, fence, identity, request,
+		connectorToolTimeout(run.tool), controller.ExternalEffectRetryable, recordedCall,
+	)
 	result := outcome.Result
 	if err == nil && !replayed && outcome.Receipt != nil {
 		result = liveResult

@@ -1464,6 +1464,8 @@ func toWireGatewayEvent(in storagev1.GatewayEvent) (*storagepb.GatewayEvent, err
 	if out.CompletedAt, err = nullableTimeToWire(in.CompletedAt, "GatewayEvent.CompletedAt"); err != nil {
 		return nil, err
 	}
+	out.ExplicitRepliesOnly = in.ExplicitRepliesOnly
+	out.RoomLinkDigest = in.RoomLinkDigest
 	return out, err
 }
 
@@ -1541,6 +1543,8 @@ func fromWireGatewayEvent(in *storagepb.GatewayEvent, exact bool) (storagev1.Gat
 	if out.CompletedAt, err = nullableTimeFromWire(in.CompletedAt, "GatewayEvent.CompletedAt"); err != nil {
 		return out, err
 	}
+	out.ExplicitRepliesOnly = in.ExplicitRepliesOnly
+	out.RoomLinkDigest = in.RoomLinkDigest
 	return out, err
 }
 
@@ -2116,6 +2120,7 @@ func toWireGatewayTerminalProjection(in storagev1.GatewayTerminalProjection) (*s
 	if out.CompletedAt, err = timeToWire(in.CompletedAt, "GatewayTerminalProjection.CompletedAt"); err != nil {
 		return nil, err
 	}
+	out.SuppressDelivery = in.SuppressDelivery
 	return out, err
 }
 
@@ -2136,6 +2141,7 @@ func fromWireGatewayTerminalProjection(in *storagepb.GatewayTerminalProjection, 
 	if out.CompletedAt, err = timeFromWire(in.CompletedAt, "GatewayTerminalProjection.CompletedAt"); err != nil {
 		return out, err
 	}
+	out.SuppressDelivery = in.SuppressDelivery
 	return out, err
 }
 
@@ -2167,6 +2173,7 @@ func toWireGitHubMutationRecord(in storagev1.GitHubMutationRecord) (*storagepb.G
 	if out.CreatedAt, err = timeToWire(in.CreatedAt, "GitHubMutationRecord.CreatedAt"); err != nil {
 		return nil, err
 	}
+	out.ProvenanceJson = in.ProvenanceJSON
 	return out, err
 }
 
@@ -2202,6 +2209,7 @@ func fromWireGitHubMutationRecord(in *storagepb.GitHubMutationRecord, exact bool
 	if out.CreatedAt, err = timeFromWire(in.CreatedAt, "GitHubMutationRecord.CreatedAt"); err != nil {
 		return out, err
 	}
+	out.ProvenanceJSON = in.ProvenanceJson
 	return out, err
 }
 

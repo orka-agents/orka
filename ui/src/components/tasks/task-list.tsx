@@ -105,7 +105,7 @@ export function TaskList() {
     filters: { group, search },
     limit: taskListPageSize,
     cursor,
-    view: group === undefined || group === 'needsYou' ? 'full' : 'summary',
+    view: group === 'inProgress' ? 'summary' : 'full',
   })
   const allCounts = useTaskCounts()
   const searchCounts = useTaskCounts({ filters: { search }, enabled: search !== '' })
@@ -141,7 +141,7 @@ export function TaskList() {
   }
 
   function renderRow(task: Task) {
-    const showReason = (group ?? taskGroup(task)) === 'needsYou'
+    const showReason = task.status?.phase === 'Failed' || (group ?? taskGroup(task)) === 'needsYou'
     const reason = showReason ? taskReason(task) : undefined
     const agent = task.spec.agentRef?.name
     return (
@@ -183,7 +183,7 @@ export function TaskList() {
         </TableCell>
         <TableCell className="pr-0 @max-3xl:col-span-2 @max-3xl:col-start-3 @max-3xl:row-span-2 @max-3xl:row-start-2">
           <span className="flex items-center justify-end gap-1">
-            {showReason && task.status?.phase === 'Failed' && canRunAgain(task) && <RunAgainButton task={task} />}
+            {task.status?.phase === 'Failed' && canRunAgain(task) && <RunAgainButton task={task} />}
             <Button
               variant="ghost"
               size="icon"

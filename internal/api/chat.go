@@ -310,12 +310,7 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 	sessionID := resolveChatSessionID(req.SessionID)
 	ctx = usageRequestContext(ctx, ch.resultStore, uncachedReaderOr(ch.apiReader, ch.client), namespace, sessionID)
 	if req.SessionID != "" {
-		for _, verb := range []string{"get", "update"} {
-			if err := authorizeKubernetesResourceAction(ctx, ch.kubeClient, userInfo, namespace, verb, corev1alpha1.GroupVersion.Group, "sessions", sessionID); err != nil {
-				return err
-			}
-		}
-		if err := ch.ahpSessionVisible(ctx, userInfo, namespace, sessionID); err != nil {
+		if err := ch.authorizeExistingChatSession(ctx, userInfo, namespace, sessionID); err != nil {
 			return err
 		}
 	}
@@ -334,31 +329,12 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 		}
 	}()
 
-	provider, model, providerInfo, err := ch.resolver.ResolveWithInfo(ctx, ResolveOpts{
-		ProviderName: req.Provider,
-		Model:        req.Model,
-		AgentRef:     req.AgentRef,
-		Namespace:    namespace,
-		AuthorizeProviderReference: func(provider ProviderResolutionInfo) error {
-			return authorizeContextTokenProviderReference(c, ch.contextTokenAuthorization, "chatProviderReference", namespace, provider)
-		},
-		AuthorizeProviderUse: func(provider ProviderResolutionInfo, model string) error {
-			if err := authorizeContextTokenProviderUse(c, ch.contextTokenAuthorization, "chat", namespace, provider, model); err != nil {
-				return err
-			}
-			return authorizeChatProviderUse(c, ch.kubeClient, "chat", provider)
-		},
-		RequireExplicitProvider: requestRequiresExplicitProvider(c, ch.contextTokenAuthorization),
-	})
+	provider, model, providerInfo, err := ch.resolveChatProvider(ctx, c, req, namespace)
 	if err != nil {
-		if ferr, ok := err.(*fiber.Error); ok && ferr.Code == fiber.StatusForbidden {
-			return err
-		}
-		chatLog.Error(err, "failed to resolve provider")
-		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("failed to resolve provider: %v", err))
+		return err
 	}
 
-	provider, err = ch.wrapWithRetryAndFallback(ctx, c, provider, req, namespace)
+	provider, err = ch.wrapWithRetryAndFallback(ctx, c, provider, providerInfo, req, namespace)
 	if err != nil {
 		return err
 	}
@@ -380,25 +356,9 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 		}
 	}()
 
-	discoveryClient := newExternalToolClient(ch.client, ch.kubeClient, userInfo, namespace, ch.watchNamespace, ch.enforceNamespaceIsolation, ch.gatewayEventStore)
-	promptBuilder := NewSystemPromptBuilder(externalToolDiscoveryClient{Client: discoveryClient}, namespace, ch.config.RuntimeAvailability)
-	promptBuilder.SetChatProvider(providerInfo.Name)
-	chatToolNames := chattools.ChatToolNames()
-	chatToolStubs := make([]llm.Tool, 0, len(chatToolNames))
-	for _, name := range chatToolNames {
-		chatToolStubs = append(chatToolStubs, llm.Tool{Name: name})
-	}
-	if !ch.config.ConnectorsEnabled {
-		chatToolStubs = filterCompletionToolsExcluding(chatToolStubs, chattools.ListConnectionsToolName)
-	}
-	offeredChatTools := completionToolNames(filterCompletionToolsForContextToken(c, ch.contextTokenAuthorization, chatToolStubs))
-	if len(offeredChatTools) < len(chatToolStubs) {
-		promptBuilder.SetAvailableChatTools(offeredChatTools)
-	}
-	systemPrompt, err := promptBuilder.BuildSystemPrompt(ctx, req.SystemPrompt)
+	systemPrompt, offeredChatTools, err := ch.buildChatSystemPrompt(ctx, c, req.SystemPrompt, userInfo, namespace, providerInfo.Name)
 	if err != nil {
-		chatLog.Error(err, "failed to build system prompt")
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to build system prompt")
+		return err
 	}
 	activeChat, err = ch.activateReservedChat(ctx, reservation, namespace, sessionID)
 	if err != nil {
@@ -412,71 +372,14 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 	}
 	persistedCount := len(messages)
 
-	userContent := req.Message
-	if req.AgentRef != "" {
-		agentObj := &corev1alpha1.Agent{}
-		if err := ch.client.Get(ctx, types.NamespacedName{Name: req.AgentRef, Namespace: namespace}, agentObj); err == nil {
-			switch {
-			case agentObj.Spec.Runtime != nil && slices.Contains(offeredChatTools, "create_agent_task"):
-				userContent = fmt.Sprintf("[Using agent %q which has runtime %q — use create_agent_task with agent=%q for this request.]\n\n%s",
-					req.AgentRef, agentRuntimeLabel(agentObj.Spec.Runtime), req.AgentRef, req.Message)
-			case agentObj.Spec.Runtime == nil && slices.Contains(offeredChatTools, "create_ai_task"):
-				userContent = fmt.Sprintf("[Using agent %q which has no runtime — use create_ai_task with agentRef=%q for this request.]\n\n%s",
-					req.AgentRef, req.AgentRef, req.Message)
-			default:
-				userContent = fmt.Sprintf("[Using agent %q. The tool that runs it is not available in this conversation.]\n\n%s",
-					req.AgentRef, req.Message)
-			}
-		}
-	}
+	userContent := ch.chatUserContent(ctx, req, namespace, offeredChatTools)
 
 	messages = append(messages, llm.Message{
 		Role:    chatRoleUser,
 		Content: userContent,
 	})
 
-	executor := NewToolExecutor(ch.client, ch.sessionManager, namespace, sessionID, ch.watchNamespace, ch.enforceNamespaceIsolation, ch.config.MaxTasksPerTurn, ch.config.ToolTimeout, ch.resultStore, ch.kubeClient)
-	executor.userInfo = userInfo
-	executor.gatewayEventStore = ch.gatewayEventStore
-	executor.requester = requesterFromUserInfo(userInfo)
-	executor.linkedAccounts = scopedLinkedAccounts(ch.config.LinkedAccounts, namespace, executor.requester, userInfo, ch.contextTokenAuthorization)
-	executor.authorizeConnectorRead = connectorReadToolAuthorizer(userInfo, ch.contextTokenAuthorization, ch.config.ConnectorsEnabled)
-	executor.dashboardEnabled = ch.config.DashboardEnabled
-	executor.chatSessionEpoch = chatSessionEpoch(ctx, ch.sessionStore, namespace, sessionID)
-	executor.createdTasks = chattools.NewCreatedTasks()
-	executor.SetExecutionMode(ch.config.ExecutionMode)
-	executor.provider = providerInfo.Name
-	executor.providerNamespace = providerInfo.Namespace
-	executor.providerType = providerInfo.Type
-	authorizationReader := ch.contextTokenAuthorizationReader()
-	executor.SetPolicyReader(authorizationReader)
-	executor.authorizeAgentReference = func(_ context.Context, agent *corev1alpha1.Agent) error {
-		return authorizeContextTokenAgentTaskReference(contextToken, ch.contextTokenAuthorization, agent.Namespace, agent.Name)
-	}
-	executor.SetTaskCreateAuthorizer(func(ctx context.Context, task *corev1alpha1.Task) error {
-		return authorizeAndStampToolTaskCreate(ctx, authorizationReader, ch.kubeClient, contextToken, ch.contextTokenAuthorization, "chatToolCreateTask", userInfo, task)
-	})
-	executor.SetTaskDeleteAuthorizer(func(ctx context.Context, task *corev1alpha1.Task) error {
-		return authorizeContextTokenTaskDeleteObject(ctx, authorizationReader, contextToken, ch.contextTokenAuthorization, "chatToolDeleteTask", task)
-	})
-	executor.SetAgentCreateAuthorizer(func(ctx context.Context, agent *corev1alpha1.Agent) error {
-		if err := authorizeContextTokenToolAgentCreate(ctx, authorizationReader, contextToken, ch.contextTokenAuthorization, "chatToolCreateAgent", agent); err != nil {
-			return err
-		}
-		return authorizeToolAgentCreateProviderUse(ctx, ch.kubeClient, userInfo, agent)
-	})
-	executor.SetAgentUpdateAuthorizer(func(ctx context.Context, agent *corev1alpha1.Agent) error {
-		if err := authorizeContextTokenToolAgentUpdate(ctx, authorizationReader, contextToken, ch.contextTokenAuthorization, "chatToolUpdateAgent", agent); err != nil {
-			return err
-		}
-		return authorizeToolAgentUpdateProviderUse(ctx, authorizationReader, ch.kubeClient, userInfo, agent)
-	})
-	executor.SetAgentDeleteAuthorizer(func(ctx context.Context, agent *corev1alpha1.Agent) error {
-		return authorizeContextTokenToolAgentDelete(contextToken, ch.contextTokenAuthorization, "chatToolDeleteAgent", agent)
-	})
-	executor.SetSecretReadAuthorizer(func(ctx context.Context, namespace, secretName string) error {
-		return authorizeContextTokenSecretRead(contextToken, ch.contextTokenAuthorization, "chatToolReadSecret", namespace, secretName)
-	})
+	executor := ch.newChatToolExecutor(ctx, userInfo, contextToken, providerInfo, namespace, sessionID)
 
 	tools := executor.registry.ToLLMTools(chattools.ChatToolNames())
 	if !ch.config.ConnectorsEnabled {
@@ -540,6 +443,150 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 		sseMode = true
 	}
 	return streamErr
+}
+
+func (ch *ChatHandler) authorizeExistingChatSession(ctx context.Context, userInfo *UserInfo, namespace, sessionID string) error {
+	for _, verb := range []string{"get", "update"} {
+		if err := authorizeKubernetesResourceAction(ctx, ch.kubeClient, userInfo, namespace, verb, corev1alpha1.GroupVersion.Group, "sessions", sessionID); err != nil {
+			return err
+		}
+	}
+	return ch.ahpSessionVisible(ctx, userInfo, namespace, sessionID)
+}
+
+func (ch *ChatHandler) resolveChatProvider(
+	ctx context.Context,
+	c fiber.Ctx,
+	req ChatRequest,
+	namespace string,
+) (llm.Provider, string, ProviderResolutionInfo, error) {
+	provider, model, providerInfo, err := ch.resolver.ResolveWithInfo(ctx, ResolveOpts{
+		ProviderName: req.Provider,
+		Model:        req.Model,
+		AgentRef:     req.AgentRef,
+		Namespace:    namespace,
+		AuthorizeProviderReference: func(provider ProviderResolutionInfo) error {
+			return authorizeContextTokenProviderReference(c, ch.contextTokenAuthorization, "chatProviderReference", namespace, provider)
+		},
+		AuthorizeProviderUse: func(provider ProviderResolutionInfo, model string) error {
+			if err := authorizeContextTokenProviderUse(c, ch.contextTokenAuthorization, "chat", namespace, provider, model); err != nil {
+				return err
+			}
+			return authorizeChatProviderUse(c, ch.kubeClient, "chat", provider)
+		},
+		RequireExplicitProvider: requestRequiresExplicitProvider(c, ch.contextTokenAuthorization),
+	})
+	if err != nil {
+		if ferr, ok := err.(*fiber.Error); ok && ferr.Code == fiber.StatusForbidden {
+			return nil, "", ProviderResolutionInfo{}, err
+		}
+		chatLog.Error(err, "failed to resolve provider")
+		return nil, "", ProviderResolutionInfo{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("failed to resolve provider: %v", err))
+	}
+	return provider, model, providerInfo, nil
+}
+
+func (ch *ChatHandler) buildChatSystemPrompt(
+	ctx context.Context,
+	c fiber.Ctx,
+	requestedPrompt string,
+	userInfo *UserInfo,
+	namespace, providerName string,
+) (string, []string, error) {
+	discoveryClient := newExternalToolClient(ch.client, ch.kubeClient, userInfo, namespace, ch.watchNamespace, ch.enforceNamespaceIsolation, ch.gatewayEventStore)
+	promptBuilder := NewSystemPromptBuilder(externalToolDiscoveryClient{Client: discoveryClient}, namespace, ch.config.RuntimeAvailability)
+	promptBuilder.SetChatProvider(providerName)
+	chatToolNames := chattools.ChatToolNames()
+	chatToolStubs := make([]llm.Tool, 0, len(chatToolNames))
+	for _, name := range chatToolNames {
+		chatToolStubs = append(chatToolStubs, llm.Tool{Name: name})
+	}
+	if !ch.config.ConnectorsEnabled {
+		chatToolStubs = filterCompletionToolsExcluding(chatToolStubs, chattools.ListConnectionsToolName)
+	}
+	offeredChatTools := completionToolNames(filterCompletionToolsForContextToken(c, ch.contextTokenAuthorization, chatToolStubs))
+	if len(offeredChatTools) < len(chatToolStubs) {
+		promptBuilder.SetAvailableChatTools(offeredChatTools)
+	}
+	systemPrompt, err := promptBuilder.BuildSystemPrompt(ctx, requestedPrompt)
+	if err != nil {
+		chatLog.Error(err, "failed to build system prompt")
+		return "", nil, fiber.NewError(fiber.StatusInternalServerError, "failed to build system prompt")
+	}
+	return systemPrompt, offeredChatTools, nil
+}
+
+func (ch *ChatHandler) chatUserContent(ctx context.Context, req ChatRequest, namespace string, offeredChatTools []string) string {
+	userContent := req.Message
+	if req.AgentRef != "" {
+		agentObj := &corev1alpha1.Agent{}
+		if err := ch.client.Get(ctx, types.NamespacedName{Name: req.AgentRef, Namespace: namespace}, agentObj); err == nil {
+			switch {
+			case agentObj.Spec.Runtime != nil && slices.Contains(offeredChatTools, "create_agent_task"):
+				userContent = fmt.Sprintf("[Using agent %q which has runtime %q — use create_agent_task with agent=%q for this request.]\n\n%s",
+					req.AgentRef, agentRuntimeLabel(agentObj.Spec.Runtime), req.AgentRef, req.Message)
+			case agentObj.Spec.Runtime == nil && slices.Contains(offeredChatTools, "create_ai_task"):
+				userContent = fmt.Sprintf("[Using agent %q which has no runtime — use create_ai_task with agentRef=%q for this request.]\n\n%s",
+					req.AgentRef, req.AgentRef, req.Message)
+			default:
+				userContent = fmt.Sprintf("[Using agent %q. The tool that runs it is not available in this conversation.]\n\n%s",
+					req.AgentRef, req.Message)
+			}
+		}
+	}
+	return userContent
+}
+
+func (ch *ChatHandler) newChatToolExecutor(
+	ctx context.Context,
+	userInfo *UserInfo,
+	contextToken *ContextToken,
+	providerInfo ProviderResolutionInfo,
+	namespace, sessionID string,
+) *ToolExecutor {
+	executor := NewToolExecutor(ch.client, ch.sessionManager, namespace, sessionID, ch.watchNamespace, ch.enforceNamespaceIsolation, ch.config.MaxTasksPerTurn, ch.config.ToolTimeout, ch.resultStore, ch.kubeClient)
+	executor.userInfo = userInfo
+	executor.gatewayEventStore = ch.gatewayEventStore
+	executor.requester = requesterFromUserInfo(userInfo)
+	executor.linkedAccounts = scopedLinkedAccounts(ch.config.LinkedAccounts, namespace, executor.requester, userInfo, ch.contextTokenAuthorization)
+	executor.authorizeConnectorRead = connectorReadToolAuthorizer(userInfo, ch.contextTokenAuthorization, ch.config.ConnectorsEnabled)
+	executor.dashboardEnabled = ch.config.DashboardEnabled
+	executor.chatSessionEpoch = chatSessionEpoch(ctx, ch.sessionStore, namespace, sessionID)
+	executor.createdTasks = chattools.NewCreatedTasks()
+	executor.SetExecutionMode(ch.config.ExecutionMode)
+	executor.provider = providerInfo.Name
+	executor.providerNamespace = providerInfo.Namespace
+	executor.providerType = providerInfo.Type
+	authorizationReader := ch.contextTokenAuthorizationReader()
+	executor.SetPolicyReader(authorizationReader)
+	executor.authorizeAgentReference = func(_ context.Context, agent *corev1alpha1.Agent) error {
+		return authorizeContextTokenAgentTaskReference(contextToken, ch.contextTokenAuthorization, agent.Namespace, agent.Name)
+	}
+	executor.SetTaskCreateAuthorizer(func(ctx context.Context, task *corev1alpha1.Task) error {
+		return authorizeAndStampToolTaskCreate(ctx, authorizationReader, ch.kubeClient, contextToken, ch.contextTokenAuthorization, "chatToolCreateTask", userInfo, task)
+	})
+	executor.SetTaskCanceller(toolTaskCanceller(authorizationReader, executor.client, userInfo, func(ctx context.Context, task *corev1alpha1.Task) error {
+		return authorizeContextTokenTaskCancelObject(ctx, authorizationReader, contextToken, ch.contextTokenAuthorization, "chatToolCancelTask", task)
+	}))
+	executor.SetAgentCreateAuthorizer(func(ctx context.Context, agent *corev1alpha1.Agent) error {
+		if err := authorizeContextTokenToolAgentCreate(ctx, authorizationReader, contextToken, ch.contextTokenAuthorization, "chatToolCreateAgent", agent); err != nil {
+			return err
+		}
+		return authorizeToolAgentCreateProviderUse(ctx, ch.kubeClient, userInfo, agent)
+	})
+	executor.SetAgentUpdateAuthorizer(func(ctx context.Context, agent *corev1alpha1.Agent) error {
+		if err := authorizeContextTokenToolAgentUpdate(ctx, authorizationReader, contextToken, ch.contextTokenAuthorization, "chatToolUpdateAgent", agent); err != nil {
+			return err
+		}
+		return authorizeToolAgentUpdateProviderUse(ctx, authorizationReader, ch.kubeClient, userInfo, agent)
+	})
+	executor.SetAgentDeleteAuthorizer(func(ctx context.Context, agent *corev1alpha1.Agent) error {
+		return authorizeContextTokenToolAgentDelete(contextToken, ch.contextTokenAuthorization, "chatToolDeleteAgent", agent)
+	})
+	executor.SetSecretReadAuthorizer(func(ctx context.Context, namespace, secretName string) error {
+		return authorizeContextTokenSecretRead(contextToken, ch.contextTokenAuthorization, "chatToolReadSecret", namespace, secretName)
+	})
+	return executor
 }
 
 func (ch *ChatHandler) sendChatStream(c fiber.Ctx, req chatStreamRequest) error {
@@ -1549,7 +1596,7 @@ func (ch *ChatHandler) abandonChatDeletionWaiter(namespace, sessionID string, re
 	}
 }
 
-func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx, provider llm.Provider, req ChatRequest, namespace string) (llm.Provider, error) {
+func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx, provider llm.Provider, providerInfo ProviderResolutionInfo, req ChatRequest, namespace string) (llm.Provider, error) {
 	var resultProvider llm.Provider = llm.NewRetryProvider(provider)
 
 	if req.AgentRef == "" {
@@ -1597,13 +1644,17 @@ func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx
 		}
 
 		fallbacks = append(fallbacks, llm.FallbackEntry{
-			Provider: llm.NewRetryProvider(fbProvider),
-			Model:    fbModel,
+			CooldownKey: fbProviderInfo.cooldownKey(),
+			Provider:    llm.NewRetryProvider(fbProvider),
+			Model:       fbModel,
 		})
 	}
 
 	if len(fallbacks) > 0 {
-		resultProvider = llm.NewFallbackProvider(resultProvider, fallbacks, ch.cooldownTracker)
+		resultProvider = llm.NewFallbackProvider(llm.FallbackEntry{
+			CooldownKey: providerInfo.cooldownKey(),
+			Provider:    resultProvider,
+		}, fallbacks, ch.cooldownTracker)
 	}
 
 	return resultProvider, nil

@@ -110,6 +110,7 @@ type (
 	PatchPublicationEvidence                  = storagev1.PatchPublicationEvidence
 	PatchPullRequestEvidence                  = storagev1.PatchPullRequestEvidence
 	FindingCounts                             = storagev1.FindingCounts
+	FindingPatchProjection                    = storagev1.FindingPatchProjection
 	FindingFilter                             = storagev1.FindingFilter
 	ChangedLineRange                          = storagev1.ChangedLineRange
 	ReviewSliceFile                           = storagev1.ReviewSliceFile
