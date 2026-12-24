@@ -8,12 +8,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -34,8 +37,8 @@ var (
 )
 
 func waitForValidationNetworkAccess(ctx context.Context, args []string) error {
-	if len(args) != 1 {
-		return fmt.Errorf("validation network access probe requires a probe address")
+	if len(args) != 1 && len(args) != 2 {
+		return fmt.Errorf("validation network access probe requires a probe address and optional record file")
 	}
 	probeAddress := strings.TrimSpace(args[0])
 	if probeAddress == "" {
@@ -43,11 +46,11 @@ func waitForValidationNetworkAccess(ctx context.Context, args []string) error {
 	}
 
 	for {
-		connection, dialErr := validationNetworkDial(ctx, probeAddress)
-		if connection != nil {
-			_ = connection.Close()
-		}
+		reached, dialErr := reachValidationNetworkAddress(ctx, probeAddress)
 		if dialErr == nil {
+			if len(args) == 2 {
+				return os.WriteFile(args[1], []byte(reached), 0o600)
+			}
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
@@ -61,7 +64,7 @@ func waitForValidationNetworkAccess(ctx context.Context, args []string) error {
 
 func waitForValidationNetworkPolicy(ctx context.Context, args []string) error {
 	if len(args) != 2 && len(args) != 3 {
-		return fmt.Errorf("validation network gate requires a gate file, sandbox destination and optional probe address")
+		return fmt.Errorf("validation network gate requires a gate file, sandbox destination and optional record file")
 	}
 	gateFile := strings.TrimSpace(args[0])
 	sandboxDestination := strings.TrimSpace(args[1])
@@ -92,23 +95,49 @@ func waitForValidationNetworkPolicy(ctx context.Context, args []string) error {
 	}
 }
 
-func waitForValidationNetworkBlocked(ctx context.Context, address string) error {
+func reachValidationNetworkAddress(ctx context.Context, address string) (string, error) {
+	connection, err := validationNetworkDial(ctx, address)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = connection.Close() }()
+	return connection.RemoteAddr().String(), nil
+}
+
+func waitForValidationNetworkBlocked(ctx context.Context, recordFile string) error {
+	recorded, err := os.ReadFile(recordFile)
+	if err != nil {
+		return fmt.Errorf("read the address reached before the NetworkPolicy: %w", err)
+	}
+	address, err := netip.ParseAddrPort(strings.TrimSpace(string(recorded)))
+	if err != nil {
+		return fmt.Errorf("address reached before the NetworkPolicy: %w", err)
+	}
 	blocked := 0
+	var dialErr error
 	for range validationNetworkBlockedMaxProbes {
-		connection, dialErr := validationNetworkDial(ctx, address)
-		if connection != nil {
-			_ = connection.Close()
+		_, dialErr = reachValidationNetworkAddress(ctx, address.String())
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if dialErr == nil {
+		if !isValidationNetworkBlockedError(dialErr) {
 			blocked = 0
 		} else if blocked++; blocked == validationNetworkBlockedProbes {
-			return ctx.Err()
+			return nil
 		}
 		if err := waitForValidationNetworkProbe(ctx); err != nil {
 			return err
 		}
 	}
-	return fmt.Errorf("NetworkPolicy is not enforced: %s stayed reachable from the verification Pod", address)
+	return fmt.Errorf("NetworkPolicy is not enforced: %s was not blocked (last dial error: %v)", address, dialErr)
+}
+
+func isValidationNetworkBlockedError(err error) bool {
+	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() {
+		return true
+	}
+	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) ||
+		errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH)
 }
 
 func installValidationNetworkSandboxBinary(destination string) error {

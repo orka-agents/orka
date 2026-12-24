@@ -213,6 +213,7 @@ func TestClassifyScriptEvidence(t *testing.T) {
 		"declared code from a crash":             {PoCHarnessShell, "/tmp/poc", 42, 42, "panic: boom\n\ngoroutine 1 [running]:\nFAIL\tx\t0.1s\n", VerificationFailureClassAssertionFailed, true},
 		"declared code hides a build failure":    {PoCHarnessShell, "go test . || exit 42", 42, 42, "FAIL\tx [build failed]\n", VerificationFailureClassBuildFailed, false},
 		"declared code hides a missing module":   {PoCHarnessShell, "go test . || exit 42", 42, 42, "x.go:3:8: module lookup disabled by GOPROXY=off\n", VerificationFailureClassMissingDeps, false},
+		"highest declared code":                  {PoCHarnessShell, "/tmp/poc", 124, 124, "", VerificationFailureClassAssertionFailed, true},
 		"undeclared code":                        {PoCHarnessShell, "/tmp/poc", 42, 0, "", VerificationFailureClassSetupFailed, false},
 		"another code":                           {PoCHarnessShell, "/tmp/poc", 43, 42, "", VerificationFailureClassSetupFailed, false},
 		"generic code cannot be declared":        {PoCHarnessShell, "/tmp/poc", 1, 1, "", VerificationFailureClassSetupFailed, false},

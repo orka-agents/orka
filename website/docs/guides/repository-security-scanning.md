@@ -221,8 +221,8 @@ not normally block traffic between a Pod and the node it runs on, so a test coul
 the kubelet or other services on that node. Register this backend only for a cluster that
 enforces NetworkPolicy and isolates Pods from their own node, and keep verification Pods
 isolated from both ingress and egress throughout execution. Before the tests start, Orka
-checks that the Git host the Pod reached earlier is now blocked. If the host stays reachable
-for about a minute, the run stops and the tests never start.
+checks that connections to the Git host the Pod reached earlier now time out or are denied.
+If that does not happen within about a minute, the run stops and the tests never start.
 
 With `requireFailBeforePass`, the controller needs evidence of a failing test on the
 base revision and a passing run on the patched revision. Missing output from Go or

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -444,9 +445,13 @@ func TestEnvtestConflictingNetworkPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := repositoryMonitorValidationRuntimeJob(t, task, scheme, builder)
-	if gate := job.Spec.Template.Spec.InitContainers[len(job.Spec.Template.Spec.InitContainers)-1]; gate.Name != repositoryMonitorValidationNetworkGateContainer ||
-		gate.Args[len(gate.Args)-1] != "github.com:443" {
-		t.Fatalf("envtest gate container = %s %q, want it to check that the probe address is blocked", gate.Name, gate.Args)
+	initContainers := job.Spec.Template.Spec.InitContainers
+	probe, gate := initContainers[len(initContainers)-2], initContainers[len(initContainers)-1]
+	reached := path.Join(repositoryMonitorValidationNetworkSandboxMount, "reached-address")
+	if mount, ok := findVolumeMount(probe.VolumeMounts, repositoryMonitorValidationNetworkSandboxVolume); !ok || mount.ReadOnly ||
+		probe.Name != repositoryMonitorValidationNetworkProbeContainer || gate.Name != repositoryMonitorValidationNetworkGateContainer ||
+		probe.Args[len(probe.Args)-1] != reached || gate.Args[len(gate.Args)-1] != reached {
+		t.Fatalf("envtest probe %q and gate %q must share the reached address", probe.Args, gate.Args)
 	}
 	task.Status.Attempts = 1
 	pod := repositoryMonitorValidationRuntimePod(job)

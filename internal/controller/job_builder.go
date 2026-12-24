@@ -2690,7 +2690,14 @@ func (b *JobBuilder) addRepositoryMonitorValidationNetworkGate(job *batchv1.Job,
 		path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary),
 	}
 	if usesEnvtestSandbox(task) {
-		gateArgs = append(gateArgs, probeAddress)
+		reachedAddress := path.Join(repositoryMonitorValidationNetworkSandboxMount, "reached-address")
+		gateArgs = append(gateArgs, reachedAddress)
+		probe := &job.Spec.Template.Spec.InitContainers[len(job.Spec.Template.Spec.InitContainers)-1]
+		probe.Args = append(probe.Args, reachedAddress)
+		probe.VolumeMounts = append(probe.VolumeMounts, corev1.VolumeMount{
+			Name:      repositoryMonitorValidationNetworkSandboxVolume,
+			MountPath: repositoryMonitorValidationNetworkSandboxMount,
+		})
 	}
 	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, corev1.Container{
 		Name:            repositoryMonitorValidationNetworkGateContainer,
