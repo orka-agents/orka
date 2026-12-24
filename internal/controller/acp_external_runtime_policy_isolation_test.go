@@ -495,8 +495,7 @@ func startExternalPolicyMCPCall(t *testing.T, f *externalACPDispatchFixture, bro
 	incoming.Header.Set("Content-Type", "application/json")
 	incoming.Header.Set("Authorization", "Bearer "+string(secret.Data["controller-token"]))
 	incoming.Header.Set(harnessv2.OperationCapabilityHeader, capability)
-	incoming.Header.Set(harnessv2.MCPBrokerPoolNamespaceHeader, request.Namespace)
-	incoming.Header.Set(harnessv2.MCPBrokerPoolUIDHeader, string(request.Metadata.Fence.RuntimePoolUID))
+	request.SetPoolHeaders(incoming.Header)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	finished := make(chan struct{})
 	go func() {

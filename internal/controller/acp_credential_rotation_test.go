@@ -267,6 +267,34 @@ func TestResolvePromptCredentialBindingsFreezesAuthorityNotStorageVersion(t *tes
 	}
 }
 
+func TestResolvePromptCredentialBindingsFreezesTheKeyThatHoldsTheToken(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"token", "password", "GITHUB_TOKEN"} {
+		secret := rotationSecret(rotationSecretUID, rotationTokenOne, "")
+		secret.Data = map[string][]byte{key: []byte(rotationTokenOne)}
+		scheme := runtime.NewScheme()
+		if err := corev1.AddToScheme(scheme); err != nil {
+			t.Fatal(err)
+		}
+		kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
+		task := runtimePoolReservationTestTask("freeze", "freeze-uid", "pool-uid")
+		reference := &corev1alpha1.WorkspaceCredentialReference{Name: rotationSecretName, Key: defaultACPWorkspaceCredentialKey}
+		task.Spec.Workspace = &corev1alpha1.WorkspaceConfig{ReadCredentialRef: reference}
+		bindings, _, err := resolvePromptCredentialBindings(t.Context(), kubeClient, task, rotationFingerprintKey)
+		if err != nil {
+			t.Fatalf("Secret with %q: %v", key, err)
+		}
+		if len(bindings) != 1 || bindings[0].SecretKey != key {
+			t.Fatalf("Secret with %q: bindings = %#v", key, bindings)
+		}
+		d := &ACPDispatcher{Client: kubeClient, APIReader: kubeClient, WorkspaceCredentialFingerprintKey: rotationFingerprintKey}
+		material, err := d.verifiedWorkspaceCredential(t.Context(), task, reference, bindings[0], "read workspace credential")
+		if err != nil || string(material) != rotationTokenOne {
+			t.Fatalf("Secret with %q: verified credential error = %v", key, err)
+		}
+	}
+}
+
 //nolint:gocyclo // The table keeps every frozen-authority rule and its dispatch outcome together.
 func TestReserveTaskVerifiesFrozenCredentialAuthority(t *testing.T) {
 	t.Parallel()

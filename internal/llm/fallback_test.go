@@ -17,8 +17,8 @@ func TestFallbackProvider_PrimarySucceeds(t *testing.T) {
 	}
 	fb := &retryMockProvider{name: "fallback1"}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb, Model: "fb-model"},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb, Model: "fb-model"},
 	}, NewCooldownTracker())
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
@@ -47,8 +47,8 @@ func TestFallbackProvider_PrimaryFails401_FallbackSucceeds(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb, Model: "fb-model"},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb, Model: "fb-model"},
 	}, NewCooldownTracker())
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
@@ -74,8 +74,8 @@ func TestFallbackProvider_PrimaryFails503_FallbackSucceeds(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, NewCooldownTracker())
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
@@ -107,9 +107,9 @@ func TestFallbackProvider_AllFail(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb1},
-		{Provider: fb2},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb1", Provider: fb1},
+		{CooldownKey: "fb2", Provider: fb2},
 	}, NewCooldownTracker())
 
 	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
@@ -132,8 +132,8 @@ func TestFallbackProvider_ModelOverride(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb, Model: "override-model"},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb, Model: "override-model"},
 	}, NewCooldownTracker())
 
 	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "original"})
@@ -157,8 +157,8 @@ func TestFallbackProvider_ContextCancelled(t *testing.T) {
 	}
 	fb := &retryMockProvider{name: "fb"}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, NewCooldownTracker())
 
 	_, err := fp.Complete(ctx, &CompletionRequest{})
@@ -179,8 +179,8 @@ func TestFallbackProvider_Stream_PrimarySucceeds(t *testing.T) {
 	}
 	fb := &retryMockProvider{name: "fb"}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
@@ -207,8 +207,8 @@ func TestFallbackProvider_Stream_PrimaryEmpty_ClosedChannel(t *testing.T) {
 	}
 	fb := &retryMockProvider{name: "fb"}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
@@ -239,8 +239,8 @@ func TestFallbackProvider_Stream_AllFail(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
@@ -271,8 +271,8 @@ func TestFallbackProvider_Stream_WithCooldown(t *testing.T) {
 	tracker := NewCooldownTracker()
 	tracker.MarkCooldown("primary")
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, tracker)
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
@@ -307,8 +307,8 @@ func TestFallbackProvider_Stream_429MarksCooldown(t *testing.T) {
 	}
 
 	tracker := NewCooldownTracker()
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, tracker)
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
@@ -337,8 +337,8 @@ func TestFallbackProvider_Stream_ModelOverride(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb, Model: "override-model"},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb, Model: "override-model"},
 	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{Model: "original"})
@@ -372,8 +372,8 @@ func TestFallbackProvider_Stream_AllCooledDown_UsesShortestCooldown(t *testing.T
 	tracker.MarkCooldown("primary")
 	tracker.MarkCooldown("fb")
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, tracker)
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
@@ -402,8 +402,8 @@ func TestFallbackProvider_Stream_FallbackOnFirstChunkError(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
@@ -421,7 +421,7 @@ func TestFallbackProvider_Stream_FallbackOnFirstChunkError(t *testing.T) {
 }
 
 func TestFallbackProvider_Name(t *testing.T) {
-	fp := NewFallbackProvider(&retryMockProvider{name: "openai"}, nil, NewCooldownTracker())
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: &retryMockProvider{name: "openai"}}, nil, NewCooldownTracker())
 	want := "fallback(openai)"
 	if fp.Name() != want {
 		t.Errorf("expected %q, got %q", want, fp.Name())
@@ -442,8 +442,8 @@ func TestFallbackProvider_WithCooldown_SkipsCooledProvider(t *testing.T) {
 	tracker := NewCooldownTracker()
 	tracker.MarkCooldown("primary")
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, tracker)
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
@@ -473,8 +473,8 @@ func TestFallbackProvider_429MarksAndResets(t *testing.T) {
 	}
 
 	tracker := NewCooldownTracker()
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, tracker)
 
 	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
@@ -498,7 +498,7 @@ func TestFallbackProvider_NoFallbacks(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, nil, NewCooldownTracker())
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, nil, NewCooldownTracker())
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{})
 	if err != nil {
 		t.Fatalf("expected success, got %v", err)
@@ -525,8 +525,8 @@ func TestFallbackProvider_AllCooledDown_UsesShortestCooldown(t *testing.T) {
 	tracker.MarkCooldown("primary")
 	tracker.MarkCooldown("fb")
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, tracker)
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
@@ -552,8 +552,8 @@ func TestFallbackProvider_CooldownExpires_PrimaryTriedAgain(t *testing.T) {
 	tracker.MarkCooldown("primary")
 	tracker.Reset("primary")
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, tracker)
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
@@ -586,8 +586,8 @@ func TestFallbackProvider_SuccessfulCallResetsCooldown(t *testing.T) {
 	}
 
 	tracker := NewCooldownTracker()
-	fp := NewFallbackProvider(primary, []FallbackEntry{
-		{Provider: fb},
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
+		{CooldownKey: "fb", Provider: fb},
 	}, tracker)
 
 	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
@@ -617,7 +617,7 @@ func TestFallbackProvider_NilTrackerGetsDefault(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, []FallbackEntry{{Provider: fb, Model: "fb-model"}}, nil)
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{{CooldownKey: "fb", Provider: fb, Model: "fb-model"}}, nil)
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err != nil {
@@ -625,5 +625,43 @@ func TestFallbackProvider_NilTrackerGetsDefault(t *testing.T) {
 	}
 	if resp.Content != "from fallback" {
 		t.Errorf("expected 'from fallback', got %q", resp.Content)
+	}
+}
+
+func TestFallbackProvidersWithTheSameVendorCoolDownSeparately(t *testing.T) {
+	tracker := NewCooldownTracker()
+	limited := &retryMockProvider{name: "openai", completeResults: []completeResult{{err: &ProviderError{StatusCode: 429, Message: "rate limited"}}}}
+	limitedFallback := &retryMockProvider{name: "openai", completeResults: []completeResult{{resp: &CompletionResponse{Content: "tenant a fallback"}}}}
+	tenantA := NewFallbackProvider(FallbackEntry{CooldownKey: "team-a/openai", Provider: limited},
+		[]FallbackEntry{{CooldownKey: "team-a/backup", Provider: limitedFallback, Model: "backup"}}, tracker)
+	if _, err := tenantA.Complete(context.Background(), &CompletionRequest{Model: "main"}); err != nil {
+		t.Fatalf("tenant A Complete() error = %v", err)
+	}
+	if !tracker.IsCoolingDown("team-a/openai") || tracker.IsCoolingDown("team-a/backup") {
+		t.Fatal("only the rate-limited provider must cool down")
+	}
+
+	healthy := &retryMockProvider{name: "openai", completeResults: []completeResult{{resp: &CompletionResponse{Content: "tenant b primary"}}}}
+	tenantB := NewFallbackProvider(FallbackEntry{CooldownKey: "team-b/openai", Provider: healthy},
+		[]FallbackEntry{{CooldownKey: "team-b/backup", Provider: &retryMockProvider{name: "openai"}}}, tracker)
+	response, err := tenantB.Complete(context.Background(), &CompletionRequest{Model: "main"})
+	if err != nil || response.Content != "tenant b primary" {
+		t.Fatalf("tenant B response = %+v, error = %v; want its healthy primary", response, err)
+	}
+	if !tracker.IsCoolingDown("team-a/openai") {
+		t.Fatal("tenant B's success must not clear tenant A's cooldown")
+	}
+}
+
+func TestFallbackProviderKeepsTheFallbackModelWhenEverythingIsCoolingDown(t *testing.T) {
+	tracker := NewCooldownTracker()
+	tracker.MarkCooldown("primary")
+	tracker.MarkCooldown("primary")
+	tracker.MarkCooldown("fb")
+	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: &retryMockProvider{name: "primary"}},
+		[]FallbackEntry{{CooldownKey: "fb", Provider: &retryMockProvider{name: "fb"}, Model: "fb-model"}}, tracker)
+	candidates := fp.candidates()
+	if len(candidates) != 1 || candidates[0].CooldownKey != "fb" || candidates[0].Model != "fb-model" {
+		t.Fatalf("candidates = %+v, want the fallback with its own model", candidates)
 	}
 }

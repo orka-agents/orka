@@ -32,14 +32,22 @@ import (
 const askTestCommentURL = "https://github.com/orka-agents/orka/issues/77#issuecomment-555"
 
 type askTestGitHub struct {
-	mu          sync.Mutex
-	issueLabels []string
-	replies     []string
-	replyCode   int
-	prBase      string
-	prState     string
-	prDraft     bool
-	prHead      string
+	mu               sync.Mutex
+	issueLabels      []string
+	replies          []string
+	replyCode        int
+	prBase           string
+	prState          string
+	prDraft          bool
+	prHead           string
+	author           askTestAuthorAccess
+	permissionChecks []string
+}
+
+type askTestAuthorAccess struct {
+	permission string
+	role       string
+	code       int
 }
 
 func (g *askTestGitHub) serve(t *testing.T) *httptest.Server {
@@ -54,6 +62,19 @@ func (g *askTestGitHub) serve(t *testing.T) *httptest.Server {
 			return out
 		}())
 		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/orka-agents/orka/collaborators/"):
+			g.mu.Lock()
+			g.permissionChecks = append(g.permissionChecks, r.URL.Path)
+			access := g.author
+			g.mu.Unlock()
+			if access.code != 0 {
+				http.Error(w, `{"message":"permission lookup refused"}`, access.code)
+				return
+			}
+			if access.permission == "" {
+				access.permission = githubPermissionMaintain
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"permission": access.permission, "role_name": access.role})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/orka-agents/orka/issues/77"):
 			_, _ = fmt.Fprintf(w, `{"number":77,"title":"Parser drops fields","body":"The parser drops the last field.","state":"open","html_url":"https://github.com/orka-agents/orka/issues/77","labels":%s}`, labelsJSON)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/orka-agents/orka/pulls/88"):
@@ -98,6 +119,18 @@ func (g *askTestGitHub) replyBodies() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]string(nil), g.replies...)
+}
+
+func (g *askTestGitHub) setAuthorAccess(access askTestAuthorAccess) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.author = access
+}
+
+func (g *askTestGitHub) permissionCheckPaths() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.permissionChecks...)
 }
 
 type askTestEnv struct {
@@ -145,7 +178,7 @@ func (e *askTestEnv) addAsk(t *testing.T, id, kind string, number int64, request
 		CommentID: "555-" + id, CommentURL: askTestCommentURL, Author: "maintainer", Command: "ask",
 		DedupeKey: id, IdempotencyKey: id, Status: "accepted", CreatedAt: now, ProcessedAt: &now,
 	}
-	if err := e.store.CreateCommandEvent(context.Background(), command); err != nil {
+	if err := seedHistoricalCommand(context.Background(), e.store, command); err != nil {
 		t.Fatalf("CreateCommandEvent() error = %v", err)
 	}
 	metadata := RepositoryMonitorCommandContextMetadata(SanitizeRepositoryMonitorCommandContext(request), "maintainer", askTestCommentURL)

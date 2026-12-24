@@ -184,3 +184,45 @@ func TestVerifyRefusesTheReservedBindingKey(t *testing.T) {
 		}
 	}
 }
+
+func TestCredentialKeysFollowTheReferenceWithTokenAliases(t *testing.T) {
+	t.Parallel()
+	data := func(keys ...string) map[string][]byte {
+		values := map[string][]byte{}
+		for _, key := range keys {
+			values[key] = []byte("value")
+		}
+		return values
+	}
+	for _, tt := range []struct {
+		name, reference, want string
+		data                  map[string][]byte
+		signing               bool
+	}{
+		{name: "token wins", data: data("token", "password", "GITHUB_TOKEN"), want: "token"},
+		{name: "defaulted key", reference: "token", data: data("password", "GITHUB_TOKEN"), want: "password"},
+		{name: "environment name", data: data("GITHUB_TOKEN"), want: "GITHUB_TOKEN"},
+		{name: "blank token", data: map[string][]byte{"token": []byte(" \n"), "password": []byte("value")}, want: "password"},
+		{name: "named key is exact", reference: "deploy", data: data("token", "password"), want: "deploy"},
+		{name: "signing key is exact", signing: true, data: data("password"), want: "token"},
+		{name: "nothing usable", data: data("other"), want: "token"},
+	} {
+		got := SelectKey(tt.data, tt.reference, !tt.signing)
+		if got != tt.want {
+			t.Errorf("%s: SelectKey() = %q, want %q", tt.name, got, tt.want)
+		}
+		if !KeyMatchesReference(got, tt.reference, !tt.signing) {
+			t.Errorf("%s: the selected key %q does not match its reference", tt.name, got)
+		}
+	}
+	for _, tt := range []struct {
+		frozen, reference string
+		token             bool
+	}{
+		{"other", "token", true}, {"password", "deploy", true}, {"password", "token", false}, {AuthorityBindingKey, "token", true}, {"", "", true},
+	} {
+		if KeyMatchesReference(tt.frozen, tt.reference, tt.token) {
+			t.Errorf("frozen key %q must not match reference %q", tt.frozen, tt.reference)
+		}
+	}
+}

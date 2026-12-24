@@ -53,6 +53,10 @@ func TestGatewayReplyGateReadiness(t *testing.T) {
 			wantAccepted: true, wantConnected: true, wantReady: true, wantAudience: true, wantMessage: "Gateway is ready",
 		},
 		{
+			name: "room without capability", replyGate: gatewayv1alpha1.GatewayReplyGateTeammateRoom,
+			wantAccepted: true, wantConnected: true, wantMessage: "replyGate TeammateRoom requires an adapter that advertises verifiedAudience",
+		},
+		{
 			name: "checked without capability", replyGate: "Checked",
 			wantAccepted: true, wantConnected: true, wantMessage: "advertises verifiedAudience",
 		},

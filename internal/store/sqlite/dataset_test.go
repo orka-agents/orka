@@ -293,6 +293,8 @@ func TestDatasetRejectsInvalidMetadataAndVersionsIntact(t *testing.T) {
 		"version 7":                     `PRAGMA user_version=7`,
 		"version 8":                     `PRAGMA user_version=8`,
 		"version 9":                     `PRAGMA user_version=9`,
+		"version 10":                    `PRAGMA user_version=10`,
+		"version 11":                    `PRAGMA user_version=11`,
 		"unknown":                       `PRAGMA user_version=2147483647`,
 		"negative":                      `PRAGMA user_version=-1`,
 		"version reset":                 `PRAGMA user_version=0`,

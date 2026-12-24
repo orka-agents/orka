@@ -2,8 +2,19 @@ package v1
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+)
+
+const (
+	GatewayRoomSessionPrefix = "gateway-room-v1-"
+
+	gatewaySessionSuccessorPrefix = "gateway-"
+	maxGatewaySessionNameLength   = 63
 )
 
 var ErrGatewaySessionCleanupPending = errors.New("gateway session cleanup is pending")
@@ -39,4 +50,15 @@ type GatewaySessionCleanupPage struct {
 
 type GatewaySessionCleanupCandidateStore interface {
 	ListGatewaySessionCleanupCandidates(ctx context.Context, filter GatewaySessionCleanupFilter) (GatewaySessionCleanupPage, error)
+}
+
+func GatewaySessionSuccessorName(namespace, logicalName, operationDigest string) string {
+	encoded, _ := json.Marshal([]string{"orka.gateway.session-continuation.v1", namespace, logicalName, operationDigest})
+	digest := sha256.Sum256(encoded)
+	prefix := gatewaySessionSuccessorPrefix
+	if strings.HasPrefix(logicalName, GatewayRoomSessionPrefix) {
+		prefix = GatewayRoomSessionPrefix
+	}
+	name := prefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest[:]))
+	return name[:min(len(name), maxGatewaySessionNameLength)]
 }

@@ -181,16 +181,10 @@ func (t *WaitForTasksTool) Execute(ctx context.Context, args json.RawMessage) (s
 		}
 	}
 
-	ns := ""
 	brokered := toolCtx != nil && toolCtx.Brokered
-	if toolCtx != nil {
-		ns = strings.TrimSpace(toolCtx.Namespace)
-	}
-	if ns == "" {
-		ns = os.Getenv(envOrkaTaskNamespace)
-	}
-	if ns == "" {
-		return "", fmt.Errorf("%s environment variable is not set", envOrkaTaskNamespace)
+	ns, err := waitTaskNamespace(toolCtx)
+	if err != nil {
+		return "", err
 	}
 	parent, err := t.validateBrokeredCaller(ctx, toolCtx, ns)
 	if err != nil {
@@ -211,114 +205,26 @@ func (t *WaitForTasksTool) Execute(ctx context.Context, args json.RawMessage) (s
 	}
 
 	allTerminal := false
-	var authoritative client.Reader
-	if toolCtx != nil {
-		authoritative = toolCtx.PolicyReader
+	observer := waitTaskObserver{
+		k8sClient:           t.k8sClient,
+		toolCtx:             toolCtx,
+		namespace:           ns,
+		parent:              parent,
+		brokered:            brokered,
+		missingContinuation: make(map[string]bool, len(waitArgs.Tasks)),
 	}
-	missingContinuation := make(map[string]bool, len(waitArgs.Tasks))
+	if toolCtx != nil {
+		observer.authoritative = toolCtx.PolicyReader
+	}
 	for {
 		allTerminal = true
 		for _, taskName := range waitArgs.Tasks {
-			var task corev1alpha1.Task
-			err := t.k8sClient.Get(ctx, types.NamespacedName{Name: taskName, Namespace: ns}, &task)
+			terminal, err := observer.observe(ctx, taskName, results[taskName])
 			if err != nil {
-				allTerminal = false
-				results[taskName].Phase = taskPhaseErrorString
-				results[taskName].Result = fmt.Sprintf("error: %v", err)
-				continue
-			}
-			if err := validateBrokeredWaitTarget(ctx, toolCtx, parent, &task); err != nil {
 				return "", err
 			}
-			tail, chainErr := taskwait.ResolveTail(ctx, t.k8sClient, &task)
-			verified := false
-			if chainErr != nil && authoritative != nil && waitChainUnfollowable(chainErr) {
-				tail, verified, chainErr = resolveWaitTailAuthoritatively(ctx, authoritative, &task)
-			}
-			if chainErr != nil {
-				missing := apierrors.IsNotFound(chainErr)
-				confirmed := waitChainUnfollowable(chainErr) && (!missing || verified || missingContinuation[taskName])
-				missingContinuation[taskName] = missing
-				reportBrokenWaitChain(results[taskName], &task, chainErr, confirmed)
-				if !confirmed {
-					allTerminal = false
-				}
-				continue
-			}
-			missingContinuation[taskName] = false
-			results[taskName].ContinuationTask, results[taskName].WaitState = "", ""
-			if tail.Name != task.Name {
-				results[taskName].ContinuationTask = tail.Name
-			}
-			if tail.Status.Wait != nil {
-				results[taskName].WaitState = string(tail.Status.Wait.State)
-			}
-			resultTaskName := tail.Name
-			task = *tail
-
-			phase := task.Status.Phase
-
-			if results[taskName].Phase != "Retried" {
-				results[taskName].Phase = string(phase)
-			}
-
-			if task.Spec.AgentRef != nil {
-				results[taskName].Agent = task.Spec.AgentRef.Name
-			}
-			if ws := taskWorkspace(&task); ws != nil {
-				results[taskName].WorkspaceRef = ws.Ref
-				results[taskName].WorkspaceBranch = ws.Branch
-			}
-
-			results[taskName].ExecutionOutcome = task.Status.ExecutionOutcome
-			results[taskName].WorkspaceStatus = task.Status.ExecutionWorkspace
-			results[taskName].Delivery = task.Status.Delivery
-
-			if !phase.IsTerminal() || taskwait.Active(task.Status.Wait) {
+			if !terminal {
 				allTerminal = false
-				continue
-			}
-
-			if phase == corev1alpha1.TaskPhaseFailed {
-				if task.Annotations[labels.AnnotationAutoRetry] == trueStr {
-					retryCount, maxRetries := getRetryInfo(&task)
-					results[taskName].FailureDetails = &FailureDetails{
-						Message:    task.Status.Message,
-						RetryCount: retryCount,
-						MaxRetries: maxRetries,
-					}
-				}
-			}
-
-			if task.Status.ResultRef != nil && task.Status.ResultRef.Available {
-				resultStr, fetchErr := fetchTaskResultForNamespace(ctx, ns, resultTaskName)
-				if fetchErr == nil {
-					sr := common.ParseStructuredResult(resultStr)
-					summaryText := sr.Summary
-					if brokered {
-						summaryText = redact.SensitiveText(summaryText)
-					}
-					summary := common.TruncateSummary(summaryText, maxWaitTaskSummaryChars)
-					results[taskName].Summary = summary
-					results[taskName].Verdict = sr.Verdict
-					results[taskName].Feedback = sr.Feedback
-					results[taskName].Files = sr.Files
-					results[taskName].Data = boundWaitTaskData(sr.Data)
-					results[taskName].Artifacts = sr.Artifacts
-					results[taskName].BaseSHA = sr.BaseSHA
-					results[taskName].HeadSHA = sr.HeadSHA
-					results[taskName].PushBranch = sr.PushBranch
-					results[taskName].Result = summary
-				} else {
-					results[taskName].Result = fmt.Sprintf("error reading result: %v", fetchErr)
-				}
-			} else if task.Status.Message != "" {
-				results[taskName].Result = task.Status.Message
-			}
-			applyWaitTaskPublication(results[taskName], &task)
-
-			if iterStr, ok := task.Labels[labels.LabelIteration]; ok {
-				results[taskName].Iteration = iterStr
 			}
 		}
 
@@ -340,8 +246,157 @@ func (t *WaitForTasksTool) Execute(ctx context.Context, args json.RawMessage) (s
 		}
 	}
 
-	resultList := make([]TaskResultInfo, 0, len(waitArgs.Tasks))
-	for _, taskName := range waitArgs.Tasks {
+	return renderWaitTaskResults(waitArgs.Tasks, results, allTerminal, brokered)
+}
+
+func waitTaskNamespace(toolCtx *ToolContext) (string, error) {
+	ns := ""
+	if toolCtx != nil {
+		ns = strings.TrimSpace(toolCtx.Namespace)
+	}
+	if ns == "" {
+		ns = os.Getenv(envOrkaTaskNamespace)
+	}
+	if ns == "" {
+		return "", fmt.Errorf("%s environment variable is not set", envOrkaTaskNamespace)
+	}
+	return ns, nil
+}
+
+type waitTaskObserver struct {
+	k8sClient           client.Client
+	authoritative       client.Reader
+	toolCtx             *ToolContext
+	namespace           string
+	parent              *corev1alpha1.Task
+	brokered            bool
+	missingContinuation map[string]bool
+}
+
+func (o *waitTaskObserver) observe(ctx context.Context, taskName string, result *TaskResultInfo) (bool, error) {
+	var task corev1alpha1.Task
+	err := o.k8sClient.Get(ctx, types.NamespacedName{Name: taskName, Namespace: o.namespace}, &task)
+	if err != nil {
+		result.Phase = taskPhaseErrorString
+		result.Result = fmt.Sprintf("error: %v", err)
+		return false, nil
+	}
+	if err := validateBrokeredWaitTarget(ctx, o.toolCtx, o.parent, &task); err != nil {
+		return false, err
+	}
+	tail, confirmedBroken := o.resolveTail(ctx, taskName, &task, result)
+	if tail == nil {
+		return confirmedBroken, nil
+	}
+	recordWaitTaskStatus(result, &task, tail)
+
+	if !tail.Status.Phase.IsTerminal() || taskwait.Active(tail.Status.Wait) {
+		return false, nil
+	}
+
+	o.recordOutcome(ctx, result, tail)
+	return true, nil
+}
+
+func (o *waitTaskObserver) resolveTail(
+	ctx context.Context,
+	taskName string,
+	task *corev1alpha1.Task,
+	result *TaskResultInfo,
+) (tail *corev1alpha1.Task, confirmedBroken bool) {
+	tail, chainErr := taskwait.ResolveTail(ctx, o.k8sClient, task)
+	verified := false
+	if chainErr != nil && o.authoritative != nil && waitChainUnfollowable(chainErr) {
+		tail, verified, chainErr = resolveWaitTailAuthoritatively(ctx, o.authoritative, task)
+	}
+	if chainErr != nil {
+		missing := apierrors.IsNotFound(chainErr)
+		confirmed := waitChainUnfollowable(chainErr) && (!missing || verified || o.missingContinuation[taskName])
+		o.missingContinuation[taskName] = missing
+		reportBrokenWaitChain(result, task, chainErr, confirmed)
+		return nil, confirmed
+	}
+	o.missingContinuation[taskName] = false
+	return tail, false
+}
+
+func recordWaitTaskStatus(result *TaskResultInfo, task, tail *corev1alpha1.Task) {
+	result.ContinuationTask, result.WaitState = "", ""
+	if tail.Name != task.Name {
+		result.ContinuationTask = tail.Name
+	}
+	if tail.Status.Wait != nil {
+		result.WaitState = string(tail.Status.Wait.State)
+	}
+
+	if result.Phase != "Retried" {
+		result.Phase = string(tail.Status.Phase)
+	}
+
+	if tail.Spec.AgentRef != nil {
+		result.Agent = tail.Spec.AgentRef.Name
+	}
+	if ws := taskWorkspace(tail); ws != nil {
+		result.WorkspaceRef = ws.Ref
+		result.WorkspaceBranch = ws.Branch
+	}
+
+	result.ExecutionOutcome = tail.Status.ExecutionOutcome
+	result.WorkspaceStatus = tail.Status.ExecutionWorkspace
+	result.Delivery = tail.Status.Delivery
+}
+
+func (o *waitTaskObserver) recordOutcome(ctx context.Context, result *TaskResultInfo, task *corev1alpha1.Task) {
+	if task.Status.Phase == corev1alpha1.TaskPhaseFailed {
+		if task.Annotations[labels.AnnotationAutoRetry] == trueStr {
+			retryCount, maxRetries := getRetryInfo(task)
+			result.FailureDetails = &FailureDetails{
+				Message:    task.Status.Message,
+				RetryCount: retryCount,
+				MaxRetries: maxRetries,
+			}
+		}
+	}
+
+	if task.Status.ResultRef != nil && task.Status.ResultRef.Available {
+		resultStr, fetchErr := fetchTaskResultForNamespace(ctx, o.namespace, task.Name)
+		if fetchErr == nil {
+			sr := common.ParseStructuredResult(resultStr)
+			summaryText := sr.Summary
+			if o.brokered {
+				summaryText = redact.SensitiveText(summaryText)
+			}
+			summary := common.TruncateSummary(summaryText, maxWaitTaskSummaryChars)
+			result.Summary = summary
+			result.Verdict = sr.Verdict
+			result.Feedback = sr.Feedback
+			result.Files = sr.Files
+			result.Data = boundWaitTaskData(sr.Data)
+			result.Artifacts = sr.Artifacts
+			result.BaseSHA = sr.BaseSHA
+			result.HeadSHA = sr.HeadSHA
+			result.PushBranch = sr.PushBranch
+			result.Result = summary
+		} else {
+			result.Result = fmt.Sprintf("error reading result: %v", fetchErr)
+		}
+	} else if task.Status.Message != "" {
+		result.Result = task.Status.Message
+	}
+	applyWaitTaskPublication(result, task)
+
+	if iterStr, ok := task.Labels[labels.LabelIteration]; ok {
+		result.Iteration = iterStr
+	}
+}
+
+func renderWaitTaskResults(
+	taskNames []string,
+	results map[string]*TaskResultInfo,
+	allTerminal, brokered bool,
+) (string, error) {
+	resultList := make([]TaskResultInfo, 0, len(taskNames))
+	for _, taskName := range taskNames {
 		result := *results[taskName]
 		if brokered {
 			redactBrokeredWaitTaskResult(&result)

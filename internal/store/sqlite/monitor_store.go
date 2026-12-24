@@ -774,7 +774,14 @@ func (s *Store) createCommandEventWrite(ctx context.Context, event *store.Comman
 	if event.CreatedAt.IsZero() {
 		event.CreatedAt = time.Now().UTC()
 	}
-	_, err := s.taskDataExecutor(ctx).ExecContext(ctx,
+	if commandEventConsumesCapacity(event) {
+		return s.insertCommandEventWithinCapacity(ctx, event)
+	}
+	return insertCommandEvent(ctx, s.taskDataExecutor(ctx), event)
+}
+
+func insertCommandEvent(ctx context.Context, executor taskDataExecutor, event *store.CommandEvent) error {
+	_, err := executor.ExecContext(ctx,
 		`INSERT INTO command_events
 		 (id, monitor_namespace, monitor_name, repo, kind, number, source, delivery_id, label, monitor_generation,
 		  dedupe_key, idempotency_key, comment_id, comment_url, author, author_association, permission,
@@ -1355,13 +1362,13 @@ func (s *Store) createGitHubMutationRecordWrite(ctx context.Context, record *sto
 		`INSERT INTO github_mutation_records
 		 (id, monitor_namespace, monitor_name, run_id, command_event_id, work_action_id, monitor_generation,
 		  operation, target_kind, target_number, target_sha, actor, reason, request_digest, github_url,
-		  github_request_id, external_id, status, error, pending_at, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		  github_request_id, external_id, status, error, pending_at, created_at, provenance_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		record.ID, record.MonitorNamespace, record.MonitorName, record.RunID, record.CommandEventID,
 		record.WorkActionID, record.MonitorGeneration, record.Operation, record.TargetKind,
 		record.TargetNumber, record.TargetSHA, record.Actor, record.Reason, record.RequestDigest,
 		record.GitHubURL, record.GitHubRequestID, record.ExternalID, record.Status, record.Error,
-		record.PendingAt, record.CreatedAt,
+		record.PendingAt, record.CreatedAt, record.ProvenanceJSON,
 	)
 	return uniqueConflict(err)
 }
@@ -1380,32 +1387,31 @@ func (s *Store) updateGitHubMutationRecordWrite(ctx context.Context, record *sto
 	if record.ID == "" || record.MonitorNamespace == "" || record.MonitorName == "" || record.Operation == "" {
 		return store.ValidationErrorf("github mutation record id, monitor namespace, monitor name, and operation are required")
 	}
-	result, err := s.taskDataExecutor(ctx).ExecContext(ctx,
+	err := s.taskDataExecutor(ctx).QueryRowContext(ctx,
 		`UPDATE github_mutation_records
 		 SET monitor_name = ?, run_id = ?, command_event_id = ?, work_action_id = ?, monitor_generation = ?,
 		     operation = ?, target_kind = ?, target_number = ?, target_sha = ?, actor = ?, reason = ?,
 		     request_digest = ?, github_url = ?, github_request_id = ?, external_id = ?, status = ?, error = ?,
 		     pending_at = ?
-		 WHERE monitor_namespace = ? AND id = ?`,
+		 WHERE monitor_namespace = ? AND id = ?
+		 RETURNING provenance_json`,
 		record.MonitorName, record.RunID, record.CommandEventID, record.WorkActionID, record.MonitorGeneration,
 		record.Operation, record.TargetKind, record.TargetNumber, record.TargetSHA, record.Actor, record.Reason,
 		record.RequestDigest, record.GitHubURL, record.GitHubRequestID, record.ExternalID, record.Status, record.Error,
 		record.PendingAt,
 		record.MonitorNamespace, record.ID,
-	)
-	if err != nil {
-		return err
-	}
-	if rows, err := result.RowsAffected(); err == nil && rows == 0 {
+	).Scan(&record.ProvenanceJSON)
+	if errors.Is(err, sql.ErrNoRows) {
 		return store.ErrNotFound
 	}
-	return nil
+	return err
 }
 
 func githubMutationRecordSelectSQL() string {
 	return `SELECT id, monitor_namespace, monitor_name, run_id, command_event_id, work_action_id,
 	        monitor_generation, operation, target_kind, target_number, target_sha, actor, reason,
-	        request_digest, github_url, github_request_id, external_id, status, error, pending_at, created_at
+	        request_digest, github_url, github_request_id, external_id, status, error, pending_at, created_at,
+	        provenance_json
 	        FROM github_mutation_records`
 }
 
@@ -1416,7 +1422,7 @@ func scanGitHubMutationRecord(r rowScanner) (store.GitHubMutationRecord, error) 
 		&record.CommandEventID, &record.WorkActionID, &record.MonitorGeneration, &record.Operation,
 		&record.TargetKind, &record.TargetNumber, &record.TargetSHA, &record.Actor, &record.Reason,
 		&record.RequestDigest, &record.GitHubURL, &record.GitHubRequestID, &record.ExternalID,
-		&record.Status, &record.Error, &pendingAt, &record.CreatedAt,
+		&record.Status, &record.Error, &pendingAt, &record.CreatedAt, &record.ProvenanceJSON,
 	); err != nil {
 		return store.GitHubMutationRecord{}, err
 	}

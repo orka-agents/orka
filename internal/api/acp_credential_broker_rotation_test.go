@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -122,6 +123,7 @@ func TestPublisherCredentialBrokerVerifiesFrozenAuthorityAtPublication(t *testin
 		failReads    bool
 		noKey        bool
 		dataKey      string
+		referenceKey string
 		wantStatus   int
 		wantCode     string
 		wantMaterial string
@@ -185,6 +187,14 @@ func TestPublisherCredentialBrokerVerifiesFrozenAuthorityAtPublication(t *testin
 			dataKey: workspacecredential.AuthorityBindingKey, wantStatus: http.StatusGone, wantCode: workspacecredential.CodeAuthorityUnverified,
 		},
 		{
+			name: "token stored under password", secret: func() *corev1.Secret {
+				secret := brokerRotationSecret(brokerRotationSecretUID, brokerRotationTokenOne, "")
+				secret.Data = map[string][]byte{"password": []byte(brokerRotationTokenOne)}
+				return secret
+			}(),
+			dataKey: "password", referenceKey: defaultWorkspaceCredentialKey, wantStatus: http.StatusOK, wantMaterial: brokerRotationTokenOne,
+		},
+		{
 			name: "read failure", secret: brokerRotationSecret(brokerRotationSecretUID, brokerRotationTokenOne, brokerRotationAuthority), failReads: true,
 			wantStatus: http.StatusServiceUnavailable, wantCode: workspacecredential.CodeBrokerUnavailable,
 		},
@@ -212,7 +222,7 @@ func TestPublisherCredentialBrokerVerifiesFrozenAuthorityAtPublication(t *testin
 				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "finished", UID: types.UID("finished-task-uid")},
 				Spec: corev1alpha1.TaskSpec{Workspace: &corev1alpha1.WorkspaceConfig{
 					Intent:                   corev1alpha1.WorkspaceIntentWrite,
-					PublicationCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: brokerRotationSecretName, Key: test.dataKey},
+					PublicationCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: brokerRotationSecretName, Key: cmp.Or(test.referenceKey, test.dataKey)},
 				}},
 				Status: corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{
 					State: corev1alpha1.TaskExecutionStateSucceeded, Outcome: corev1alpha1.TaskExecutionOutcomeSucceeded,

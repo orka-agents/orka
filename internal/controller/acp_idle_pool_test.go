@@ -459,7 +459,7 @@ func TestReapStoppedSupersededPlainPoolDeletesAfterGrace(t *testing.T) {
 				WithObjects(pool).
 				Build()
 			dispatcher := &ACPDispatcher{Client: kubeClient, IdlePoolTTL: time.Minute, ACPRuntimeImages: tt.images}
-			if err := dispatcher.reapStoppedSupersededPlainPool(context.Background(), pool, tt.activeTasks, now); err != nil {
+			if err := dispatcher.reapStoppedRetirablePlainPool(context.Background(), pool, tt.activeTasks, now); err != nil {
 				t.Fatal(err)
 			}
 			var pools corev1alpha1.RuntimePoolList

@@ -221,6 +221,9 @@ func (d *ACPDispatcher) admitReservableACPTeammateTurn(
 
 func acpRuntimePlanWithImage(plan ACPRuntimePlan, image string) (ACPRuntimePlan, error) {
 	plan.Image = strings.TrimSpace(image)
+	if plan.Room != "" {
+		return planRoomRuntimePool(plan)
+	}
 	if plan.Teammate.dedicated() {
 		dedicated, err := PlanTeammateRuntimePool(plan, plan.Teammate.UID)
 		if err != nil {
@@ -250,6 +253,12 @@ func dedicatedACPRuntimePoolPlan(plan ACPRuntimePlan) (TeammateRuntimePoolPlan, 
 }
 
 func acpRuntimePoolTrustIdentity(namespace string, plan ACPRuntimePlan) (string, error) {
+	if plan.Room != "" {
+		if err := requirePlannedRoomRuntimePool(plan); err != nil {
+			return "", err
+		}
+		return plan.Room, nil
+	}
 	if !plan.Teammate.dedicated() {
 		return "namespace:" + namespace, nil
 	}
@@ -263,6 +272,12 @@ func acpRuntimePoolTrustIdentity(namespace string, plan ACPRuntimePlan) (string,
 func requireACPRuntimePoolTrustDomain(pool *corev1alpha1.RuntimePool, plan ACPRuntimePlan) error {
 	if pool == nil {
 		return errors.New("RuntimePool is required to verify its trust domain")
+	}
+	if plan.Room != "" {
+		return requireRoomRuntimePool(pool, plan)
+	}
+	if runtimePoolDedicatedToRoom(pool) || strings.HasPrefix(pool.Name, roomRuntimePoolNamePrefix) {
+		return errors.New("RuntimePool is dedicated to a room and cannot serve this Task")
 	}
 	if !plan.Teammate.dedicated() {
 		if runtimePoolDedicatedToTeammate(pool) || strings.HasPrefix(pool.Name, teammateRuntimePoolNamePrefix) {
@@ -288,7 +303,7 @@ func acpRuntimePoolOwnerReferences(plan ACPRuntimePlan) []metav1.OwnerReference 
 }
 
 func (r *TaskReconciler) acpRuntimePoolReader(plan ACPRuntimePlan) client.Reader {
-	if plan.Teammate.dedicated() {
+	if plan.Teammate.dedicated() || plan.Room != "" {
 		return uncachedReader(r.APIReader, r.Client)
 	}
 	return r.Client
