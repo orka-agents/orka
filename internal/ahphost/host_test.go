@@ -8,6 +8,7 @@ package ahphost
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1016,4 +1017,9 @@ func TestListSessionsPagesResumeAfterTheirLastSession(t *testing.T) {
 		"each session listed once, in order, though one was created between pages")
 	_, ok := sessionCursorStart("not base64!", nil)
 	require.False(t, ok, "a cursor that does not decode is refused")
+	_, ok = sessionCursorStart(base64.RawURLEncoding.EncodeToString([]byte("1")), nil)
+	require.False(t, ok, "a numeric offset cursor is refused")
+	numeric := base64.RawURLEncoding.EncodeToString([]byte("0"))
+	err = alice.Request(ctx, "listSessions", ahptypes.ListSessionsParams{Channel: rootChannel, Limit: &one, Cursor: &numeric}, &ahptypes.ListSessionsResult{})
+	require.Equal(t, ahptypes.ErrorCodeInvalidParams, rpcCode(t, err), "listSessions refuses a numeric offset cursor")
 }

@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -798,8 +797,7 @@ func sessionCursorStart(cursor string, sessions []store.AHPSession) (int, bool) 
 	}
 	key, keyed := strings.CutPrefix(string(decoded), sessionCursorPrefix)
 	if !keyed {
-		offset, err := strconv.Atoi(string(decoded))
-		return offset, err == nil && offset >= 0
+		return 0, false
 	}
 	stamp, uri, found := strings.Cut(key, "\x00")
 	modified, err := time.Parse(time.RFC3339Nano, stamp)
