@@ -2248,11 +2248,12 @@ func (r *RepositoryScanReconciler) ingestFindingActionTasks(ctx context.Context,
 	blocked := map[string]struct{}{}
 	for i := range tasks.Items {
 		task := &tasks.Items[i]
-		if !task.Status.Phase.IsTerminal() || task.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+		stage := taskSecurityStage(task)
+		if !task.Status.Phase.IsTerminal() || (task.Status.Phase == corev1alpha1.TaskPhaseCancelled && stage != security.StagePatch) {
 			continue
 		}
 		var ingest func(context.Context, *corev1alpha1.RepositoryScan, *corev1alpha1.Task) error
-		switch taskSecurityStage(task) {
+		switch stage {
 		case security.StagePatch:
 			ingest = r.ingestPatchTask
 		case security.StageValidation:
