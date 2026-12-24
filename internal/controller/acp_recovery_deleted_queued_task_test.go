@@ -499,6 +499,63 @@ func TestACPDispatcherResumesWorkspaceValidationInterruptedAfterSuccess(t *testi
 	}
 }
 
+type recoverySessionTurnStore struct {
+	store.DurableControlStore
+	turn *store.SessionTurn
+}
+
+func (s *recoverySessionTurnStore) GetSessionTurn(context.Context, string) (*store.SessionTurn, error) {
+	if s.turn == nil {
+		return nil, store.ErrNotFound
+	}
+	return s.turn, nil
+}
+
+func TestACPDispatcherResumesSessionWorkspaceValidationOnlyForOpenTurn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		turn *store.SessionTurn
+		want store.PromptDeliveryState
+	}{
+		{name: "open", turn: &store.SessionTurn{State: store.SessionTurnOpen}, want: store.PromptDeliveryValidating},
+		{name: "finalized", turn: &store.SessionTurn{State: store.SessionTurnFinalized}, want: store.PromptDeliveryNotRequested},
+		{name: "receipt only", want: store.PromptDeliveryNotRequested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newACPRecoveryFixtureWithBinding(t, store.PromptExecutionSettling, &attemptRuntimeBinding{
+				RuntimeInstanceID: acpRecoveryRuntimeInstanceID, SessionUID: acpRecoveryRuntimeSessionUID, SessionGeneration: 1,
+			})
+			defer fixture.close(t)
+			ctx := fixture.ctx
+			if err := fixture.dispatcher.transitionAttempt(
+				ctx, fixture.attemptID, fixture.fence, store.PromptExecutionSettling, store.PromptExecutionSucceeded,
+				recoveredJournalSucceededOperation, nil,
+			); err != nil {
+				t.Fatal(err)
+			}
+			attempt, err := fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := &corev1alpha1.Task{}
+			if err := fixture.kubeClient.Get(ctx, types.NamespacedName{Namespace: "default", Name: "task"}, task); err != nil {
+				t.Fatal(err)
+			}
+			task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "session"}
+			fixture.dispatcher.Store = &recoverySessionTurnStore{DurableControlStore: fixture.controlStore, turn: tc.turn}
+			resumed, err := fixture.dispatcher.resumeRecoveredWorkspaceValidation(ctx, task, attempt, fixture.fence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resumed.DeliveryState != tc.want {
+				t.Fatalf("delivery = %s, want %s", resumed.DeliveryState, tc.want)
+			}
+		})
+	}
+}
+
 func TestACPDispatcherRecoveryRejectsOldGenerationCleanupProof(t *testing.T) {
 	t.Parallel()
 	for _, cleared := range []bool{false, true} {

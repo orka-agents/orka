@@ -989,7 +989,7 @@ func (d *ACPDispatcher) resumeRecoveredWorkspaceValidation(
 		!strings.HasPrefix(attempt.LastOperationID, recoveredJournalSucceededOperation+"-") {
 		return attempt, nil
 	}
-	if exists, err := d.validateExistingStandaloneTaskProjection(ctx, task, attempt); err != nil || exists {
+	if recorded, err := d.recoveredTerminalOutcomeRecorded(ctx, task, attempt); err != nil || recorded {
 		return attempt, err
 	}
 	if err := d.transitionDelivery(
@@ -999,6 +999,33 @@ func (d *ACPDispatcher) resumeRecoveredWorkspaceValidation(
 		return nil, err
 	}
 	return d.Store.GetPromptAttempt(ctx, attempt.ID)
+}
+
+func (d *ACPDispatcher) recoveredTerminalOutcomeRecorded(
+	ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt,
+) (bool, error) {
+	bound, err := promptAttemptSessionBound(attempt)
+	if err != nil {
+		return false, err
+	}
+	if task.Spec.SessionRef == nil || !bound {
+		return d.validateExistingStandaloneTaskProjection(ctx, task, attempt)
+	}
+	turnID, err := store.SessionTurnKey{
+		SessionUID: attempt.SessionUID, LeaseGeneration: attempt.SessionLeaseGeneration,
+		TaskUID: attempt.Key.TaskUID, Attempt: attempt.Key.Attempt, PromptID: attempt.Key.PromptID,
+	}.CanonicalID()
+	if err != nil {
+		return false, err
+	}
+	turn, err := d.Store.GetSessionTurn(ctx, turnID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return turn.State != store.SessionTurnOpen, nil
 }
 
 func (d *ACPDispatcher) recoverArchivedTerminalSession(
