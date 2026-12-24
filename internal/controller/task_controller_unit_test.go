@@ -176,7 +176,7 @@ func TestIsAutonomousTask_NoAgentRef(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "t1", Namespace: "default"},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
-	if r.isAutonomousTask(context.Background(), task) {
+	if autonomous, err := r.isAutonomousTask(context.Background(), task); err != nil || autonomous {
 		t.Error("expected false when agentRef is nil")
 	}
 }
@@ -190,7 +190,7 @@ func TestIsAutonomousTask_AgentNotFound(t *testing.T) {
 			AgentRef: &corev1alpha1.AgentReference{Name: "missing"},
 		},
 	}
-	if r.isAutonomousTask(context.Background(), task) {
+	if autonomous, err := r.isAutonomousTask(context.Background(), task); err != nil || autonomous {
 		t.Error("expected false when agent does not exist")
 	}
 }
@@ -208,7 +208,7 @@ func TestIsAutonomousTask_CoordinationNil(t *testing.T) {
 			AgentRef: &corev1alpha1.AgentReference{Name: "a1"},
 		},
 	}
-	if r.isAutonomousTask(context.Background(), task) {
+	if autonomous, err := r.isAutonomousTask(context.Background(), task); err != nil || autonomous {
 		t.Error("expected false when coordination is nil")
 	}
 }
@@ -219,6 +219,7 @@ func TestIsAutonomousTask_AutonomousTrue(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "default"},
 		Spec: corev1alpha1.AgentSpec{
 			Coordination: &corev1alpha1.CoordinationConfig{
+				Enabled:    true,
 				Autonomous: true,
 			},
 		},
@@ -231,7 +232,7 @@ func TestIsAutonomousTask_AutonomousTrue(t *testing.T) {
 			AgentRef: &corev1alpha1.AgentReference{Name: "a1"},
 		},
 	}
-	if !r.isAutonomousTask(context.Background(), task) {
+	if autonomous, err := r.isAutonomousTask(context.Background(), task); err != nil || !autonomous {
 		t.Error("expected true when autonomous is enabled")
 	}
 }
@@ -242,6 +243,7 @@ func TestIsAutonomousTask_CrossNamespace(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "other"},
 		Spec: corev1alpha1.AgentSpec{
 			Coordination: &corev1alpha1.CoordinationConfig{
+				Enabled:    true,
 				Autonomous: true,
 			},
 		},
@@ -254,7 +256,7 @@ func TestIsAutonomousTask_CrossNamespace(t *testing.T) {
 			AgentRef: &corev1alpha1.AgentReference{Name: "a1", Namespace: "other"},
 		},
 	}
-	if !r.isAutonomousTask(context.Background(), task) {
+	if autonomous, err := r.isAutonomousTask(context.Background(), task); err != nil || !autonomous {
 		t.Error("expected true when cross-namespace agent has autonomous enabled")
 	}
 }
@@ -4779,7 +4781,7 @@ func TestHandleScheduled_ConcurrencyForbid(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      parentName + "-child",
 					Namespace: "default",
-					Labels:    map[string]string{labels.LabelParentTask: parentName},
+					Labels:    map[string]string{labels.LabelParentTask: parentName, labels.LabelScheduledRun: scheduledRunLabelValue},
 				},
 				Status: corev1alpha1.TaskStatus{Phase: tt.phase},
 			}
@@ -5168,6 +5170,7 @@ func TestHandleAutonomousIteration_GoalComplete(t *testing.T) {
 		Spec: corev1alpha1.AgentSpec{
 			Model: &corev1alpha1.ModelConfig{Provider: "openai", Name: "gpt-4"},
 			Coordination: &corev1alpha1.CoordinationConfig{
+				Enabled:       true,
 				Autonomous:    true,
 				MaxIterations: 10,
 			},
@@ -5205,6 +5208,7 @@ func TestHandleAutonomousIteration_MaxIterations(t *testing.T) {
 		Spec: corev1alpha1.AgentSpec{
 			Model: &corev1alpha1.ModelConfig{Provider: "openai", Name: "gpt-4"},
 			Coordination: &corev1alpha1.CoordinationConfig{
+				Enabled:       true,
 				Autonomous:    true,
 				MaxIterations: 3,
 			},
@@ -5238,6 +5242,7 @@ func TestHandleAutonomousIteration_Continue(t *testing.T) {
 		Spec: corev1alpha1.AgentSpec{
 			Model: &corev1alpha1.ModelConfig{Provider: "openai", Name: "gpt-4"},
 			Coordination: &corev1alpha1.CoordinationConfig{
+				Enabled:       true,
 				Autonomous:    true,
 				MaxIterations: 10,
 			},
@@ -5281,6 +5286,7 @@ func TestHandleAutonomousIteration_Suspended(t *testing.T) {
 		Spec: corev1alpha1.AgentSpec{
 			Model: &corev1alpha1.ModelConfig{Provider: "openai", Name: "gpt-4"},
 			Coordination: &corev1alpha1.CoordinationConfig{
+				Enabled:       true,
 				Autonomous:    true,
 				MaxIterations: 10,
 			},
@@ -6216,6 +6222,7 @@ func TestHandleRunning_AutonomousTask(t *testing.T) {
 		Spec: corev1alpha1.AgentSpec{
 			Model: &corev1alpha1.ModelConfig{Provider: "openai", Name: "gpt-4"},
 			Coordination: &corev1alpha1.CoordinationConfig{
+				Enabled:       true,
 				Autonomous:    true,
 				MaxIterations: 5,
 			},

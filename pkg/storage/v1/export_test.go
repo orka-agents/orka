@@ -13,7 +13,7 @@ import (
 
 func TestExportSchemasAreWellFormed(t *testing.T) {
 	position := map[string]int{}
-	revised := map[string]int{"gateway_events": 2, "github_mutation_records": 2}
+	revised := map[string]int{"gateway_events": 2, "github_mutation_records": 2, "security_scan_runs": 2}
 	for i, schema := range storagev1.ExportSchemas() {
 		require.NotContains(t, position, schema.Name, "family %s is listed twice", schema.Name)
 		position[schema.Name] = i

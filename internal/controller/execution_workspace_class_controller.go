@@ -42,7 +42,6 @@ const (
 	reasonProviderControllerReserved  = "ProviderControllerReserved"
 	messageProviderControllerReserved = "provider controllerName is reserved for the legacy ACP controller"
 	messageProviderDisabled           = "provider is disabled"
-	messageACPProfileInvalid          = "ACP RuntimeWorkspaceProfile is invalid for the selected provider backend"
 	messageProviderFeaturesMissing    = "provider does not support every explicit or implied class feature"
 )
 

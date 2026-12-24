@@ -334,7 +334,7 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 		return err
 	}
 
-	provider, err = ch.wrapWithRetryAndFallback(ctx, c, provider, req, namespace)
+	provider, err = ch.wrapWithRetryAndFallback(ctx, c, provider, providerInfo, req, namespace)
 	if err != nil {
 		return err
 	}
@@ -1596,7 +1596,7 @@ func (ch *ChatHandler) abandonChatDeletionWaiter(namespace, sessionID string, re
 	}
 }
 
-func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx, provider llm.Provider, req ChatRequest, namespace string) (llm.Provider, error) {
+func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx, provider llm.Provider, providerInfo ProviderResolutionInfo, req ChatRequest, namespace string) (llm.Provider, error) {
 	var resultProvider llm.Provider = llm.NewRetryProvider(provider)
 
 	if req.AgentRef == "" {
@@ -1644,13 +1644,17 @@ func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx
 		}
 
 		fallbacks = append(fallbacks, llm.FallbackEntry{
-			Provider: llm.NewRetryProvider(fbProvider),
-			Model:    fbModel,
+			CooldownKey: fbProviderInfo.cooldownKey(),
+			Provider:    llm.NewRetryProvider(fbProvider),
+			Model:       fbModel,
 		})
 	}
 
 	if len(fallbacks) > 0 {
-		resultProvider = llm.NewFallbackProvider(resultProvider, fallbacks, ch.cooldownTracker)
+		resultProvider = llm.NewFallbackProvider(llm.FallbackEntry{
+			CooldownKey: providerInfo.cooldownKey(),
+			Provider:    resultProvider,
+		}, fallbacks, ch.cooldownTracker)
 	}
 
 	return resultProvider, nil

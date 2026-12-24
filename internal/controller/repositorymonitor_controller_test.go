@@ -8317,6 +8317,29 @@ func TestRepositoryMonitorFailedTaskSummaryDoesNotExposeStatusMessage(t *testing
 	}
 }
 
+func TestRepositoryMonitorFailedTaskSummaryExplainsTimeouts(t *testing.T) {
+	t.Parallel()
+	timeout := func(started *metav1.Time, message string) corev1alpha1.TaskStatus {
+		return corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Message: message, StartTime: started, Execution: &corev1alpha1.TaskExecutionStatus{
+			Reason: corev1alpha1.TaskExecutionReason(acpTaskTimeoutReason), RuntimeInstanceID: "instance",
+		}}
+	}
+	for _, tt := range []struct {
+		name, want string
+		status     corev1alpha1.TaskStatus
+	}{
+		{name: "agent prompt", status: timeout(&metav1.Time{Time: time.Now()}, acpTaskTimeoutCancellationSettledMessage), want: "decomposition"},
+		{name: "agent prompt never submitted", status: timeout(nil, "task deadline exceeded before prompt submission"), want: "waiting to start"},
+		{name: "container", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Message: taskTimedOutMessage}, want: "decomposition"},
+		{name: "unrelated timeout text", status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Message: "workspace authority revocation timed out"}, want: "without producing a valid result"},
+	} {
+		task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "impl-task"}, Status: tt.status}
+		if summary := repositoryMonitorIssueFailedTaskSummary(repositoryMonitorIssueActionImplementation, task); !strings.Contains(summary, tt.want) {
+			t.Errorf("%s: summary = %q, want %q", tt.name, summary, tt.want)
+		}
+	}
+}
+
 func TestRepositoryMonitorFailedTaskSummaryExplainsWorkspaceValidationFailure(t *testing.T) {
 	t.Parallel()
 	task := &corev1alpha1.Task{

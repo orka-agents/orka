@@ -448,7 +448,7 @@ func buildDesiredPatchVerifyTask(
 				labels.LabelManaged:           scheduledRunLabelValue,
 				labels.LabelCreatedBy:         repositorySecurityTaskCreator,
 				labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
-				labels.LabelSecurityScanID:    finding.ScanRunID,
+				labels.LabelSecurityScanID:    patchVerifyScanRunID(patchTask, finding),
 				labels.LabelSecurityMode:      phase,
 				labels.LabelSecurityStage:     security.StagePatchVerify,
 				labels.LabelSecurityFindingID: finding.ID,
@@ -468,6 +468,13 @@ func buildDesiredPatchVerifyTask(
 			Workspace: workspace,
 		},
 	}
+}
+
+func patchVerifyScanRunID(patchTask *corev1alpha1.Task, finding *store.Finding) string {
+	if runID := strings.TrimSpace(patchTask.Labels[labels.LabelSecurityScanID]); runID != "" {
+		return runID
+	}
+	return finding.ScanRunID
 }
 
 func patchVerifyTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, existing, desired *corev1alpha1.Task) bool {

@@ -55,6 +55,7 @@ type Approval struct {
 	Options           []Option        `json:"options,omitempty"`
 
 	RequestSeq int64 `json:"-"`
+	Parked     bool  `json:"-"`
 }
 
 func (a Approval) Operational() Approval {
@@ -62,7 +63,7 @@ func (a Approval) Operational() Approval {
 		ID: a.ID, Kind: a.Kind, TaskUID: a.TaskUID, TargetTool: a.TargetTool, Severity: a.Severity, ToolCallID: a.ToolCallID,
 		Status: a.Status, CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt,
 		DecisionSeq: a.DecisionSeq, DecisionTime: a.DecisionTime, ExecutionOutcome: a.ExecutionOutcome,
-		RequestSeq: a.RequestSeq,
+		RequestSeq: a.RequestSeq, Parked: a.Parked,
 	}
 	for _, option := range a.Options {
 		view.Options = append(view.Options, Option{OptionID: option.OptionID, Kind: option.Kind})
@@ -121,6 +122,7 @@ func Derive(input []store.ExecutionEvent, now time.Time) []Approval {
 				RequestSeq:        event.Seq,
 				Timeout:           payload.Timeout,
 				Binding:           payload.Binding,
+				Parked:            payload.Parked && payload.Binding == nil,
 			}
 			if payload.Binding != nil {
 				approval.ExecutionOutcome = "not_started"
@@ -241,6 +243,7 @@ type payload struct {
 	Actor             string          `json:"actor"`
 	Binding           *CallBinding    `json:"binding,omitempty"`
 	ExecutionOutcome  string          `json:"executionOutcome,omitempty"`
+	Parked            bool            `json:"parked,omitempty"`
 }
 
 func approvalPayload(raw json.RawMessage) payload {

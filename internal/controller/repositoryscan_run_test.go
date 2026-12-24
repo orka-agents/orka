@@ -493,6 +493,48 @@ func TestCreateScanRunRollsBackChangedIdentity(t *testing.T) {
 	require.True(t, apierrors.IsNotFound(base.Get(ctx, client.ObjectKey{Namespace: scan.Namespace, Name: runs[0].TaskName}, &corev1alpha1.Task{})))
 }
 
+func TestCreateScanRunKeepsItsRunAcrossASchedulingEdit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := setupControllerSQLiteStore(t)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: defaultNS, UID: "scan-uid", Generation: 1},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/repo", AnalysisAgentRef: corev1alpha1.AgentReference{Name: "analysis"},
+		},
+	}
+	base := repositoryScanRunTestClient(t, scan, repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name))
+	cl := interceptor.NewClient(base, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.CreateOption) error {
+			if err := c.Create(ctx, object, opts...); err != nil {
+				return err
+			}
+			if _, ok := object.(*corev1alpha1.Task); !ok {
+				return nil
+			}
+			current := &corev1alpha1.RepositoryScan{}
+			if err := c.Get(ctx, client.ObjectKeyFromObject(scan), current); err != nil {
+				return err
+			}
+			current.Generation++
+			current.Spec.Schedule, current.Spec.Suspend = "0 6 * * *", new(true)
+			return c.Update(ctx, current)
+		},
+	})
+	r := &RepositoryScanReconciler{Client: cl, APIReader: base, Scheme: base.Scheme(), SecurityStore: db}
+	require.NoError(t, r.createScanRun(ctx, scan, "initial", "", ""))
+	current := &corev1alpha1.RepositoryScan{}
+	require.NoError(t, base.Get(ctx, client.ObjectKeyFromObject(scan), current))
+	runs, _, err := db.ListScanRuns(ctx, scan.Namespace, scan.Name, 10, "")
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, scanRunPhasePending, runs[0].Phase)
+	require.Equal(t, runs[0].ID, current.Status.LastScanID)
+	require.Zero(t, runs[0].CancellationVersion)
+	require.Equal(t, "Suspended", current.Status.Phase)
+	require.NoError(t, base.Get(ctx, client.ObjectKey{Namespace: scan.Namespace, Name: runs[0].TaskName}, &corev1alpha1.Task{}))
+}
+
 type scanRunAdmissionHookStore struct {
 	store.SecurityStore
 	afterCreate func()
@@ -523,6 +565,7 @@ func TestCreateScanRunFencesInitialTaskAdmission(t *testing.T) {
 				current := &corev1alpha1.RepositoryScan{}
 				require.NoError(t, base.Get(ctx, client.ObjectKeyFromObject(scan), current))
 				current.Generation++
+				current.Spec.SubPath = "edited"
 				require.NoError(t, base.Update(ctx, current))
 				_, err := security.RetireStaleScanRuns(ctx, db, base, base, current)
 				require.ErrorIs(t, err, security.ErrScanRunCancellationPending)

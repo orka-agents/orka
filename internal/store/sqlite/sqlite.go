@@ -430,7 +430,8 @@ func currentSchemaStatements() []string {
 			cancellation_pending BOOLEAN NOT NULL DEFAULT FALSE,
 			scanner_policy_version TEXT NOT NULL DEFAULT '',
 			policy_digest TEXT NOT NULL DEFAULT '',
-			idempotency_key TEXT NOT NULL DEFAULT ''
+			idempotency_key TEXT NOT NULL DEFAULT '',
+			repository_scan_spec_digest TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_security_scan_runs_repo
 			ON security_scan_runs(namespace, repository_scan, started_at DESC)`,
