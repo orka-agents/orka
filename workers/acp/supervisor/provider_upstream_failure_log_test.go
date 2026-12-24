@@ -68,7 +68,7 @@ func TestUpstreamErrorBodyDetailIsKeptOnlyWhenTheCaptureHoldsTheWholeBody(t *tes
 		}
 		proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, &http.Response{
 			StatusCode: http.StatusBadRequest, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body)),
-		})
+		}, nil)
 		failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
 		if !failed || failure.InferenceSeq != seq || failure.Status != http.StatusBadRequest || failure.Detail != tc.wantDetail {
 			t.Fatalf("%s: failure = %+v/%v, want request %d failed with 400 and detail %q", tc.name, failure, failed, seq, tc.wantDetail)
@@ -122,10 +122,10 @@ func TestUpstreamFailureLogNamesTheFinalRequestWithoutProviderText(t *testing.T)
 							t.Fatal("expected relay to abort after downstream write failure")
 						}
 					}()
-					proxy.relayUpstreamResponse(t.Context(), writer, session, testPromptOneID, providerRequestInference, seq, response)
+					proxy.relayUpstreamResponse(t.Context(), writer, session, testPromptOneID, providerRequestInference, seq, response, nil)
 				}()
 			} else {
-				proxy.relayUpstreamResponse(t.Context(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response)
+				proxy.relayUpstreamResponse(t.Context(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response, nil)
 			}
 			buffer.Reset()
 			result := providerUpstreamFailureResult(state, prompt, acp.PromptResult{Outcome: acp.PromptOutcomeCompleted})
@@ -242,10 +242,10 @@ func TestInterruptedUpstreamErrorBodyKeepsDetailOnlyWhenItIsCompleteJSON(t *test
 						t.Fatalf("%s: expected relay to abort after downstream write failure", tc.name)
 					}
 				}()
-				proxy.relayUpstreamResponse(context.Background(), &prefixDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response)
+				proxy.relayUpstreamResponse(context.Background(), &prefixDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response, nil)
 			}()
 		} else {
-			proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response)
+			proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response, nil)
 		}
 		failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
 		if !failed || failure.InferenceSeq != seq || failure.Status != http.StatusTooManyRequests || failure.Detail != tc.wantDetail {
@@ -293,7 +293,7 @@ func TestUpstreamErrorDetailKeepsNoFragmentOfASplitOrCappedCredential(t *testing
 			response.StatusCode = http.StatusOK
 			response.Header.Set("Content-Type", "text/event-stream")
 		}
-		proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response)
+		proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response, nil)
 		failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
 		if !failed || failure.InferenceSeq != seq || failure.Detail != tc.wantDetail {
 			t.Fatalf("%s: failure = %+v/%v, want request %d with detail %q", tc.name, failure, failed, seq, tc.wantDetail)
@@ -368,7 +368,7 @@ func TestUpstreamErrorDetailRedactsSensitiveFieldsOfStructuredBodies(t *testing.
 		}
 		proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, &http.Response{
 			StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body)),
-		})
+		}, nil)
 		failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
 		if !failed || failure.InferenceSeq != seq || failure.Detail != tc.wantDetail {
 			t.Fatalf("%s: failure = %+v/%v, want request %d with detail %q", tc.name, failure, failed, seq, tc.wantDetail)

@@ -189,6 +189,12 @@ func init() {
 			args: fixed(workflowNamespace, "fp-pr", "run-1", 7),
 		}),
 		security(writeCase[storagev1.StateProvider]{
+			method: "ProjectFindingPatchIfCurrent",
+			setup:  setupFindings(findingFixture("fp-patch", "high")),
+			args: fixed(workflowNamespace, "fp-patch", storagev1.FindingPatchProjection{
+				ScanRunID: "run-1", PatchProposalID: "patch-1", State: "patch_pending"}),
+		}),
+		security(writeCase[storagev1.StateProvider]{
 			method: "MarkFindingDuplicate",
 			setup:  setupFindings(findingFixture("canonical", "high"), findingFixture("alias", "high")),
 			args:   fixed(workflowNamespace, "alias", "canonical"),

@@ -873,6 +873,10 @@ type RepositoryMonitorPolicySpec struct {
 	// +listType=set
 	// +optional
 	AllowedRepositoryPermissions []string `json:"allowedRepositoryPermissions,omitempty"`
+
+	// +kubebuilder:validation:XValidation:rule="has(self.name) && size(self.name) > 0",message="askReplyPolicySecretRef.name is required"
+	// +optional
+	AskReplyPolicySecretRef *corev1.LocalObjectReference `json:"askReplyPolicySecretRef,omitempty"`
 }
 
 // RepositoryMonitorValidationSpec configures isolated validation.

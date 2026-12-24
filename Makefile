@@ -192,6 +192,11 @@ vet: ensure-ui-embed ## Run go vet against code.
 	go -C $(STORAGE_MODULE) vet ./...
 
 
+.PHONY: test-teammate-wiki
+test-teammate-wiki: ensure-ui-embed ## Check the signed wiki lifecycle and reader without a model or cluster.
+	cd examples/adaptive-retrieval && python3 -B -m unittest test_wiki
+	go test -count=1 ./cmd/orka-reference ./internal/retrieval
+
 .PHONY: repository-monitor-fake-e2e
 repository-monitor-fake-e2e: ensure-ui-embed ## Run fake-GitHub RepositoryMonitor issue-to-PR E2E scenarios
 	bash scripts/repository-monitor-fake-e2e.sh

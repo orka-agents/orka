@@ -26,7 +26,7 @@ func (d *ACPDispatcher) recoverAbandonedWorkspaceValidation(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if runtimePoolDedicatedToTeammate(pool) || acpTeammateEvidence(task) {
+	if runtimePoolDedicatedToTeammate(pool) || runtimePoolDedicatedToRoom(pool) || acpTeammateEvidence(task) {
 		if err := d.requireRecoveredValidationPool(ctx, task, taskUID, pool); err != nil {
 			return err
 		}

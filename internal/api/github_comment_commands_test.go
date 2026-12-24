@@ -117,6 +117,9 @@ type commentTestPayload struct {
 	viaApp      bool
 	pullRequest bool
 	labels      []string
+	association string
+
+	omitAssociation bool
 }
 
 func (p commentTestPayload) json(t *testing.T) []byte {
@@ -135,6 +138,9 @@ func (p commentTestPayload) json(t *testing.T) []byte {
 	}
 	if p.senderType == "" {
 		p.senderType = p.authorType
+	}
+	if p.association == "" {
+		p.association = "MEMBER"
 	}
 	labels := make([]map[string]string, 0, len(p.labels))
 	for _, label := range p.labels {
@@ -156,7 +162,10 @@ func (p commentTestPayload) json(t *testing.T) []byte {
 		"html_url":           fmt.Sprintf("https://github.com/sozercan/vekil/issues/%d#issuecomment-%d", commentTestIssue, p.commentID),
 		"body":               p.body,
 		"user":               map[string]string{"login": p.author, "type": p.authorType},
-		"author_association": "MEMBER",
+		"author_association": p.association,
+	}
+	if p.omitAssociation {
+		delete(comment, "author_association")
 	}
 	if p.viaApp {
 		comment["performed_via_github_app"] = map[string]any{"id": 1, "slug": "some-app"}

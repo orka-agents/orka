@@ -396,41 +396,23 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if r.CleanupOnly {
 		return ctrl.Result{}, nil
 	}
-	if !controllerutil.ContainsFinalizer(pool, runtimePoolFinalizer) {
-		base := pool.DeepCopy()
-		controllerutil.AddFinalizer(pool, runtimePoolFinalizer)
-		if err := r.Patch(ctx, pool, client.MergeFrom(base)); err != nil {
-			return ctrl.Result{}, err
-		}
-		if err := r.Get(ctx, req.NamespacedName, pool); err != nil {
-			return ctrl.Result{}, err
-		}
+	if err := r.registerRuntimePoolFinalizer(ctx, req.NamespacedName, pool); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	cfg, err := r.runtimePoolConfig(pool)
-	if err != nil && (acpRuntimePoolImageRequiresHistoricalRecovery(pool, r.AllowedImages) ||
-		teammateRuntimePoolImageSuperseded(pool, r.AllowedImages)) {
-		if historicalConfig, historicalErr := r.runtimePoolConfigForDrain(pool); historicalErr == nil {
-			authorized, authorizationErr := r.historicalRuntimePoolImageAuthorized(ctx, pool, historicalConfig)
-			if authorizationErr != nil {
-				return ctrl.Result{}, authorizationErr
-			}
-			if authorized {
-				cfg = historicalConfig
-				err = nil
-			}
+	if err != nil {
+		historicalConfig, authorized, authorizationErr := r.authorizedHistoricalRuntimePoolConfig(ctx, pool)
+		if authorizationErr != nil {
+			return ctrl.Result{}, authorizationErr
+		}
+		if authorized {
+			cfg = historicalConfig
+			err = nil
 		}
 	}
 	if err != nil {
-
-		status := r.baseRuntimePoolStatus(pool, 0)
-		status.Lifecycle = corev1alpha1.RuntimePoolLifecycleDegraded
-		status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
-		status.ActiveInstance = nil
-		status.Message = sanitizeStatusMessage(err.Error())
-		r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionRolloutReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonRolloutFailed, status.Message)
-		r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionAdmissionReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonAdmissionClosed, status.Message)
-		return r.finishRuntimePoolStatus(ctx, pool, status, runtimePoolRequeue)
+		return r.finishRuntimePoolConfigFailure(ctx, pool, err)
 	}
 
 	if result, handled, err := r.closeDisabledTeammateRuntimePool(ctx, pool, cfg); err != nil || handled {
@@ -454,41 +436,15 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if err := r.runtimePoolToolboxAdmission(pool, cfg); err != nil {
 		return r.finishRuntimePoolToolboxFailure(ctx, pool, cfg, err)
 	}
-	if !r.ClusterDNS {
-		hostAliases, err := r.runtimePoolHostAliases(ctx, cfg)
-		if err != nil {
-			if !runtimePoolServiceAddressUnavailable(err) {
-				return ctrl.Result{}, err
-			}
-			deployed, ok, deployedErr := r.deployedRuntimePoolHostAliases(ctx, pool, cfg)
-			if deployedErr != nil {
-				return ctrl.Result{}, deployedErr
-			}
-			if ok {
-				hostAliases = deployed
-			} else {
-				retiring, retireErr := r.runtimePoolDeploymentUsesClusterDNS(ctx, cfg)
-				if retireErr != nil {
-					return ctrl.Result{}, retireErr
-				}
-				if !retiring {
-					return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, fmt.Errorf("runtime Service addresses are unavailable: %w", err))
-				}
-				cfg.hostAliasesErr = fmt.Errorf("runtime Service addresses are unavailable: %w", err)
-			}
-		}
-		cfg.hostAliases = hostAliases
+	if result, handled, err := r.resolveRuntimePoolHostAliases(ctx, pool, &cfg); err != nil || handled {
+		return result, err
 	}
 
 	selector := map[string]string{runtimePoolKeyLabel: cfg.labels[runtimePoolKeyLabel]}
 	desiredTemplate := r.runtimePoolPodTemplate(pool, cfg, selector, authSecret.Name, providerSecret.Name)
-	existingDeployment := &appsv1.Deployment{}
-	existingErr := r.Get(ctx, types.NamespacedName{Namespace: cfg.namespace, Name: cfg.baseName}, existingDeployment)
-	if existingErr != nil && !apierrors.IsNotFound(existingErr) {
-		return ctrl.Result{}, existingErr
-	}
-	if apierrors.IsNotFound(existingErr) {
-		existingDeployment = nil
+	existingDeployment, err := r.existingRuntimePoolDeployment(ctx, cfg)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	pods, err := r.listRuntimePoolPods(ctx, cfg)
@@ -540,19 +496,111 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 	readyPods := readyRuntimePoolPods(pods)
 	if len(readyPods) > 1 {
-		status.Lifecycle = corev1alpha1.RuntimePoolLifecycleAmbiguous
-		status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAmbiguous
-		status.ActiveInstance = nil
-		status.Message = fmt.Sprintf("found %d Ready runtime Pods; exact-instance admission is closed", len(readyPods))
-		r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionAdmissionReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonRuntimeAmbiguous, status.Message)
-		r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionRolloutReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonRuntimeAmbiguous, status.Message)
-		return r.finishRuntimePoolStatus(ctx, pool, status, runtimePoolRequeue)
+		return r.finishAmbiguousRuntimePool(ctx, pool, status, len(readyPods))
 	}
 
 	if pool.Spec.DesiredReplicas == 0 {
 		return r.reconcileRuntimePoolScaleDown(ctx, pool, cfg, deployment, pods, readyPods, authSecret, status)
 	}
 	return r.reconcileRuntimePoolServing(ctx, pool, cfg, pods, readyPods, authSecret, status)
+}
+
+func (r *RuntimePoolReconciler) registerRuntimePoolFinalizer(ctx context.Context, key types.NamespacedName, pool *corev1alpha1.RuntimePool) error {
+	if !controllerutil.ContainsFinalizer(pool, runtimePoolFinalizer) {
+		base := pool.DeepCopy()
+		controllerutil.AddFinalizer(pool, runtimePoolFinalizer)
+		if err := r.Patch(ctx, pool, client.MergeFrom(base)); err != nil {
+			return err
+		}
+		if err := r.Get(ctx, key, pool); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *RuntimePoolReconciler) authorizedHistoricalRuntimePoolConfig(ctx context.Context, pool *corev1alpha1.RuntimePool) (runtimePoolConfig, bool, error) {
+	if acpRuntimePoolImageRequiresHistoricalRecovery(pool, r.AllowedImages) ||
+		teammateRuntimePoolImageSuperseded(pool, r.AllowedImages) {
+		if historicalConfig, historicalErr := r.runtimePoolConfigForDrain(pool); historicalErr == nil {
+			authorized, authorizationErr := r.historicalRuntimePoolImageAuthorized(ctx, pool, historicalConfig)
+			if authorizationErr != nil {
+				return runtimePoolConfig{}, false, authorizationErr
+			}
+			if authorized {
+				return historicalConfig, true, nil
+			}
+		}
+	}
+	return runtimePoolConfig{}, false, nil
+}
+
+func (r *RuntimePoolReconciler) finishRuntimePoolConfigFailure(ctx context.Context, pool *corev1alpha1.RuntimePool, err error) (ctrl.Result, error) {
+	status := r.baseRuntimePoolStatus(pool, 0)
+	status.Lifecycle = corev1alpha1.RuntimePoolLifecycleDegraded
+	status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+	status.ActiveInstance = nil
+	status.Message = sanitizeStatusMessage(err.Error())
+	r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionRolloutReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonRolloutFailed, status.Message)
+	r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionAdmissionReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonAdmissionClosed, status.Message)
+	return r.finishRuntimePoolStatus(ctx, pool, status, runtimePoolRequeue)
+}
+
+func (r *RuntimePoolReconciler) resolveRuntimePoolHostAliases(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg *runtimePoolConfig) (ctrl.Result, bool, error) {
+	if !r.ClusterDNS {
+		hostAliases, err := r.runtimePoolHostAliases(ctx, *cfg)
+		if err != nil {
+			if !runtimePoolServiceAddressUnavailable(err) {
+				return ctrl.Result{}, true, err
+			}
+			deployed, ok, deployedErr := r.deployedRuntimePoolHostAliases(ctx, pool, *cfg)
+			if deployedErr != nil {
+				return ctrl.Result{}, true, deployedErr
+			}
+			if ok {
+				hostAliases = deployed
+			} else {
+				retiring, retireErr := r.runtimePoolDeploymentUsesClusterDNS(ctx, *cfg)
+				if retireErr != nil {
+					return ctrl.Result{}, true, retireErr
+				}
+				if !retiring {
+					result, finishErr := r.finishRuntimePoolResourceFailure(ctx, pool, *cfg, fmt.Errorf("runtime Service addresses are unavailable: %w", err))
+					return result, true, finishErr
+				}
+				cfg.hostAliasesErr = fmt.Errorf("runtime Service addresses are unavailable: %w", err)
+			}
+		}
+		cfg.hostAliases = hostAliases
+	}
+	return ctrl.Result{}, false, nil
+}
+
+func (r *RuntimePoolReconciler) existingRuntimePoolDeployment(ctx context.Context, cfg runtimePoolConfig) (*appsv1.Deployment, error) {
+	existingDeployment := &appsv1.Deployment{}
+	existingErr := r.Get(ctx, types.NamespacedName{Namespace: cfg.namespace, Name: cfg.baseName}, existingDeployment)
+	if existingErr != nil && !apierrors.IsNotFound(existingErr) {
+		return nil, existingErr
+	}
+	if apierrors.IsNotFound(existingErr) {
+		existingDeployment = nil
+	}
+	return existingDeployment, nil
+}
+
+func (r *RuntimePoolReconciler) finishAmbiguousRuntimePool(
+	ctx context.Context,
+	pool *corev1alpha1.RuntimePool,
+	status corev1alpha1.RuntimePoolStatus,
+	readyPodCount int,
+) (ctrl.Result, error) {
+	status.Lifecycle = corev1alpha1.RuntimePoolLifecycleAmbiguous
+	status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAmbiguous
+	status.ActiveInstance = nil
+	status.Message = fmt.Sprintf("found %d Ready runtime Pods; exact-instance admission is closed", readyPodCount)
+	r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionAdmissionReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonRuntimeAmbiguous, status.Message)
+	r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionRolloutReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonRuntimeAmbiguous, status.Message)
+	return r.finishRuntimePoolStatus(ctx, pool, status, runtimePoolRequeue)
 }
 
 type runtimePoolConfig struct {
@@ -848,6 +896,9 @@ func (r *RuntimePoolReconciler) runtimePoolConfigWithImageAdmission(
 	if err := validateTeammateRuntimePool(pool, profile); err != nil {
 		return runtimePoolConfig{}, err
 	}
+	if err := validateRoomRuntimePool(pool, profile); err != nil {
+		return runtimePoolConfig{}, err
+	}
 	namespace, err := r.runtimePoolNamespace(pool)
 	if err != nil {
 		return runtimePoolConfig{}, err
@@ -1107,7 +1158,7 @@ func (r *RuntimePoolReconciler) reconcileRuntimePoolServingWithPostProbeFence(
 	}
 	active, err := validateRuntimePoolProbeForRollout(pool, cfg, &readyPods[0], probe, r.now())
 	if err == nil {
-		err = requireTeammateRuntimePoolCapabilities(pool, probe.Capabilities)
+		err = requireRuntimePoolHostedToolsDenied(pool, probe.Capabilities)
 	}
 	if err != nil {
 		if !runtimePoolActiveInstanceMatchesPod(status.ActiveInstance, &readyPods[0]) {
@@ -3767,7 +3818,7 @@ func (r *RuntimePoolReconciler) supervisorClientForPool(pool *corev1alpha1.Runti
 		return unavailableSupervisorClient{err: err}
 	}
 	if routed == nil || r.SupervisorClient != nil {
-		return r.supervisorClient(runtimePoolDedicatedToTeammate(pool))
+		return r.supervisorClient(runtimePoolDeniesHostedTools(pool))
 	}
 	return &runtimePoolHTTPSupervisorClient{client: routed, now: r.now}
 }

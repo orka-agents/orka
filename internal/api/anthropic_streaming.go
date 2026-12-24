@@ -66,12 +66,7 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 		for iteration := 0; iteration < h.config.MaxIterations; iteration++ {
 			select {
 			case <-streamCtx.Done():
-				if err := writeContentBlockStart(w, blockIndex, AnthropicContentBlock{Type: oaiContentTypeText, Text: ""}); err == nil {
-					_ = writeContentBlockDelta(w, blockIndex, AnthropicDelta{Type: anthropicTextDelta, Text: "Request timed out during tool execution."})
-					_ = writeContentBlockStop(w, blockIndex)
-				}
-				_ = writeMessageDelta(w, oaiStopReasonEndTurn, totalUsage)
-				_ = writeMessageStop(w)
+				writeAnthropicLoopTimeout(w, blockIndex, totalUsage)
 				return
 			default:
 			}
@@ -91,30 +86,9 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 				Temperature:        capturedReq.Temperature,
 			}
 
-			resp, streamErr := completeViaStream(streamCtx, capturedProvider, compReq)
-			usedStream := streamErr == nil
-			if streamErr != nil {
-				if !errors.Is(streamErr, errStreamUnavailable) {
-					anthropicLog.Error(streamErr, "invalid provider stream in tool loop")
-					_ = writeAnthropicStreamError(w, "provider_error")
-					return
-				}
-				var completeErr error
-				resp, completeErr = capturedProvider.Complete(streamCtx, compReq)
-				if completeErr != nil {
-					anthropicLog.Error(completeErr, "completion failed in tool loop")
-					_ = writeAnthropicStreamError(w, "provider_error")
-					return
-				}
-				if err := validateToolLoopCompletion(resp); err != nil {
-					anthropicLog.Error(err, "invalid completion in tool loop")
-					reason := ""
-					if resp != nil {
-						reason = resp.StopReason
-					}
-					_ = writeAnthropicStreamError(w, reason)
-					return
-				}
+			resp, usedStream, ok := completeAnthropicTurnOrWriteError(streamCtx, w, capturedProvider, compReq)
+			if !ok {
+				return
 			}
 
 			textContent := resp.Content
@@ -131,16 +105,11 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 
 			if len(toolCalls) == 0 {
 				if isTokenBudgetTruncatedText(resp) {
-					writeAnthropicTextProgress(w, &blockIndex, stripGoalStateSentinel(textContent))
-					_ = writeMessageDelta(w, oaiParamMaxTokens, totalUsage)
-					_ = writeMessageStop(w)
+					finishAnthropicTextStream(w, &blockIndex, textContent, oaiParamMaxTokens, totalUsage)
 					return
 				}
 				if hasGoalStateSentinelPrefix(textContent) {
-					writeAnthropicTextProgress(w, &blockIndex, stripGoalStateSentinel(textContent))
-					stopReason := oaiStopReasonEndTurn
-					_ = writeMessageDelta(w, stopReason, totalUsage)
-					_ = writeMessageStop(w)
+					finishAnthropicTextStream(w, &blockIndex, textContent, oaiStopReasonEndTurn, totalUsage)
 					return
 				}
 				if prematureEndRetries >= h.config.MaxPrematureEndRetries {
@@ -148,10 +117,7 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 						"iteration", iteration,
 						"retries", prematureEndRetries,
 					)
-					writeAnthropicTextProgress(w, &blockIndex, stripGoalStateSentinel(textContent))
-					stopReason := oaiStopReasonEndTurn
-					_ = writeMessageDelta(w, stopReason, totalUsage)
-					_ = writeMessageStop(w)
+					finishAnthropicTextStream(w, &blockIndex, textContent, oaiStopReasonEndTurn, totalUsage)
 					return
 				}
 				prematureEndRetries++
@@ -160,19 +126,8 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 					"retries", prematureEndRetries,
 					"content_prefix", truncateForLog(textContent, 120),
 				)
-				continueMsg := fmt.Sprintf(
-					"[System: You emitted text but did not include the literal %q sentinel that marks GOAL STATE A or GOAL STATE B. The workflow is not done. Per the TURN-ENDING INVARIANT, your next response MUST contain a tool_use (not text). Look at the POSTCONDITION TABLE and call the correct next tool. Do NOT emit any text until you are ready to write your final report that begins with %q on its own line.]",
-					goalStateSentinel, goalStateSentinel,
-				)
 				writeAnthropicTextProgress(w, &blockIndex, "[Continuing workflow...]\n\n")
-				messages = append(messages, llm.Message{
-					Role:    chatRoleAssistant,
-					Content: textContent,
-				})
-				messages = append(messages, llm.Message{
-					Role:    chatRoleUser,
-					Content: continueMsg,
-				})
+				messages = append(messages, streamingPrematureEndMessages(textContent)...)
 				continue
 			}
 
@@ -270,6 +225,72 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 		_ = writeMessageDelta(w, oaiStopReasonEndTurn, totalUsage)
 		_ = writeMessageStop(w)
 	})
+}
+
+func writeAnthropicLoopTimeout(w *bufio.Writer, blockIndex int, totalUsage anthropicStreamingUsage) {
+	if err := writeContentBlockStart(w, blockIndex, AnthropicContentBlock{Type: oaiContentTypeText, Text: ""}); err == nil {
+		_ = writeContentBlockDelta(w, blockIndex, AnthropicDelta{Type: anthropicTextDelta, Text: "Request timed out during tool execution."})
+		_ = writeContentBlockStop(w, blockIndex)
+	}
+	_ = writeMessageDelta(w, oaiStopReasonEndTurn, totalUsage)
+	_ = writeMessageStop(w)
+}
+
+func completeAnthropicTurnOrWriteError(
+	ctx context.Context,
+	w *bufio.Writer,
+	provider llm.Provider,
+	compReq *llm.CompletionRequest,
+) (*llm.CompletionResponse, bool, bool) {
+	resp, streamErr := completeViaStream(ctx, provider, compReq)
+	usedStream := streamErr == nil
+	if streamErr != nil {
+		if !errors.Is(streamErr, errStreamUnavailable) {
+			anthropicLog.Error(streamErr, "invalid provider stream in tool loop")
+			_ = writeAnthropicStreamError(w, "provider_error")
+			return nil, false, false
+		}
+		var completeErr error
+		resp, completeErr = provider.Complete(ctx, compReq)
+		if completeErr != nil {
+			anthropicLog.Error(completeErr, "completion failed in tool loop")
+			_ = writeAnthropicStreamError(w, "provider_error")
+			return nil, false, false
+		}
+		if err := validateToolLoopCompletion(resp); err != nil {
+			anthropicLog.Error(err, "invalid completion in tool loop")
+			reason := ""
+			if resp != nil {
+				reason = resp.StopReason
+			}
+			_ = writeAnthropicStreamError(w, reason)
+			return nil, false, false
+		}
+	}
+	return resp, usedStream, true
+}
+
+func finishAnthropicTextStream(w *bufio.Writer, blockIndex *int, textContent, stopReason string, totalUsage anthropicStreamingUsage) {
+	writeAnthropicTextProgress(w, blockIndex, stripGoalStateSentinel(textContent))
+	_ = writeMessageDelta(w, stopReason, totalUsage)
+	_ = writeMessageStop(w)
+}
+
+func streamingPrematureEndMessages(textContent string) []llm.Message {
+	continueMsg := fmt.Sprintf(
+		"[System: You emitted text but did not include the literal %q sentinel that marks GOAL STATE A or GOAL STATE B. The workflow is not done. Per the TURN-ENDING INVARIANT, your next response MUST contain a tool_use (not text). Look at the POSTCONDITION TABLE and call the correct next tool. Do NOT emit any text until you are ready to write your final report that begins with %q on its own line.]",
+		goalStateSentinel, goalStateSentinel,
+	)
+	return []llm.Message{
+		{
+			Role:    chatRoleAssistant,
+			Content: textContent,
+		},
+		{
+			Role:    chatRoleUser,
+			Content: continueMsg,
+		},
+	}
 }
 
 func (h *AnthropicCompatHandler) handleStreamingProxy(

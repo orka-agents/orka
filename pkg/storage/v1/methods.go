@@ -309,6 +309,7 @@ var methodCatalog = map[string]MethodInfo{
 	"MarkWorkActionRetryPending":                stateWrite(""),
 	"PrepareSessionCleanup":                     stateWrite(""),
 	"PreviewScanTaskIngestion":                  stateRead(),
+	"ProjectFindingPatchIfCurrent":              stateWrite(""),
 	"ProjectGatewayTerminal":                    stateWrite("$1.Delivery.Namespace, $1.EventID"),
 	"ProjectSessionLineage":                     stateWrite(""),
 	"PruneOperationReceipts":                    {Kind: MethodAdmin, Class: CallBackground},

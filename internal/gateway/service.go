@@ -118,6 +118,7 @@ type HTTPError struct {
 func (e *HTTPError) Error() string { return e.Message }
 
 type Service struct {
+	rooms                    map[client.ObjectKey]*linkedRoom
 	TaskPassCredentials      map[string]TaskPassCredential
 	Client                   client.Client
 	APIReader                client.Reader
@@ -131,6 +132,9 @@ type Service struct {
 	SessionCleanupCandidates store.GatewaySessionCleanupCandidateStore
 	SessionCleanupEpochs     interface {
 		CurrentFence(context.Context) (store.ControllerEpochFence, error)
+	}
+	SessionCleanupCompletions interface {
+		GetSessionCleanupCompletion(context.Context, string, string) (*store.SessionCleanupCompletion, error)
 	}
 	taskCleanupAfterNamespace    string
 	taskCleanupAfterUID          string
@@ -594,7 +598,7 @@ func (s *Service) AdmitEvent(ctx context.Context, namespace, gatewayName, author
 	if !protocol.ConstantTimeBearerEqual(protocol.BearerToken(authorization), inbound.Token) {
 		return nil, &HTTPError{Code: http.StatusUnauthorized, Message: "invalid gateway bearer token"}
 	}
-	if !compatibleChatGateway(object) {
+	if !s.acceptsChatGateway(object) {
 		return nil, &HTTPError{Code: http.StatusServiceUnavailable, Message: replyDenied}
 	}
 	eventEnvelope, err := protocol.DecodeEvent(body)
@@ -660,6 +664,7 @@ func (s *Service) AdmitEvent(ctx context.Context, namespace, gatewayName, author
 	baseEvent.BindingName = binding.Name
 	baseEvent.BindingUID = string(binding.UID)
 	baseEvent.BindingGeneration = binding.Generation
+	baseEvent.ExplicitRepliesOnly = binding.Spec.ExplicitRepliesOnly
 	baseEvent.AgentName = binding.Spec.AgentRef.Name
 	agent := &corev1alpha1.Agent{}
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: baseEvent.AgentName}, agent); err != nil {
@@ -669,11 +674,22 @@ func (s *Service) AdmitEvent(ctx context.Context, namespace, gatewayName, author
 		return nil, fmt.Errorf("resolve bound Agent: %w", err)
 	}
 	baseEvent.AgentUID = string(agent.UID)
+	if r := s.roomFor(namespace, object.Name); r != nil {
+		baseEvent.RoomLinkDigest = r.link.digest()
+	}
 	if eventEnvelope.EventType == protocol.EventTypeDelegatedText && agent.Spec.Runtime == nil {
 		return s.admitRejectedEvent(ctx, baseEvent, "delegatedText requires controller-brokered agent execution")
 	}
 
-	sessionName, err := deriveSessionName(object, binding, eventEnvelope)
+	explicitRejection, err := ExplicitRepliesRejection(ctx, reader, object, binding, agent)
+	if err != nil {
+		return nil, err
+	}
+	if explicitRejection != "" {
+		return nil, &HTTPError{Code: http.StatusServiceUnavailable, Message: explicitRejection}
+	}
+
+	sessionName, err := s.roomSessionName(object, binding, eventEnvelope)
 	if err != nil {
 		return s.admitRejectedEvent(ctx, baseEvent, protocol.SanitizeMessage(err.Error(), 1024))
 	}
@@ -821,6 +837,11 @@ func (s *Service) DispatchOnce(ctx context.Context) error {
 	defer span.End()
 	span.SetAttributes(attribute.String("orka.gateway.event.id", event.ID))
 
+	if event.RoomLinkDigest != "" {
+		if _, _, ready, err := s.resolveDispatchBinding(ctx, event); err != nil || !ready {
+			return err
+		}
+	}
 	recoveryNow := time.Now().UTC()
 	if handled, recoveryErr := s.reconcileExistingDispatchTask(ctx, event, recoveryNow); handled || recoveryErr != nil {
 		return recoveryErr
@@ -1062,8 +1083,17 @@ func (s *Service) resolveDispatchBinding(
 			}
 			return nil, nil, false, s.expireDispatchEvent(ctx, event, replyDenied)
 		}
-	} else if !compatibleChatGateway(gatewayObject) {
+	} else if !s.acceptsChatGateway(gatewayObject) {
 		return nil, nil, false, s.expireDispatchEvent(ctx, event, replyDenied)
+	}
+	explicitRejection, err := ExplicitRepliesRejection(ctx, s.freshReader(), gatewayObject, binding, agent)
+	if err != nil {
+		explicitRejection = explicitRepliesUnavailable
+	}
+	if explicitRejection != "" {
+		s.retryEvent(ctx, event, explicitRejection, eventBackoff(event.AttemptCount))
+		gatewayDispatchTotal.WithLabelValues("explicit_replies_not_ready").Inc()
+		return nil, nil, false, nil
 	}
 	return binding, agent, true, nil
 }
@@ -1321,6 +1351,11 @@ func (s *Service) projectTerminalEvents(ctx context.Context, events []store.Gate
 			}
 			continue
 		}
+		if event.RoomLinkDigest != "" && !task.Status.Phase.IsTerminal() && now.Before(event.ExpiresAt) {
+			if _, err := s.reconcileRoomRevocation(ctx, event); err != nil {
+				errs = append(errs, err)
+			}
+		}
 		if task.Status.Phase.IsTerminal() {
 			projected, err := s.projectTerminal(ctx, event, task)
 			if errors.Is(err, errGatewayResultNotReady) {
@@ -1380,7 +1415,12 @@ func (s *Service) projectTerminal(
 	messageID := "gateway:" + event.ID + ":error"
 	unsafeResult := false
 	text := terminalErrorText(task.Status.Phase, task.Status.Message)
-	if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+	suppressDelivery := event.ExplicitRepliesOnly && task.Status.Phase == corev1alpha1.TaskPhaseSucceeded
+	if suppressDelivery {
+		text = explicitRepliesCompleted
+		kind = protocol.DeliveryKindFinal
+		messageID = store.GatewayAssistantMessageID(event.ID)
+	} else if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 		resultReady := false
 		if s.ResultStore != nil {
 			result, err := s.ResultStore.GetResult(ctx, task.Namespace, task.Name)
@@ -1422,7 +1462,10 @@ func (s *Service) projectTerminal(
 	}
 	messageMetadata := map[string]string{
 		"gateway": event.GatewayName, "binding": event.BindingName,
-		eventIDField: event.ID, "taskName": task.Name, "deliveryId": deliveryID,
+		eventIDField: event.ID, "taskName": task.Name,
+	}
+	if !suppressDelivery {
+		messageMetadata["deliveryId"] = deliveryID
 	}
 	if digest := agentcontext.SessionDigest(task.Status.SoulBinding); digest != "" {
 		messageMetadata[store.SessionSoulDigestMetadata] = digest
@@ -1459,16 +1502,19 @@ func (s *Service) projectTerminal(
 		State:       store.GatewayDeliveryPending, MaxAttempts: s.Config.DeliveryMaxAttempts,
 		NextAttemptAt: now, ExpiresAt: deliveryExpiresAt, CreatedAt: now, UpdatedAt: now,
 	}
-	_, _, err := s.EventStore.ProjectGatewayTerminal(ctx, store.GatewayTerminalProjection{
+	projected, _, err := s.EventStore.ProjectGatewayTerminal(ctx, store.GatewayTerminalProjection{
 		EventID: event.ID,
 		Message: store.SessionMessage{
 			ID: messageID, Role: role, Content: text, SourceType: "gateway-task", SourceRef: task.Name,
 			Metadata: messageMetadata, Timestamp: now,
 		},
-		Delivery: delivery, CompletedAt: now,
+		Delivery: delivery, SuppressDelivery: suppressDelivery, CompletedAt: now,
 	})
 	if err != nil {
 		return false, err
+	}
+	if suppressDelivery && projected != nil {
+		return false, fmt.Errorf("storage returned a terminal delivery for explicit-replies gateway event %s", event.ID)
 	}
 	if task.Status.StartTime != nil && task.Status.CompletionTime != nil {
 		duration := task.Status.CompletionTime.Sub(task.Status.StartTime.Time)
@@ -1630,14 +1676,21 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 		return s.completeGatewayDelivery(ctx, delivery, adapterResult.ProviderMessageID, outcomeAt)
 	case protocol.DeliveryStatusRetryableError:
 		gatewayDeliveryTotal.WithLabelValues("retryable_error").Inc()
-		return s.retryOrDeadLetterDelivery(ctx, delivery, adapterResult.Message, outcomeAt)
+		return s.retryOrDeadLetterDelivery(ctx, delivery, deliveryErrorMessage(adapterResult, request), outcomeAt)
 	case protocol.DeliveryStatusNonRetryableError:
 		gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
 		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, adapterResult.Message, outcomeAt)
+		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, deliveryErrorMessage(adapterResult, request), outcomeAt)
 	default:
 		return s.retryOrDeadLetterDelivery(ctx, delivery, "adapter returned an unsupported result", outcomeAt)
 	}
+}
+
+func deliveryErrorMessage(result *protocol.DeliveryResponse, request protocol.DeliveryRequest) string {
+	if request.Metadata[protocol.ReplyGateMetadataKey] == protocol.ReplyGateCheckedV1 {
+		return "adapter did not confirm checked delivery"
+	}
+	return result.Message
 }
 
 func (s *Service) completeGatewayDelivery(
@@ -1834,6 +1887,7 @@ func bindingIdentityMatchesAdmittedEvent(binding *gatewayv1alpha1.GatewayBinding
 	}
 	match := binding.Spec.Match
 	return binding.Spec.GatewayRef.Name == event.GatewayName && binding.Spec.AgentRef.Name == event.AgentName &&
+		binding.Spec.ExplicitRepliesOnly == event.ExplicitRepliesOnly &&
 		match.AccountID == event.AccountID && match.ContextID == event.ContextID &&
 		(match.ThreadID == "" || match.ThreadID == event.ThreadID) && senderAllowed(binding, event.SenderID)
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -436,5 +437,91 @@ func taskJobIdentityFixture() *corev1alpha1.Task {
 			Type: corev1alpha1.TaskTypeContainer, Image: "busybox:latest", Command: []string{"true"},
 		},
 		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
+	}
+}
+
+func TestMissingWorkspaceCredentialIsRetriedBeforeItFailsTheTask(t *testing.T) {
+	t.Parallel()
+	for age, want := range map[time.Duration]corev1alpha1.TaskPhase{
+		0: corev1alpha1.TaskPhasePending, 2 * missingWorkspaceCredentialGrace: corev1alpha1.TaskPhaseFailed,
+	} {
+		task := taskJobIdentityFixture()
+		task.CreationTimestamp = metav1.NewTime(time.Now().Add(-age))
+		task.Status.Phase = corev1alpha1.TaskPhasePending
+		r := newUnitReconciler(newTestScheme(), task)
+		task.Spec.Workspace = &corev1alpha1.WorkspaceConfig{GitRepo: "https://github.com/example/repo",
+			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "git"}}
+		_, buildErr := r.JobBuilder.Build(t.Context(), task, nil, nil)
+		require.ErrorIs(t, buildErr, errWorkspaceCredentialMissing)
+		result, err := r.handleTaskJobBuildError(t.Context(), task, buildErr)
+		require.NoError(t, err)
+		require.Equal(t, want, task.Status.Phase)
+		if want == corev1alpha1.TaskPhasePending {
+			require.Positive(t, result.RequeueAfter)
+		}
+	}
+}
+
+func TestUnrecordedTaskJobIsRetiredWhenItsCredentialIsGone(t *testing.T) {
+	t.Parallel()
+	task := taskJobIdentityFixture()
+	task.CreationTimestamp = metav1.NewTime(time.Now().Add(-2 * missingWorkspaceCredentialGrace))
+	task.Spec.Workspace = &corev1alpha1.WorkspaceConfig{GitRepo: "https://github.com/example/repo",
+		ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "git"}}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "git", Namespace: task.Namespace}, Data: map[string][]byte{"password": []byte("test")}}
+	r := newUnitReconciler(newTestScheme(), task, secret)
+	base := r.Client.(client.WithWatch)
+	lost := errors.New("status write lost")
+	r.Client = interceptor.NewClient(base, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.CreateOption) error {
+			if job, ok := object.(*batchv1.Job); ok {
+				job.UID = "unrecorded-job-uid"
+			}
+			return c.Create(ctx, object, opts...)
+		},
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+			return lost
+		},
+	})
+	_, err := r.createTaskJob(t.Context(), task.DeepCopy(), nil, nil)
+	require.ErrorIs(t, err, lost)
+	jobs := &batchv1.JobList{}
+	require.NoError(t, base.List(t.Context(), jobs))
+	require.Len(t, jobs.Items, 1)
+
+	r.Client = base
+	require.NoError(t, base.Delete(t.Context(), secret))
+	current := &corev1alpha1.Task{}
+	require.NoError(t, base.Get(t.Context(), client.ObjectKeyFromObject(task), current))
+	_, err = r.createTaskJob(t.Context(), current, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, base.Get(t.Context(), client.ObjectKeyFromObject(task), current))
+	require.Equal(t, corev1alpha1.TaskPhaseFailed, current.Status.Phase)
+	require.True(t, taskJobIdentityRejected(current))
+	require.NoError(t, base.List(t.Context(), jobs))
+	require.Empty(t, jobs.Items)
+}
+
+func TestUnrecordedValidationJobIsRetiredWhenItNoLongerMatches(t *testing.T) {
+	t.Parallel()
+	for name, recordedUID := range map[string]string{"unrecorded": "", "recorded": "job-uid"} {
+		t.Run(name, func(t *testing.T) {
+			task := taskJobIdentityFixture()
+			job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "validation-job", Namespace: task.Namespace, UID: "job-uid",
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(task, corev1alpha1.GroupVersion.WithKind("Task"))}}}
+			if recordedUID != "" {
+				task.Status.JobName, task.Status.JobUID = job.Name, recordedUID
+			}
+			expected := job.DeepCopy()
+			expected.Spec.BackoffLimit = new(int32(7))
+			r := newUnitReconciler(newTestScheme(), task, job)
+			_, err := r.recoverTaskJob(t.Context(), task, expected, true)
+			require.ErrorIs(t, err, errRepositoryMonitorValidationConfinement)
+			getErr := r.Get(t.Context(), client.ObjectKeyFromObject(job), &batchv1.Job{})
+			current := &corev1alpha1.Task{}
+			require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(task), current))
+			require.Equal(t, recordedUID == "", taskJobIdentityRejected(current))
+			require.Equal(t, recordedUID == "", apierrors.IsNotFound(getErr))
+		})
 	}
 }

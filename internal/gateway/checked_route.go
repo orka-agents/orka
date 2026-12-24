@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,6 +18,8 @@ import (
 const (
 	checkedBindingDenied = "checked gateway requires an explicit account and context, an allowlist of senders, and a thread, thread-sender or ephemeral session"
 	checkedAgentDenied   = "bound agent is not available for gateway chat"
+
+	checkedSessionMismatch = "gateway session does not match the checked route"
 )
 
 func CheckedBindingRejection(g *gatewayv1alpha1.Gateway, binding *gatewayv1alpha1.GatewayBinding, agent *corev1alpha1.Agent) string {
@@ -41,7 +44,7 @@ func checkedAgentAllowed(agent *corev1alpha1.Agent) bool {
 }
 
 func checkedGateway(g *gatewayv1alpha1.Gateway) bool {
-	return g != nil && g.Spec.ReplyGate == gatewayv1alpha1.GatewayReplyGateChecked
+	return g != nil && (g.Spec.ReplyGate == gatewayv1alpha1.GatewayReplyGateChecked || isRoomGateway(g))
 }
 
 func verifiedAudience(g *gatewayv1alpha1.Gateway) bool {
@@ -108,12 +111,38 @@ func (s *Service) validateCheckedRoute(ctx context.Context, g *gatewayv1alpha1.G
 	if err := s.validateCheckedAgent(ctx, event); err != nil {
 		return err
 	}
-	sessionName, err := deriveSessionName(object, binding, &protocol.EventEnvelope{
+	if err := s.validateRoom(ctx, object, binding, event); err != nil {
+		return err
+	}
+	sessionName, err := s.roomSessionName(object, binding, &protocol.EventEnvelope{
 		ExternalEventID: event.ExternalEventID, AccountID: event.AccountID, ContextID: event.ContextID,
 		ThreadID: event.ThreadID, Sender: protocol.Sender{ID: event.SenderID},
 	})
-	if err != nil || sessionName != event.SessionName {
-		return checkedRouteConflict("gateway session does not match the checked route")
+	if err != nil {
+		return checkedRouteConflict(checkedSessionMismatch)
+	}
+	return s.validateCheckedSession(ctx, event, sessionName)
+}
+
+func (s *Service) validateCheckedSession(ctx context.Context, event *store.GatewayEvent, routeName string) error {
+	for name := routeName; name != event.SessionName; {
+		if s.SessionCleanupCompletions == nil {
+			return checkedRouteConflict(checkedSessionMismatch)
+		}
+		completion, err := s.SessionCleanupCompletions.GetSessionCleanupCompletion(ctx, event.Namespace, name)
+		if errors.Is(err, store.ErrNotFound) {
+			return checkedRouteConflict(checkedSessionMismatch)
+		}
+		if err != nil {
+			return checkedRouteUnavailable("gateway session history is unavailable")
+		}
+		operationID, operationDigest := store.GatewaySessionCleanupOperation(
+			event.Namespace, name, completion.SessionUID, event.GatewayUID, event.BindingUID,
+		)
+		if completion.OperationID != operationID || completion.OperationDigest != operationDigest {
+			return checkedRouteConflict(checkedSessionMismatch)
+		}
+		name = store.GatewaySessionSuccessorName(event.Namespace, routeName, completion.OperationDigest)
 	}
 	return nil
 }

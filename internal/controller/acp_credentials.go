@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	defaultACPWorkspaceCredentialKey = "token"
+	defaultACPWorkspaceCredentialKey = workspacecredential.DefaultKey
 	maxACPWorkspaceCredentialBytes   = 32 << 10
 )
 
@@ -52,7 +52,7 @@ func (d *ACPDispatcher) freezeWorkspaceCredentialVersions(ctx context.Context, t
 			}
 			continue
 		}
-		current, err := d.workspaceCredentialResourceVersion(ctx, task, credential.reference)
+		current, err := d.workspaceCredentialResourceVersion(ctx, task, credential.reference, credential.role)
 		if err != nil {
 			err = classifyACPWorkspaceCredentialFreezeError(err, credential.role, credential.label, credential.expected)
 			return fmt.Errorf("freeze %s: %w", credential.label, err)
@@ -92,7 +92,7 @@ func (d *ACPDispatcher) verifiedWorkspaceCredential(
 		}
 	}
 	if reference == nil || strings.TrimSpace(reference.Name) != binding.SecretName ||
-		effectiveACPWorkspaceCredentialKey(reference) != binding.SecretKey || binding.Namespace != task.Namespace {
+		!workspacecredential.KeyMatchesReference(binding.SecretKey, reference.Key, tokenCredentialRole(binding.Role)) || binding.Namespace != task.Namespace {
 		return nil, blocked(workspacecredential.CodeSecretReplaced)
 	}
 	secret := &corev1.Secret{}
@@ -123,11 +123,8 @@ func frozenWorkspaceCredential(binding store.PromptCredentialBinding) workspacec
 	}
 }
 
-func effectiveACPWorkspaceCredentialKey(reference *corev1alpha1.WorkspaceCredentialReference) string {
-	if reference == nil || strings.TrimSpace(reference.Key) == "" {
-		return defaultACPWorkspaceCredentialKey
-	}
-	return strings.TrimSpace(reference.Key)
+func tokenCredentialRole(role store.PromptCredentialRole) bool {
+	return role != store.PromptCredentialCommitSign
 }
 
 func validACPWorkspaceCredentialValue(data map[string][]byte, key string) bool {
@@ -139,6 +136,7 @@ func (d *ACPDispatcher) workspaceCredentialResourceVersion(
 	ctx context.Context,
 	task *corev1alpha1.Task,
 	reference *corev1alpha1.WorkspaceCredentialReference,
+	role store.PromptCredentialRole,
 ) (string, error) {
 	if reference == nil || strings.TrimSpace(reference.Name) == "" {
 		return "", nil
@@ -151,7 +149,7 @@ func (d *ACPDispatcher) workspaceCredentialResourceVersion(
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: strings.TrimSpace(reference.Name)}, secret); err != nil {
 		return "", err
 	}
-	key := effectiveACPWorkspaceCredentialKey(reference)
+	key := workspacecredential.SelectKey(secret.Data, reference.Key, tokenCredentialRole(role))
 	if !validACPWorkspaceCredentialValue(secret.Data, key) {
 		return "", fmt.Errorf("secret key %q is missing or invalid", key)
 	}
@@ -209,14 +207,14 @@ func resolvePromptCredentialBindings(
 	bindings := make([]store.PromptCredentialBinding, 0, len(requests))
 	versions := acpCredentialVersions{}
 	for _, requested := range requests {
-		key := effectiveACPWorkspaceCredentialKey(requested.reference)
-		if key == workspacecredential.AuthorityBindingKey {
+		if key := strings.TrimSpace(requested.reference.Key); key == workspacecredential.AuthorityBindingKey {
 			return nil, acpCredentialVersions{}, fmt.Errorf("%w: %q", errReservedACPWorkspaceCredentialKey, key)
 		}
 		secret := &corev1.Secret{}
 		if err := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: strings.TrimSpace(requested.reference.Name)}, secret); err != nil {
 			return nil, acpCredentialVersions{}, err
 		}
+		key := workspacecredential.SelectKey(secret.Data, requested.reference.Key, tokenCredentialRole(requested.role))
 		if !validACPWorkspaceCredentialValue(secret.Data, key) {
 			return nil, acpCredentialVersions{}, fmt.Errorf("secret key %q is missing or invalid", key)
 		}
@@ -261,7 +259,7 @@ func persistedPromptCredentialBindings(
 		binding := promptAttemptCredentialBinding(existing, requested.role)
 		if binding == nil || binding.Validate() != nil || binding.Namespace != task.Namespace ||
 			binding.SecretName != strings.TrimSpace(requested.reference.Name) ||
-			binding.SecretKey != effectiveACPWorkspaceCredentialKey(requested.reference) {
+			!workspacecredential.KeyMatchesReference(binding.SecretKey, requested.reference.Key, tokenCredentialRole(requested.role)) {
 			return nil, acpCredentialVersions{}, false, nil
 		}
 		requested.set(&versions, binding.ResourceVersion)

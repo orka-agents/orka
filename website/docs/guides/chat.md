@@ -143,7 +143,7 @@ Send `Accept: application/json` for a blocking JSON response:
 | `check_task_progress` | Get task phase/status conditions |
 | `fetch_task_output` | Get completed task result (truncated to 2K chars) |
 | `wait_for_task` | Wait for task completion (max 60s per call, non-blocking) |
-| `cancel_task` | Cancel/delete a task |
+| `cancel_task` | Ask a Pending or Running task to stop; it keeps its result, artifacts and events |
 | `list_agents` | List Agent CRDs with projected summaries |
 | `list_tools` | List Tool CRDs and built-in tools |
 | `list_tasks` | List tasks with optional status filter |

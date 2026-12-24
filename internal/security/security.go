@@ -14,6 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/store"
@@ -674,6 +676,11 @@ func ValidateRepositoryScanSource(spec corev1alpha1.RepositoryScanSpec) error {
 
 func IsSuspended(scan *corev1alpha1.RepositoryScan) bool {
 	return scan.Spec.Suspend != nil && *scan.Spec.Suspend
+}
+
+func SuspendedCondition(generation int64) metav1.Condition {
+	return metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "Suspended",
+		Message: "Scheduled scans are suspended", ObservedGeneration: generation, LastTransitionTime: metav1.Now()}
 }
 
 func BuildThreatModelResultPrompt(scan *corev1alpha1.RepositoryScan, mode, baseCommit, headCommit, threatModel string, binding AgentResultBinding, policies ...PromptPolicy) string {

@@ -248,6 +248,7 @@ type GitHubMutationRecord struct {
 	Error             string     `json:"error,omitempty"`
 	PendingAt         *time.Time `json:"pendingAt,omitempty"`
 	CreatedAt         time.Time  `json:"createdAt"`
+	ProvenanceJSON    string     `json:"-"`
 }
 
 type GitHubMutationRecordFilter struct {
