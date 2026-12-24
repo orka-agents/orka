@@ -777,10 +777,11 @@ func standaloneRuntimeSessionRetired(task *corev1alpha1.Task, attempt *store.Pro
 	if task.Spec.SessionRef != nil {
 		return false
 	}
-	if strings.TrimSpace(task.Status.Execution.RuntimeSessionUID) == "" {
-		if strings.TrimSpace(attempt.SessionUID) == "" {
+	if strings.TrimSpace(attempt.SessionUID) == "" {
+		if strings.TrimSpace(task.Status.Execution.RuntimeSessionUID) == "" {
 			return false
 		}
+	} else {
 		task = task.DeepCopy()
 		task.Status.Execution.RuntimeInstanceID = attempt.RuntimeInstanceID
 		task.Status.Execution.RuntimeSessionUID = attempt.SessionUID
@@ -828,6 +829,10 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		return err
 	}
 	if err := d.clearTerminalTaskMissingAttemptHold(ctx, task, attempt, fence); err != nil {
+		return err
+	}
+	attempt, err = d.resumeRecoveredWorkspaceValidation(ctx, task, attempt, fence)
+	if err != nil {
 		return err
 	}
 	sessionBound, err := promptAttemptSessionBound(attempt)
@@ -973,6 +978,27 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 	default:
 		return fmt.Errorf("unsupported stale prompt attempt state %s", attempt.ExecutionState)
 	}
+}
+
+const recoveredJournalSucceededOperation = "recover-journal-terminal-succeeded"
+
+func (d *ACPDispatcher) resumeRecoveredWorkspaceValidation(
+	ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence,
+) (*store.PromptAttempt, error) {
+	if attempt.ExecutionState != store.PromptExecutionSucceeded || attempt.DeliveryState != store.PromptDeliveryNotRequested ||
+		!strings.HasPrefix(attempt.LastOperationID, recoveredJournalSucceededOperation+"-") {
+		return attempt, nil
+	}
+	if exists, err := d.validateExistingStandaloneTaskProjection(ctx, task, attempt); err != nil || exists {
+		return attempt, err
+	}
+	if err := d.transitionDelivery(
+		ctx, attempt.ID, fence, store.PromptDeliveryNotRequested, store.PromptDeliveryValidating,
+		"recover-journal-terminal-workspace-validation", "",
+	); err != nil {
+		return nil, err
+	}
+	return d.Store.GetPromptAttempt(ctx, attempt.ID)
 }
 
 func (d *ACPDispatcher) recoverArchivedTerminalSession(
@@ -1302,7 +1328,7 @@ func (d *ACPDispatcher) recoverJournaledPromptTerminal(
 	}
 	if err := d.transitionAttempt(
 		ctx, attempt.ID, fence, store.PromptExecutionSettling, store.PromptExecutionSucceeded,
-		"recover-journal-terminal-succeeded", nil,
+		recoveredJournalSucceededOperation, nil,
 	); err != nil {
 		return true, err
 	}

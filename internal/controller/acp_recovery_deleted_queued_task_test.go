@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -439,6 +440,100 @@ func TestACPDispatcherResumesInterruptedDeletedTaskCompletion(t *testing.T) {
 	reconciler := &TaskReconciler{Client: rawClient, DurableControlStore: fixture.controlStore}
 	if ready, err := reconciler.acpTaskDeletionReady(ctx, task); err != nil || !ready {
 		t.Fatalf("Task deletion ready = %t, err %v; want finalizer released", ready, err)
+	}
+}
+
+func TestACPDispatcherResumesWorkspaceValidationInterruptedAfterSuccess(t *testing.T) {
+	t.Parallel()
+	for _, deleting := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deleting=%t", deleting), func(t *testing.T) {
+			t.Parallel()
+			fixture := newACPRecoveryFixtureWithBinding(t, store.PromptExecutionSettling, &attemptRuntimeBinding{
+				RuntimeInstanceID: acpRecoveryRuntimeInstanceID, SessionUID: acpRecoveryRuntimeSessionUID, SessionGeneration: 1,
+			})
+			defer fixture.close(t)
+			ctx := fixture.ctx
+			task := configureRecoveryJournalIdentity(t, fixture)
+			digest, err := taskScopedRuntimeSessionCleanupDigest(
+				task.UID, task.Status.Execution.Attempt, acpRecoveryRuntimeInstanceID, acpRecoveryRuntimeSessionUID, 1,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.Status.Execution.RuntimeSessionCleanupDigest = digest
+			if err := fixture.kubeClient.Status().Update(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.controlStore.SaveResult(ctx, task.Namespace, task.Name, []byte("exact recovered result")); err != nil {
+				t.Fatal(err)
+			}
+			appendRecoveryPromptTerminal(t, fixture, task, harnessv2.EventCompleted, false)
+			if deleting {
+				deleteACPOutageTestTask(t, fixture, nil)
+			}
+			fixture.dispatcher.Store = &failingDeliveryStore{DurableControlStore: fixture.controlStore, failures: 1}
+			if err := fixture.dispatcher.recoverStaleAttempts(ctx); !errors.Is(err, errInjectedDeliveryTransition) {
+				t.Fatalf("first recovery error = %v, want injected delivery failure", err)
+			}
+			attempt, err := fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if attempt.ExecutionState != store.PromptExecutionSucceeded || attempt.DeliveryState != store.PromptDeliveryNotRequested {
+				t.Fatalf("interrupted attempt = %s/%s, want Succeeded/NotRequested", attempt.ExecutionState, attempt.DeliveryState)
+			}
+
+			recoverAndSettleACPOutageTestTask(t, fixture)
+
+			attempt, err = fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.kubeClient.Get(ctx, client.ObjectKeyFromObject(task), task); err != nil {
+				t.Fatal(err)
+			}
+			if attempt.DeliveryState != store.PromptDeliveryConflict || task.Status.Phase != corev1alpha1.TaskPhaseFailed {
+				t.Fatalf("recovered delivery = %s, Task phase = %s; want DeliveryConflict and Failed", attempt.DeliveryState, task.Status.Phase)
+			}
+		})
+	}
+}
+
+func TestACPDispatcherRecoveryRejectsOldGenerationCleanupProof(t *testing.T) {
+	t.Parallel()
+	for _, cleared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cleared=%t", cleared), func(t *testing.T) {
+			t.Parallel()
+			fixture := newACPRecoveryFixtureWithBinding(t, store.PromptExecutionPlanned, &attemptRuntimeBinding{
+				RuntimeInstanceID: acpRecoveryRuntimeInstanceID, SessionUID: acpRecoveryRuntimeSessionUID, SessionGeneration: 2,
+			})
+			defer fixture.close(t)
+			ctx := fixture.ctx
+			deleteACPOutageTestTask(t, fixture, func(task *corev1alpha1.Task) {
+				digest, err := taskScopedRuntimeSessionCleanupDigest(
+					task.UID, task.Status.Execution.Attempt, acpRecoveryRuntimeInstanceID, acpRecoveryRuntimeSessionUID, 1,
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				task.Status.Execution.RuntimeSessionCleanupDigest = digest
+				if !cleared {
+					task.Status.Execution.RuntimeInstanceID = acpRecoveryRuntimeInstanceID
+					task.Status.Execution.RuntimeSessionUID = acpRecoveryRuntimeSessionUID
+					task.Status.Execution.RuntimeSessionGeneration = 1
+				}
+			})
+			if err := fixture.dispatcher.recoverStaleAttempts(ctx); err != nil {
+				t.Fatal(err)
+			}
+			attempt, err := fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if attempt.ExecutionState != store.PromptExecutionPlanned || attempt.SessionLeaseGeneration != 2 {
+				t.Fatalf("attempt after recovery = %s generation %d, want untouched Planned generation 2", attempt.ExecutionState, attempt.SessionLeaseGeneration)
+			}
+		})
 	}
 }
 
