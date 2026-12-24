@@ -23,6 +23,10 @@ func TestAuthorizeRepositoryScanDependencyBundleUse(t *testing.T) {
 			}},
 		}
 	}
+	newPoC := scan("bundles", "a")
+	newPoC.Spec.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{Image: "x"}
+	newCommand := scan("bundles", "a")
+	newCommand.Spec.PatchVerification.Command = "cat /opt/orka-deps/x"
 	for name, tc := range map[string]struct {
 		scan     *corev1alpha1.RepositoryScan
 		previous *corev1alpha1.RepositoryScanSpec
@@ -35,6 +39,8 @@ func TestAuthorizeRepositoryScanDependencyBundleUse(t *testing.T) {
 		"denied":                   {scan: scan("orka-store", "a"), reviews: 1, wantErr: true},
 		"unchanged on update":      {scan: scan("bundles", "a"), previous: &scan("bundles", "a").Spec},
 		"changed image on update":  {scan: scan("bundles", "b"), previous: &scan("bundles", "a").Spec, reviews: 1, wantErr: true},
+		"changed proof of concept": {scan: newPoC, previous: &scan("bundles", "a").Spec, reviews: 1, wantErr: true},
+		"changed command":          {scan: newCommand, previous: &scan("bundles", "a").Spec, reviews: 1, wantErr: true},
 		"added resolution on edit": {scan: scan("bundles", "a"), previous: &corev1alpha1.RepositoryScanSpec{}, reviews: 1, wantErr: true},
 	} {
 		t.Run(name, func(t *testing.T) {

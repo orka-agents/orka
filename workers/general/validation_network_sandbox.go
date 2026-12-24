@@ -61,6 +61,10 @@ func runValidationSandbox(args []string, install func() error) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", errValidationCommandUnavailable, err)
 	}
+	compactGoTestOutput := len(command) > 0 && command[0] == workerenv.VerificationCompactGoTestOutputFlag
+	if compactGoTestOutput {
+		command = command[1:]
+	}
 	if len(command) == 0 || command[0] == "" {
 		return fmt.Errorf("%w: validation network sandbox requires a command", errValidationCommandUnavailable)
 	}
@@ -75,6 +79,9 @@ func runValidationSandbox(args []string, install func() error) error {
 	}
 	if outputTailBytes > 0 {
 		return runValidationCommandWithOutputTail(command, outputTailBytes)
+	}
+	if compactGoTestOutput {
+		return runVerificationCommandWithCompactGoTestOutput(command, os.Stdout)
 	}
 	if err := validationNetworkSandboxExec(command[0], command, os.Environ()); err != nil {
 		return fmt.Errorf("%w: execute validation command in network sandbox: %w", errValidationCommandUnavailable, err)
@@ -102,52 +109,11 @@ func parseValidationOutputTail(args []string) (int, []string, error) {
 }
 
 func runValidationCommandWithOutputTail(command []string, outputTailBytes int) error {
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		return fmt.Errorf("%w: create validation output pipe: %w", errValidationCommandUnavailable, err)
-	}
-	if err := protectValidationOutputTailSupervisor(); err != nil {
-		_ = writer.Close()
-		_ = reader.Close()
-		return fmt.Errorf("%w: %w", errValidationCommandUnavailable, err)
-	}
-	signals := make(chan os.Signal, 16)
-	signal.Notify(signals)
-	defer signal.Stop(signals)
-	cmd := exec.Command(command[0], command[1:]...)
-	cmd.Env = os.Environ()
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = writer
-	cmd.Stderr = writer
-	configureValidationCommandProcessGroup(cmd)
-	if err := validationOutputTailStart(cmd); err != nil {
-		_ = writer.Close()
-		_ = reader.Close()
-		return fmt.Errorf("%w: start validation command in network sandbox: %w", errValidationCommandUnavailable, err)
-	}
-	_ = writer.Close()
-
 	tail := newValidationOutputTailBuffer(validationOutputTailBufferFactor * outputTailBytes)
-	drained := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(tail, reader)
-		close(drained)
-	}()
-	process := cmd.Process
-	stopForwarding := make(chan struct{})
-	forwarding := make(chan struct{})
-	go forwardValidationCommandSignals(process, signals, stopForwarding, forwarding)
-	defer func() {
-		close(stopForwarding)
-		<-forwarding
-	}()
-	code, waitErr := validationWaitCommand(cmd)
-	select {
-	case <-drained:
-	case <-time.After(validationOutputDrainTimeout):
+	code, waitErr, err := superviseValidationCommand(command, tail)
+	if err != nil {
+		return err
 	}
-	_ = reader.Close()
-	<-drained
 
 	captured, wrapped := tail.contents()
 	output := renderValidationOutputTail(captured, wrapped, outputTailBytes)
@@ -165,6 +131,73 @@ func runValidationCommandWithOutputTail(command []string, outputTailBytes int) e
 		code = 1
 	}
 	return validationCommandExitError{code: code}
+}
+
+func runVerificationCommandWithCompactGoTestOutput(command []string, output io.Writer) error {
+	compactor := newGoTestOutputCompactor(output)
+	code, waitErr, err := superviseValidationCommand(command, compactor)
+	if err != nil {
+		return err
+	}
+	if err := compactor.Close(); err != nil {
+		return fmt.Errorf("%w: write verification output: %w", errValidationCommandUnavailable, err)
+	}
+	if waitErr != nil {
+		return fmt.Errorf("%w: wait for verification command: %w", errValidationCommandUnavailable, waitErr)
+	}
+	if code == 0 {
+		return nil
+	}
+	return validationCommandExitError{code: code}
+}
+
+func superviseValidationCommand(command []string, sink io.Writer) (code int, waitErr, err error) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: create validation output pipe: %w", errValidationCommandUnavailable, err)
+	}
+	if err := protectValidationOutputTailSupervisor(); err != nil {
+		_ = writer.Close()
+		_ = reader.Close()
+		return 0, nil, fmt.Errorf("%w: %w", errValidationCommandUnavailable, err)
+	}
+	signals := make(chan os.Signal, 16)
+	signal.Notify(signals)
+	defer signal.Stop(signals)
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Env = os.Environ()
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = writer
+	cmd.Stderr = writer
+	configureValidationCommandProcessGroup(cmd)
+	if err := validationOutputTailStart(cmd); err != nil {
+		_ = writer.Close()
+		_ = reader.Close()
+		return 0, nil, fmt.Errorf("%w: start validation command in network sandbox: %w", errValidationCommandUnavailable, err)
+	}
+	_ = writer.Close()
+
+	drained := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(sink, reader)
+		close(drained)
+	}()
+	process := cmd.Process
+	stopForwarding := make(chan struct{})
+	forwarding := make(chan struct{})
+	go forwardValidationCommandSignals(process, signals, stopForwarding, forwarding)
+	defer func() {
+		close(stopForwarding)
+		<-forwarding
+	}()
+	code, waitErr = validationWaitCommand(cmd)
+	select {
+	case <-drained:
+	case <-time.After(validationOutputDrainTimeout):
+	}
+	_ = reader.Close()
+	<-drained
+	return code, waitErr, nil
 }
 
 func forwardValidationCommandSignals(

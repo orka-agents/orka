@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,11 @@ const (
 	dependencyResolverDefaultTimeout = 10 * time.Minute
 	dependencyResolverMaxTimeout     = 30 * time.Minute
 	dependencyBundleVolumeName       = "orka-dependency-bundle"
+	dependencyResolverCargoCheckName = "check-cargo-workspace"
+	dependencyResolverCargoCheckMode = "--check-cargo-workspace"
+	dependencyResolverMaxAttempts    = 2
+	dependencyResolverMaxTasks       = 64
+	dependencyBundleFreshness        = 24 * time.Hour
 )
 
 func isRepositoryScanDependencyResolverTask(task *corev1alpha1.Task) bool {
@@ -74,7 +80,7 @@ func effectiveDependencyResolverTimeout(spec *corev1alpha1.RepositoryScanDepende
 	return dependencyResolverDefaultTimeout
 }
 
-func dependencyResolverTaskName(scanName, phase, commitSHA, ecosystem, bundleDigest, resolverImage, bundleClaim string, timeout time.Duration) string {
+func dependencyResolverTaskName(scanName, phase, commitSHA, ecosystem, bundleDigest, resolverImage, bundleClaim, script string, timeout time.Duration) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		scanName,
 		phase,
@@ -83,6 +89,7 @@ func dependencyResolverTaskName(scanName, phase, commitSHA, ecosystem, bundleDig
 		strings.TrimSpace(bundleDigest),
 		strings.TrimSpace(resolverImage),
 		strings.TrimSpace(bundleClaim),
+		script,
 		timeout.String(),
 	}, "\n")))
 	suffix := hex.EncodeToString(sum[:8])
@@ -129,6 +136,7 @@ func buildDesiredDependencyResolverTaskWithSubPath(
 		subPath,
 		spec.Ecosystem,
 		spec.MirrorURL,
+		spec.ResolverImage,
 	)
 	subDir := security.DependencyBundleSubDir(bundleDigest)
 	script, err := security.BuildHookFreeDependencyResolverScript(spec.Ecosystem, spec.MirrorURL, subDir)
@@ -136,6 +144,9 @@ func buildDesiredDependencyResolverTaskWithSubPath(
 		return nil, "", err
 	}
 	workspace := repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, commitSHA)
+	if workspace != nil {
+		workspace.SubPath = strings.Trim(strings.TrimSpace(subPath), "/")
+	}
 	if useTargetRepo {
 		if strings.TrimSpace(scan.Spec.ForkRepo) != "" {
 			workspace.GitRepo = security.CanonicalRepositoryCloneURL(scan.Spec.ForkRepo)
@@ -149,7 +160,7 @@ func buildDesiredDependencyResolverTaskWithSubPath(
 	priority := int32(742)
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      dependencyResolverTaskName(scan.Name, phase, commitSHA, spec.Ecosystem, bundleDigest, spec.ResolverImage, spec.BundleClaimName, timeout.Duration),
+			Name:      dependencyResolverTaskName(scan.Name, phase, commitSHA, spec.Ecosystem, bundleDigest, spec.ResolverImage, spec.BundleClaimName, script, timeout.Duration),
 			Namespace: scan.Namespace,
 			Labels: map[string]string{
 				labels.LabelManaged:        scheduledRunLabelValue,
@@ -205,6 +216,15 @@ func dependencyResolverTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, exi
 	return reflect.DeepEqual(have, want)
 }
 
+func dependencyResolverAttemptName(name string, attempt int) string {
+	if attempt == 0 {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name + "\n" + strconv.Itoa(attempt)))
+	suffix := "-" + hex.EncodeToString(sum[:8])
+	return strings.TrimRight(name[:min(len(name), patchVerifyMaxTaskNameBytes-len(suffix))], "-") + suffix
+}
+
 func (r *RepositoryScanReconciler) ensureDependencyBundleResolved(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
@@ -212,44 +232,77 @@ func (r *RepositoryScanReconciler) ensureDependencyBundleResolved(
 	phase string,
 	commitSHA string,
 	useTargetRepo bool,
+	requestedAt time.Time,
+) (bool, string, string, error) {
+	subPath := ""
+	if scan != nil {
+		subPath = scan.Spec.SubPath
+	}
+	return r.ensureDependencyBundleResolvedWithSubPath(ctx, scan, spec, phase, commitSHA, subPath, useTargetRepo, requestedAt)
+}
+
+func (r *RepositoryScanReconciler) ensureDependencyBundleResolvedWithSubPath(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	spec *corev1alpha1.RepositoryScanDependencyResolutionSpec,
+	phase string,
+	commitSHA string,
+	subPath string,
+	useTargetRepo bool,
+	requestedAt time.Time,
 ) (bool, string, string, error) {
 	if spec == nil {
 		return false, "", "", nil
 	}
-	desired, digest, err := buildDesiredDependencyResolverTask(scan, spec, phase, commitSHA, useTargetRepo)
+	desired, digest, err := buildDesiredDependencyResolverTaskWithSubPath(scan, spec, phase, commitSHA, subPath, useTargetRepo)
 	if err != nil {
 		return false, "", fmt.Sprintf("build dependency resolver task: %v", err), nil
 	}
-	existing := &corev1alpha1.Task{}
-	err = r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: desired.Name}, existing)
-	if apierrors.IsNotFound(err) {
-		if createErr := r.Create(ctx, desired); createErr != nil {
-			if !apierrors.IsAlreadyExists(createErr) {
+	baseName := desired.Name
+	failures := 0
+	for attempt := range dependencyResolverMaxTasks {
+		desired.Name = dependencyResolverAttemptName(baseName, attempt)
+		existing := &corev1alpha1.Task{}
+		err = r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: desired.Name}, existing)
+		if apierrors.IsNotFound(err) {
+			if createErr := r.Create(ctx, desired); createErr != nil && !apierrors.IsAlreadyExists(createErr) {
 				return false, "", "", createErr
 			}
-			if getErr := r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: desired.Name}, existing); getErr != nil {
-				return false, "", "", getErr
-			}
-		} else {
 			return true, digest, "", nil
 		}
-	} else if err != nil {
-		return false, "", "", err
-	}
-	if !dependencyResolverTaskMatchesDesired(scan, existing, desired) {
-		return false, digest, fmt.Sprintf("controller dependency resolver task %s does not match expected owner or spec", desired.Name), nil
-	}
-	if !existing.Status.Phase.IsTerminal() {
-		return true, digest, "", nil
-	}
-	if existing.Status.Phase != corev1alpha1.TaskPhaseSucceeded {
+		if err != nil {
+			return false, "", "", err
+		}
+		if !dependencyResolverTaskMatchesDesired(scan, existing, desired) {
+			return false, digest, fmt.Sprintf("controller dependency resolver task %s does not match expected owner or spec", desired.Name), nil
+		}
+		if !existing.Status.Phase.IsTerminal() {
+			return true, digest, "", nil
+		}
+		finishedAt := existing.CreationTimestamp.Time
+		if existing.Status.CompletionTime != nil {
+			finishedAt = existing.Status.CompletionTime.Time
+		}
+		if existing.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+			if finishedAt.Before(requestedAt.Add(-dependencyBundleFreshness)) {
+				continue
+			}
+			return false, digest, "", nil
+		}
+		if finishedAt.Before(requestedAt) {
+			continue
+		}
+		failures++
+		if failures < dependencyResolverMaxAttempts && existing.Status.Phase == corev1alpha1.TaskPhaseFailed {
+			continue
+		}
 		msg := strings.TrimSpace(existing.Status.Message)
 		if msg == "" {
 			msg = string(existing.Status.Phase)
 		}
 		return false, digest, fmt.Sprintf("dependency resolution failed (%s): %s", security.VerificationFailureClassMissingDeps, msg), nil
 	}
-	return false, digest, "", nil
+	return false, digest, fmt.Sprintf("dependency resolution stopped after %d tasks for the same commit; delete old %s tasks to try again", dependencyResolverMaxTasks, security.StageDependencyResolve), nil
 }
 
 var errDependencyBundleClaimNotApproved = errors.New("dependency bundle PersistentVolumeClaim is not approved")
@@ -278,8 +331,21 @@ func (r *TaskReconciler) requireApprovedDependencyBundleClaim(ctx context.Contex
 
 func (b *JobBuilder) applyDependencyResolutionVolumes(job *batchv1.Job, task *corev1alpha1.Task) error {
 	if isRepositoryScanDependencyResolverTask(task) {
+		job.Spec.Template.Labels[labels.LabelSecurityStage] = security.StageDependencyResolve
 		if err := b.addValidationWorkspaceDeltaInit(job, task); err != nil {
 			return err
+		}
+		if security.NormalizeDependencyEcosystem(task.Annotations[labels.AnnotationDependencyBundleEcosystem]) == security.DependencyEcosystemCargoHome {
+			job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, corev1.Container{
+				Name:                     dependencyResolverCargoCheckName,
+				Image:                    b.GeneralWorkerImage,
+				ImagePullPolicy:          platformImagePullPolicy(b.GeneralWorkerImage),
+				SecurityContext:          b.buildContainerSecurityContext(),
+				Command:                  []string{workerBinaryPath},
+				Args:                     []string{dependencyResolverCargoCheckMode, workspaceRootPath, workspaceWorkingDir(task)},
+				TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+				VolumeMounts:             []corev1.VolumeMount{{Name: taskWorkspaceVolume, MountPath: workspaceRootPath, ReadOnly: true}},
+			})
 		}
 	}
 	return b.addDependencyBundleVolume(job, task)

@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -76,6 +77,96 @@ func TestWaitForValidationNetworkPolicyWaitsForControllerGate(t *testing.T) {
 	}
 	if reads != 3 || installed != "/sandbox/worker" {
 		t.Fatalf("gate reads/installed destination = %d/%q, want 3 and sandbox path", reads, installed)
+	}
+}
+
+type addressedValidationConn struct {
+	net.Conn
+	remote net.Addr
+}
+
+func (c addressedValidationConn) RemoteAddr() net.Addr { return c.remote }
+
+func dialedValidationConn() net.Conn {
+	left, right := net.Pipe()
+	_ = right.Close()
+	return addressedValidationConn{Conn: left, remote: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 7), Port: 443}}
+}
+
+func TestValidationNetworkGateRequiresTheProbedAddressToBeBlocked(t *testing.T) {
+	originalRead, originalDial := validationNetworkReadGate, validationNetworkDial
+	originalInterval := validationNetworkProbeInterval
+	t.Cleanup(func() {
+		validationNetworkReadGate, validationNetworkDial = originalRead, originalDial
+		validationNetworkProbeInterval = originalInterval
+	})
+	validationNetworkReadGate = func(string) ([]byte, error) { return []byte("true"), nil }
+	validationNetworkProbeInterval = time.Microsecond
+	timeout := &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
+	refused := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	denied := &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EPERM)}
+
+	for name, tc := range map[string]struct {
+		dial      func(call int) error
+		wantCalls int
+		wantErr   bool
+	}{
+		"enforced after a delay": {func(call int) error {
+			if call <= 2 {
+				return nil
+			}
+			return timeout
+		}, 5, false},
+		"one timeout is a blip": {func(call int) error {
+			if call == 1 || call > 4 {
+				return timeout
+			}
+			return nil
+		}, 7, false},
+		"denied by the kernel": {func(int) error { return denied }, 3, false},
+		"never enforced":       {func(int) error { return nil }, validationNetworkBlockedMaxProbes, true},
+		"refused by the peer":  {func(int) error { return refused }, validationNetworkBlockedMaxProbes, true},
+		"unrelated dial error": {func(int) error { return errors.New("no route") }, validationNetworkBlockedMaxProbes, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			record := filepath.Join(t.TempDir(), "reached")
+			validationNetworkDial = func(context.Context, string) (net.Conn, error) { return dialedValidationConn(), nil }
+			if err := waitForValidationNetworkAccess(context.Background(), []string{"github.com:443", record}); err != nil {
+				t.Fatal(err)
+			}
+			installed, calls := false, 0
+			stubValidationNetworkSandboxInstall(t, func(string) error { installed = true; return nil })
+			validationNetworkDial = func(_ context.Context, address string) (net.Conn, error) {
+				calls++
+				if address != "192.0.2.7:443" {
+					t.Fatalf("dialed %q, want the recorded address", address)
+				}
+				if err := tc.dial(calls); err != nil {
+					return nil, err
+				}
+				return dialedValidationConn(), nil
+			}
+			err := waitForValidationNetworkPolicy(context.Background(), []string{"/gate/ready", "/sandbox/worker", record})
+			if (err != nil) != tc.wantErr || installed == tc.wantErr || calls != tc.wantCalls {
+				t.Fatalf("err=%v installed=%v calls=%d, want error=%v calls=%d", err, installed, calls, tc.wantErr, tc.wantCalls)
+			}
+		})
+	}
+}
+
+func TestValidationNetworkGateFailsClosedWithoutARecordedAddress(t *testing.T) {
+	originalRead := validationNetworkReadGate
+	t.Cleanup(func() { validationNetworkReadGate = originalRead })
+	validationNetworkReadGate = func(string) ([]byte, error) { return []byte("true"), nil }
+	stubValidationNetworkSandboxInstall(t, func(string) error { t.Fatal("sandbox installed"); return nil })
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []string{empty, empty + "-missing"} {
+		if err := waitForValidationNetworkPolicy(context.Background(), []string{"/gate", "/sandbox", record}); err == nil {
+			t.Fatalf("record %s: gate opened", record)
+		}
 	}
 }
 

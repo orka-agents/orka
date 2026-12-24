@@ -224,8 +224,9 @@ spec:
       !has(object.spec.patchVerification.dependencyResolution) ||
       (oldObject != null &&
       has(oldObject.spec.patchVerification) &&
-      has(oldObject.spec.patchVerification.dependencyResolution) &&
-      oldObject.spec.patchVerification.dependencyResolution == object.spec.patchVerification.dependencyResolution) ||
+      oldObject.spec.patchVerification == object.spec.patchVerification &&
+      has(oldObject.spec.pocExecution) == has(object.spec.pocExecution) &&
+      (!has(object.spec.pocExecution) || oldObject.spec.pocExecution == object.spec.pocExecution)) ||
       authorizer.group('')
         .resource('persistentvolumeclaims')
         .namespace(request.namespace)

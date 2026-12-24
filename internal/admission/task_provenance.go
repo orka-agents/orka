@@ -360,8 +360,11 @@ func changedTaskProvenanceFields(oldTask, newTask *corev1alpha1.Task, workerTrus
 }
 
 func isPrePushSecurityValidator(task *corev1alpha1.Task) bool {
-	if task == nil || task.Labels == nil {
+	if task == nil {
 		return false
+	}
+	if strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim]) != "" {
+		return true
 	}
 	mode := strings.TrimSpace(task.Labels[labels.LabelSecurityMode])
 	stage := strings.TrimSpace(task.Labels[labels.LabelSecurityStage])
