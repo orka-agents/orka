@@ -67,6 +67,25 @@ func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
 			t.Fatalf("expected unsupported platform %q to be rejected", badPlatform)
 		}
 	}
+
+	envtestImage := "ghcr.io/orka-agents/orka/verify-go-envtest@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	envtestProfile, err := BuiltinVerificationProfileTemplate(VerificationProfileGoEnvtestV1, envtestImage)
+	if err != nil {
+		t.Fatalf("BuiltinVerificationProfileTemplate(go-envtest-v1) failed: %v", err)
+	}
+	if envtestProfile.Backend != VerificationBackendEnvtestK8sJob || envtestProfile.Harness != PoCHarnessGoTest || !envtestProfile.SupportsCGO {
+		t.Fatalf("unexpected go-envtest-v1 profile: %+v", envtestProfile)
+	}
+	envtestCatalog, err := NewVerificationProfileCatalog([]VerificationProfile{goProfile, envtestProfile})
+	if err != nil {
+		t.Fatalf("NewVerificationProfileCatalog(go+envtest) failed: %v", err)
+	}
+	envtestSummary := envtestCatalog.CapabilitiesSummary(VerificationProfileGoEnvtestV1)
+	for _, want := range []string{"profile=go-envtest-v1", "backend=envtest_k8s_job", "envtest", "k8s-apiserver", "etcd"} {
+		if !strings.Contains(envtestSummary, want) {
+			t.Fatalf("expected %q in go-envtest-v1 summary %q", want, envtestSummary)
+		}
+	}
 }
 
 func TestDefaultVerificationProfileCatalogFromEnv(t *testing.T) {
