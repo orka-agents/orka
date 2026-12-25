@@ -149,7 +149,7 @@ def host_mounts(args):
     brew = pathlib.Path("/home/linuxbrew")
     mounts = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
     hidden = ["/tmp", "/run", "/var/tmp", "/mnt", "/root", "/home"]
-    for path in (REPO, args.source, pathlib.Path(git(REPO, "rev-parse", "--path-format=absolute", "--git-common-dir")), args.cache, args.profile, args.out):
+    for path in (real, REPO, args.source, pathlib.Path(git(REPO, "rev-parse", "--path-format=absolute", "--git-common-dir")), args.cache, args.profile, args.out):
         if not any(pathlib.Path(path).resolve().is_relative_to(top) for top in hidden):
             hidden.append(str(pathlib.Path(path).resolve()))
     for path in hidden:
