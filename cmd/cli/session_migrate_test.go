@@ -373,6 +373,19 @@ func TestMigrateExportRejectsPublicHomeBeforeAPI(t *testing.T) {
 	}
 }
 
+func TestMigrateRejectsWrongDestinationVersion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = fmt.Fprint(w, "private-conversation-marker")
+	}))
+	defer server.Close()
+	cmd := newRootCmd()
+	cmd.SetArgs([]string{"--server", server.URL, "--namespace", "test", "--token", "test-only", "session", "migrate", "export", "source", "--codex-home", t.TempDir(), "--cwd", t.TempDir(), "--journal-dir", t.TempDir(), "--codex-bin", "missing"})
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("unsupported destination accepted")
+	}
+}
+
 func TestMigrationTargetFailsClosedWithoutExplicitServer(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for _, mode := range []string{"missing", "malformed", "no-context"} {

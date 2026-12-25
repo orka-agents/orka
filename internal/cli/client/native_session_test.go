@@ -27,6 +27,16 @@ func TestNativeSessionErrorDoesNotExposePrivateResponse(t *testing.T) {
 	}
 }
 
+func TestNativeSessionResponseIsBounded(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat("x", (1<<20)+1))
+	}))
+	defer server.Close()
+	if _, err := NewWithNamespace(server.URL, "", "team").ExportNativeSession(t.Context(), "session"); err == nil {
+		t.Fatal("oversized response accepted")
+	}
+}
+
 func TestNativeSessionRequestsRejectRedirects(t *testing.T) {
 	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {

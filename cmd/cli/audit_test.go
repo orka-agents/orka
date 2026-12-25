@@ -28,6 +28,21 @@ func TestNewAuditCmd(t *testing.T) {
 	}
 }
 
+func TestNewAuditTraceCmd_Execute(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	srv := taskAPIServer()
+	defer srv.Close()
+
+	root := newRootCmd()
+	root.SetArgs([]string{"audit", "trace", "--server", srv.URL, "txn-123"})
+
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+}
+
 func TestNewAuditTraceCmd_ScansPaginatedResults(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)

@@ -98,6 +98,13 @@ func TestSetupWebhookCertRotationDisabledIsImmediatelyReady(t *testing.T) {
 	}
 }
 
+func TestSetupWebhookCertRotationRejectsIncompleteOptions(t *testing.T) {
+	_, err := setupWebhookCertRotation(nil, "orka-system", webhookCertRotationOptions{SecretName: "orka-webhook-tls"})
+	if err == nil {
+		t.Fatal("incomplete rotation options were accepted")
+	}
+}
+
 func TestWebhookReadyCheckerWaitsForCertificate(t *testing.T) {
 	ready := make(chan struct{})
 	startedErr := errors.New("server not started")

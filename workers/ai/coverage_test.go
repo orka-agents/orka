@@ -429,6 +429,30 @@ func TestExecuteAgentLoop_ContextTooLongRetryStillFails(t *testing.T) {
 	}
 }
 
+func TestExecuteAgentLoop_CoordinationEnabled(t *testing.T) {
+	t.Setenv("ORKA_COORDINATION_ENABLED", "true")
+	t.Setenv("ORKA_AUTONOMOUS_MODE", "")
+
+	provider := &mockProvider{
+		response: &llm.CompletionResponse{
+			Content:    "done with coordination",
+			StopReason: "end_turn",
+		},
+	}
+
+	result, err := executeAgentLoop(
+		context.Background(), provider,
+		[]llm.Message{{Role: "user", Content: "hello"}},
+		"", "model", nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result != "done with coordination" {
+		t.Errorf("result = %q", result)
+	}
+}
+
 func TestExecuteAgentLoop_CustomToolExecution(t *testing.T) {
 	toolServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

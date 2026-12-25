@@ -79,6 +79,21 @@ func agentAPIServer() *httptest.Server {
 	}))
 }
 
+func TestNewAgentListCmd_Execute(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	srv := agentAPIServer()
+	defer srv.Close()
+
+	root := newRootCmd()
+	root.SetArgs([]string{"agent", "list", "--server", srv.URL})
+
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute() error: %v", err)
+	}
+}
+
 func TestNewAgentListCmd_Empty(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)

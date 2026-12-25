@@ -4307,6 +4307,32 @@ func TestHandlers_ListSecretNames_ContextTokenAuthorizationEnforceRejectsNamespa
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 }
 
+func TestStreamPodLogs_WithFakeClientset(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-pod",
+			Namespace: "default",
+		},
+	}
+	clientset := kubefake.NewSimpleClientset(pod) //nolint:staticcheck
+	ctx := context.Background()
+
+	stream, err := StreamPodLogs(ctx, clientset, "default", "test-pod", "worker")
+	if err == nil && stream != nil {
+		defer stream.Close() //nolint:errcheck
+	}
+	_ = err
+}
+
+func TestStreamPodLogs_CancelledContext(t *testing.T) {
+	clientset := kubefake.NewSimpleClientset() //nolint:staticcheck
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := StreamPodLogs(ctx, clientset, "default", "test-pod", "worker")
+	_ = err
+}
+
 func TestHandlers_HandleAuthValidate(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)

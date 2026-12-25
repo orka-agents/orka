@@ -97,6 +97,19 @@ func TestHandleToolCallEvent_CreateAgentTask(t *testing.T) {
 	}
 }
 
+func TestHandleToolCallEvent_CheckTaskProgress(t *testing.T) { //nolint:unparam
+	data := client.SSEEventData{Name: "check_task_progress"}
+
+	old := os.Stderr
+	_, w, _ := os.Pipe()
+	os.Stderr = w
+
+	handleToolCallEvent(data, VerbosityDefault)
+
+	w.Close() //nolint:errcheck
+	os.Stderr = old
+}
+
 func TestHandleToolCallEvent_FetchTaskOutput(t *testing.T) {
 	data := client.SSEEventData{Name: "fetch_task_output"}
 
@@ -705,6 +718,31 @@ func TestNewRunCmd_ProviderOnly(t *testing.T) { //nolint:dupl
 
 	root := newRootCmd()
 	root.SetArgs([]string{"run", "--server", srv.URL, "--provider", "my-prov", "--session", "s1", "hi"})
+
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute() error: %v", err)
+	}
+}
+
+func TestNewRunCmd_ModelOnly(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	doneData, _ := json.Marshal(client.SSEEventData{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case chatConfigPath:
+			json.NewEncoder(w).Encode(client.ChatConfigResponse{Enabled: true, Model: "base-model"}) //nolint:errcheck
+		case chatAPIPath:
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "event: done\ndata: %s\n\n", doneData) //nolint:errcheck
+		}
+	}))
+	defer srv.Close()
+
+	root := newRootCmd()
+	root.SetArgs([]string{"run", "--server", srv.URL, "--model", "custom", "--session", "s1", "hi"})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("Execute() error: %v", err)

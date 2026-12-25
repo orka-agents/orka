@@ -185,3 +185,17 @@ func TestTaskProvenanceValidatorChildCreationUsesLiveParentIdentity(t *testing.T
 		})
 	}
 }
+
+func TestTaskProvenanceValidatorChildCreationRequiresCallerBinding(t *testing.T) {
+	validator := newTestTaskProvenanceValidator(t)
+	child := newAdmissionTestTask()
+	child.Labels = map[string]string{labels.LabelParentTask: "unrelated-root"}
+	child.Annotations = map[string]string{labels.AnnotationParentTaskName: "unrelated-root"}
+	controller := true
+	child.OwnerReferences = []metav1.OwnerReference{{
+		APIVersion: corev1alpha1.GroupVersion.String(), Kind: "Task",
+		Name: "unrelated-root", UID: "unrelated-root-uid", Controller: &controller,
+	}}
+	resp := validator.Handle(t.Context(), admissionRequest(t, admissionv1.Create, trustedWorkerUser, child, nil, ""))
+	require.False(t, resp.Allowed, "a worker ServiceAccount name must not authorize forged coordination ancestry")
+}

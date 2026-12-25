@@ -611,6 +611,104 @@ func TestListAgents(t *testing.T) {
 	}
 }
 
+func TestGetAgent(t *testing.T) {
+	tests := []struct {
+		name    string
+		agent   string
+		ns      string
+		status  int
+		resp    any
+		wantErr bool
+	}{
+		{
+			name:   "success",
+			agent:  testAgentName,
+			ns:     "ns1",
+			status: http.StatusOK,
+			resp:   AgentDetail{"metadata": map[string]any{"name": testAgentName}},
+		},
+		{
+			name:    "not found",
+			agent:   "missing",
+			status:  http.StatusNotFound,
+			resp:    "not found",
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var capturedPath string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				capturedPath = r.URL.Path
+				w.WriteHeader(tt.status)
+				json.NewEncoder(w).Encode(tt.resp) //nolint:errcheck
+			}))
+			defer srv.Close()
+
+			c := New(srv.URL, "")
+			c.Namespace = tt.ns
+			result, err := c.GetAgent(context.Background(), tt.agent)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
+			}
+			if !tt.wantErr {
+				if result == nil {
+					t.Fatal("expected non-nil result")
+				}
+				if capturedPath != "/api/v1/agents/"+tt.agent {
+					t.Errorf("path = %q, want /api/v1/agents/%s", capturedPath, tt.agent)
+				}
+			}
+		})
+	}
+}
+
+func TestDeleteAgent(t *testing.T) {
+	tests := []struct {
+		name    string
+		agent   string
+		ns      string
+		status  int
+		wantErr bool
+	}{
+		{
+			name:   "success",
+			agent:  testAgentName,
+			ns:     "ns1",
+			status: http.StatusOK,
+		},
+		{
+			name:    "not found",
+			agent:   "missing",
+			status:  http.StatusNotFound,
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var capturedMethod string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				capturedMethod = r.Method
+				w.WriteHeader(tt.status)
+				if tt.status >= 400 {
+					w.Write([]byte("error")) //nolint:errcheck
+				}
+			}))
+			defer srv.Close()
+
+			c := New(srv.URL, "tok")
+			c.Namespace = tt.ns
+			err := c.DeleteAgent(context.Background(), tt.agent)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
+			}
+			if capturedMethod != http.MethodDelete {
+				t.Errorf("method = %q, want DELETE", capturedMethod)
+			}
+		})
+	}
+}
+
 func TestStreamChat(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -1012,6 +1110,20 @@ func TestGetTask_InvalidJSON(t *testing.T) {
 
 	c := New(srv.URL, "")
 	_, err := c.GetTask(context.Background(), "t1")
+	if err == nil || !strings.Contains(err.Error(), "decode") {
+		t.Errorf("expected decode error, got %v", err)
+	}
+}
+
+func TestGetAgent_InvalidJSON(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("not json")) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "")
+	_, err := c.GetAgent(context.Background(), "a1")
 	if err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("expected decode error, got %v", err)
 	}

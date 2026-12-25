@@ -2191,6 +2191,50 @@ func evalRequiredNullProbes(node map[string]any, path []string, visit func([]str
 	}
 }
 
+func TestToolEvalTopLevelArgumentTypes(t *testing.T) {
+	evalToolSandbox(t)
+	wrong := map[string]any{"string": map[string]any{"k": "v"}, "integer": "many", "number": "many", "boolean": "yes", "array": map[string]any{"k": "v"}, "object": []any{}}
+	knownDefects := map[string]string{}
+	violations := map[string]string{}
+	declared, executed := map[string]bool{}, map[string]bool{}
+	for label, registry := range evalToolRegistries(newFakeClient()) {
+		for _, name := range registry.Names() {
+			tool, _ := registry.Get(name)
+			schema := evalToolSchema(t, tool)
+			properties, _ := schema["properties"].(map[string]any)
+			for field, raw := range properties {
+				node, _ := raw.(map[string]any)
+				typ, _ := node["type"].(string)
+				bad, ok := wrong[typ]
+				if !ok {
+					continue
+				}
+				key := label + "/" + name + ": " + field + " as wrong type"
+				declared[key] = true
+				t.Run(key, func(t *testing.T) {
+					executed[key] = true
+					call, args := evalArgumentControl(t, label, name, schema)
+					valid, _ := json.Marshal(args)
+					if ok, detail := evalSucceeds(call, string(valid)); !ok {
+						t.Fatalf("top-level-type control is not executable: %s", detail)
+					}
+					invalid := maps.Clone(args)
+					invalid[field] = bad
+					invalidRaw, _ := json.Marshal(invalid)
+					fresh, ctx := call()
+					failed, message := evalArgumentFailure(t, label, ctx, fresh, string(invalidRaw))
+					if !failed {
+						violations[key] = "accepted " + string(invalidRaw)
+					} else if !evalFieldMentioned(message, field) && !strings.Contains(message, "json: cannot unmarshal") {
+						violations[key] = "wrong type rejected for another reason: " + message
+					}
+				})
+			}
+		}
+	}
+	evalToolReportExecutedViolations(t, violations, knownDefects, declared, executed)
+}
+
 func TestToolEvalNestedArgumentsAccepted(t *testing.T) {
 	evalToolSandbox(t)
 	for label, registry := range evalToolRegistries(newFakeClient()) {

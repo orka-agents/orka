@@ -1119,6 +1119,19 @@ func TestConvertResponsesTextFormat(t *testing.T) {
 		name string
 		rf   *llm.ResponseFormat
 	}{
+		{"json_object", &llm.ResponseFormat{Type: "json_object"}},
+		{
+			"json_schema with all fields",
+			&llm.ResponseFormat{
+				Type: "json_schema",
+				JSONSchema: &llm.JSONSchemaFormat{
+					Name:        "test_schema",
+					Schema:      map[string]any{"type": "object"},
+					Strict:      new(true),
+					Description: "A test schema",
+				},
+			},
+		},
 		{
 			"json_schema without strict and description",
 			&llm.ResponseFormat{
@@ -1130,6 +1143,7 @@ func TestConvertResponsesTextFormat(t *testing.T) {
 			},
 		},
 		{"json_schema nil schema", &llm.ResponseFormat{Type: "json_schema"}},
+		{"text type", &llm.ResponseFormat{Type: "text"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

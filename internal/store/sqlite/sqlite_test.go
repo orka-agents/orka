@@ -994,6 +994,29 @@ func TestClosedDBErrors(t *testing.T) {
 	}
 }
 
+func TestUpdateDBSizeMetricEdgeCases(t *testing.T) {
+	t.Parallel()
+	t.Run("empty path is no-op", func(t *testing.T) {
+		db, err := NewDB(":memory:")
+		if err != nil {
+			t.Fatalf("NewDB: %v", err)
+		}
+		defer db.Close() //nolint:errcheck
+		s := NewStore(db, "")
+		s.updateDBSizeMetric()
+	})
+
+	t.Run("nonexistent file path is no-op", func(t *testing.T) {
+		db, err := NewDB(":memory:")
+		if err != nil {
+			t.Fatalf("NewDB: %v", err)
+		}
+		defer db.Close() //nolint:errcheck
+		s := NewStore(db, "/tmp/nonexistent-orka-test-file.db")
+		s.updateDBSizeMetric()
+	})
+}
+
 func TestAcquireLockNonexistentSession(t *testing.T) {
 	t.Parallel()
 	s := setupTestStore(t)

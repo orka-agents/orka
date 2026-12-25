@@ -562,6 +562,17 @@ func writeFile(t *testing.T, root, rel, content string) {
 	}
 }
 
+func TestDroppedFindingSampleJSON(t *testing.T) {
+	raw := DroppedFindingSampleJSON(DroppedFindingDiagnostic{Sample: map[string]string{"title": "bad"}})
+	var got map[string]string
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("DroppedFindingSampleJSON() returned invalid JSON: %v", err)
+	}
+	if got["title"] != "bad" {
+		t.Fatalf("sample = %#v, want title", got)
+	}
+}
+
 func TestBuildReviewContextUsesChangedLineRangesForLateFileExcerpt(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "app.go", strings.Repeat("line\n", 40))

@@ -205,6 +205,25 @@ func TestGetIssueTool_GitHub404(t *testing.T) {
 	}
 }
 
+func TestGetIssueTool_NoRepoURL(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", testGitHubToken)
+	t.Setenv("ORKA_GIT_REPO", "")
+
+	tool := NewGetIssueTool(nil)
+
+	args, _ := json.Marshal(GetIssueArgs{
+		IssueNumber: 1,
+	})
+
+	_, err := tool.Execute(context.Background(), args)
+	if err == nil {
+		t.Fatal("expected error when no repo URL available")
+	}
+	if !strings.Contains(err.Error(), "no repo_url, task_name, or ORKA_GIT_REPO provided") {
+		t.Errorf("got error %q, want repo resolution error", err.Error())
+	}
+}
+
 func TestGetIssueTool_WithRepoURL(t *testing.T) {
 	var gotPath string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

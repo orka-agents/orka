@@ -247,6 +247,69 @@ func TestAutoMergePullRequestTool_Timeout(t *testing.T) {
 	}
 }
 
+func TestAutoMergePullRequestTool_ContextCancelled(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pulls/42"):
+			w.WriteHeader(200)
+			_, _ = fmt.Fprintf(w, `{"head":{"sha":%q},"state":"open","merged":false}`, checkPullRequestCITestSHA)
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/check-runs"):
+			w.WriteHeader(200)
+			_, _ = fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"name":"build","status":"in_progress","conclusion":""}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+
+	scheme := runtime.NewScheme()
+	_ = corev1alpha1.AddToScheme(scheme)
+	_ = corev1.AddToScheme(scheme)
+
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: testCoderTaskName, Namespace: defaultNamespace},
+		Spec: corev1alpha1.TaskSpec{
+			Type: corev1alpha1.TaskTypeAgent,
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				GitRepo:            testSozercanAynaRepoURL,
+				Branch:             testBranch,
+				ForgeCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: testGitCredsSecretName},
+			},
+		},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: testGitCredsSecretName, Namespace: defaultNamespace},
+		Data:       map[string][]byte{tokenKey: []byte(testGitHubToken)},
+	}
+
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, secret).Build()
+	tool := &AutoMergePullRequestTool{k8sClient: k8sClient, apiBaseURL: server.URL}
+
+	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	args, _ := json.Marshal(AutoMergePullRequestArgs{
+		TaskName: testCoderTaskName,
+		PRNumber: 42,
+		Timeout:  "2m",
+	})
+
+	result, err := tool.Execute(ctx, args)
+	if err != nil {
+		return
+	}
+
+	var res AutoMergePullRequestResult
+	if err := json.Unmarshal([]byte(result), &res); err != nil {
+		t.Fatalf("failed to parse result: %v", err)
+	}
+	if res.Outcome != timeoutField {
+		t.Errorf("expected outcome 'timeout', got: %s", res.Outcome)
+	}
+}
+
 func TestAutoMergePullRequestTool_MergeMethods(t *testing.T) {
 	for _, method := range []string{mergeMethodMerge, mergeMethodRebase} {
 		t.Run(method, func(t *testing.T) {

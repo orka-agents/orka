@@ -143,6 +143,35 @@ func TestConfigSetNamespaceCmd(t *testing.T) {
 	}
 }
 
+func TestConfigViewCmd(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	cfg := orkaConfig{
+		Server:    "http://test:8080",
+		Token:     "abcdef12345",
+		Namespace: "test-ns",
+	}
+	if err := saveConfig(cfg); err != nil {
+		t.Fatalf("saveConfig() error: %v", err)
+	}
+
+	cmd := newConfigViewCmd()
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error: %v", err)
+	}
+}
+
+func TestConfigViewCmdEmptyConfig(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	cmd := newConfigViewCmd()
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error: %v", err)
+	}
+}
+
 func TestConfigSetServerPreservesToken(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)

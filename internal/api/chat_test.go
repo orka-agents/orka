@@ -1780,6 +1780,295 @@ func TestRunToolLoopCountsCachedPromptTokens(t *testing.T) {
 	assert.Equal(t, 125, usage.InputTokens)
 }
 
+func TestHandleChat(t *testing.T) {
+	scheme := newTestScheme()
+
+	llm.RegisterProvider("test-type", func(cfg llm.ProviderConfig) (llm.Provider, error) {
+		return &chatMockProvider{
+			name: "test-type",
+			responses: []*llm.CompletionResponse{
+				{Content: "Hello from chat!", InputTokens: 10, OutputTokens: 20},
+			},
+		}, nil
+	})
+
+	t.Run("empty message returns 400", func(t *testing.T) {
+		objs := providerCRD("default", "default", "test-type", "test-model")
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: ""})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	})
+
+	t.Run("invalid body returns 400", func(t *testing.T) {
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", strings.NewReader("{invalid json"))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	})
+
+	t.Run("blocked namespace returns 403", func(t *testing.T) {
+		objs := providerCRD("default", "default", "test-type", "test-model")
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello", Namespace: "kube-system"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	})
+
+	t.Run("namespace mismatch with watch namespace returns 403", func(t *testing.T) {
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		cfg := DefaultChatConfig()
+		ch := NewChatHandler(fakeClient, nil, nil, cfg, "restricted-ns", false, ss, rs, NewProviderResolver(fakeClient, cfg))
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello", Namespace: "other-ns"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	})
+
+	t.Run("too many concurrent requests returns 429", func(t *testing.T) {
+		objs := providerCRD("default", "default", "test-type", "test-model")
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		cfg := DefaultChatConfig()
+		cfg.MaxConcurrent = 0
+		ch := newTestChatHandler(t, fakeClient, ss, rs, cfg)
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+	})
+
+	t.Run("JSON mode returns ChatResponse", func(t *testing.T) {
+		objs := providerCRD("default", "default", "test-type", "test-model")
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var chatResp ChatResponse
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&chatResp))
+		assert.NotEmpty(t, chatResp.SessionID)
+		assert.NotEmpty(t, chatResp.Message)
+		session, err := ss.GetSession(context.Background(), "default", chatResp.SessionID)
+		require.NoError(t, err)
+		require.Len(t, session.Messages, 2)
+		assert.Equal(t, 10, session.InputTokens)
+		assert.Equal(t, 20, session.OutputTokens)
+		assert.NotEmpty(t, session.Messages[0].ID)
+		assert.NotEmpty(t, session.Messages[1].ID)
+		assert.Equal(t, int64(2), session.Messages[0].Order)
+		assert.Equal(t, int64(4), session.Messages[1].Order)
+	})
+
+	t.Run("SSE mode returns event stream", func(t *testing.T) {
+		objs := providerCRD("default", "default", "test-type", "test-model")
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
+
+		scanner := bufio.NewScanner(resp.Body)
+		var events []string
+		for scanner.Scan() {
+			line := scanner.Text()
+			if after, ok := strings.CutPrefix(line, "event: "); ok {
+				events = append(events, after)
+			}
+		}
+
+		assert.Contains(t, events, "status")
+		assert.Contains(t, events, "done")
+	})
+
+	t.Run("SSE status names the Provider resource", func(t *testing.T) {
+		objs := providerCRD("vekil", "default", "test-type", "test-model")
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+		ch := newTestChatHandler(t, fakeClient, newTestSessionStore(t), newTestResultStore(t), DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello", Provider: "vekil"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var status map[string]string
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			if scanner.Text() != "event: status" || !scanner.Scan() {
+				continue
+			}
+			data, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			require.True(t, ok, "status event without data: %q", scanner.Text())
+			require.NoError(t, json.Unmarshal([]byte(data), &status))
+			break
+		}
+		require.NotNil(t, status, "stream carried no status event")
+		assert.Equal(t, "vekil", status[chatProviderKey])
+		assert.Equal(t, "test-model", status[chatModelKey])
+		assert.NotEmpty(t, status["sessionId"])
+	})
+
+	t.Run("no provider returns 400", func(t *testing.T) {
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	})
+
+	t.Run("with session ID reuses session", func(t *testing.T) {
+		objs := providerCRD("default", "default", "test-type", "test-model")
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello", SessionID: "my-session-123"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var chatResp ChatResponse
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&chatResp))
+		assert.Equal(t, "my-session-123", chatResp.SessionID)
+
+		secondBody, _ := json.Marshal(ChatRequest{Message: "again", SessionID: "my-session-123"})
+		secondReq := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(secondBody))
+		secondReq.Header.Set("Content-Type", "application/json")
+		secondReq.Header.Set("Accept", "application/json")
+		secondResp, err := app.Test(secondReq)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, secondResp.StatusCode)
+		session, err := ss.GetSession(context.Background(), "default", "my-session-123")
+		require.NoError(t, err)
+		require.Len(t, session.Messages, 4)
+		assert.Equal(t, int64(8), session.Messages[3].Order)
+	})
+
+	t.Run("SSE streaming mode", func(t *testing.T) {
+		objs := providerCRD("default", "default", "test-type", "test-model")
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
+
+	t.Run("provider not found returns error", func(t *testing.T) {
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		ss := newTestSessionStore(t)
+		rs := newTestResultStore(t)
+		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
+
+		app := fiber.New()
+		app.Post("/api/v1/chat", ch.HandleChat)
+
+		body, _ := json.Marshal(ChatRequest{Message: "hello"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.True(t, resp.StatusCode >= 400, "expected error status code, got %d", resp.StatusCode)
+	})
+}
+
 func TestLoadChatSessionRejectsGatewaySession(t *testing.T) {
 	db, err := sqlite.NewDB(":memory:")
 	require.NoError(t, err)

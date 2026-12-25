@@ -502,6 +502,31 @@ func TestSessionManager_DeleteSession(t *testing.T) {
 	}
 }
 
+func TestSessionManager_ListSessions(t *testing.T) {
+	t.Parallel()
+	sm, ss := setupSessionManager()
+	ctx := context.Background()
+
+	ss.CreateSession(ctx, &store.SessionRecord{ //nolint:errcheck
+		Namespace:   "default",
+		Name:        "s1",
+		SessionType: "task",
+	})
+	ss.CreateSession(ctx, &store.SessionRecord{ //nolint:errcheck
+		Namespace:   "default",
+		Name:        "s2",
+		SessionType: "task",
+	})
+
+	sessions, err := sm.ListSessions(ctx, "default")
+	if err != nil {
+		t.Fatalf("ListSessions() error = %v", err)
+	}
+	if len(sessions) != 2 {
+		t.Errorf("ListSessions() returned %d items, want 2", len(sessions))
+	}
+}
+
 func TestSessionManager_AppendMessages_NoSessionRef(t *testing.T) {
 	t.Parallel()
 	sm, ss := setupSessionManager()
