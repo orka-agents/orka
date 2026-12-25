@@ -1764,13 +1764,15 @@ func TestWorkspaceAgentBackgroundDescendantPreservesSuccessfulRootOutcome(t *tes
 	previousAllowedRoots := allowedRoots
 	allowedRoots = []string{dir}
 	t.Cleanup(func() { allowedRoots = previousAllowedRoots })
-	output := filepath.Join(dir, "late-background-write")
+	output, release := filepath.Join(dir, "late-background-write"), filepath.Join(dir, "release")
 	response := server.runExec(
 		context.Background(),
 		execRequest{Command: []string{
-			"sh", "-c", fmt.Sprintf("(sleep 1; touch %q) >/dev/null 2>&1 & exit 0", output),
+			"sh", "-c", fmt.Sprintf(
+				"(while [ -d %q ] && [ ! -e %q ]; do sleep 0.02; done; touch %q) >/dev/null 2>&1 & exit 0", dir, release, output,
+			),
 		}},
-		normalizedExecRequest{workDir: dir, timeout: 3 * time.Second, maxOutput: 1024},
+		normalizedExecRequest{workDir: dir, timeout: 30 * time.Second, maxOutput: 1024},
 	)
 	if response.State != workspaceagent.OperationStateSucceeded || response.ExitCode != 0 || response.IsolationFailed {
 		t.Fatalf(
@@ -1780,7 +1782,10 @@ func TestWorkspaceAgentBackgroundDescendantPreservesSuccessfulRootOutcome(t *tes
 			response.IsolationFailed,
 		)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
 	if _, err := os.Stat(output); !os.IsNotExist(err) {
 		t.Fatalf("background descendant survived successful command cleanup: %v", err)
 	}

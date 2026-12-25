@@ -542,7 +542,7 @@ func TestRepositoryMonitorMutationsRejectInvalidValues(t *testing.T) {
 			} {
 				httpReq := httptest.NewRequest(req.method, req.path, strings.NewReader(req.body))
 				httpReq.Header.Set("Content-Type", "application/json")
-				resp, err := app.Test(httpReq)
+				resp, err := app.Test(httpReq, testRequestConfig)
 				require.NoError(t, err)
 				require.Equal(t, http.StatusBadRequest, resp.StatusCode, req.method)
 				require.Contains(t, readRespBody(t, resp), tt.want)
@@ -820,7 +820,7 @@ func createRepositoryMonitorForHandlerTest(t *testing.T, app *fiber.App) {
 	}`, monitorTestRepoURL)
 	req := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, testRequestConfig)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 }

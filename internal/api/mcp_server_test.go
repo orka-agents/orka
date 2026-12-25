@@ -1901,7 +1901,6 @@ func TestMCPWaitDeadlineBoundsItsRESTReads(t *testing.T) {
 }
 
 func TestMCPCompressedBodiesAreDecodedWithinTheRequestLimit(t *testing.T) {
-	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	gzipped := func(data []byte) string {

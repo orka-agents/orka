@@ -70,7 +70,7 @@ func (h *connectorTestHarness) invite(login string) (int, InviteResponse) {
 	raw, _ := json.Marshal(map[string]string{"login": login})
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/agent-hosts/invites", bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
-	resp, err := h.app.Test(request)
+	resp, err := h.app.Test(request, testRequestConfig)
 	if err != nil {
 		h.t.Fatal(err)
 	}

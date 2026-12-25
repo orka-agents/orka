@@ -126,7 +126,7 @@ func (f *teammateEvidenceFixture) request(t *testing.T, method, target string) (
 	RegisterTeammateEvidenceRoutes(app, f.config)
 	req := httptest.NewRequest(method, target, nil)
 	req.Header.Set(AuthHeader, BearerPrefix+f.token)
-	response, err := app.Test(req)
+	response, err := app.Test(req, testRequestConfig)
 	require.NoError(t, err)
 	body, err := io.ReadAll(response.Body)
 	require.NoError(t, err)

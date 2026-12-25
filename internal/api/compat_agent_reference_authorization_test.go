@@ -163,7 +163,7 @@ func compatAgentReferenceTestContext(t *testing.T, endpoint string, cfg compatPr
 			tc = handler.responsesToolContext(c, cfg.Namespace, cfg.Provider)
 			return c.SendStatus(http.StatusNoContent)
 		})
-		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/context", nil))
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/context", nil), testRequestConfig)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
 		require.Equal(t, http.StatusNoContent, resp.StatusCode)

@@ -677,7 +677,7 @@ func performSignedGitHubWebhook(t *testing.T, server *Server, event, delivery, s
 	req.Header.Set(githubEventHeader, event)
 	req.Header.Set(githubDeliveryHeader, delivery)
 	req.Header.Set(githubSignature256Header, signGitHubWebhook(body, secret))
-	resp, err := server.app.Test(req)
+	resp, err := server.app.Test(req, testRequestConfig)
 	if err != nil {
 		t.Fatalf("test request failed: %v", err)
 	}

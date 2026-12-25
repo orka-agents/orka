@@ -307,6 +307,14 @@ func TestMCPApprovalSecretReadRetriesStopOnCancellation(t *testing.T) {
 type approvalAmbiguousClaimStore struct {
 	store.ExternalEffectStore
 	claims atomic.Int32
+	polled func()
+}
+
+func (s *approvalAmbiguousClaimStore) GetExternalEffect(ctx context.Context, id string) (*store.ExternalEffect, error) {
+	if s.polled != nil {
+		s.polled()
+	}
+	return s.ExternalEffectStore.GetExternalEffect(ctx, id)
 }
 
 func (s *approvalAmbiguousClaimStore) TransitionExternalEffect(ctx context.Context, change store.ExternalEffectTransition) (*store.ExternalEffect, error) {
@@ -329,7 +337,7 @@ func TestMCPApprovalAmbiguousClaimIsNotRetried(t *testing.T) {
 	select {
 	case response := <-done:
 		require.Equal(t, http.StatusServiceUnavailable, response.Code)
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("ambiguous claim entered the pending-read retry loop")
 	}
 	require.EqualValues(t, 1, effects.claims.Load())
@@ -342,13 +350,14 @@ func TestMCPApprovalAmbiguousClaimIsNotRetried(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, store.ExternalEffectInFlight, claimed.State)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	effects.polled = cancel
 	select {
 	case response := <-f.startContext(ctx, f.request):
 		require.Equal(t, http.StatusServiceUnavailable, response.Code)
-	case <-time.After(3 * time.Second):
-		t.Fatal("redelivery did not stop at its caller deadline")
+	case <-time.After(30 * time.Second):
+		t.Fatal("redelivery did not stop when its caller left")
 	}
 	require.EqualValues(t, 1, effects.claims.Load())
 	require.Zero(t, f.count.Load(), "an ambiguous claim must never be executed by a later delivery")

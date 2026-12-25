@@ -57,7 +57,7 @@ func newJWKSTestKey(t *testing.T) *taskwebhook.SigningKey {
 
 func getTaskWebhookJWKS(t *testing.T, server *Server) (*http.Response, taskwebhook.JWKS) {
 	t.Helper()
-	resp, err := server.app.Test(httptest.NewRequest(http.MethodGet, TaskWebhookJWKSPath, nil))
+	resp, err := server.app.Test(httptest.NewRequest(http.MethodGet, TaskWebhookJWKSPath, nil), testRequestConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

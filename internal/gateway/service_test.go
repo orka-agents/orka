@@ -2236,7 +2236,6 @@ func TestGatewayDeliveryExpiryIncludesStaleClaimRecoveryWindow(t *testing.T) {
 
 func TestSucceededTaskResultGraceSurvivesEventDeadline(t *testing.T) {
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
-	service.Config.EventExpiry = 1100 * time.Millisecond
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "result-grace", "user-1"))
 	if err != nil {
@@ -2259,8 +2258,8 @@ func TestSucceededTaskResultGraceSurvivesEventDeadline(t *testing.T) {
 	if err := service.Client.Status().Update(ctx, task); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1200 * time.Millisecond)
-	if err := service.ProjectTerminals(ctx); err != nil {
+	pastDeadline := event.ExpiresAt.Add(time.Millisecond)
+	if err := service.projectTerminalEvents(ctx, []store.GatewayEvent{*event}, pastDeadline); err != nil {
 		t.Fatal(err)
 	}
 	event, err = sqliteStore.GetGatewayEvent(ctx, "default", accepted.EventID)
@@ -2275,7 +2274,7 @@ func TestSucceededTaskResultGraceSurvivesEventDeadline(t *testing.T) {
 	if err := service.Client.Status().Update(ctx, task); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.ProjectTerminals(ctx); err != nil {
+	if err := service.projectTerminalEvents(ctx, []store.GatewayEvent{*event}, pastDeadline); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.DeliverOnce(ctx); err != nil {

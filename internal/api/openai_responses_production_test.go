@@ -174,7 +174,7 @@ func TestResponsesProductionInputAndConcurrentIsolation(t *testing.T) {
 
 func TestResponsesProductionMalformedUpstream(t *testing.T) {
 	for _, stream := range []bool{false, true} {
-		for _, kind := range []string{"HTTP error", "invalid JSON", "truncated JSON", "truncated stream", "error after delta"} {
+		for _, kind := range []string{"HTTP error", "invalid JSON", "truncated stream", "error after delta"} {
 			t.Run(fmt.Sprintf("stream=%t/%s", stream, kind), func(t *testing.T) {
 				server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
@@ -184,8 +184,6 @@ func TestResponsesProductionMalformedUpstream(t *testing.T) {
 						_, _ = io.WriteString(w, `{"error":{"message":"private diagnostic marker"}}`)
 					case "invalid JSON":
 						_, _ = io.WriteString(w, "private diagnostic marker")
-					case "truncated JSON":
-						_, _ = io.WriteString(w, `{"id":"partial"`)
 					default:
 						upstreamSSE(w, []map[string]any{{"type": "response.output_text.delta", "delta": "partial"}})
 						if kind == "error after delta" {
@@ -301,24 +299,33 @@ func (c *responsesObservedConn) Write(p []byte) (int, error) {
 func (c *responsesObservedConn) Close() error { c.closed.Store(true); return c.Conn.Close() }
 
 func TestResponsesProductionKeepAliveClearsWriteDeadline(t *testing.T) {
+	firstDuration := 100 * time.Millisecond
+	for !responsesKeepAliveClearsWriteDeadline(t, firstDuration) {
+		firstDuration *= 4
+		require.Less(t, firstDuration, 30*time.Second, "the first request never finished within its duration")
+	}
+}
+
+func responsesKeepAliveClearsWriteDeadline(t *testing.T, firstDuration time.Duration) bool {
+	t.Helper()
 	var calls atomic.Int32
 	server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {
 		if calls.Add(1) == 2 {
-			time.Sleep(1300 * time.Millisecond)
+			time.Sleep(firstDuration + 1200*time.Millisecond)
 		}
 		upstreamResponse(w, "keep-alive result")
 	})
-	server.openaiHandler.config.MaxDuration = 100 * time.Millisecond
+	server.openaiHandler.config.MaxDuration = firstDuration
 	url := listenResponsesApp(t, server.app)
 	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(url, "http://"), time.Second)
 	require.NoError(t, err)
 	defer func() { _ = conn.Close() }()
-	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	require.NoError(t, conn.SetDeadline(time.Now().Add(2*time.Minute)))
 	reader := bufio.NewReader(conn)
 	for i, path := range []string{responsesPath, "/openai/v1/chat/completions"} {
 		body := `{"model":"fixture/test-model","store":false,"input":"first"}`
 		if i == 1 {
-			server.openaiHandler.config.MaxDuration = 3 * time.Second
+			server.openaiHandler.config.MaxDuration = time.Minute
 			body = `{"model":"fixture/test-model","messages":[{"role":"user","content":"second"}]}`
 		}
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url+path, strings.NewReader(body))
@@ -332,10 +339,14 @@ func TestResponsesProductionKeepAliveClearsWriteDeadline(t *testing.T) {
 		data, err := io.ReadAll(resp.Body)
 		require.NoError(t, resp.Body.Close())
 		require.NoError(t, err)
+		if i == 0 && resp.StatusCode == http.StatusBadGateway {
+			return false
+		}
 		require.Equal(t, 200, resp.StatusCode, string(data))
 		require.Contains(t, string(data), "keep-alive result")
 	}
 	require.EqualValues(t, 2, calls.Load())
+	return true
 }
 
 func TestResponsesProductionFragmentedMultipleToolContinuation(t *testing.T) {

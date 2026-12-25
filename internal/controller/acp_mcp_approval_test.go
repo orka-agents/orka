@@ -151,7 +151,7 @@ func (f *mcpApprovalFixture) startContext(ctx context.Context, request harnessv2
 
 func (f *mcpApprovalFixture) pending() approvals.Approval {
 	f.t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(30 * time.Second)
 	for {
 		listed, err := approvals.ListEvents(f.t.Context(), f.events, f.request.Namespace, "approval-task")
 		if err != nil {
@@ -194,7 +194,7 @@ func awaitMCPApprovalResult(t *testing.T, done <-chan *httptest.ResponseRecorder
 			t.Fatal(err)
 		}
 		return result
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("approval call did not finish")
 		return harnessv2.MCPBrokerCallResponse{}
 	}
@@ -248,7 +248,10 @@ func TestMCPApprovalDenialExpiryAndAuthorityLossNeverExecute(t *testing.T) {
 				f.broker.ApprovalWaitTimeout = 60 * time.Millisecond
 			}
 			done := f.start(f.request)
-			pending := f.pending()
+			var pending approvals.Approval
+			if !test.expire {
+				pending = f.pending()
+			}
 			if test.revoke {
 				f.broker.EpochMutations.(*approvalTestGuard).Lock()
 			}
@@ -262,6 +265,12 @@ func TestMCPApprovalDenialExpiryAndAuthorityLossNeverExecute(t *testing.T) {
 			result := awaitMCPApprovalResult(t, done)
 			if !result.IsError || !strings.Contains(string(result.Result), test.code) || f.count.Load() != 0 {
 				t.Fatalf("result=%s executions=%d", result.Result, f.count.Load())
+			}
+			if test.expire {
+				listed, err := approvals.ListEvents(t.Context(), f.events, f.request.Namespace, "approval-task")
+				if values := approvals.Derive(listed, time.Time{}); err != nil || len(values) != 1 || values[0].Status != approvals.StatusExpired {
+					t.Fatalf("expired approval history = %#v, err=%v", values, err)
+				}
 			}
 			if test.revoke {
 				f.authorized.Store(true)

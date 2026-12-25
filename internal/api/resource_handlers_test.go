@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
@@ -598,6 +599,8 @@ func TestServer_HandleAuthWhoAmI_Sanitized(t *testing.T) {
 	require.NotContains(t, string(raw), "do-not-print")
 }
 
+var testRequestConfig = fiber.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true}
+
 func testJSONRequest(t *testing.T, app *fiber.App, method, path string, body any) *http.Response {
 	t.Helper()
 	var reader *bytes.Reader
@@ -612,7 +615,7 @@ func testJSONRequest(t *testing.T, app *fiber.App, method, path string, body any
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, testRequestConfig)
 	require.NoError(t, err)
 	return resp
 }

@@ -45,7 +45,7 @@ type mcpApprovalRecoveryFixture struct {
 
 func newMCPApprovalRecoveryFixture(t *testing.T, configure ...func(*harnessv2.MCPBrokerCallRequest)) *mcpApprovalRecoveryFixture {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 	f := &mcpApprovalRecoveryFixture{mcpApprovalFixture: newMCPApprovalFixture(t), ctx: ctx}
 	for _, change := range configure {

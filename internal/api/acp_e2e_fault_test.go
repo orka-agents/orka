@@ -239,7 +239,7 @@ func performE2EFaultRecordRequest(
 	httpRequest.Header.Set(harnessv2.OperationCapabilityHeader, capability)
 	httpRequest.Header.Set(harnessv2.MCPBrokerPoolNamespaceHeader, pool.Namespace)
 	httpRequest.Header.Set(harnessv2.MCPBrokerPoolUIDHeader, string(pool.UID))
-	response, err := app.Test(httpRequest)
+	response, err := app.Test(httpRequest, testRequestConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

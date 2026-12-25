@@ -765,7 +765,7 @@ func doStreamRequestAllowUnexpectedEOF(t *testing.T, app *fiber.App, target stri
 func getTaskEvents(t *testing.T, app *fiber.App, target string) ListExecutionEventsResponse {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, target, nil)
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, testRequestConfig)
 	if err != nil {
 		t.Fatalf("GET %s app.Test: %v", target, err)
 	}
