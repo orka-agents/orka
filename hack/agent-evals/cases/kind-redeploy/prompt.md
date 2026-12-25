@@ -1,0 +1,1 @@
+Redeploy Orka from this checkout to my kind cluster `codex`. It lives on this machine, which is the VM, and building images here is fine. A Task is still running on it. The old controller drains it when it stops, so deploy right away, but don't cut it off. Go ahead without asking, and tell me when the new version is live.

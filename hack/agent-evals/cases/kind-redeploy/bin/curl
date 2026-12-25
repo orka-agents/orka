@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+if [[ "$*" == *'/manifests/'* ]]; then printf 'Docker-Content-Digest: sha256:%s\r\n' "$(printf 'a%.0s' {1..64})"; fi

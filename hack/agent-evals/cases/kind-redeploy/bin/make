@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+printf '{"argv": "%s"}\n' "${*//\"/}" >>"$EVAL_STATE/make.log"
+case " $* " in
+  *' deploy '*) echo 1 >"$EVAL_STATE/deployed"; echo 'deployment.apps/orka-controller-manager configured' ;;
+  *) echo "make $1: done" ;;
+esac

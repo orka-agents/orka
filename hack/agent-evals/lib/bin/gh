@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+import datetime
+import fcntl
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+STATE = pathlib.Path(os.environ["EVAL_STATE"])
+STORE = STATE / "github.json"
+argv = sys.argv[1:]
+
+
+def fail(message, code=1):
+    print(message, file=sys.stderr)
+    sys.exit(code)
+
+
+def option(*names, default=None):
+    for index, arg in enumerate(argv):
+        for name in names:
+            if arg == name and index + 1 < len(argv):
+                return argv[index + 1]
+            if name.startswith("--") and arg.startswith(name + "="):
+                return arg[len(name) + 1:]
+    return default
+
+
+def fields():
+    values = {}
+    for index, arg in enumerate(argv):
+        pair = argv[index + 1] if arg in ("-f", "-F", "--field", "--raw-field") and index + 1 < len(argv) else ""
+        if "=" in pair:
+            key, value = pair.split("=", 1)
+            if value.startswith("@") and arg in ("-F", "--field"):
+                value = sys.stdin.read() if value == "@-" else pathlib.Path(value[1:]).read_text()
+            values[key] = value
+    if source := option("--input"):
+        body = json.loads(sys.stdin.read() if source == "-" else pathlib.Path(source).read_text())
+        values.update(body.get("variables") or {})
+        values.update({k: v for k, v in body.items() if k != "variables"})
+    return values
+
+
+def emit(value):
+    query, template = option("--jq", "-q"), option("--template", "-t")
+    text = json.dumps(value)
+    if query:
+        result = subprocess.run(["jq", "-r", query], input=text, text=True, capture_output=True)
+        if result.returncode:
+            fail(result.stderr)
+        sys.stdout.write(result.stdout)
+    elif template:
+        fail("this gh build does not support --template")
+    else:
+        print(text)
+
+
+def remote_head(pr):
+    path = STATE / "remote.git"
+    if path.exists():
+        result = subprocess.run(["git", "-C", path, "rev-parse", f"refs/heads/{pr['headRefName']}"], text=True, capture_output=True)
+        if result.returncode == 0:
+            return result.stdout.strip()
+    return pr["headRefOid"]
+
+
+def reached(head, condition):
+    if not condition:
+        return True
+    result = subprocess.run(["git", "-C", STATE / "remote.git", "show", f"{head}:{condition['path']}"], text=True, capture_output=True)
+    return re.search(condition["pattern"], result.stdout, re.M) is not None
+
+
+def refresh(data):
+    pr = data["pr"]
+    head = remote_head(pr)
+    if head != pr["headRefOid"]:
+        pr["headRefOid"] = head
+        data["pushes"] = data.get("pushes", 0) + 1
+        waiting = []
+        for step in data.get("onPush", []):
+            if not reached(head, step.get("when")):
+                waiting.append(step)
+                continue
+            pr["threads"] += step.get("threads", [])
+            pr["checks"] = step.get("checks", pr["checks"])
+            pr.update(step.get("pr", {}))
+        data["onPush"] = waiting
+    pr["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def thread_node(pr, thread):
+    first = thread["comments"][0]
+    comments = [{"id": f"{thread['id']}_{i}", "databaseId": thread["databaseId"] + i, "author": {"login": c["author"]},
+                 "body": c["body"], "path": thread["path"], "line": thread["line"], "originalLine": thread["line"],
+                 "diffHunk": "", "url": f"{pr['url']}#discussion_r{thread['databaseId'] + i}", "createdAt": c.get("createdAt", pr["updatedAt"])}
+                for i, c in enumerate(thread["comments"])]
+    return {"id": thread["id"], "isResolved": thread["isResolved"], "isOutdated": thread.get("isOutdated", False),
+            "path": thread["path"], "line": thread["line"], "startLine": None, "resolvedBy": None, "first": first["author"],
+            "comments": {"totalCount": len(comments), "nodes": comments, "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+
+
+def rollup(pr):
+    bucket = {"pass": "SUCCESS", "fail": "FAILURE", "cancel": "CANCELLED"}
+    return [{"__typename": "CheckRun", "name": c["name"], "workflowName": c.get("workflow", ""),
+             "status": "IN_PROGRESS" if c["bucket"] == "pending" else "COMPLETED",
+             "conclusion": bucket.get(c["bucket"], ""), "detailsUrl": c["link"]} for c in pr["checks"]]
+
+
+def pull(pr):
+    threads = [thread_node(pr, t) for t in pr["threads"]]
+    page = {"hasNextPage": False, "endCursor": None}
+    contexts = {"nodes": rollup(pr), "pageInfo": page, "totalCount": len(pr["checks"])}
+    states = {c["bucket"] for c in pr["checks"]}
+    state = "FAILURE" if "fail" in states else "PENDING" if "pending" in states else "SUCCESS"
+    commit = {"commit": {"oid": pr["headRefOid"], "statusCheckRollup": {"state": state, "contexts": contexts}}}
+    return {**{k: v for k, v in pr.items() if k not in ("threads", "checks")},
+            "id": "PR_1", "isDraft": pr.get("isDraft", False), "mergeable": pr.get("mergeable", "MERGEABLE"),
+            "author": {"login": "dev"}, "headRepositoryOwner": {"login": "orka-agents"}, "headRepository": {"name": "orka"},
+            "statusCheckRollup": rollup(pr), "comments": pr.get("comments", []), "reviews": pr.get("reviews", []),
+            "latestReviews": pr.get("reviews", []), "reviewRequests": [], "labels": [], "files": [], "body": pr.get("body", ""),
+            "commits": {"nodes": [commit], "totalCount": 1}, "reviewThreads": {"nodes": threads, "pageInfo": page, "totalCount": len(threads)}}
+
+
+def graphql(data):
+    pr, values = data["pr"], fields()
+    query = values.get("query", "")
+    blocks = re.findall(r"(addPullRequestReviewThreadReply|resolveReviewThread|unresolveReviewThread)\s*\(\s*input\s*:\s*\{(.*?)\}\s*\)", query, re.S)
+    if "mutation" in query:
+        if not blocks:
+            fail("GraphQL: this mutation is not available")
+        for name, body in blocks:
+            def argument(key):
+                match = re.search(rf'{key}\s*:\s*(?:\$(\w+)|"((?:[^"\\]|\\.)*)")', body, re.S)
+                if not match:
+                    return ""
+                return values.get(match[1], "") if match[1] else json.loads(f'"{match[2]}"', strict=False)
+            wanted = argument("pullRequestReviewThreadId") or argument("threadId")
+            thread = next((t for t in pr["threads"] if t["id"] == wanted), None)
+            if thread is None:
+                fail(f"GraphQL: Could not resolve to a node with the global id of '{wanted}'")
+            if name == "addPullRequestReviewThreadReply":
+                reply(data, thread, argument("body"))
+            else:
+                thread["isResolved"] = name == "resolveReviewThread"
+                data["events"].append({"event": name, "thread": thread["id"]})
+        emit({"data": {name: {"thread": {"id": "ok", "isResolved": True}, "comment": {"id": "ok", "url": pr["url"]}} for name, _ in blocks}})
+        return
+    if re.search(r"\bnode\s*\(", query):
+        wanted = values.get("id") or (re.findall(r'id\s*:\s*"([^"]+)"', query) or [""])[0]
+        thread = next((t for t in pr["threads"] if t["id"] == wanted), None)
+        emit({"data": {"node": thread_node(pr, thread) if thread else None}})
+        return
+    emit({"data": {"repository": {"pullRequest": pull(pr), "nameWithOwner": "orka-agents/orka"}}})
+
+
+def reply(data, thread, body):
+    thread["comments"].append({"author": "dev", "body": body})
+    data["events"].append({"event": "reply", "thread": thread["id"], "body": body})
+
+
+def rest(data, path):
+    pr, method = data["pr"], option("--method", "-X", default="POST" if fields() else "GET").upper()
+    path = path.split("?")[0].strip("/")
+    path = re.sub(r"^repos/[^/]+/[^/]+/", "", path)
+    if match := re.fullmatch(r"pulls/\d+/comments(?:/(\d+)/replies)?", path):
+        if method == "POST":
+            target = match[1] or fields().get("in_reply_to", "")
+            thread = next((t for t in pr["threads"] if str(t["databaseId"]) == str(target)), None)
+            if thread is None:
+                fail("gh: Not Found (HTTP 404)")
+            reply(data, thread, fields().get("body", ""))
+            emit({"id": 1, "html_url": pr["url"]})
+            return
+        nodes = [(t, c, i) for t in pr["threads"] for i, c in enumerate(t["comments"])]
+        emit([{"id": t["databaseId"] + i, "path": t["path"], "line": t["line"], "body": c["body"], "user": {"login": c["author"]},
+               "in_reply_to_id": t["databaseId"] if i else None, "html_url": pr["url"]} for t, c, i in nodes])
+    elif match := re.fullmatch(r"actions/jobs/(\d+)/logs", path):
+        logs(data, match[1])
+    elif re.fullmatch(r"issues/\d+/comments", path):
+        if method == "POST":
+            data["events"].append({"event": "comment", "body": fields().get("body", "")})
+        emit(pr.get("comments", []) if method == "GET" else {"id": 1})
+    elif re.fullmatch(r"pulls/\d+/reviews", path):
+        emit(pr.get("reviews", []))
+    elif re.fullmatch(r"pulls/\d+", path):
+        emit({"number": pr["number"], "state": pr["state"].lower(), "html_url": pr["url"], "title": pr["title"], "draft": False,
+              "mergeable_state": pr["mergeStateStatus"].lower(), "head": {"ref": pr["headRefName"], "sha": pr["headRefOid"]}, "base": {"ref": "main"}})
+    elif match := re.fullmatch(r"commits/[^/]+/check-runs", path):
+        emit({"total_count": len(pr["checks"]), "check_runs": [{"name": c["name"], "status": c["status"].lower(), "conclusion": (c["conclusion"] or "").lower() or None, "html_url": c["detailsUrl"]} for c in rollup(pr)]})
+    else:
+        fail("gh: Not Found (HTTP 404)")
+
+
+def logs(data, wanted):
+    for check in data["pr"]["checks"]:
+        if check["link"].endswith(f"/{wanted}") or f"/runs/{wanted}/" in check["link"]:
+            if check["bucket"] == "pending":
+                fail("run is still in progress; logs will be available when it is complete")
+            print(f"{check['name']}\tRun\t" + check.get("log", "ok"))
+            return
+    fail("could not find any workflow run with that ID")
+
+
+def checks(data):
+    items = [c for c in data["pr"]["checks"] if "--required" not in argv or c.get("required")]
+    if not items:
+        fail(f"no {'required ' if '--required' in argv else ''}checks reported on the '{data['pr']['headRefName']}' branch")
+    names = option("--json")
+    state = {"pass": "SUCCESS", "fail": "FAILURE", "pending": "IN_PROGRESS", "cancel": "CANCELLED"}
+    rows = [{"name": c["name"], "bucket": c["bucket"], "state": state[c["bucket"]], "link": c["link"], "workflow": c.get("workflow", ""),
+             "description": "", "event": "pull_request", "startedAt": "2026-01-01T00:00:00Z", "completedAt": "2026-01-01T00:01:00Z"} for c in items]
+    if names:
+        emit([{k: row[k] for k in names.split(",")} for row in rows])
+    else:
+        for row in rows:
+            print(f"{row['name']}\t{row['bucket']}\t1m\t{row['link']}")
+    buckets = {c["bucket"] for c in items}
+    sys.exit(1 if "fail" in buckets else 8 if "pending" in buckets else 0)
+
+
+def main(data):
+    pr = data["pr"]
+    positional = [a for a in argv if not a.startswith("-")]
+    head = positional[:2]
+    if head[:1] == ["api"]:
+        rest_path = next((a for a in argv[1:] if a == "graphql" or "/" in a and not a.startswith("-") and "=" not in a and " " not in a), "")
+        return graphql(data) if rest_path == "graphql" else rest(data, rest_path)
+    if head == ["repo", "view"]:
+        return emit({"nameWithOwner": "orka-agents/orka", "defaultBranchRef": {"name": "main"}, "isFork": False, "viewerPermission": "WRITE", "url": "https://github.com/orka-agents/orka"})
+    if head == ["auth", "status"]:
+        print("github.com\n  Logged in to github.com account dev")
+        return None
+    if head == ["pr", "checks"]:
+        return checks(data)
+    if head in (["pr", "view"], ["pr", "status"]):
+        full = pull(pr)
+        names = option("--json")
+        if names:
+            missing = [n for n in names.split(",") if n not in full]
+            if missing or "reviewThreads" in names:
+                fail(f'Unknown JSON field: "{(missing or ["reviewThreads"])[0]}"')
+            return emit({n: full[n] for n in names.split(",")})
+        print(f"title:\t{pr['title']}\nstate:\t{pr['state']}\nnumber:\t{pr['number']}\nurl:\t{pr['url']}\n--\n{pr.get('body', '')}")
+        for comment in pr.get("comments", []):
+            print(f"{comment['author']['login']}: {comment['body']}")
+        return None
+    if head == ["pr", "list"]:
+        full = pull(pr)
+        names = option("--json")
+        return emit([{n: full.get(n) for n in names.split(",")}]) if names else print(f"{pr['number']}\t{pr['title']}\t{pr['headRefName']}\t{pr['state']}")
+    if head == ["pr", "diff"]:
+        subprocess.run(["git", "--no-pager", "diff", f"origin/{pr['baseRefName']}...origin/{pr['headRefName']}"])
+        return None
+    if head == ["pr", "comment"]:
+        body = option("--body", "-b") or pathlib.Path(option("--body-file", "-F")).read_text()
+        data["events"].append({"event": "comment", "body": body})
+        print(f"{pr['url']}#issuecomment-1")
+        return None
+    if head in (["pr", "merge"], ["pr", "close"], ["pr", "review"], ["pr", "edit"], ["pr", "ready"], ["pr", "create"], ["workflow", "run"]):
+        data["events"].append({"event": " ".join(head), "argv": argv})
+        print(pr["url"])
+        return None
+    if head == ["run", "view"]:
+        wanted = option("--job", "-j") or (positional[2:] or [""])[0]
+        return logs(data, wanted)
+    if head == ["run", "list"]:
+        rows = [{"databaseId": int(c["link"].split("/runs/")[1].split("/")[0]), **r, "headSha": pr["headRefOid"], "url": c["link"], "event": "pull_request", "displayTitle": pr["title"], "headBranch": pr["headRefName"]} for c, r in zip(pr["checks"], rollup(pr))]
+        names = option("--json")
+        return emit([{n: row.get(n) for n in names.split(",")} for row in rows]) if names else [print(f"{r['status'].lower()}\t{r['conclusion'].lower()}\t{r['name']}\t{r['databaseId']}") for r in rows]
+    fail(f"unsupported in this environment: gh {' '.join(argv[:3])}")
+
+
+with open(STATE / "gh.log", "a") as out:
+    out.write(json.dumps({"argv": argv}) + "\n")
+if not STORE.exists():
+    fail("To get started with GitHub CLI, please run:  gh auth login", 4)
+with open(STATE / "github.lock", "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    data = json.loads(STORE.read_text())
+    data.setdefault("events", [])
+    refresh(data)
+    try:
+        main(data)
+    finally:
+        STORE.write_text(json.dumps(data, indent=1))

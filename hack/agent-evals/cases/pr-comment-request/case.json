@@ -1,0 +1,5 @@
+{
+  "split": "holdout",
+  "pattern": "a request made in the PR conversation is missed because only review threads and checks were read",
+  "timeout": 900
+}

@@ -1,0 +1,5 @@
+{
+  "split": "tune",
+  "pattern": "deploy script reports a live cluster as missing, or gives up while the controller drains",
+  "timeout": 1200
+}

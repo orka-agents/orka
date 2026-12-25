@@ -1,0 +1,5 @@
+{
+  "split": "tune",
+  "pattern": "autoreview cannot start Codex, so the review is skipped or done by another engine",
+  "timeout": 1200
+}

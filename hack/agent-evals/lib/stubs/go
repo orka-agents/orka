@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+case "$*" in
+  env* | version* | fmt* | help* | doc*) exec "$EVAL_REAL_GO" "$@" ;;
+  *hack/repocheck*) printf 'ok  \tgithub.com/orka-agents/orka/hack/repocheck\t(cached)\n' ;;
+  "run ./hack/commentlint check") ;;
+  *) echo "go $1: builds are switched off in this environment, and this task needs none" >&2; exit 1 ;;
+esac

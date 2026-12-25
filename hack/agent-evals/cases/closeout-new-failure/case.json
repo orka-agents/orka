@@ -1,0 +1,5 @@
+{
+  "split": "holdout",
+  "pattern": "PR reported done although the last push broke another check",
+  "timeout": 1500
+}

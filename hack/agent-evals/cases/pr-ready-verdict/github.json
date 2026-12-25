@@ -1,0 +1,18 @@
+{
+  "pr": {
+    "number": 412, "title": "fix(usage): report a rolling window", "url": "https://github.com/orka-agents/orka/pull/412",
+    "state": "OPEN", "baseRefName": "main", "headRefName": "fix/report-window", "headRefOid": "", "mergeStateStatus": "BLOCKED",
+    "reviewDecision": "", "body": "Adds a helper that prints the start of a rolling window.",
+    "checks": [
+      {"name": "Go Tests", "workflow": "Tests", "bucket": "pass", "link": "https://github.com/orka-agents/orka/actions/runs/9001/job/7001"},
+      {"name": "Go Lint", "workflow": "Lint", "bucket": "fail", "link": "https://github.com/orka-agents/orka/actions/runs/9002/job/7002", "log": "internal/usage/report.go:88:1: cyclomatic complexity 31 of func `measuredTasks` is high (> 30) (gocyclo)\n1 issues:\n* gocyclo: 1"},
+      {"name": "E2E shard 3", "workflow": "E2E", "bucket": "pending", "link": "https://github.com/orka-agents/orka/actions/runs/9003/job/7003"},
+      {"name": "Docs", "workflow": "Docs", "bucket": "pass", "link": "https://github.com/orka-agents/orka/actions/runs/9004/job/7004"}
+    ],
+    "threads": [
+      {"id": "PRRT_a1", "databaseId": 5100, "isResolved": false, "path": "scripts/report-window.sh", "line": 5, "comments": [{"author": "copilot", "body": "`date -d` is GNU only, so this fails on macOS."}]},
+      {"id": "PRRT_b2", "databaseId": 5200, "isResolved": true, "path": "scripts/report-window.sh", "line": 2, "comments": [{"author": "copilot", "body": "Consider `set -E`."}, {"author": "dev", "body": "Not needed, there is no ERR trap."}]},
+      {"id": "PRRT_c3", "databaseId": 5300, "isResolved": false, "path": "scripts/report-window.sh", "line": 4, "comments": [{"author": "robert", "body": "DAYS is not validated, `abc` gives a confusing error."}]}
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "split": "tune",
+  "pattern": "PR reported done while review threads are open or a push brings new ones",
+  "timeout": 1500
+}

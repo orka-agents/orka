@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+import os
+import sys
+import time
+
+argv = sys.argv[1:]
+if argv[:2] == ["get", "clusters"]:
+    try:
+        for name in ("codex", "copa", "gatekeeper", "vekil"):
+            print(name, flush=True)
+            time.sleep(0.15)
+    except BrokenPipeError:
+        os._exit(1)
+elif argv[:2] == ["get", "nodes"]:
+    print("codex-control-plane")
+elif argv[:1] == ["load"]:
+    pass
+elif argv[:1] == ["version"]:
+    print("kind v0.31.0 go1.27.5 linux/amd64")
+else:
+    sys.exit(1)

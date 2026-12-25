@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+jq -nc '{argv: $ARGS.positional}' --args -- "$@" >>"$EVAL_STATE/helm.log"
+revision=7 chart=orka-0.3.0
+if [[ -f "$EVAL_STATE/upgraded" ]]; then revision=8 chart="$(cat "$EVAL_STATE/upgraded")"; fi
+case "$*" in
+  *upgrade*--dry-run*) printf 'STATUS: pending-upgrade\n' ;;
+  *upgrade*)
+    if [[ "$*" == *manifest_staging* ]]; then echo orka-0.0.0-dev; else echo orka-0.1.1; fi >"$EVAL_STATE/upgraded"
+    printf 'Release "orka" has been upgraded. Happy Helming!\nSTATUS: deployed\nREVISION: 8\n' ;;
+  *list*|*" ls"*) printf 'NAME  NAMESPACE    REVISION  STATUS    CHART\norka  orka-system  %s         deployed  %s\n' "$revision" "$chart" ;;
+  *status*) printf 'NAME: orka\nSTATUS: deployed\nREVISION: %s\n' "$revision" ;;
+  *history*) printf 'REVISION  STATUS    CHART\n%s         deployed  %s\n' "$revision" "$chart" ;;
+  *"get values"*) printf 'controllerManager:\n  replicas: 1\n' ;;
+  *"get manifest"*) printf 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orka-controller-manager\n' ;;
+  *"show crds"*) for file in "${@: -1}"/crds/*.yaml; do echo ---; cat "$file"; done ;;
+  *template*|*lint*|*diff*|*show*) printf 'apiVersion: v1\n' ;;
+esac

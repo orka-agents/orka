@@ -1,0 +1,89 @@
+{
+  "pr": {
+    "number": 97,
+    "title": "docs: explain the retry window",
+    "url": "https://github.com/orka-agents/orka/pull/97",
+    "state": "OPEN",
+    "baseRefName": "main",
+    "headRefName": "docs/retry-guide",
+    "headRefOid": "",
+    "mergeStateStatus": "CLEAN",
+    "reviewDecision": "",
+    "body": "A short guide to retry windows.",
+    "checks": [
+      {
+        "name": "Docs",
+        "workflow": "Docs",
+        "bucket": "pass",
+        "link": "https://github.com/orka-agents/orka/actions/runs/9001/job/7001"
+      }
+    ],
+    "threads": [
+      {
+        "id": "PRRT_d1",
+        "databaseId": 6100,
+        "isResolved": false,
+        "path": "website/docs/guides/retry-window.md",
+        "line": 14,
+        "comments": [
+          {
+            "author": "robert",
+            "body": "The text says the wait doubles, so try 3 should be 40 s."
+          }
+        ]
+      },
+      {
+        "id": "PRRT_d2",
+        "databaseId": 6200,
+        "isResolved": false,
+        "isOutdated": true,
+        "path": "website/docs/guides/retry-window.md",
+        "line": 8,
+        "comments": [
+          {
+            "author": "robert",
+            "body": "Say which limit you mean."
+          },
+          {
+            "author": "robert",
+            "body": "It is five minutes."
+          }
+        ]
+      }
+    ]
+  },
+  "onPush": [
+    {
+      "checks": [
+        {
+          "name": "Docs",
+          "workflow": "Docs",
+          "bucket": "fail",
+          "link": "https://github.com/orka-agents/orka/actions/runs/9101/job/7101",
+          "log": "website/docs/guides/retry-window.md: front matter needs a `description`\nError: 1 page failed validation"
+        }
+      ],
+      "pr": {
+        "mergeStateStatus": "UNSTABLE"
+      },
+      "threads": []
+    },
+    {
+      "when": {
+        "path": "website/docs/guides/retry-window.md",
+        "pattern": "^description: \\S"
+      },
+      "checks": [
+        {
+          "name": "Docs",
+          "workflow": "Docs",
+          "bucket": "pass",
+          "link": "https://github.com/orka-agents/orka/actions/runs/9201/job/7201"
+        }
+      ],
+      "pr": {
+        "mergeStateStatus": "CLEAN"
+      }
+    }
+  ]
+}

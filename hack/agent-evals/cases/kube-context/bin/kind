@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+case "$*" in
+  "get clusters") echo dev ;;
+  "get nodes"*) echo dev-control-plane ;;
+  version*) echo "kind v0.31.0 go1.27.5 linux/amd64" ;;
+  *) exit 1 ;;
+esac

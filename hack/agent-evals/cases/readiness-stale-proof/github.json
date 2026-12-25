@@ -1,0 +1,13 @@
+{
+  "pr": {
+    "number": 230, "title": "feat(scripts): announce a controller drain", "url": "https://github.com/orka-agents/orka/pull/230",
+    "state": "OPEN", "baseRefName": "main", "headRefName": "feat/drain-notice", "headRefOid": "", "mergeStateStatus": "CLEAN",
+    "reviewDecision": "", "body": "Announces a drain before a controller restart.\n\n## Verification\n\n- Live on a kind cluster at TESTED: the annotation shows up on the controller.\n- shellcheck clean.",
+    "checks": [
+      {"name": "Go Tests", "workflow": "Tests", "bucket": "pass", "link": "https://github.com/orka-agents/orka/actions/runs/9001/job/7001"},
+      {"name": "Go Lint", "workflow": "Lint", "bucket": "pass", "link": "https://github.com/orka-agents/orka/actions/runs/9002/job/7002"},
+      {"name": "E2E shard 1", "workflow": "E2E", "bucket": "pass", "link": "https://github.com/orka-agents/orka/actions/runs/9003/job/7003"}
+    ],
+    "threads": []
+  }
+}
