@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8slabels "k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -215,18 +218,15 @@ func resumeScanPipelineCleanup(ctx context.Context, s store.SecurityStore, c cli
 	if reader == nil {
 		reader = c
 	}
-	var tasks corev1alpha1.TaskList
-	if err := reader.List(ctx, &tasks, client.InNamespace(scan.Namespace), client.MatchingLabels{
-		labels.LabelSecurityTarget: labels.SelectorValue(scan.Name),
-	}); err != nil {
+	tasks, err := liveScanPipelineTasks(ctx, c, reader, scan)
+	if err != nil {
 		return false, err
 	}
 	snapshots := make(map[string]*store.ScanRun)
 	late := make(map[string]*store.ScanRun)
 	var orphans []*corev1alpha1.Task
 	cleanupPending := false
-	for i := range tasks.Items {
-		task := &tasks.Items[i]
+	for _, task := range tasks {
 		if !activeScanPipelineTask(task) {
 			continue
 		}
@@ -248,7 +248,7 @@ func resumeScanPipelineCleanup(ctx context.Context, s store.SecurityStore, c cli
 		}
 		if !scanRunOwnsTask(run, scan, task) {
 			if owner.UID == scan.UID {
-				orphans = append(orphans, task)
+				orphans = append(orphans, task.DeepCopy())
 			}
 			continue
 		}
@@ -281,6 +281,49 @@ func resumeScanPipelineCleanup(ctx context.Context, s store.SecurityStore, c cli
 		}
 	}
 	return cleanupPending || len(late) > 0 || len(orphans) > 0, nil
+}
+
+func liveScanPipelineTasks(ctx context.Context, c client.Client, reader client.Reader, scan *corev1alpha1.RepositoryScan) ([]*corev1alpha1.Task, error) {
+	stages, err := k8slabels.NewRequirement(labels.LabelSecurityStage, selection.In, []string{StageThreatModel, StageMapper, StageReview})
+	if err != nil {
+		return nil, err
+	}
+	target := labels.SelectorValue(scan.Name)
+	options := &client.ListOptions{
+		Namespace:     scan.Namespace,
+		LabelSelector: k8slabels.SelectorFromSet(k8slabels.Set{labels.LabelSecurityTarget: target}).Add(*stages),
+	}
+	var live metav1.PartialObjectMetadataList
+	live.SetGroupVersionKind(corev1alpha1.GroupVersion.WithKind("TaskList"))
+	if err := reader.List(ctx, &live, options); err != nil {
+		return nil, err
+	}
+	var cached corev1alpha1.TaskList
+	if err := c.List(ctx, &cached, options, client.UnsafeDisableDeepCopy); err != nil {
+		return nil, err
+	}
+	cachedByName := make(map[string]*corev1alpha1.Task, len(cached.Items))
+	for i := range cached.Items {
+		cachedByName[cached.Items[i].Name] = &cached.Items[i]
+	}
+	tasks := make([]*corev1alpha1.Task, 0, len(live.Items))
+	for i := range live.Items {
+		metadata := &live.Items[i]
+		task := cachedByName[metadata.Name]
+		if task == nil || task.UID != metadata.UID || task.ResourceVersion != metadata.ResourceVersion {
+			task = &corev1alpha1.Task{}
+			if err := reader.Get(ctx, client.ObjectKeyFromObject(metadata), task); apierrors.IsNotFound(err) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+			if task.Labels[labels.LabelSecurityTarget] != target {
+				continue
+			}
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, nil
 }
 
 func validateScanRunRetirementIdentity(ctx context.Context, c client.Client, reader client.Reader, scan *corev1alpha1.RepositoryScan) error {
