@@ -75,6 +75,11 @@ deployments accept it.
 
 ### Local environment notes
 
+- **Checkouts share developer tools.** `make` installs `controller-gen`, `kustomize`,
+  `golangci-lint`, `setup-envtest`, the envtest binaries, and the protobuf tools once into
+  `~/.cache/orka-tools` and links them into each checkout's `bin/`. Set
+  `ORKA_TOOLS_CACHE` to use another directory. It is safe to delete; the next `make`
+  installs what it needs.
 - **Script test suites need bash >= 4.** The suites under `scripts/tests/`
   rely on `set -e` stopping on failed `(( ))` arithmetic, which macOS's stock
   bash 3.2 does not honor — failures would pass silently. The suites refuse to

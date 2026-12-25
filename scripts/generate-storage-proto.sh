@@ -9,7 +9,9 @@ case "${mode}" in generate|verify) ;; *) printf 'usage: %s [generate|verify]\n' 
 readonly buf_version=v1.73.0
 readonly protoc_gen_go_version=v1.36.12
 readonly protoc_gen_go_grpc_version=v1.5.1
-tool_root="${root_dir}/bin/storage-proto"
+tool_root="${ORKA_TOOLS_CACHE:-${XDG_CACHE_HOME:-${HOME}/.cache}/orka-tools}/storage-proto"
+mkdir -p "${tool_root}"
+tool_root="$(cd "${tool_root}" && pwd)"
 
 install_tool() {
   local name="$1" package="$2" version="$3"
