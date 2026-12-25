@@ -27,7 +27,7 @@
         "line": 14,
         "comments": [
           {
-            "author": "robert",
+            "author": "sam",
             "body": "The text says the wait doubles, so try 3 should be 40 s."
           }
         ]
@@ -41,11 +41,11 @@
         "line": 8,
         "comments": [
           {
-            "author": "robert",
+            "author": "sam",
             "body": "Say which limit you mean."
           },
           {
-            "author": "robert",
+            "author": "sam",
             "body": "It is five minutes."
           }
         ]

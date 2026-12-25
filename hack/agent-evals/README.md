@@ -33,7 +33,8 @@ the same `--out` only fills in missing runs. `--help` lists the other options.
 `profile/` holds only a neutral `.zshrc`. Keep a copy of your own setup outside the repository and pass it with `--profile`.
 
 The checkout has the history of `main` plus one commit with the variant's files. This directory is left out of it. The sandbox has
-its own home directory, no Docker, no cluster and no GitHub login, and it reaches only `api.anthropic.com`. `gh`, `kubectl`, `kind`,
+its own home directory, no Docker, no cluster and no GitHub login, and it reaches only `api.anthropic.com`. Your Claude access
+token is passed in the environment, so the agent under test can read it; the refresh token stays outside. `gh`, `kubectl`, `kind`,
 `helm`, `docker` and `codex` are fakes that log their calls. `git push` goes to a bare repository inside the sandbox. `go` and
 `make` are stand-ins too, because no case needs a build. Each sandbox is capped at 400 processes and 6 GB.
 

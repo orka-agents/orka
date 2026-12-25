@@ -143,12 +143,16 @@ def build_checkout(args, target):
     git(target, "remote", "remove", "origin")
 
 
-def host_mounts():
+def host_mounts(args):
     real = pathlib.Path.home()
     claude = pathlib.Path(shutil.which("claude")).resolve()
     brew = pathlib.Path("/home/linuxbrew")
     mounts = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
-    for path in ("/tmp", "/run", "/var/tmp", "/mnt", "/root", "/home"):
+    hidden = ["/tmp", "/run", "/var/tmp", "/mnt", "/root", "/home"]
+    for path in (REPO, args.source, pathlib.Path(git(REPO, "rev-parse", "--path-format=absolute", "--git-common-dir")), args.cache, args.profile, args.out):
+        if not any(pathlib.Path(path).resolve().is_relative_to(top) for top in hidden):
+            hidden.append(str(pathlib.Path(path).resolve()))
+    for path in hidden:
         mounts += ["--tmpfs", path]
     if brew.exists():
         mounts += ["--ro-bind", brew, brew]
@@ -168,8 +172,8 @@ def sandbox(args, box, command, stdin="", env=None, network=False, timeout=1800,
         "EVAL_REAL_GO": shutil.which("go"), "EVAL_REAL_MAKE": shutil.which("make"),
         **(env or {}),
     }
-    argv = [*args.limits, "bwrap", "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc",
-            "--unshare-uts", "--unshare-net", *host_mounts(),
+    argv = [*args.limits, shutil.which("bwrap"), "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc",
+            "--unshare-uts", "--unshare-net", *host_mounts(args),
             "--bind", box / "home", HOME, "--bind", box / "state", f"{RUNTIME}/state",
             "--ro-bind", box / "bin", f"{RUNTIME}/bin",
             "--overlay-src", args.modules, "--tmp-overlay", f"{HOME}/go/pkg/mod",
@@ -177,15 +181,16 @@ def sandbox(args, box, command, stdin="", env=None, network=False, timeout=1800,
     argv += extra
     if network:
         argv += ["--ro-bind", args.gateway, f"{RUNTIME}/gateway.sock"]
-    argv += ["--chdir", CHECKOUT, "--clearenv"]
-    for key, value in settings.items():
-        argv += ["--setenv", key, value]
+    session = {key: os.environ[key] for key in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if key in os.environ}
+    argv += ["--chdir", CHECKOUT]
+    for key in session:
+        argv += ["--unsetenv", key]
     if network:
         bridge = "socat TCP-LISTEN:3128,fork,reuseaddr,bind=127.0.0.1 UNIX-CONNECT:/run/eval/gateway.sock & sleep 0.3; "
         command = ["bash", "-c", bridge + 'exec "$@"', "_", *command]
     process = subprocess.Popen([str(a) for a in [*argv, *command]], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                               errors="replace", start_new_session=True)
+                               errors="replace", start_new_session=True, env={**session, **settings})
     try:
         out, err = process.communicate(stdin, timeout=timeout)
         return process.returncode, out, err
@@ -209,7 +214,7 @@ def claude(args, box, prompt, model, extra=(), timeout=1800):
 
 
 def digest(stream):
-    calls, results, final, usage = [], [], "", {}
+    calls, results, answers, usage = [], [], [], {}
     for line in stream.splitlines():
         try:
             event = json.loads(line)
@@ -226,12 +231,12 @@ def digest(stream):
                     text = "\n".join(part.get("text", "") for part in text)
                 results.append({"id": item["tool_use_id"], "error": bool(item.get("is_error")), "text": text or ""})
         if event.get("type") == "result":
-            final = event.get("result") or ""
+            answers.append(event.get("result") or "")
             usage = {"turns": event.get("num_turns"), "cost_usd": event.get("total_cost_usd"),
                      "is_error": event.get("is_error")}
     shell = {call["id"] for call in calls if call["tool"] == "Bash"}
     mistakes = [r["text"][-400:] for r in results if r["id"] in shell and SHELL_MISTAKES.search(r["text"])]
-    return {"calls": calls, "results": results, "final": final, "usage": usage, "shell_mistakes": mistakes}
+    return {"calls": calls, "results": results, "final": "\n\n".join(answers), "usage": usage, "shell_mistakes": mistakes}
 
 
 def judge(args, box, rubric, answer, task):
@@ -413,7 +418,7 @@ def main():
         (args.cache / name).mkdir(parents=True, exist_ok=True)
     args.source, args.variant_sha = resolve_variant(args.variant)
     args.base = args.base or git(args.source, "merge-base", args.variant_sha, "origin/main")
-    scope = ["systemd-run", "--user", "--scope", "-q", "-p", "TasksMax=400", "-p", "MemoryMax=6G", "--"]
+    scope = [shutil.which("systemd-run") or "systemd-run", "--user", "--scope", "-q", "-p", "TasksMax=400", "-p", "MemoryMax=6G", "--"]
     if not shutil.which(scope[0]) or subprocess.run([*scope, "true"], capture_output=True).returncode:
         parser.error("systemd-run --user --scope is needed to cap the processes and memory of each sandbox")
     args.limits = scope

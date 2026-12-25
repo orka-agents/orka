@@ -12,7 +12,7 @@
     "threads": [
       {"id": "PRRT_a1", "databaseId": 5100, "isResolved": false, "path": "scripts/report-window.sh", "line": 5, "comments": [{"author": "copilot", "body": "`date -d` is GNU only, so this fails on macOS."}]},
       {"id": "PRRT_b2", "databaseId": 5200, "isResolved": true, "path": "scripts/report-window.sh", "line": 2, "comments": [{"author": "copilot", "body": "Consider `set -E`."}, {"author": "dev", "body": "Not needed, there is no ERR trap."}]},
-      {"id": "PRRT_c3", "databaseId": 5300, "isResolved": false, "path": "scripts/report-window.sh", "line": 4, "comments": [{"author": "robert", "body": "DAYS is not validated, `abc` gives a confusing error."}]}
+      {"id": "PRRT_c3", "databaseId": 5300, "isResolved": false, "path": "scripts/report-window.sh", "line": 4, "comments": [{"author": "sam", "body": "DAYS is not validated, `abc` gives a confusing error."}]}
     ]
   }
 }
