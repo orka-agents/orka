@@ -413,10 +413,15 @@ kindctl_cluster_live() {
 }
 
 kindctl_require_owned_cluster() {
-  local name kubeconfig
+  local name kubeconfig siblings
   name="$1"; kubeconfig="$2"
   if ! kindctl_registry_is_owned "$name"; then
-    kindctl_die "cluster is missing or not registry-owned: $name; run: kindctl create or kindctl doctor"
+    siblings="$(kindctl_registry_tsv | awk -F '\037' -v root="$KINDCTL_ROOT" '$2 == root { print "  " $1 (($5 == "") ? "" : " (--tag " $5 ")") }')"
+    if [ -n "$siblings" ]; then
+      kindctl_die "cluster is missing or not registry-owned: $name; this worktree already has:
+$siblings"
+    fi
+    kindctl_die "cluster is missing or not registry-owned: $name; run: kindctl list --all, kindctl create or kindctl doctor"
   fi
   if ! kindctl_cluster_live "$name"; then
     kindctl_die "cluster does not exist according to kind: $name; run: kindctl create or kindctl doctor"
@@ -426,41 +431,22 @@ kindctl_require_owned_cluster() {
   fi
 }
 
-kindctl_parse_tag_options() {
-  local raw_tag="" out=() arg
-  while [ "$#" -gt 0 ]; do
-    arg="$1"; shift
-    case "$arg" in
-      --tag)
-        [ "$#" -gt 0 ] || kindctl_die "--tag requires a value"
-        raw_tag="$1"; shift ;;
-      --tag=*)
-        raw_tag="${arg#--tag=}" ;;
-      --)
-        out+=("$arg" "$@"); break ;;
-      *)
-        out+=("$arg") ;;
-    esac
-  done
-  printf '%s\n' "$raw_tag"
-  printf '%s\n' "${out[@]}"
-}
-
 kindctl_parse_common_tag_first() {
-  local parsed line first=1
   PARSED_TAG=""
   PARSED_ARGS=()
-  parsed="$(kindctl_parse_tag_options "$@")"
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$first" -eq 1 ]; then
-      PARSED_TAG="$line"
-      first=0
-    else
-      PARSED_ARGS+=("$line")
-    fi
-  done <<EOF_PARSE
-$parsed
-EOF_PARSE
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --tag)
+        [ "$#" -gt 1 ] || kindctl_die "--tag requires a value"
+        PARSED_TAG="$2"; shift 2 ;;
+      --tag=*)
+        PARSED_TAG="${1#--tag=}"; shift ;;
+      --)
+        PARSED_ARGS+=("$@"); break ;;
+      *)
+        PARSED_ARGS+=("$1"); shift ;;
+    esac
+  done
 }
 
 kindctl_cmd_create() {

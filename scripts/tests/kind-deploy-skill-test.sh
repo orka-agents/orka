@@ -103,7 +103,11 @@ cat >"${work}/bin/kind" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$*" in
-  'get clusters') echo skill-test ;;
+  'get clusters')
+    echo skill-test
+    sleep 0.1
+    echo another-cluster || exit 1
+    ;;
   'get nodes --name skill-test') echo skill-test-control-plane ;;
   *) exit 1 ;;
 esac
@@ -149,7 +153,7 @@ case " $* " in
 esac
 STUB
 chmod +x "${work}/bin/"*
-for cmd in awk base64 bash cat chmod cp dirname git grep jq mktemp openssl rm tr; do
+for cmd in awk base64 bash cat chmod cp dirname git grep jq mktemp openssl rm sleep tr; do
   ln -s "$(command -v "$cmd")" "${work}/bin/$cmd"
 done
 export PATH="${work}/bin"
@@ -179,6 +183,14 @@ grep -F 'KIND_CLUSTER=skill-test' "${TEST_LOG}" >/dev/null
 for deployment in orka-controller-manager orka-workspace-publisher orka-provider-auth-proxy orka-scm-egress-proxy orka-admission; do
   grep -F "rollout status deployment/${deployment}" "${TEST_LOG}" >/dev/null
 done
+[[ "$(<"${root}/config/manager/manager.yaml")" =~ --acp-upgrade-drain-trigger-timeout=([0-9]+)m([0-9]+)s ]]
+drain_seconds=$((BASH_REMATCH[1] * 60 + BASH_REMATCH[2]))
+[[ "$(<"${TEST_LOG}")" =~ rollout\ status\ deployment/orka-controller-manager\ --timeout=([0-9]+)s ]]
+wait_seconds="${BASH_REMATCH[1]}"
+if ((wait_seconds <= drain_seconds)); then
+  echo "the rollout wait of ${wait_seconds}s is not longer than the controller drain of ${drain_seconds}s" >&2
+  exit 1
+fi
 [[ "$(<"${work}/repo/config/manager/kustomization.yaml")" == 'original kustomization' ]]
 
 if grep -F 'create secret generic orka-admission-tls' "${TEST_LOG}" >/dev/null; then

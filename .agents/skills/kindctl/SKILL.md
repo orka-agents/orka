@@ -18,12 +18,18 @@ Use this skill whenever work involves a local `kind` cluster, local k8s/Kubernet
 
 Never run bare `kubectl` or `helm` against a kindctl-managed cluster.
 
-Prefer:
+`kindctl` is normally not on `PATH`. Define this once per shell command and use it for every
+example below; do not name it `k`, which is often an alias:
 
 ```sh
-.agents/skills/kindctl/bin/kindctl kubectl get nodes
-.agents/skills/kindctl/bin/kindctl exec -- helm list
+kindctl() { "$(git rev-parse --show-toplevel)/.agents/skills/kindctl/bin/kindctl" "$@"; }
+kindctl list --workspace
+kindctl kubectl get nodes
+kindctl exec -- helm list
 ```
+
+A worktree can have several clusters. `list --workspace` shows them with their tags; pass the
+same `--tag` on every command.
 
 Do not run:
 
@@ -65,12 +71,6 @@ kindctl doctor
 kindctl prune --workspace [--yes]
 kindctl prune --dead [--yes]
 kindctl nuke [--yes]
-```
-
-If `kindctl` is not on `PATH`, use the repo-relative path:
-
-```sh
-.agents/skills/kindctl/bin/kindctl <command>
 ```
 
 ## Recipes

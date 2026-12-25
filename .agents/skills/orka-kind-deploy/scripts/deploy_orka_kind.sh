@@ -145,7 +145,7 @@ elif [[ -z "$context_kind_cluster" || "$context_kind_cluster" != "$cluster_name"
   exit 1
 fi
 
-if ! kind get clusters | grep -Fxq "$cluster_name"; then
+if ! grep -Fxq -- "$cluster_name" <<<"$(kind get clusters)"; then
   echo "kind cluster '$cluster_name' not found" >&2
   exit 1
 fi
@@ -237,6 +237,6 @@ general_worker_ref="$(set -e; orka_kind_registry_push "$general_worker_image" or
 )
 
 for deployment in orka-controller-manager orka-workspace-publisher orka-provider-auth-proxy orka-scm-egress-proxy orka-admission; do
-  "${kube_cmd[@]}" -n "$namespace" rollout status "deployment/$deployment" --timeout=180s
+  "${kube_cmd[@]}" -n "$namespace" rollout status "deployment/$deployment" --timeout=420s
 done
 "${kube_cmd[@]}" -n "$namespace" get pods,svc,deploy

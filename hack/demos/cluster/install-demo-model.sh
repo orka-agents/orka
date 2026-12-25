@@ -45,7 +45,7 @@ fi
 
 publish_worker_image() {
   local image="$1"
-  if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${cluster_name}"; then
+  if command -v kind >/dev/null 2>&1 && grep -Fxq -- "${cluster_name}" <<<"$(kind get clusters 2>/dev/null)"; then
     log "Loading ${image} into kind/${cluster_name}"
     kind load docker-image "${image}" --name "${cluster_name}"
   else
@@ -54,7 +54,7 @@ publish_worker_image() {
   fi
 }
 
-if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${cluster_name}"; then
+if command -v kind >/dev/null 2>&1 && grep -Fxq -- "${cluster_name}" <<<"$(kind get clusters 2>/dev/null)"; then
   log "Selecting kubectl context kind-${cluster_name}"
   kubectl config use-context "kind-${cluster_name}" >/dev/null
 else
