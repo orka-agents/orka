@@ -32,6 +32,14 @@ vi.mock('@/hooks/use-execution-event-stream', () => ({
   },
 }))
 
+const rowRenders = vi.fn()
+vi.mock('@/components/events/severity-icon', () => ({
+  SeverityIcon: () => {
+    rowRenders()
+    return null
+  },
+}))
+
 import { TaskEventTimeline } from './task-event-timeline'
 
 const API = '/api/v1'
@@ -41,6 +49,7 @@ describe('TaskEventTimeline', () => {
     useUIStore.setState({ namespace: 'default' })
     streamState.current = {}
     streamCalls.length = 0
+    rowRenders.mockClear()
   })
 
   it('loads and renders initial events from the API', async () => {
@@ -62,6 +71,26 @@ describe('TaskEventTimeline', () => {
     render(<TaskEventTimeline taskId="tk" taskPhase="Succeeded" />)
     await waitFor(() => expect(screen.getByText('TaskCreated')).toBeInTheDocument())
     expect(screen.getAllByTestId('event-row')).toHaveLength(2)
+  })
+
+  it('renders only the new row when a streamed event arrives', async () => {
+    const loaded = Array.from({ length: 50 }, (_, i) => makeEvent({ seq: i + 1 }))
+    server.use(
+      http.get(`${API}/tasks/:id/events`, () =>
+        HttpResponse.json({
+          namespace: 'default', streamType: 'task', streamID: 'tk', afterSeq: 0, latestSeq: 50, events: loaded,
+        }),
+      ),
+    )
+    streamState.current = { events: [], lastSeq: 50, status: 'streaming' }
+    const { rerender } = render(<TaskEventTimeline taskId="tk" taskPhase="Running" />)
+    await waitFor(() => expect(screen.getAllByTestId('event-row')).toHaveLength(50))
+
+    rowRenders.mockClear()
+    streamState.current = { events: [makeEvent({ seq: 51 })], lastSeq: 51, status: 'streaming' }
+    rerender(<TaskEventTimeline taskId="tk" taskPhase="Running" />)
+    await waitFor(() => expect(screen.getAllByTestId('event-row')).toHaveLength(51))
+    expect(rowRenders).toHaveBeenCalledTimes(1)
   })
 
   it('dedupes events shared between the initial load and the live stream', async () => {

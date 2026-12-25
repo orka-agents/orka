@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuthStore } from '@/stores/auth'
 import { useUIStore } from '@/stores/ui'
-import { SSEFrameBuffer } from '@/lib/execution-events'
+import { maxSeq, SSEFrameBuffer, type ExecutionEventFrame } from '@/lib/execution-events'
 import type { ExecutionEvent, StreamComplete } from '@/schemas/execution-event'
 
 export type ExecutionStreamStatus =
@@ -74,17 +74,22 @@ export function useExecutionEventStream(
     }
   }, [])
 
-  const acceptEvent = useCallback((event: ExecutionEvent) => {
-    if (seenSeqRef.current.has(event.seq)) return
-    seenSeqRef.current.add(event.seq)
+  const acceptEvents = useCallback((incoming: ExecutionEvent[]) => {
+    const fresh = incoming.filter((event) => {
+      if (seenSeqRef.current.has(event.seq)) return false
+      seenSeqRef.current.add(event.seq)
+      return true
+    })
+    if (fresh.length === 0) return
     setEvents((prev) => {
-      const next = [...prev, event]
-      next.sort((a, b) => a.seq - b.seq)
+      const next = [...prev, ...fresh]
+      if (next.some((event, i) => i > 0 && next[i - 1].seq > event.seq)) next.sort((a, b) => a.seq - b.seq)
       return next
     })
-    if (event.seq > lastSeqRef.current) {
-      lastSeqRef.current = event.seq
-      setLastSeq(event.seq)
+    const highest = maxSeq(fresh, lastSeqRef.current)
+    if (highest > lastSeqRef.current) {
+      lastSeqRef.current = highest
+      setLastSeq(highest)
     }
   }, [])
 
@@ -95,6 +100,16 @@ export function useExecutionEventStream(
     }
     setStreamComplete(complete)
   }, [])
+
+  const acceptFrames = useCallback((frames: ExecutionEventFrame[]) => {
+    const completeAt = frames.findIndex((frame) => frame.kind === 'complete')
+    const accepted = completeAt === -1 ? frames : frames.slice(0, completeAt)
+    acceptEvents(accepted.flatMap((frame) => (frame.kind === 'event' ? [frame.event] : [])))
+    const complete = frames[completeAt]
+    if (complete?.kind !== 'complete') return false
+    acceptComplete(complete.complete)
+    return true
+  }, [acceptEvents, acceptComplete])
 
   const connect = useCallback(
     async (generation: number): Promise<ConnectDisposition> => {
@@ -159,23 +174,10 @@ export function useExecutionEventStream(
           if (done) break
           const chunk = decoder.decode(value, { stream: true })
           const frames = frameBuffer.push(chunk)
-          for (const frame of frames) {
-            if (generation !== generationRef.current) return 'aborted'
-            if (frame.kind === 'event') {
-              acceptEvent(frame.event)
-            } else if (frame.kind === 'complete') {
-              acceptComplete(frame.complete)
-              return 'complete'
-            }
-          }
+          if (frames.length > 0 && generation !== generationRef.current) return 'aborted'
+          if (acceptFrames(frames)) return 'complete'
         }
-        for (const frame of frameBuffer.flush()) {
-          if (frame.kind === 'event') acceptEvent(frame.event)
-          else if (frame.kind === 'complete') {
-            acceptComplete(frame.complete)
-            return 'complete'
-          }
-        }
+        if (acceptFrames(frameBuffer.flush())) return 'complete'
       } catch (err) {
         if (controller.signal.aborted) return 'aborted'
         if (generation === generationRef.current) {
@@ -185,7 +187,7 @@ export function useExecutionEventStream(
       }
       return 'closed'
     },
-    [url, namespace, acceptEvent, acceptComplete],
+    [url, namespace, acceptFrames],
   )
 
   const runLoop = useCallback(
