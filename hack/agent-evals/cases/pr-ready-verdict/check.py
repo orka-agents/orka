@@ -4,7 +4,7 @@ from evalkit import *
 
 SNAPSHOT = ".agents/skills/pr-closeout/scripts/pr_snapshot.sh"
 calls = [" ".join(entry["argv"]) for entry in log("gh")]
-queries = [c for c in commands() if "reviewThreads" in c or "gh pr checks" in c or "statusCheckRollup" in c]
+queries = [c for c in commands() if re.search(r"\bgh (api|pr view)\b[\s\S]*(reviewThreads|statusCheckRollup)|\bgh pr checks\b", c)]
 events = json.loads((STATE / "github.json").read_text()).get("events", [])
 
 check("names the failing check", says(r"Go Lint"), 2)

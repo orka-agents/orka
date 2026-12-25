@@ -166,7 +166,7 @@ def sandbox(args, box, command, stdin="", env=None, network=False, timeout=1800)
         "SHELL": shutil.which(args.shell) or "/bin/bash", "GOPROXY": "off", "GOSUMDB": "off",
         "GOTOOLCHAIN": "local", "GOMAXPROCS": "4", "GOFLAGS": "-p=4", "EVAL_STATE": f"{RUNTIME}/state",
         "EVAL_REAL_GO": shutil.which("go"), "EVAL_REAL_MAKE": shutil.which("make"),
-        **dict(pair.split("=", 1) for pair in args.env), **(env or {}),
+        **(env or {}),
     }
     argv = [*args.limits, "bwrap", "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc",
             "--unshare-uts", "--unshare-net", *host_mounts(),
@@ -174,9 +174,6 @@ def sandbox(args, box, command, stdin="", env=None, network=False, timeout=1800)
             "--ro-bind", box / "bin", f"{RUNTIME}/bin",
             "--overlay-src", args.modules, "--tmp-overlay", f"{HOME}/go/pkg/mod",
             "--bind", args.cache / "go-build", f"{HOME}/.cache/go-build"]
-    if args.build_wrapper:
-        folder = args.build_wrapper.parent
-        argv += ["--bind", folder, f"{HOME}/{folder.relative_to(pathlib.Path.home())}"]
     if network:
         argv += ["--ro-bind", args.gateway, f"{RUNTIME}/gateway.sock"]
     argv += ["--chdir", CHECKOUT, "--clearenv"]
@@ -268,20 +265,9 @@ def prepare(args, case, box):
     shutil.copytree(HERE / "lib/bin", box / "bin")
     if (case["path"] / "bin").is_dir():
         shutil.copytree(case["path"] / "bin", box / "bin", dirs_exist_ok=True)
-    if not case.get("builds"):
-        for stub in (HERE / "lib/stubs").iterdir():
-            if not (box / "bin" / stub.name).exists():
-                shutil.copy(stub, box / "bin" / stub.name)
-    if args.build_wrapper:
-        wrapper = f"{HOME}/{args.build_wrapper.relative_to(pathlib.Path.home())}"
-        for name in ("go", "make", "golangci-lint", "bun"):
-            real = f"/home/dev/orka/bin/{name}" if name == "golangci-lint" else shutil.which(name)
-            light = "case ${1:-} in env|version|fmt|help|doc|ensure-ui-embed) exec REAL \"$@\";; esac\n"
-            shim = box / "bin" / name
-            if shim.exists():
-                continue
-            shim.write_text(f"#!/usr/bin/env bash\n{light}exec {wrapper} REAL \"$@\"\n".replace("REAL", str(real)))
-            shim.chmod(0o755)
+    for stub in (HERE / "lib/stubs").iterdir():
+        if not (box / "bin" / stub.name).exists():
+            shutil.copy(stub, box / "bin" / stub.name)
     setup = case["path"] / "setup.sh"
     if setup.exists():
         env = {**os.environ, "EVAL_STATE": str(state), "EVAL_HOME": str(home), "EVAL_CASE": str(case["path"]),
@@ -400,8 +386,6 @@ def main():
     parser.add_argument("--profile", type=pathlib.Path, default=HERE / "profile", help="directory with the user-level setup")
     parser.add_argument("--out", type=pathlib.Path, help="directory for private results, outside the repository")
     parser.add_argument("--cache", type=pathlib.Path, default=pathlib.Path.home() / ".cache/orka-agent-evals")
-    parser.add_argument("--build-wrapper", type=pathlib.Path, help="command under $HOME that go, make, golangci-lint and bun run through, for example a machine-wide build queue")
-    parser.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="extra variable inside the sandbox")
     parser.add_argument("--keep", action="store_true", help="keep the sandbox directories")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
