@@ -1,6 +1,6 @@
 # Autoreview
 
-This directory tracks the OpenClaw `autoreview` runtime with three narrow downstream behavior overrides.
+This directory tracks the OpenClaw `autoreview` runtime with four narrow downstream behavior overrides.
 
 ## Upstream
 
@@ -16,6 +16,7 @@ The vendored runtime starts from that snapshot and carries only the behavior ove
 - Codex defaults to `gpt-6-astra` with `max` reasoning instead of upstream's `gpt-5.6-sol` with `high` reasoning.
 - Claude defaults to `claude-opus-5` with `max` reasoning instead of upstream's `claude-fable-5` default.
 - Codex preserves `openai_base_url` from an external `CODEX_HOME/config.toml`, passes it through an internal OpenAI-compatible provider because isolated runs use `--ignore-user-config`, and disables WebSocket transport for that provider.
+- Codex receives the reviewed workspace's trust level as a `projects={...}` table, because Codex 0.179 splits a dotted `projects."<path>".trust_level` key at every dot in the path and refuses to start.
 
 No other runtime behavior is intentionally changed.
 

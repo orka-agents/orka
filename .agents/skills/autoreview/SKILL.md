@@ -67,7 +67,8 @@ use an empty excerpt at column 1. Source identity remains mandatory.
 Use `--prompt` for task-specific guidance, or `--prompt-file` and `--dataset` for
 repository-relative context files. Context does not expand the selected Git
 target. The reviewer cannot read unchanged repository files from its empty
-sandbox; supply relevant source or dependency evidence when the diff is insufficient.
+sandbox. When the diff calls, sources or overrides code it does not contain, pass each
+of those files with `--dataset <path>`.
 
 The default threshold is **P0 only**: material blockers to normal operation or
 safety. Use `--max-priority P1`, `P2`, or `P3` when the caller requests a wider
@@ -139,6 +140,8 @@ runs. `--dry-run` checks preparation and startup without contacting a reviewer.
 
 Treat `scoped-clean` as clean only for the selected target and requested priority.
 `filtered` is not clean; resolve `incomplete` before claiming completion.
+Read the explanation of a clean verdict: when it says source was missing, unavailable or
+not checked, the review is incomplete. Run it again with that source as `--dataset`.
 Verify findings against the actual code and task before changing anything.
 No extra review rounds for a nicer verdict; follow the owning workflow after fixes.
 
