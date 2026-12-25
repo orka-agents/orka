@@ -6,17 +6,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestStorageModuleImportsOnlyItselfAndItsDependencies(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate test source")
-	}
-	moduleDir := filepath.Dir(filepath.Dir(file))
+	moduleDir := ".."
 	const modulePath = "github.com/orka-agents/orka/pkg/storage"
 	packages := 0
 	err := filepath.WalkDir(moduleDir, func(path string, entry fs.DirEntry, err error) error {
@@ -54,11 +49,7 @@ func TestStorageModuleImportsOnlyItselfAndItsDependencies(t *testing.T) {
 }
 
 func TestStorageModuleRequiresOnlyTheWireDependencies(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate test source")
-	}
-	content, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(file)), "go.mod"))
+	content, err := os.ReadFile(filepath.Join("..", "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
