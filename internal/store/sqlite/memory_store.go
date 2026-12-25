@@ -285,51 +285,59 @@ func (s *Store) searchTranscriptUnfenced(ctx context.Context, filter store.Trans
 	if strings.TrimSpace(filter.Namespace) == "" {
 		return nil, store.ValidationErrorf("namespace is required")
 	}
+	if len(filter.HistoryBounds) == 0 {
+		return searchTranscript(ctx, s.taskDataExecutor(ctx), filter)
+	}
+	var results []store.TranscriptSearchResult
+	err := s.readSnapshot(ctx, func(q taskDataExecutor) error {
+		var err error
+		results, err = searchTranscript(ctx, q, filter)
+		return err
+	})
+	return results, err
+}
 
+func searchTranscript(ctx context.Context, q taskDataExecutor, filter store.TranscriptSearchFilter) ([]store.TranscriptSearchResult, error) {
 	var query strings.Builder
 	var args []any
+	sessionColumn := "message.session_name"
 	if len(filter.HistoryBounds) > 0 {
-		encodedBounds, err := json.Marshal(filter.HistoryBounds)
+		sessionColumn = "session.name"
+		windows, err := loadTranscriptWindows(ctx, q, filter.Namespace, filter.HistoryBounds)
 		if err != nil {
-			return nil, fmt.Errorf("encode transcript history bounds: %w", err)
+			return nil, err
 		}
-		query.WriteString(`WITH history_bounds AS (
-			SELECT key AS bound_id,
-				json_extract(value, '$.sessionName') AS session_name,
-				json_extract(value, '$.maxMessages') AS max_messages,
-				json_extract(value, '$.throughMessageId') AS through_message_id
+		encodedWindows, err := json.Marshal(windows)
+		if err != nil {
+			return nil, fmt.Errorf("encode transcript history windows: %w", err)
+		}
+		query.WriteString(`WITH history_windows AS MATERIALIZED (
+			SELECT json_extract(value, '$.sessionName') AS session_name,
+				json_extract(value, '$.fromOrder') AS from_order,
+				json_extract(value, '$.fromID') AS from_id,
+				json_extract(value, '$.throughOrder') AS through_order
 			FROM json_each(?)
-		), bounded_history AS (
-			SELECT bound.bound_id, history.id,
-				ROW_NUMBER() OVER (
-					PARTITION BY bound.bound_id ORDER BY history.sort_order DESC, history.id DESC
-				) AS history_position
-			FROM history_bounds AS bound
-			JOIN session_messages AS history
-				ON history.namespace = ? AND history.session_name = bound.session_name
-			WHERE bound.through_message_id = '' OR history.sort_order <= (
-				SELECT cutoff.sort_order FROM session_messages AS cutoff
-				WHERE cutoff.namespace = history.namespace AND cutoff.session_name = history.session_name
-					AND cutoff.message_id = bound.through_message_id
-			)
-		) `)
-		args = append(args, string(encodedBounds), filter.Namespace)
-	}
-	query.WriteString(`SELECT message.id, message.message_id, message.session_name, message.role,
+		) SELECT message.id, message.message_id, message.session_name, message.role,
+		COALESCE(message.name, ''), message.content, message.created_at
+		FROM sessions AS session
+		LEFT JOIN history_windows AS permitted ON permitted.session_name = session.name
+		CROSS JOIN session_messages AS message
+			ON message.namespace = session.namespace AND message.session_name = session.name
+		WHERE session.namespace = ? AND session.session_type <> ? AND message.content <> ''
+			AND message.sort_order >= COALESCE(permitted.from_order, -9223372036854775807)
+			AND message.sort_order <= COALESCE(permitted.through_order, 9223372036854775807)
+			AND (permitted.from_order IS NULL OR message.sort_order > permitted.from_order OR message.id >= permitted.from_id)`)
+		if transcriptWindowsStartInHistory(windows, filter) {
+			query.WriteString(` AND message.sort_order > 0`)
+		}
+		args = append(args, string(encodedWindows), filter.Namespace, store.SessionTypeGateway)
+	} else {
+		query.WriteString(`SELECT message.id, message.message_id, message.session_name, message.role,
 		COALESCE(message.name, ''), message.content, message.created_at
 		FROM session_messages AS message
 		JOIN sessions AS session ON session.namespace = message.namespace AND session.name = message.session_name
 		WHERE message.namespace = ? AND session.session_type <> ? AND message.content <> ''`)
-	args = append(args, filter.Namespace, store.SessionTypeGateway)
-	if len(filter.HistoryBounds) > 0 {
-		query.WriteString(` AND NOT EXISTS (
-			SELECT 1 FROM history_bounds AS bound
-			WHERE bound.session_name = message.session_name AND NOT EXISTS (
-				SELECT 1 FROM bounded_history AS permitted
-				WHERE permitted.bound_id = bound.bound_id AND permitted.id = message.id
-					AND (bound.max_messages <= 0 OR permitted.history_position <= bound.max_messages)
-			)
-		)`)
+		args = append(args, filter.Namespace, store.SessionTypeGateway)
 	}
 
 	searchTerm := strings.TrimSpace(filter.Query)
@@ -339,7 +347,7 @@ func (s *Store) searchTranscriptUnfenced(ctx context.Context, filter store.Trans
 		args = append(args, foldASCII(term))
 	}
 	if filter.SessionName != "" {
-		query.WriteString(` AND message.session_name = ?`)
+		query.WriteString(` AND ` + sessionColumn + ` = ?`)
 		args = append(args, filter.SessionName)
 	}
 	sessionNames := compactStrings(filter.SessionNames)
@@ -348,11 +356,11 @@ func (s *Store) searchTranscriptUnfenced(ctx context.Context, filter store.Trans
 		if err != nil {
 			return nil, fmt.Errorf("encode transcript session filter: %w", err)
 		}
-		query.WriteString(` AND message.session_name IN (SELECT value FROM json_each(?))`)
+		query.WriteString(` AND ` + sessionColumn + ` IN (SELECT value FROM json_each(?))`)
 		args = append(args, string(encodedSessionNames))
 	}
 	if filter.ExcludeSessionName != "" {
-		query.WriteString(` AND message.session_name <> ?`)
+		query.WriteString(` AND ` + sessionColumn + ` <> ?`)
 		args = append(args, filter.ExcludeSessionName)
 	}
 	roles := compactStrings(filter.Roles)
@@ -368,7 +376,7 @@ func (s *Store) searchTranscriptUnfenced(ctx context.Context, filter store.Trans
 	query.WriteString(` ORDER BY message.created_at DESC, message.id DESC LIMIT ?`)
 	args = append(args, boundedLimit(filter.Limit, defaultTranscriptLimit, maxTranscriptLimit))
 
-	rows, err := s.taskDataExecutor(ctx).QueryContext(ctx, query.String(), args...)
+	rows, err := q.QueryContext(ctx, query.String(), args...)
 	if err != nil {
 		return nil, err
 	}
