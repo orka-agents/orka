@@ -586,3 +586,34 @@ func TestInventoryKeepsFileOrderAndNamesEachBrokenFile(t *testing.T) {
 	}
 	assertTexts(t, got, "# python two")
 }
+
+func TestInventoryKeepsOtherResultsWhenPythonIsMissing(t *testing.T) {
+	root := newRepo(t)
+	for name, body := range map[string]string{
+		"a.go": "package x\n\n// go\nvar X = 1\n",
+		"b.go": "package x\n\n// broken\nfunc {\n",
+		"c.py": "x = 1  # python\n",
+		"d.py": "y = 1  # python\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	got, err := Inventory(root, nil)
+	assertTexts(t, got, "// go")
+	if err == nil {
+		t.Fatal("a missing python3 must be reported")
+	}
+	if message := err.Error(); !strings.Contains(message, "b.go: ") || strings.Count(message, "python3 is required") != 1 {
+		t.Fatalf("error = %v, want b.go and one python3 error", err)
+	}
+}

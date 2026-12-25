@@ -620,13 +620,13 @@ func Inventory(root string, prefixes []string) ([]Comment, error) {
 			sources = append(sources, src)
 		}
 	}
+	var pythonErr error
 	if len(sources) > 0 {
-		results, err := pythonComments(sources)
-		if err != nil {
-			return nil, err
-		}
-		for n, i := range indexes {
-			comments[i], errs[i] = scanPython(files[i], sources[n], results[n])
+		var results []pythonResult
+		results, pythonErr = pythonComments(sources)
+		for n, result := range results {
+			i := indexes[n]
+			comments[i], errs[i] = scanPython(files[i], sources[n], result)
 		}
 	}
 
@@ -635,7 +635,7 @@ func Inventory(root string, prefixes []string) ([]Comment, error) {
 			errs[i] = fmt.Errorf("%s: %w", path, errs[i])
 		}
 	}
-	return slices.Concat(comments...), errors.Join(errs...)
+	return slices.Concat(comments...), errors.Join(errors.Join(errs...), pythonErr)
 }
 
 func Counts(comments []Comment) map[string]int {
