@@ -289,18 +289,17 @@ func liveScanPipelineTasks(ctx context.Context, c client.Client, reader client.R
 		return nil, err
 	}
 	target := labels.SelectorValue(scan.Name)
-	options := []client.ListOption{
-		client.InNamespace(scan.Namespace),
-		client.MatchingLabelsSelector{Selector: k8slabels.NewSelector().Add(*stages)},
-		client.MatchingLabels{labels.LabelSecurityTarget: target},
+	options := &client.ListOptions{
+		Namespace:     scan.Namespace,
+		LabelSelector: k8slabels.SelectorFromSet(k8slabels.Set{labels.LabelSecurityTarget: target}).Add(*stages),
 	}
 	var live metav1.PartialObjectMetadataList
 	live.SetGroupVersionKind(corev1alpha1.GroupVersion.WithKind("TaskList"))
-	if err := reader.List(ctx, &live, options...); err != nil {
+	if err := reader.List(ctx, &live, options); err != nil {
 		return nil, err
 	}
 	var cached corev1alpha1.TaskList
-	if err := c.List(ctx, &cached, append(options, client.UnsafeDisableDeepCopy)...); err != nil {
+	if err := c.List(ctx, &cached, options, client.UnsafeDisableDeepCopy); err != nil {
 		return nil, err
 	}
 	cachedByName := make(map[string]*corev1alpha1.Task, len(cached.Items))
