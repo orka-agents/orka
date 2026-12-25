@@ -1,7 +1,9 @@
 package sqlite_test
 
 import (
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/orka-agents/orka/internal/store/sqlite"
@@ -11,9 +13,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var emptyConformanceDatabase struct {
+	once    sync.Once
+	content []byte
+	err     error
+}
+
+func readEmptyConformanceDatabase(directory string) ([]byte, error) {
+	path := filepath.Join(directory, "empty.db")
+	backend, err := sqlite.OpenLockedStore(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := backend.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+}
+
 func openConformanceStore(t *testing.T) *sqlite.Store {
 	t.Helper()
-	backend, err := sqlite.OpenLockedStore(filepath.Join(t.TempDir(), "orka.db"))
+	directory := t.TempDir()
+	emptyConformanceDatabase.once.Do(func() {
+		emptyConformanceDatabase.content, emptyConformanceDatabase.err = readEmptyConformanceDatabase(directory)
+	})
+	require.NoError(t, emptyConformanceDatabase.err)
+	path := filepath.Join(directory, "orka.db")
+	require.NoError(t, os.WriteFile(path, emptyConformanceDatabase.content, 0o600))
+	backend, err := sqlite.OpenLockedStore(path)
 	if err != nil {
 		t.Fatalf("open SQLite provider: %v", err)
 	}
