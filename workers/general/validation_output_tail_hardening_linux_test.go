@@ -214,8 +214,7 @@ func TestRunValidationNetworkSandboxOutputTailForwardsTermination(t *testing.T) 
 		validationProcessLimitInstall = func() error { return nil }
 		validationNetworkSandboxInstall = func() error { return nil }
 		validationTerminationLogPath = os.Getenv(validationOutputTailLogEnv)
-		script := `trap '' TERM; sleep 30 >/dev/null 2>&1 &
-trap 'echo terminated; exit 143' TERM; echo started; touch "$1"; wait $!`
+		script := `exec 2>/dev/null; trap 'echo terminated; exit 143' TERM; echo started; sleep 30 & touch "$1"; wait $!`
 		ready := os.Getenv(validationTailReadyFileEnv)
 		exitValidationTailProbe(runValidationNetworkSandbox(validationTailArgs(script, ready)))
 	}
