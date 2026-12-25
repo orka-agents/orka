@@ -15,7 +15,10 @@ import (
 	"github.com/orka-agents/orka/internal/workspacedelta"
 )
 
-const payloadHashBatch = 512
+const (
+	payloadHashBatch   = 512
+	maxObjectLineBytes = 65
+)
 
 type treeEntry struct {
 	kind workspacedelta.EntryKind
@@ -504,7 +507,8 @@ func (p *Publisher) applyDelta(ctx context.Context, box *sandbox, repositoryPath
 			payloads = append(payloads, change)
 		}
 	}
-	for batch := range slices.Chunk(payloads, payloadHashBatch) {
+	batchSize := max(1, min(payloadHashBatch, p.maxCommandOutput/maxObjectLineBytes))
+	for batch := range slices.Chunk(payloads, int(batchSize)) {
 		oids, err := p.hashPayloads(ctx, box, repositoryPath, delta, batch)
 		if err != nil {
 			return err

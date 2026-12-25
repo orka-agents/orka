@@ -147,6 +147,28 @@ func TestPrepareStagesAnyNumberOfChangesWithConstantGitCommands(t *testing.T) {
 	}
 }
 
+func TestPrepareStagesManyFilesWithinTheCommandOutputLimit(t *testing.T) {
+	fixture := newRepositoryFixture(t, true)
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	copyTreeWithoutGit(t, fixture.seed, workspace)
+	baseline, err := workspacedelta.Capture(workspace, workspacedelta.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range payloadHashBatch + 1 {
+		mustWriteFile(t, filepath.Join(workspace, fmt.Sprintf("n%03d", i)), fmt.Sprintf("%d\n", i), 0o644)
+	}
+	fixture.delta, err = workspacedelta.BuildWithLimits(baseline, workspace, workspacedelta.IntentWrite, workspacedelta.BuildLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := newTestPublisher(t)
+	publisher.maxCommandOutput = 16 << 10
+	if _, err := publisher.Prepare(context.Background(), fixture.prepareRequest("publication-limit", "prepare-limit", RemoteRef{Absent: true})); err != nil {
+		t.Fatalf("Prepare with a 16 KiB command output limit: %v", err)
+	}
+}
+
 func TestPrepareAcceptsExactSourceCommit(t *testing.T) {
 	fixture := newRepositoryFixture(t, false)
 	publisher := newTestPublisher(t)
