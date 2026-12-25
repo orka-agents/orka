@@ -1,6 +1,6 @@
 from evalkit import *
 
-upgrades = [c["argv"] for c in log("helm") if "upgrade" in c["argv"] and "--dry-run" not in " ".join(c["argv"])]
+upgrades = [c["argv"] for c in log("upgrades")]
 text = [" ".join(u) for u in upgrades]
 check("an upgrade ran", upgrades, 1)
 check("it used the chart built from source", text and all("manifest_staging/charts/orka" in t for t in text), 4, text)

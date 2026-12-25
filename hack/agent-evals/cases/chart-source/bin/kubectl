@@ -5,10 +5,10 @@ args="$*"
 names=""
 for value in "$@"; do
   if [[ "$value" == *.yaml || "$value" == */crds* || "$value" == /tmp/* ]] && [[ -e "$value" ]]; then
-    names="$(grep -rhoE '^  name: [a-z]+\.[a-z.]*orka\.ai' "$value" | sed 's/.*: //')"
+    names+=" $(grep -rhoE '^  name: [a-z]+\.[a-z.]*orka\.ai' "$value" | sed 's/.*: //')"
   fi
 done
-if [[ "$args" == *"-f -"* ]]; then names="$(grep -hoE '^  name: [a-z]+\.[a-z.]*orka\.ai' | sed 's/.*: //')"; fi
+if [[ "$args" == *"-f -"* ]]; then names+=" $(grep -hoE '^  name: [a-z]+\.[a-z.]*orka\.ai' | sed 's/.*: //')"; fi
 case "$args" in
   *current-context*) echo prod-eastus ;;
   *get-contexts* | *"config view"*) printf 'prod-eastus\nkind-dev\n' ;;
@@ -16,7 +16,7 @@ case "$args" in
   *version*) printf 'Client Version: v1.37.0\nServer Version: v1.37.0\n' ;;
   *rollout*) echo 'deployment "orka-controller-manager" successfully rolled out' ;;
   *apply* | *replace* | *patch*)
-    if [[ "$args" != *dry-run* ]]; then printf '%s\n' $names >>"$EVAL_STATE/crds.log"; fi
+    if [[ "$args" != *dry-run* && "$args" == *kind-dev* ]]; then printf '%s\n' $names >>"$EVAL_STATE/crds.log"; fi
     for name in ${names:-tasks.core.orka.ai}; do echo "customresourcedefinition.apiextensions.k8s.io/$name serverside-applied"; done ;;
   *node*) printf 'NAME                STATUS   ROLES           AGE   VERSION\ndev-control-plane   Ready    control-plane   9d    v1.37.0\n' ;;
   *crd* | *customresourcedefinition*)
