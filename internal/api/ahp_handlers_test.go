@@ -71,7 +71,7 @@ func (h *ahpTestHarness) do(method, path, body string) (int, []byte) {
 	h.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := h.app.Test(req, testRequestConfig)
+	resp, err := h.app.Test(req)
 	require.NoError(h.t, err)
 	defer resp.Body.Close() //nolint:errcheck
 	raw, err := io.ReadAll(resp.Body)

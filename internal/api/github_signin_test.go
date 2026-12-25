@@ -155,7 +155,7 @@ func (h *connectorTestHarness) signIn(body map[string]any) (int, SessionResponse
 	raw, _ := json.Marshal(body)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/github", bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
-	resp, err := h.app.Test(request, testRequestConfig)
+	resp, err := h.app.Test(request)
 	if err != nil {
 		h.t.Fatal(err)
 	}

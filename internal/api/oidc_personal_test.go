@@ -71,7 +71,7 @@ func requestAsOwner(t *testing.T, authenticate fiber.Handler, registry *teammate
 	if header != "" {
 		req.Header.Set(header, value)
 	}
-	resp, err := app.Test(req, testRequestConfig)
+	resp, err := app.Test(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)

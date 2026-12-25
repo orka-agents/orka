@@ -131,7 +131,7 @@ func mcpOAuthRequest(t *testing.T, f *externalAuthorizationFixture, method, path
 	if authorization != "" {
 		request.Header.Set("Authorization", authorization)
 	}
-	response, err := f.server.app.Test(request, testRequestConfig)
+	response, err := f.server.app.Test(request)
 	require.NoError(t, err)
 	defer response.Body.Close() //nolint:errcheck
 	data, err := io.ReadAll(response.Body)

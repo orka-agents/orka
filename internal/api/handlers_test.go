@@ -1240,7 +1240,7 @@ func postCreateTaskWithContextToken(t *testing.T, app *fiber.App, token string, 
 	req.Header.Set(TransactionTokenHeaderName, token)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := app.Test(req, testRequestConfig)
+	resp, err := app.Test(req)
 	require.NoError(t, err)
 
 	return resp

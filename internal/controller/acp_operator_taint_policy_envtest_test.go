@@ -17,7 +17,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
@@ -27,19 +26,11 @@ import (
 
 func TestWorkspaceCoreAdmissionPolicyMakesTheOperatorTaintPermanent(t *testing.T) {
 	ctx := context.Background()
-	var environment *envtest.Environment
-	var config *rest.Config
-	var err error
-	for range 3 {
-		environment = &envtest.Environment{
-			CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
-			ErrorIfCRDPathMissing: true, BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(),
-		}
-		if config, err = environment.Start(); err == nil || !strings.Contains(err.Error(), "failed to start the controlplane") {
-			break
-		}
-		_ = environment.Stop()
+	environment := &envtest.Environment{
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
+		ErrorIfCRDPathMissing: true, BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(),
 	}
+	config, err := environment.Start()
 	if err != nil {
 		t.Fatal(err)
 	}

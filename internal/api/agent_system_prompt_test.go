@@ -56,7 +56,7 @@ func systemPromptTestApp(t *testing.T, objs []runtime.Object, config func(*Handl
 
 func getSystemPrompt(t *testing.T, app *fiber.App) (int, AgentSystemPromptResponse) {
 	t.Helper()
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/agents/responder/system-prompt?namespace=demo", nil), testRequestConfig)
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/agents/responder/system-prompt?namespace=demo", nil))
 	require.NoError(t, err)
 	var body AgentSystemPromptResponse
 	if resp.StatusCode == http.StatusOK {

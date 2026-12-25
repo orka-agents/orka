@@ -21,7 +21,7 @@ func streamedData(t *testing.T, handler fiber.Handler) []string {
 	t.Helper()
 	app := fiber.New()
 	app.Post("/test", handler)
-	response, err := app.Test(httptest.NewRequest(http.MethodPost, "/test", nil), testRequestConfig)
+	response, err := app.Test(httptest.NewRequest(http.MethodPost, "/test", nil))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, response.Body.Close()) }()
 	require.Equal(t, http.StatusOK, response.StatusCode)

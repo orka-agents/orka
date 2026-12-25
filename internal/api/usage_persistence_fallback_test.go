@@ -158,7 +158,7 @@ func runUsagePersistenceStream(t *testing.T, endpoint string, ctx context.Contex
 		}
 		return handler.handleStreamingProxy(c, ctx, provider, req, req.Model)
 	})
-	response, err := app.Test(httptest.NewRequest(http.MethodPost, "/test", nil), testRequestConfig)
+	response, err := app.Test(httptest.NewRequest(http.MethodPost, "/test", nil))
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)

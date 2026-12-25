@@ -279,6 +279,7 @@ func TestContextTokenConnectorReadScopeGatesListConnections(t *testing.T) {
 }
 
 func TestConnectorReadToolAuthorizerRecordsAuditFailures(t *testing.T) {
+	t.Parallel()
 	ui := &UserInfo{AuthType: AuthTypeContextToken, Subject: "alice", Issuer: "https://issuer.example.test",
 		ContextToken: &ContextToken{Subject: "alice", Issuer: "https://issuer.example.test", Scopes: []string{ContextTokenScopeToolsUse}}}
 	counter := func(result string) float64 {

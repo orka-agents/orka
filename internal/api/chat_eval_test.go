@@ -106,7 +106,7 @@ func runChatEvalTurn(t *testing.T, c client.Client, req ChatRequest, responses .
 	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
-	resp, err := app.Test(httpReq, testRequestConfig)
+	resp, err := app.Test(httpReq)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 	data, err := io.ReadAll(resp.Body)

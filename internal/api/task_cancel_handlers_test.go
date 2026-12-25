@@ -53,7 +53,7 @@ func postCancel(t *testing.T, app *fiber.App, path, body string) (*http.Response
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path+"?namespace=default", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req, testRequestConfig)
+	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatal(err)
 	}

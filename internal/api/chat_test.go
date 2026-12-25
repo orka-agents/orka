@@ -1696,34 +1696,20 @@ func TestUserRequestedNoWait(t *testing.T) {
 }
 
 func TestScanNoWaitQuotedTextLinearPerformance(t *testing.T) {
-	elapsed := func(content string) time.Duration {
-		start := time.Now()
-		assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: content}}))
-		return time.Since(start)
-	}
-	for _, tc := range []struct {
-		name, prefix, marker string
-		count                int
-	}{
-		{name: "quotes", marker: `"a" `, count: 10000},
-		{name: "unmatched singles", marker: `'a `, count: 50000},
-		{name: "background markers", marker: "in the background ", count: 20000},
-		{name: "rejected adverbial markers", prefix: "Run a check on jobs that execute ", marker: "in the background ", count: 20000},
-		{name: "rejected direct object markers", prefix: "Run ", marker: "foo background task ", count: 20000},
-		{name: "modifier direct object markers", prefix: "Run foo ", marker: "a background task ", count: 20000},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var small, large time.Duration
-			for range 10 {
-				small = elapsed(tc.prefix + strings.Repeat(tc.marker, tc.count/4))
-				large = elapsed(tc.prefix + strings.Repeat(tc.marker, tc.count))
-				if large <= 8*small {
-					return
-				}
-			}
-			t.Fatalf("scanning 4x the text took %s, more than 8x the %s before, in every pair", large, small)
-		})
-	}
+	manyQuotes := strings.Repeat(`"a" `, 10000)
+	unmatchedSingles := strings.Repeat(`'a `, 50000)
+	manyBackgroundMarkers := strings.Repeat("in the background ", 20000)
+	manyRejectedAdverbialMarkers := "Run a check on jobs that execute " + strings.Repeat("in the background ", 20000)
+	manyRejectedDirectObjectMarkers := "Run " + strings.Repeat("foo background task ", 20000)
+	manyModifierDirectObjectMarkers := "Run foo " + strings.Repeat("a background task ", 20000)
+	start := time.Now()
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyQuotes}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: unmatchedSingles}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyBackgroundMarkers}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyRejectedAdverbialMarkers}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyRejectedDirectObjectMarkers}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyModifierDirectObjectMarkers}}))
+	assert.Less(t, time.Since(start), time.Second)
 }
 
 func TestRunToolLoopKeepsTruncatedPrefixStable(t *testing.T) {

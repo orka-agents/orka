@@ -1,9 +1,7 @@
 package storageclient_test
 
 import (
-	"context"
 	"testing"
-	"time"
 
 	"github.com/orka-agents/orka/internal/storageclient"
 	"github.com/orka-agents/orka/internal/storageclient/storageclienttest"
@@ -15,22 +13,7 @@ func newEmbeddedClient(t *testing.T) *storageclient.Client {
 	t.Helper()
 	backend := openSQLite(t)
 	backend.RequireWriteEnvelopes()
-	client, err := storageclient.New(storageclient.Options{
-		State: backend, Artifacts: backend, Embedded: backend,
-		Fences: patientFences{&storageclienttest.FollowDataset{Dataset: backend}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return client
-}
-
-type patientFences struct{ storageclient.FenceSource }
-
-func (f patientFences) WriteFence(ctx context.Context, contract string) (string, storagev1.ControllerEpochFence, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-	defer cancel()
-	return f.FenceSource.WriteFence(ctx, contract)
+	return storageclienttest.NewEmbedded(t, backend)
 }
 
 func TestClientStateConformance(t *testing.T) {

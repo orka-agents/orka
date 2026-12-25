@@ -512,21 +512,6 @@ func TestFreezeFailsAfterLeaderExitWithDetachedDescendant(t *testing.T) {
 	}
 }
 
-func waitForProcessInventory(t *testing.T, uid int) []procProcess {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		processes, supported := inspectProcessesForUIDAt("/proc", uid, os.Getpid())
-		if supported {
-			return processes
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("process inventory unexpectedly unsupported")
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
 //nolint:gocyclo // This test intentionally keeps the hostile descendant lifecycle in one auditable flow.
 func TestThawRejectsStoppedDetachedDescendantWithoutUIDScope(t *testing.T) {
 	if os.Geteuid() == 0 {
@@ -539,7 +524,10 @@ func TestThawRejectsStoppedDetachedDescendantWithoutUIDScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	uid, gid := os.Getuid(), os.Getgid()
-	existing := waitForProcessInventory(t, uid)
+	existing, supported := inspectProcessesForUIDAt("/proc", uid, os.Getpid())
+	if !supported {
+		t.Fatal("process inventory unexpectedly unsupported")
+	}
 	if len(existing) != 0 {
 		t.Skipf("requires an isolated non-root UID namespace; found processes: %#v", existing)
 	}
@@ -623,7 +611,10 @@ func TestThawRejectsStoppedDetachedDescendantWithoutUIDScope(t *testing.T) {
 	if err := process.Thaw(); err == nil || !strings.Contains(err.Error(), "thaw could not be proven") {
 		t.Fatalf("Thaw with stopped detached descendant = %v, want proof error", err)
 	}
-	processes := waitForProcessInventory(t, uid)
+	processes, supported := inspectProcessesForUIDAt("/proc", uid, os.Getpid())
+	if !supported {
+		t.Fatal("process inventory unexpectedly unsupported")
+	}
 	descendantFound := false
 	for _, candidate := range processes {
 		if candidate.pid != descendantPID {

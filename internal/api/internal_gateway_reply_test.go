@@ -28,7 +28,7 @@ func budgetRequest(t *testing.T, f *gatewayMessageAPIFixture, id string) (int, m
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/internal/v1/tasks/default/"+f.task.Name+"/gateway-messages/budget?requestID="+id, nil)
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	resp, err := f.app.Test(req, testRequestConfig)
+	resp, err := f.app.Test(req)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 	var body map[string]any

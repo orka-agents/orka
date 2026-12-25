@@ -64,7 +64,7 @@ func (f *teammateUsageFixture) hide(t *testing.T, caller *UserInfo, data *store.
 		hideErr = f.h.hideTeammateUsage(c, teams, data)
 		return c.SendStatus(fiber.StatusNoContent)
 	})
-	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil), testRequestConfig)
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusNoContent, response.StatusCode)

@@ -90,7 +90,7 @@ func (f consolidationFixture) post(t *testing.T, path string, body any, out any)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/internal/v1/memory-consolidation/default/"+path, bytes.NewReader(encoded))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := f.app.Test(req, testRequestConfig)
+	resp, err := f.app.Test(req)
 	require.NoError(t, err)
 	if out != nil && resp.StatusCode == http.StatusOK {
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(out))

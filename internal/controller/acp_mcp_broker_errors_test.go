@@ -16,7 +16,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -146,37 +145,15 @@ func TestACPMCPBrokerDoesNotRecoverInfrastructureFailures(t *testing.T) {
 	}
 }
 
-type deadlineAfterStartTransport struct {
-	next    http.RoundTripper
-	started <-chan struct{}
-}
-
-func (d deadlineAfterStartTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	ctx, cancel := context.WithCancel(context.WithoutCancel(request.Context()))
-	context.AfterFunc(request.Context(), func() {
-		defer cancel()
-		select {
-		case <-d.started:
-		case <-time.After(30 * time.Second):
-		}
-	})
-	response, err := d.next.RoundTrip(request.WithContext(ctx))
-	if err != nil && request.Context().Err() != nil {
-		return nil, request.Context().Err()
-	}
-	return response, err
-}
-
 func TestACPMCPBrokerToolDeadlineRecoveryIsReadOnly(t *testing.T) {
 	t.Parallel()
 	for _, effect := range []harnessv2.MCPToolEffect{harnessv2.MCPToolEffectReadOnly, harnessv2.MCPToolEffectConsequential} {
 		t.Run(string(effect), func(t *testing.T) {
 			var calls atomic.Int32
-			started, cancelled := make(chan struct{}), make(chan struct{})
+			cancelled := make(chan struct{})
 			broker, request := newMCPExecutionErrorTestBroker(t, effect, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.Copy(io.Discard, r.Body)
 				if calls.Add(1) == 1 {
-					close(started)
 					<-r.Context().Done()
 					close(cancelled)
 					return
@@ -185,12 +162,10 @@ func TestACPMCPBrokerToolDeadlineRecoveryIsReadOnly(t *testing.T) {
 			}, func(tool *corev1alpha1.Tool) {
 				tool.Spec.HTTP.Timeout = &metav1.Duration{Duration: 30 * time.Millisecond}
 			})
-			executor := broker.Executor.(RegistryACPMCPToolExecutor)
-			executor.HTTPClient.Transport = deadlineAfterStartTransport{next: executor.HTTPClient.Transport, started: started}
 			first := performMCPBrokerCall(t, broker, request, strings.Repeat("b", 32), []byte(strings.Repeat("c", 32)))
 			select {
 			case <-cancelled:
-			case <-time.After(30 * time.Second):
+			case <-time.After(time.Second):
 				t.Fatal("Tool request deadline did not cancel downstream execution")
 			}
 			if effect == harnessv2.MCPToolEffectConsequential {
@@ -222,15 +197,6 @@ func TestACPMCPBrokerToolDeadlineRecoveryIsReadOnly(t *testing.T) {
 			if first.Code != http.StatusOK || !failed.IsError || failed.CallID != request.Call.CallID ||
 				string(failed.Result) != `{"isError":true,"code":"tool_execution_failed","error":"MCP tool execution failed"}` {
 				t.Fatalf("read-only timeout response=%#v status=%d", failed, first.Code)
-			}
-			kube := executor.Reader.(client.Client)
-			tool := &corev1alpha1.Tool{}
-			if err := kube.Get(t.Context(), client.ObjectKey{Namespace: request.Namespace, Name: request.Call.ToolName}, tool); err != nil {
-				t.Fatal(err)
-			}
-			tool.Spec.HTTP.Timeout = &metav1.Duration{Duration: time.Minute}
-			if err := kube.Update(t.Context(), tool); err != nil {
-				t.Fatal(err)
 			}
 			request.Call.CallID = "after-tool-timeout"
 			request.Metadata.OperationID = "after-tool-timeout-operation"

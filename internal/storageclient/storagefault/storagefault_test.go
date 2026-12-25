@@ -2,6 +2,7 @@ package storagefault_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -465,6 +466,13 @@ func TestDescribeChanges(t *testing.T) {
 	require.Equal(t, original.Incarnation, restored.Incarnation)
 	require.Equal(t, original.Contracts, restored.Contracts)
 	require.Equal(t, 2, incarnation.Hits(), "a change applies only to a Describe the provider answered")
+}
+
+func TestErrorUnwrapsToTheInjectedOutcome(t *testing.T) {
+	err := error(&storagefault.Error{Contract: state, Method: "GetResult", Err: storagev1.ErrUnavailable})
+	require.ErrorIs(t, err, storagev1.ErrUnavailable)
+	require.False(t, errors.Is(err, storagev1.ErrOutcomeUnknown))
+	require.Equal(t, "storagefault: state.v1 GetResult: storage unavailable", err.Error())
 }
 
 func TestLostCreateMemoryResponseDoesNotPopulateCaller(t *testing.T) {

@@ -148,7 +148,7 @@ func paginatedListScheme(t *testing.T) *runtime.Scheme {
 
 func paginatedListNames(t *testing.T, app *fiber.App, target string) ([]string, string) {
 	t.Helper()
-	response, err := app.Test(httptest.NewRequest(http.MethodGet, target, nil), testRequestConfig)
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, target, nil))
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, response.StatusCode, "GET %s", target)
 	var body struct {

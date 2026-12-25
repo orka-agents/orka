@@ -140,7 +140,7 @@ func (f *teammatePrivacyFixture) call(method, path, body string) (int, string) {
 	f.t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
-	response, err := f.app.Test(request, testRequestConfig)
+	response, err := f.app.Test(request)
 	require.NoError(f.t, err)
 	defer response.Body.Close() //nolint:errcheck
 	raw, err := io.ReadAll(response.Body)

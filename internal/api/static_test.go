@@ -422,7 +422,7 @@ func TestSetupStaticFiles_DashboardDisabledByDefault(t *testing.T) {
 
 func getConnectorCompletionPage(t *testing.T, server *Server, target string) (*http.Response, string) {
 	t.Helper()
-	resp, err := server.app.Test(httptest.NewRequest(http.MethodGet, target, nil), testRequestConfig)
+	resp, err := server.app.Test(httptest.NewRequest(http.MethodGet, target, nil))
 	if err != nil {
 		t.Fatalf("Test request failed: %v", err)
 	}

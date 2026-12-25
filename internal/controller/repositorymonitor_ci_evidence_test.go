@@ -664,17 +664,22 @@ func TestRepositoryMonitorEvidenceSanitizerStaysFast(t *testing.T) {
 			repeats := smallSize / len(tc.block)
 			small := strings.Repeat(tc.block, repeats)
 			large := strings.Repeat(tc.block, 4*repeats)
-			var smallElapsed, largeElapsed time.Duration
-			for range 10 {
+			var smallMin, largeMin time.Duration
+			for pair := range 3 {
 				stdruntime.GC()
-				smallElapsed = measureRepositoryMonitorEvidenceSanitizer(t, small)
+				smallElapsed := measureRepositoryMonitorEvidenceSanitizer(t, small)
 				stdruntime.GC()
-				largeElapsed = measureRepositoryMonitorEvidenceSanitizer(t, large)
-				if largeElapsed <= 8*smallElapsed {
-					return
+				largeElapsed := measureRepositoryMonitorEvidenceSanitizer(t, large)
+				if pair == 0 || smallElapsed < smallMin {
+					smallMin = smallElapsed
+				}
+				if pair == 0 || largeElapsed < largeMin {
+					largeMin = largeElapsed
 				}
 			}
-			t.Fatalf("%s: sanitizing %d bytes took %s, more than 8x the %s for %d bytes in every pair", tc.name, len(large), largeElapsed, smallElapsed, len(small))
+			if largeMin > 8*smallMin {
+				t.Fatalf("%s: sanitizing %d bytes took %s, more than 8x the %s for %d bytes", tc.name, len(large), largeMin, smallMin, len(small))
+			}
 		})
 	}
 }

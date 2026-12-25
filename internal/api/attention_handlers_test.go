@@ -160,7 +160,7 @@ func (f *attentionFixture) recordedSARs() []authorizationv1.ResourceAttributes {
 
 func (f *attentionFixture) get(path string) (int, string) {
 	f.t.Helper()
-	resp, err := f.app.Test(httptest.NewRequest(http.MethodGet, path, nil), testRequestConfig)
+	resp, err := f.app.Test(httptest.NewRequest(http.MethodGet, path, nil))
 	require.NoError(f.t, err)
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)

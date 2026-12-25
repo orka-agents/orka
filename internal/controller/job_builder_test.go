@@ -1468,6 +1468,27 @@ func TestJobBuilder_buildContainer_ContainerWithoutImage(t *testing.T) {
 	}
 }
 
+func TestConstants(t *testing.T) {
+	if DefaultAIWorkerImage != "ghcr.io/orka-agents/orka/ai-worker:latest" {
+		t.Errorf("DefaultAIWorkerImage = %s", DefaultAIWorkerImage)
+	}
+	if DefaultGeneralWorkerImage != "ghcr.io/orka-agents/orka/general-worker:latest" {
+		t.Errorf("DefaultGeneralWorkerImage = %s", DefaultGeneralWorkerImage)
+	}
+	if ResultEndpointEnvVar != "ORKA_RESULT_ENDPOINT" {
+		t.Errorf("ResultEndpointEnvVar = %s", ResultEndpointEnvVar)
+	}
+	if ControllerURLEnvVar != "ORKA_CONTROLLER_URL" {
+		t.Errorf("ControllerURLEnvVar = %s", ControllerURLEnvVar)
+	}
+	if TaskNameEnvVar != "ORKA_TASK_NAME" {
+		t.Errorf("TaskNameEnvVar = %s", TaskNameEnvVar)
+	}
+	if TaskNamespaceEnvVar != "ORKA_TASK_NAMESPACE" {
+		t.Errorf("TaskNamespaceEnvVar = %s", TaskNamespaceEnvVar)
+	}
+}
+
 func TestJobBuilder_buildEnvVars_WithCoordination(t *testing.T) {
 	builder := setupJobBuilder()
 	task := &corev1alpha1.Task{

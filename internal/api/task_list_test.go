@@ -167,7 +167,7 @@ func (e *taskListTestEnv) get(t *testing.T, query string) taskListTestPage {
 	if query != "" {
 		target += "&" + query
 	}
-	resp, err := e.app.Test(httptest.NewRequest(http.MethodGet, target, nil), testRequestConfig)
+	resp, err := e.app.Test(httptest.NewRequest(http.MethodGet, target, nil))
 	require.NoError(t, err)
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)

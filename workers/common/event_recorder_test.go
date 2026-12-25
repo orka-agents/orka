@@ -284,6 +284,45 @@ func TestHTTPEventRecorderWarningOnlyOnServerFailureAndTimeout(t *testing.T) {
 	})
 }
 
+func TestHTTPEventRecorderSanitizesAndTruncatesPayload(t *testing.T) {
+	gotBody := make(chan map[string]any, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request body: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		gotBody <- body
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+
+	secret := fakeDashToken("bearer")
+	recorder := NewHTTPEventRecorder(HTTPEventRecorderConfig{
+		ControllerURL: server.URL,
+		Namespace:     "default",
+		TaskName:      "task-1",
+		BearerPath:    writeTestSAToken(t, "value"),
+		Timeout:       time.Second,
+	})
+	recorder.Record(context.Background(), events.ExecutionEventTypeModelMessage,
+		WithEventSummary("Authorization: Bearer "+secret),
+		WithEventContentText(strings.Repeat("x", events.MaxExecutionEventContentTextChars+10)),
+	)
+	body := <-gotBody
+	if strings.Contains(body["summary"].(string), secret) {
+		t.Fatalf("summary leaked secret: %q", body["summary"])
+	}
+	if got := len([]rune(body["contentText"].(string))); got != events.MaxExecutionEventContentTextChars {
+		t.Fatalf("contentText chars = %d, want %d", got, events.MaxExecutionEventContentTextChars)
+	}
+	truncation, ok := body["truncation"].(map[string]any)
+	if !ok || truncation["contentTextTruncated"] != true {
+		t.Fatalf("truncation = %#v, want contentTextTruncated metadata", body["truncation"])
+	}
+}
+
 func TestHTTPEventRecorderRequestBodyIsPinned(t *testing.T) {
 	bodies := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
