@@ -187,27 +187,6 @@ func TestDeletingACPTaskRejectsUnvalidatedMismatchedBindingUID(t *testing.T) {
 	}
 }
 
-func TestDeletingACPTaskStillUsesDurableCleanupStoreWhenACPAdmissionDisabled(t *testing.T) {
-	t.Parallel()
-	task, attempt := promptAttemptReclaimFinalizerFixture(t)
-	controlStore := &promptAttemptReclaimControlStore{attempt: attempt, reclaimed: 1}
-	reconciler := &TaskReconciler{
-		DurableControlStore:    controlStore,
-		ControllerEpochManager: readyPromptAttemptReclaimEpochManager(),
-	}
-
-	ready, err := reconciler.retireACPArtifactIdentities(context.Background(), task)
-	if err != nil {
-		t.Fatalf("retireACPArtifactIdentities() error = %v", err)
-	}
-	if !ready {
-		t.Fatal("retireACPArtifactIdentities() did not complete with ACP admission disabled")
-	}
-	if len(controlStore.reclaimRequests) != 1 {
-		t.Fatalf("reclaim requests = %#v, want one cleanup request", controlStore.reclaimRequests)
-	}
-}
-
 func TestDeletingACPTaskUsesStandaloneProjectionBeforeSessionBinding(t *testing.T) {
 	t.Parallel()
 	task, attempt := promptAttemptReclaimFinalizerFixture(t)

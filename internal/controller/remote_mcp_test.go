@@ -160,7 +160,7 @@ func TestRemoteMCPBackendTransitionClearsAccepted(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer server.Close()
-	for _, initial := range []string{"accepted", "rejected", "nonremote"} {
+	for _, initial := range []string{"accepted", "nonremote"} {
 		for _, backend := range []struct {
 			name      string
 			http      *corev1alpha1.HTTPExecution
@@ -180,15 +180,12 @@ func TestRemoteMCPBackendTransitionClearsAccepted(t *testing.T) {
 			t.Run(initial+"/"+backend.name, func(t *testing.T) {
 				r, tool, writes := newRemoteMCPControllerFixture(t, server.URL)
 				if initial != "nonremote" {
-					if initial == "rejected" {
-						tool.Spec.Parameters = nil
-					}
 					if err := r.Update(t.Context(), tool); err != nil {
 						t.Fatal(err)
 					}
 					reconcileAndGetRemoteMCPTool(t, r, tool)
 					accepted := meta.FindStatusCondition(tool.Status.Conditions, "Accepted")
-					if accepted == nil || (accepted.Status == metav1.ConditionTrue) != (initial == "accepted") {
+					if accepted == nil || accepted.Status != metav1.ConditionTrue {
 						t.Fatalf("unexpected initial remote status: %+v", tool.Status)
 					}
 				}

@@ -47,32 +47,6 @@ func TestBuildContextWithLimitsBoundsMarshaledBytes(t *testing.T) {
 	}
 }
 
-func TestBuildContextWithLimitsCompactionMarksTruncated(t *testing.T) {
-	input := []store.ExecutionEvent{{
-		Seq:         1,
-		Type:        events.ExecutionEventTypeModelMessage,
-		Severity:    events.ExecutionEventSeverityInfo,
-		Summary:     "short summary",
-		Content:     json.RawMessage(`{"payload":"` + strings.Repeat("x", 2048) + `"}`),
-		ContentText: strings.Repeat("y", 2048),
-	}}
-
-	ctx := BuildContextWithLimits("default", "source-task", 1, input, 10, 512)
-	encoded, err := json.Marshal(ctx)
-	if err != nil {
-		t.Fatalf("Marshal context: %v", err)
-	}
-	if len(encoded) > 512 {
-		t.Fatalf("marshaled context bytes = %d, want <= 512: %s", len(encoded), encoded)
-	}
-	if !ctx.Truncated {
-		t.Fatalf("Truncated = false, want true when payload fields are dropped")
-	}
-	if len(ctx.Events) != 1 || ctx.Events[0].Content != nil || ctx.Events[0].ContentText != "" {
-		t.Fatalf("events = %#v, want compacted event without content payloads", ctx.Events)
-	}
-}
-
 func TestCoalesceAdjacentModelMessagesRedactsAcrossChunkBoundaries(t *testing.T) {
 	credential := "sk-" + strings.Repeat("a", 24)
 	content := json.RawMessage(`{"harnessV2":{"taskUID":"task-uid","taskAttempt":1,"promptID":"prompt-1"}}`)

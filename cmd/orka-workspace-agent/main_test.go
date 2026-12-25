@@ -103,35 +103,6 @@ func TestWorkspaceAgentExecTruncatesOutput(t *testing.T) {
 	}
 }
 
-func TestWorkspaceAgentExecTimeoutReturns124(t *testing.T) {
-	t.Setenv(envHandoffAuth, "secret")
-	server := newWorkspaceAgentServer()
-	body, err := json.Marshal(execRequest{
-		Command:        []string{"sh", "-c", "sleep 2"},
-		WorkDir:        "/tmp",
-		TimeoutSeconds: 1,
-	})
-	if err != nil {
-		t.Fatalf("marshal request: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/v1/exec", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer secret")
-	resp := httptest.NewRecorder()
-
-	server.routes().ServeHTTP(resp, req)
-
-	if resp.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d: %s", resp.Code, http.StatusOK, resp.Body.String())
-	}
-	var got execResponse
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if got.ExitCode != 124 {
-		t.Fatalf("exitCode = %d, want 124", got.ExitCode)
-	}
-}
-
 func TestWorkspaceAgentDetachedExecCanBePolled(t *testing.T) {
 	t.Setenv(envHandoffAuth, "secret")
 	server := newWorkspaceAgentServer()

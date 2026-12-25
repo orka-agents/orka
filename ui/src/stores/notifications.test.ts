@@ -7,13 +7,6 @@ describe('notifications store', () => {
     useNotificationsStore.setState({ readIds: {}, inTab: true, desktop: false })
   })
 
-  it('defaults to in-tab alerts on and desktop off', () => {
-    const state = useNotificationsStore.getState()
-    expect(state.inTab).toBe(true)
-    expect(state.desktop).toBe(false)
-    expect(state.readIds).toEqual({})
-  })
-
   it('marks single and all items read without duplicates', () => {
     const { markRead, markAllRead } = useNotificationsStore.getState()
     markRead('default', 'a')

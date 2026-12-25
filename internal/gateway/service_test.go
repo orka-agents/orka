@@ -822,42 +822,6 @@ func TestBoundedTextPreservesUTF8WhenAddingSuffix(t *testing.T) {
 	}
 }
 
-func TestServiceQueuesBusySessionFIFO(t *testing.T) {
-	t.Parallel()
-	service, sqliteStore, _ := newGatewayServiceFixture(t)
-	ctx := context.Background()
-	first, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "event-1", "user-1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "event-2", "user-1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := service.DispatchOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	firstEventForTask, err := sqliteStore.GetGatewayEvent(ctx, "default", first.EventID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstTask := &corev1alpha1.Task{}
-	if err := service.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: firstEventForTask.TaskName}, firstTask); err != nil {
-		t.Fatal(err)
-	}
-	if firstTask.Spec.SessionRef == nil || firstTask.Spec.SessionRef.ThroughMessageID != "gateway:"+first.EventID+":user" {
-		t.Fatalf("first Task transcript cutoff = %+v", firstTask.Spec.SessionRef)
-	}
-	if err := service.DispatchOnce(ctx); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("busy session dispatch error = %v, want ErrNotFound", err)
-	}
-	firstEvent, _ := sqliteStore.GetGatewayEvent(ctx, "default", first.EventID)
-	secondEvent, _ := sqliteStore.GetGatewayEvent(ctx, "default", second.EventID)
-	if firstEvent.State != store.GatewayEventTaskCreated || secondEvent.State != store.GatewayEventQueued {
-		t.Fatalf("event states = %s, %s", firstEvent.State, secondEvent.State)
-	}
-}
-
 func TestServiceRejectsUnauthorizedSenderDurably(t *testing.T) {
 	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)

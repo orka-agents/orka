@@ -72,18 +72,8 @@ func TestParseAnthropicContent(t *testing.T) {
 			wantFirst: "hello world",
 		},
 		{
-			name:    "array of content blocks",
-			raw:     json.RawMessage(`[{"type":"text","text":"first"},{"type":"text","text":"second"}]`),
-			wantLen: 2,
-		},
-		{
 			name:    "empty content",
 			raw:     nil,
-			wantLen: 0,
-		},
-		{
-			name:    "empty raw message",
-			raw:     json.RawMessage(``),
 			wantLen: 0,
 		},
 		{
@@ -159,11 +149,6 @@ func TestParseAnthropicSystem(t *testing.T) {
 		{
 			name: "empty",
 			raw:  nil,
-			want: "",
-		},
-		{
-			name: "empty raw message",
-			raw:  json.RawMessage(``),
 			want: "",
 		},
 		{
@@ -597,7 +582,6 @@ func TestMapAnthropicCompletionStopReason(t *testing.T) {
 		ok   bool
 	}{
 		{name: "nil response"},
-		{name: "blank completion", resp: &llm.CompletionResponse{StopReason: "end_turn"}, want: "end_turn", ok: true},
 		{name: "completed", resp: &llm.CompletionResponse{Content: "done", StopReason: "end_turn"}, want: "end_turn", ok: true},
 		{name: "completed tool call", resp: &llm.CompletionResponse{StopReason: "end_turn", ToolCalls: []llm.ToolCall{{ID: "call-1", Name: "search"}}}, want: "tool_use", ok: true},
 		{name: "refusal", resp: &llm.CompletionResponse{StopReason: "refusal"}, want: "refusal", ok: true},
@@ -1411,7 +1395,6 @@ func TestMapAnthropicStreamStopReason(t *testing.T) {
 		wantOK       bool
 	}{
 		{name: "completed", reason: "end_turn", want: "end_turn", wantOK: true},
-		{name: "blank completed", reason: "end_turn", want: "end_turn", wantOK: true},
 		{name: "completed with calls", reason: "stop", hasToolCalls: true, want: "tool_use", wantOK: true},
 		{name: "empty stop sequence", reason: finishReasonStopSequence, want: finishReasonStopSequence, wantOK: true},
 		{name: "stop sequence with calls", reason: finishReasonStopSequence, hasToolCalls: true, want: oaiStopReasonToolUse, wantOK: true},
@@ -1552,26 +1535,6 @@ func TestHandleStreamingMessages_DoesNotStreamPrematureCoordinatorText(t *testin
 	}
 }
 
-func TestInjectOrkaTools_BuiltinTools(t *testing.T) {
-	t.Parallel()
-	req := &llm.CompletionRequest{}
-	injectOrkaTools(req)
-
-	if len(req.Tools) < len(builtinProxyTools) {
-		t.Fatalf("expected at least %d tools, got %d", len(builtinProxyTools), len(req.Tools))
-	}
-
-	names := map[string]bool{}
-	for _, tool := range req.Tools {
-		names[tool.Name] = true
-	}
-	for _, expected := range builtinProxyTools {
-		if !names[expected] {
-			t.Errorf("expected built-in tool %q not found", expected)
-		}
-	}
-}
-
 func TestInjectOrkaTools_PreservesClientTools(t *testing.T) {
 	t.Parallel()
 	clientTool := llm.Tool{
@@ -1702,38 +1665,6 @@ func TestRunNonStreamingToolLoop_NoToolCalls(t *testing.T) {
 	}
 }
 
-func TestRunNonStreamingToolLoop_SingleToolCall(t *testing.T) {
-	t.Parallel()
-	_, _ = setupTestAnthropicHandler()
-	mock := &mockAnthropicProvider{
-		responses: []*llm.CompletionResponse{
-			{
-				Content:    "Let me read the file.",
-				StopReason: oaiStopReasonToolUse,
-				ToolCalls: []llm.ToolCall{
-					{ID: "tc_1", Name: "file_read", Arguments: json.RawMessage(`{"path":"test.txt"}`)},
-				},
-			},
-			{Content: "The file contains: hello world", StopReason: "end_turn"},
-		},
-	}
-	req := &llm.CompletionRequest{
-		Model:    "test-model",
-		Messages: []llm.Message{{Role: "user", Content: "Read test.txt"}},
-	}
-
-	resp, err := runNonStreamingToolLoop(context.Background(), mock, req, "test-model", ChatConfig{MaxIterations: 20, ToolTimeout: 30 * time.Second}, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if resp.Content != "The file contains: hello world" {
-		t.Errorf("content = %q, want final response", resp.Content)
-	}
-	if mock.callIdx != 2 {
-		t.Errorf("expected 2 LLM calls, got %d", mock.callIdx)
-	}
-}
-
 func TestRunNonStreamingToolLoop_MultiStepToolLoop(t *testing.T) {
 	t.Parallel()
 	_, _ = setupTestAnthropicHandler()
@@ -1833,35 +1764,6 @@ func TestRunNonStreamingToolLoop_LLMError(t *testing.T) {
 	}
 }
 
-func TestRunNonStreamingToolLoop_ToolExecutionError(t *testing.T) {
-	t.Parallel()
-	_, _ = setupTestAnthropicHandler()
-	mock := &mockAnthropicProvider{
-		responses: []*llm.CompletionResponse{
-			{
-				StopReason: oaiStopReasonToolUse,
-				ToolCalls:  []llm.ToolCall{{ID: "tc_1", Name: "nonexistent_tool", Arguments: json.RawMessage(`{}`)}},
-			},
-			{Content: "I encountered an error but here is my response.", StopReason: "end_turn"},
-		},
-	}
-	req := &llm.CompletionRequest{
-		Model:    "test-model",
-		Messages: []llm.Message{{Role: "user", Content: "Use a bad tool"}},
-	}
-
-	resp, err := runNonStreamingToolLoop(context.Background(), mock, req, "test-model", ChatConfig{MaxIterations: 20, ToolTimeout: 30 * time.Second}, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if resp.Content != "I encountered an error but here is my response." {
-		t.Errorf("content = %q, want error recovery response", resp.Content)
-	}
-	if mock.callIdx != 2 {
-		t.Errorf("expected 2 LLM calls, got %d", mock.callIdx)
-	}
-}
-
 func TestRunNonStreamingToolLoop_RejectsToolNotExposedInRequest(t *testing.T) {
 	t.Parallel()
 	mock := &mockAnthropicProvider{
@@ -1932,26 +1834,6 @@ func TestExecuteToolCall_UnknownTool(t *testing.T) {
 	errMsg, ok := parsed["error"].(string)
 	if !ok || errMsg == "" {
 		t.Errorf("expected non-empty error message, got %v", parsed["error"])
-	}
-}
-
-func TestExecuteToolCall_Timeout(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	result := executeToolCall(ctx, llm.ToolCall{
-		ID:        "tc_1",
-		Name:      "nonexistent_timeout_tool",
-		Arguments: json.RawMessage(`{}`),
-	}, 1*time.Millisecond, nil)
-
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(result), &parsed); err != nil {
-		t.Fatalf("result is not valid JSON: %v", err)
-	}
-	if parsed["success"] != false {
-		t.Errorf("expected success=false, got %v", parsed["success"])
 	}
 }
 

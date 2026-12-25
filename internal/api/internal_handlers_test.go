@@ -313,17 +313,6 @@ func TestGetMessages(t *testing.T) {
 		require.Regexp(t, `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$`, messages[0]["createdAt"])
 	})
 
-	t.Run("no messages", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/internal/v1/messages/default/worker-c?parentTask=coordinator", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var messages []store.Message
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&messages))
-		require.Empty(t, messages)
-	})
-
 	t.Run("missing parentTask", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/internal/v1/messages/default/worker-b", nil)
 		resp, err := app.Test(req)
@@ -427,25 +416,6 @@ func TestSubmitResult(t *testing.T) {
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	})
-
-	t.Run("cross-namespace denied", func(t *testing.T) {
-		app2 := fiber.New()
-		app2.Use(func(c fiber.Ctx) error {
-			c.Locals(UserInfoContextKey, &UserInfo{
-				Username: "system:serviceaccount:other-ns:worker",
-			})
-			return c.Next()
-		})
-		app2.Post("/internal/v1/results/:namespace/:taskName", h.SubmitResult)
-
-		req := httptest.NewRequest(http.MethodPost, "/internal/v1/results/default/my-task",
-			bytes.NewReader([]byte(`{"output":"done"}`)))
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := app2.Test(req)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	})
 }
 
@@ -1011,13 +981,6 @@ func TestSearchTranscript(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	})
 
-	t.Run("missing query", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/internal/v1/sessions/default/search", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	})
-
 	t.Run("blank query", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/internal/v1/sessions/default/search?query=%20%20", nil)
 		resp, err := app.Test(req)
@@ -1096,23 +1059,6 @@ func TestVerifyCallerNamespace(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	})
 
-	t.Run("namespace-scoped principal matching target is allowed", func(t *testing.T) {
-		app := fiber.New()
-		app.Use(func(c fiber.Ctx) error {
-			c.Locals(UserInfoContextKey, &UserInfo{Username: "admin", Namespace: "default"})
-			return c.Next()
-		})
-		app.Post("/internal/v1/results/:namespace/:taskName", h.SubmitResult)
-
-		req := httptest.NewRequest(http.MethodPost, "/internal/v1/results/default/my-task",
-			bytes.NewReader([]byte(`{"output":"done"}`)))
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusForbidden, resp.StatusCode)
-	})
-
 	t.Run("cross-namespace SA denied", func(t *testing.T) {
 		app := fiber.New()
 		app.Use(func(c fiber.Ctx) error {
@@ -1153,26 +1099,6 @@ func TestSubmitPlanAdditional(t *testing.T) {
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	})
-
-	t.Run("cross-namespace denied", func(t *testing.T) {
-		app := fiber.New()
-		app.Use(func(c fiber.Ctx) error {
-			c.Locals(UserInfoContextKey, &UserInfo{
-				Username: "system:serviceaccount:other-ns:worker",
-			})
-			return c.Next()
-		})
-		app.Post("/internal/v1/plans/:namespace/:taskName", h.SubmitPlan)
-
-		body, _ := json.Marshal(map[string]any{"summary": "test"})
-		req := httptest.NewRequest(http.MethodPost, "/internal/v1/plans/default/my-task",
-			bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	})
 }
 

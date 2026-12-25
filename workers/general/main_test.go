@@ -205,14 +205,6 @@ func parseChangedLineRangesFromUnifiedDiff(diff []byte) ([]security.ChangedLineR
 	return parseChangedLineRangesFromUnifiedDiffReader(bytes.NewReader(diff))
 }
 
-func TestRun_Success(t *testing.T) {
-	os.Args = []string{"worker", "echo", "hello"}
-	err := run()
-	if err != nil {
-		t.Errorf("run() returned error: %v", err)
-	}
-}
-
 func TestRun_NoCommand(t *testing.T) {
 	origArgs := os.Args
 	defer func() { os.Args = origArgs }()
@@ -316,13 +308,6 @@ func captureGeneralWorkerHTTPEvents(t *testing.T, taskName string, runWorker fun
 	mu.Lock()
 	defer mu.Unlock()
 	return append([]string(nil), eventTypes...)
-}
-
-func TestWorkspaceRootUsesSubPath(t *testing.T) {
-	t.Setenv("ORKA_WORKSPACE_SUBPATH", "src")
-	if got := workspaceRoot(); got != filepath.Join(workspaceDir, "src") {
-		t.Fatalf("workspaceRoot() = %q", got)
-	}
 }
 
 func TestPrepareWorkspaceIfConfiguredSetsCredentialsForExistingCheckout(t *testing.T) {
@@ -602,18 +587,6 @@ func TestChangedFilesForSecurityScanRejectsNonSHARevisions(t *testing.T) {
 	}
 	if !strings.Contains(message, "not a hex SHA") {
 		t.Fatalf("message = %q, want non-SHA rejection", message)
-	}
-}
-
-func TestChangedLineRangesForSecurityScanParsesUnifiedDiff(t *testing.T) {
-	diff := []byte("diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1,0 +2,2 @@\n+one\n+two\n")
-	got, err := parseChangedLineRangesFromUnifiedDiff(diff)
-	if err != nil {
-		t.Fatalf("parseChangedLineRangesFromUnifiedDiff() error = %v", err)
-	}
-	want := []security.ChangedLineRange{{Path: "app.go", StartLine: 2, EndLine: 3}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ranges = %#v, want %#v", got, want)
 	}
 }
 

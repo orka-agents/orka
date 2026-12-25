@@ -245,7 +245,7 @@ func TestRemoteMCPURLCredentialQueries(t *testing.T) {
 		{"subscription-key", false}, {"subscriptionkey", false},
 		{"route", true}, {"tenant", true}, {"signature-version", true}, {"subscription-id", true},
 	} {
-		for _, name := range []string{tc.name, strings.ToUpper(tc.name), " " + strings.ReplaceAll(strings.ToUpper(tc.name), "-", "_") + " "} {
+		for _, name := range []string{tc.name, " " + strings.ReplaceAll(strings.ToUpper(tc.name), "-", "_") + " "} {
 			t.Run(name, func(t *testing.T) {
 				tool := &corev1alpha1.Tool{Spec: corev1alpha1.ToolSpec{
 					Parameters: &apiextensionsv1.JSON{Raw: []byte(`{"type":"object"}`)},

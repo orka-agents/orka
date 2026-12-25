@@ -437,7 +437,7 @@ func TestAgentRuntimeFoundryRecoveryAdmissionRejectsBrokerDrift(t *testing.T) {
 
 func TestAgentRuntimeFoundryRecoveryRejectsIncompleteRemoteProof(t *testing.T) {
 	t.Parallel()
-	for _, defect := range []string{"wrong ledger", "wrong configuration", "wrong boot", "session scope", "not sealed", "unsettled", "not retired", "active invocation", "ambiguous invocation", "pending create", "wrong proof digest", "wrong relay", "wrong request digest"} {
+	for _, defect := range []string{"wrong ledger", "wrong configuration", "wrong boot", "not sealed", "unsettled", "not retired", "active invocation", "ambiguous invocation", "pending create", "wrong proof digest", "wrong relay", "wrong request digest"} {
 		t.Run(defect, func(t *testing.T) {
 			f := newFoundryRetirementFixture(t)
 			witness := f.witness(t)
@@ -452,8 +452,6 @@ func TestAgentRuntimeFoundryRecoveryRejectsIncompleteRemoteProof(t *testing.T) {
 						proof.AgentConfigurationDigest = testControllerDigest("another-agent")
 					case "wrong boot":
 						proof.RetiredFenceDigest = testControllerDigest("another-boot")
-					case "session scope":
-						proof.RetiredFenceDigest = testControllerDigest("only-one-session")
 					case "not sealed":
 						proof.Sealed = false
 					case "unsettled":

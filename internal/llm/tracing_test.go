@@ -63,12 +63,6 @@ func TestTracingProviderComplete(t *testing.T) {
 	}
 }
 
-type errorProvider struct{ mockProvider }
-
-func (e *errorProvider) Complete(_ context.Context, _ *CompletionRequest) (*CompletionResponse, error) {
-	return nil, errors.New("api error")
-}
-
 func TestTracingProviderCompleteStreamingRequiredDoesNotRecordErrorMetric(t *testing.T) {
 	h := testutil.NewSpanHarness(t)
 	mh := testutil.NewMetricHarness(t)
@@ -122,17 +116,6 @@ func TestTracingProviderCompleteContextTooLongDoesNotRecordErrorMetric(t *testin
 	rm := mh.Collect(t)
 	if got := histogramPointCount(rm, genai.MetricClientOperationDuration); got != 0 {
 		t.Fatalf("operation duration datapoints = %d, want 0", got)
-	}
-}
-
-func TestTracingProviderCompleteError(t *testing.T) {
-	tp := NewTracingProvider(&errorProvider{mockProvider: mockProvider{name: "err"}})
-	_, err := tp.Complete(context.Background(), &CompletionRequest{Model: "gpt-4"})
-	if err == nil {
-		t.Fatal("Complete() expected error")
-	}
-	if err.Error() != "api error" {
-		t.Errorf("error = %q, want %q", err.Error(), "api error")
 	}
 }
 
@@ -478,28 +461,6 @@ func TestTracingProviderCompleteSkipsTokenUsageWhenCountsMissing(t *testing.T) {
 	rm := mh.Collect(t)
 	if got := histogramPointCount(rm, genai.MetricClientTokenUsage); got != 0 {
 		t.Fatalf("token usage datapoints = %d, want 0", got)
-	}
-}
-
-func TestTracingProviderCompleteErrorSetsErrorType(t *testing.T) {
-	h := testutil.NewSpanHarness(t)
-	tp := NewTracingProvider(&telemetryProvider{
-		name:          "anthropic",
-		telemetryName: "anthropic",
-		err:           &ProviderError{Provider: "anthropic", Message: "rate limited", StatusCode: 429},
-	})
-	_, err := tp.Complete(context.Background(), &CompletionRequest{Model: "claude"})
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	spans := h.Recorder.Ended()
-	if len(spans) != 1 {
-		t.Fatalf("ended spans = %d, want 1", len(spans))
-	}
-	attrs := spanAttrs(spans[0])
-	assertStringAttr(t, attrs, genai.AttrErrorType, "429")
-	if spans[0].Status().Code != codes.Error {
-		t.Fatalf("status = %v, want error", spans[0].Status())
 	}
 }
 

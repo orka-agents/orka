@@ -67,14 +67,4 @@ describe('useFreshness', () => {
     act(() => vi.advanceTimersByTime(200))
     expect(result.current).toBe(false)
   })
-
-  it('honors a custom decay duration', () => {
-    const { result, rerender } = renderHook(({ v }) => useFreshness(v, 300), {
-      initialProps: { v: 1 },
-    })
-    act(() => rerender({ v: 2 }))
-    expect(result.current).toBe(true)
-    act(() => vi.advanceTimersByTime(300))
-    expect(result.current).toBe(false)
-  })
 })

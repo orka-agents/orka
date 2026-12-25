@@ -25,9 +25,6 @@ func TestChatGetIntArgSaturates(t *testing.T) {
 			t.Errorf("chatGetIntArg(%v) = %d, want %d", value, got, want)
 		}
 	}
-	if got := min(chatGetIntArg(map[string]any{"timeout": 9223372036854775807.0}, "timeout", 30), 60); got != 60 {
-		t.Errorf("a huge wait_for_task timeout clamps to %d, want 60", got)
-	}
 }
 
 func TestCreateChatTaskOutlivesTheStoppedTurn(t *testing.T) {

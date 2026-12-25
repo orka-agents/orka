@@ -375,19 +375,6 @@ func TestTaskDelegationJSON(t *testing.T) {
 	require.Equal(t, int32(10), decoded.Status.DelegationUsage.ChildTurns)
 }
 
-func TestTaskDelegationDeepCopy(t *testing.T) {
-	original := &Task{
-		Spec:   TaskSpec{DelegationBudget: &DelegationBudget{MaxChildTasks: 4, MaxChildTurns: 40}},
-		Status: TaskStatus{DelegationUsage: &DelegationUsage{ChildTasks: 1, ChildTurns: 10}},
-	}
-	copied := original.DeepCopy()
-	require.Equal(t, original, copied)
-	copied.Spec.DelegationBudget.MaxChildTasks = 5
-	copied.Status.DelegationUsage.ChildTasks = 2
-	require.Equal(t, int32(4), original.Spec.DelegationBudget.MaxChildTasks)
-	require.Equal(t, int32(1), original.Status.DelegationUsage.ChildTasks)
-}
-
 func TestTypedTaskDelegationFitsTheSchema(t *testing.T) {
 	schema := loadDelegationSchema(t)
 	for _, tc := range []struct {

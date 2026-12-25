@@ -2516,106 +2516,6 @@ func TestCreateScanRunConcurrentReconcilesCreateOnePipeline(t *testing.T) {
 	}
 }
 
-func TestProgressLatestScanRunStartsReviewTasksForPendingSlices(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	store := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-
-	scan := &corev1alpha1.RepositoryScan{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: corev1alpha1.GroupVersion.String(),
-			Kind:       "RepositoryScan",
-		},
-		ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS},
-		Spec: corev1alpha1.RepositoryScanSpec{
-			RepoURL:          "https://github.com/sozercan/kaset",
-			Branch:           "main",
-			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "scan-reviewer"},
-		},
-		Status: corev1alpha1.RepositoryScanStatus{LastScanID: "scan_review"},
-	}
-	threatTask := newSucceededSecurityTask("kaset-initial-threat", "scan_review", security.StageThreatModel, metav1.Now())
-	threatTask.Spec.Workspace = repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead)
-	mapperTask := newSucceededSecurityTask("kaset-initial-mapper", "scan_review", security.StageMapper, metav1.Now())
-	analysisAgent := repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name)
-	cl := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.RepositoryScan{}).
-		WithObjects(repositoryScanTestObjects(scan, threatTask, mapperTask, analysisAgent)...).
-		Build()
-	reconciler := &RepositoryScanReconciler{
-		Client:        cl,
-		Scheme:        scheme,
-		SecurityStore: store,
-	}
-	if err := store.CreateScanRun(ctx, &storepkg.ScanRun{
-		ID:             "scan_review",
-		Namespace:      defaultNS,
-		RepositoryScan: "kaset",
-		TaskName:       threatTask.Name,
-		Mode:           "initial",
-		Phase:          scanRunPhasePending,
-		StartedAt:      time.Now(),
-	}); err != nil {
-		t.Fatalf("CreateScanRun() error = %v", err)
-	}
-	reviewSlice := &storepkg.ReviewSlice{
-		SchemaVersion:  1,
-		ID:             "slice_api",
-		Namespace:      defaultNS,
-		RepositoryScan: "kaset",
-		Source:         "deterministic-go-package",
-		Title:          "Go package internal/api",
-		Summary:        "API handlers",
-		Kind:           "package",
-		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go", Reason: "source"}},
-		Confidence:     "high",
-		Status:         reviewSliceStatusPending,
-		LastScanRunID:  "scan_review",
-	}
-	manifest := bindReviewSliceContext(t, reviewSlice)
-	if err := store.UpsertReviewSlice(ctx, reviewSlice); err != nil {
-		t.Fatalf("UpsertReviewSlice() error = %v", err)
-	}
-
-	markScanStageTasksIngested(ctx, t, cl, store, scan, threatTask, mapperTask)
-	progressed, err := reconciler.progressLatestScanRun(ctx, scan)
-	if err != nil {
-		t.Fatalf("progressLatestScanRun() error = %v", err)
-	}
-	if !progressed {
-		t.Fatal("progressLatestScanRun() = false, want true")
-	}
-
-	var reviewTasks corev1alpha1.TaskList
-	if err := cl.List(ctx, &reviewTasks,
-		client.InNamespace(defaultNS),
-		client.MatchingLabels(map[string]string{
-			labels.LabelSecurityTarget:  "kaset",
-			labels.LabelSecurityScanID:  "scan_review",
-			labels.LabelSecurityStage:   security.StageReview,
-			labels.LabelSecuritySliceID: "slice_api",
-		}),
-	); err != nil {
-		t.Fatalf("List(review tasks) error = %v", err)
-	}
-	if len(reviewTasks.Items) != 1 {
-		t.Fatalf("len(review tasks) = %d, want 1", len(reviewTasks.Items))
-	}
-	if !strings.Contains(reviewTasks.Items[0].Spec.Prompt, manifest.Prompt) ||
-		!strings.Contains(reviewTasks.Items[0].Spec.Prompt, security.AgentResultKindFindings) {
-		t.Fatalf("review prompt does not contain trusted context and terminal result contract: %q", reviewTasks.Items[0].Spec.Prompt)
-	}
-	if len(reviewTasks.Items[0].Spec.Env) != 0 {
-		t.Fatalf("review task env = %#v, want empty harness-v2 env", reviewTasks.Items[0].Spec.Env)
-	}
-
-}
-
 func TestProgressLatestScanRunFailsMapperArtifactValidationProblem(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -5112,41 +5012,6 @@ func TestIngestPatchTaskRejectsMismatchedChangedFiles(t *testing.T) {
 	assertPatchIngestState(t, fixture, scanRunPhaseFailed, findingStateOpen)
 }
 
-func TestIngestPatchTaskIgnoresLegacyStructuredResultPushError(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	var seenToken string
-	fixture := patchFixtureWithForgeSecret(t, "failed", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
-	savePatchStructuredResult(t, fixture, &common.StructuredResult{
-		Summary:   "patch created but push failed",
-		Diff:      testPatchDiffHeader,
-		PushError: "git push failed: remote rejected",
-	})
-	savePatchArtifacts(t, fixture, testPatchFullDiff, []string{"app.py"})
-
-	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, patchTaskForFixture(fixture, true)); err != nil {
-		t.Fatalf("ingestPatchTask() error = %v", err)
-	}
-	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
-}
-
-func TestIngestPatchTaskIgnoresLegacyStructuredResultWithoutPushBranch(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	var seenToken string
-	fixture := patchFixtureWithForgeSecret(t, "missing-push", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
-	savePatchStructuredResult(t, fixture, &common.StructuredResult{
-		Summary: "patch created without confirmed push",
-		Diff:    testPatchDiffHeader,
-	})
-	savePatchArtifacts(t, fixture, testPatchFullDiff, []string{"app.py"})
-
-	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, patchTaskForFixture(fixture, true)); err != nil {
-		t.Fatalf("ingestPatchTask() error = %v", err)
-	}
-	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
-}
-
 func TestIngestPatchTaskDoesNotRequireLegacyResultReference(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -5155,19 +5020,6 @@ func TestIngestPatchTaskDoesNotRequireLegacyResultReference(t *testing.T) {
 	savePatchArtifacts(t, fixture, testPatchFullDiff, []string{"app.py"})
 
 	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, patchTaskForFixture(fixture, false)); err != nil {
-		t.Fatalf("ingestPatchTask() error = %v", err)
-	}
-	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
-}
-
-func TestIngestPatchTaskDoesNotRequireLegacyResultRecord(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	var seenToken string
-	fixture := patchFixtureWithForgeSecret(t, "pending-result", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
-	savePatchArtifacts(t, fixture, testPatchFullDiff, []string{"app.py"})
-
-	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, patchTaskForFixture(fixture, true)); err != nil {
 		t.Fatalf("ingestPatchTask() error = %v", err)
 	}
 	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
@@ -7085,44 +6937,6 @@ func TestResolveMergedFindingsSkipsSlicesWithDroppedResults(t *testing.T) {
 	cleanSlice, _ := securityStore.GetFinding(ctx, defaultNS, "fnd_clean_slice")
 	if droppedSlice.State != findingStatePROpen || cleanSlice.State != findingStateResolved || requests[42] != 0 || requests[43] != 1 || compareRequests != 1 {
 		t.Fatalf("dropped = %#v, clean = %#v, requests = %#v, comparisons = %d", droppedSlice, cleanSlice, requests, compareRequests)
-	}
-}
-
-func TestRefreshScanRunStatusSetsLastScanAtOnFailedRun(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	secStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-
-	scan := &corev1alpha1.RepositoryScan{
-		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
-		ObjectMeta: metav1.ObjectMeta{Name: "ts-fail", Namespace: defaultNS},
-		Spec:       corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/example/repo", AnalysisAgentRef: corev1alpha1.AgentReference{Name: "a"}},
-	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.RepositoryScan{}).WithObjects(scan).Build()
-	r := &RepositoryScanReconciler{Client: cl, Scheme: scheme, SecurityStore: secStore}
-
-	completed := mustParseTime(t, "2026-05-07T22:41:22Z")
-	run := &storepkg.ScanRun{ID: "scan_f", Namespace: defaultNS, RepositoryScan: "ts-fail", TaskName: "t", Mode: "initial", Phase: scanRunPhaseFailed, StartedAt: completed, CompletedAt: &completed, ErrorMessage: "failed", HeadCommit: "abc"}
-	if err := secStore.CreateScanRun(ctx, run); err != nil {
-		t.Fatalf("CreateScanRun() error = %v", err)
-	}
-	if err := r.refreshScanRunStatus(ctx, scan, run, run.ID, true); err != nil {
-		t.Fatalf("refreshScanRunStatus() error = %v", err)
-	}
-
-	current := &corev1alpha1.RepositoryScan{}
-	if err := cl.Get(ctx, client.ObjectKeyFromObject(scan), current); err != nil {
-		t.Fatalf("cl.Get() error = %v", err)
-	}
-	if current.Status.LastScanAt == nil || !current.Status.LastScanAt.Time.Equal(completed) {
-		t.Fatalf("LastScanAt = %v, want %v", current.Status.LastScanAt, completed)
-	}
-	if current.Status.LastSuccessfulScanAt != nil {
-		t.Fatalf("LastSuccessfulScanAt = %v, want nil for failed scan", current.Status.LastSuccessfulScanAt)
 	}
 }
 

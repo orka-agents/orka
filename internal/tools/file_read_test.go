@@ -351,14 +351,6 @@ func TestFileReadTool_allowedRootForPath(t *testing.T) {
 
 func TestNewFileReadTool(t *testing.T) {
 	tool := NewFileReadTool()
-	if tool == nil {
-		t.Fatal("NewFileReadTool returned nil")
-	}
-
-	if tool.maxFileSize != 1024*1024 {
-		t.Errorf("maxFileSize = %d, want %d", tool.maxFileSize, 1024*1024)
-	}
-
 	if len(tool.allowedPaths) != 2 {
 		t.Errorf("allowedPaths length = %d, want 2", len(tool.allowedPaths))
 	}

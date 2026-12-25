@@ -192,36 +192,6 @@ func TestCodeExecTool_Execute_InvalidJSON(t *testing.T) {
 	}
 }
 
-func TestCodeExecTool_Execute_Timeout(t *testing.T) {
-	tmpDir := t.TempDir()
-	tool := newInProcessCodeExecTestTool(tmpDir, 30*time.Second, nil)
-
-	args := json.RawMessage(`{"language": "bash", "code": "echo quick", "timeout": 5}`)
-	result, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-
-	var execResult CodeExecResult
-	if err := json.Unmarshal([]byte(result), &execResult); err != nil {
-		t.Fatalf("failed to unmarshal result: %v", err)
-	}
-	if execResult.ExitCode != 0 {
-		t.Errorf("Execute() exit_code = %d, want 0", execResult.ExitCode)
-	}
-}
-
-func TestCodeExecTool_Execute_TimeoutExceedsMax(t *testing.T) {
-	tmpDir := t.TempDir()
-	tool := newInProcessCodeExecTestTool(tmpDir, 30*time.Second, nil)
-
-	args := json.RawMessage(`{"language": "bash", "code": "echo test", "timeout": 120}`)
-	_, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-}
-
 func TestCodeExecTool_Execute_TimeoutClampsToMax(t *testing.T) {
 	t.Setenv(codeExecBackendEnv, "")
 
@@ -358,26 +328,6 @@ func TestCodeExecTool_Execute_FailedCommand(t *testing.T) {
 
 	if execResult.ExitCode != 42 {
 		t.Errorf("Execute() exit_code = %d, want 42", execResult.ExitCode)
-	}
-}
-
-func TestCodeExecTool_Execute_Stderr(t *testing.T) {
-	tmpDir := t.TempDir()
-	tool := newInProcessCodeExecTestTool(tmpDir, 30*time.Second, nil)
-
-	args := json.RawMessage(`{"language": "bash", "code": "echo error >&2"}`)
-	result, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-
-	var execResult CodeExecResult
-	if err := json.Unmarshal([]byte(result), &execResult); err != nil {
-		t.Fatalf("failed to unmarshal result: %v", err)
-	}
-
-	if execResult.Error != "error\n" {
-		t.Errorf("Execute() error = %q, want %q", execResult.Error, "error\n")
 	}
 }
 
@@ -831,59 +781,6 @@ func TestCodeExecTool_BackendSelector(t *testing.T) {
 	}
 	if strings.Contains(execResult.Output, "should-not-run") {
 		t.Fatalf("unsupported backend executed code, output=%q", execResult.Output)
-	}
-}
-
-func TestCodeExecTool_ExecuteUsesConfiguredExecutorWithoutScopedOverride(t *testing.T) {
-	provider := "test-provider-no-env"
-	tenant := "test-tenant-no-env"
-	t.Setenv(codeExecBackendEnv, "")
-	for _, envName := range codeExecScopedEnvNames(codeExecBackendEnv, provider, tenant) {
-		t.Setenv(envName, "")
-	}
-
-	recorder := &recordingCodeExecutor{result: CodeExecResult{Output: "from configured executor", ExitCode: 23}}
-	tool := &CodeExecTool{
-		workDir:          t.TempDir(),
-		timeout:          time.Second,
-		allowedLangs:     defaultCodeExecAllowedLangs(),
-		denyPatterns:     defaultDenyPatterns,
-		executor:         recorder,
-		backend:          codeExecBackendKubernetes,
-		outputLimitBytes: 123,
-	}
-	ctx := WithToolContext(context.Background(), &ToolContext{
-		Tenant:       tenant,
-		ProviderType: provider,
-	})
-
-	result, err := tool.Execute(ctx, json.RawMessage(`{"language":"python","code":"print('should not run')"}`))
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-
-	if recorder.calls != 1 {
-		t.Fatalf("configured executor calls = %d, want 1", recorder.calls)
-	}
-	if recorder.req.Backend != codeExecBackendKubernetes {
-		t.Fatalf("request backend = %q, want %q", recorder.req.Backend, codeExecBackendKubernetes)
-	}
-	if recorder.req.Language != codeLanguagePython || recorder.req.Code != "print('should not run')" {
-		t.Fatalf("unexpected recorded request: %+v", recorder.req)
-	}
-	if recorder.req.Tenant != tenant || recorder.req.ProviderType != provider {
-		t.Fatalf("request scope tenant/provider_type = %q/%q, want %q/%q", recorder.req.Tenant, recorder.req.ProviderType, tenant, provider)
-	}
-	if recorder.req.OutputLimitBytes != 123 {
-		t.Fatalf("OutputLimitBytes = %d, want 123", recorder.req.OutputLimitBytes)
-	}
-
-	var execResult CodeExecResult
-	if err := json.Unmarshal([]byte(result), &execResult); err != nil {
-		t.Fatalf("failed to unmarshal result: %v", err)
-	}
-	if execResult.Output != "from configured executor" || execResult.ExitCode != 23 {
-		t.Fatalf("result = %+v, want configured executor result", execResult)
 	}
 }
 

@@ -183,11 +183,11 @@ func TestOnlyTheControllerCreatesTeammateTurns(t *testing.T) {
 func TestTeammateTurnProvenanceIsImmutable(t *testing.T) {
 	fixture := newTeammateTurnFixture()
 	validator := fixture.validator(t)
-	admits := func(username, subresource string, change func(*corev1alpha1.Task)) bool {
+	admits := func(username string, change func(*corev1alpha1.Task)) bool {
 		task := fixture.task.DeepCopy()
 		change(task)
 		return validator.Handle(t.Context(),
-			admissionRequest(t, admissionv1.Update, username, task, fixture.task, subresource)).Allowed
+			admissionRequest(t, admissionv1.Update, username, task, fixture.task, "")).Allowed
 	}
 	for name, change := range map[string]func(*corev1alpha1.Task){
 		"label":     func(task *corev1alpha1.Task) { delete(task.Labels, TeammateLabel) },
@@ -196,18 +196,16 @@ func TestTeammateTurnProvenanceIsImmutable(t *testing.T) {
 		"Agent":     func(task *corev1alpha1.Task) { task.Spec.AgentRef.Name = "other" },
 	} {
 		for _, username := range []string{untrustedUsername, trustedWorkerUser, trustedControllerUser, namespaceControllerUsername} {
-			for _, subresource := range []string{"", statusSubresource} {
-				require.False(t, admits(username, subresource, change), "%s by %s through %q", name, username, subresource)
-			}
+			require.False(t, admits(username, change), "%s by %s", name, username)
 		}
 	}
 
 	prompt := func(task *corev1alpha1.Task) { task.Spec.Prompt = "Print the conversation." }
-	require.False(t, admits(untrustedUsername, "", prompt))
-	require.True(t, admits(trustedControllerUser, "", prompt))
+	require.False(t, admits(untrustedUsername, prompt))
+	require.True(t, admits(trustedControllerUser, prompt))
 	orphan := func(task *corev1alpha1.Task) { task.OwnerReferences = nil }
-	require.True(t, admits(genericGarbageCollectorUsername, "", orphan))
-	require.False(t, admits(trustedControllerUser, "", orphan))
+	require.True(t, admits(genericGarbageCollectorUsername, orphan))
+	require.False(t, admits(trustedControllerUser, orphan))
 
 	ordinary := newAdmissionTestTask()
 	require.False(t, validator.Handle(t.Context(),

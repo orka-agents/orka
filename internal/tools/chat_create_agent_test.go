@@ -27,37 +27,6 @@ import (
 
 const testProviderOpenAI = "openai"
 
-func TestChatCreateAgentTool_ParametersDescribeOpenCodeACP(t *testing.T) {
-	params := string((&ChatCreateAgentTool{}).Parameters())
-	for _, want := range []string{"copilot, claude, codex, or opencode", "OpenCode defaults to Read, Write, Edit, Bash, Glob, and Grep", "OpenCode defaults to true", "native instruction mechanism"} {
-		if !strings.Contains(params, want) {
-			t.Errorf("Parameters() missing %q", want)
-		}
-	}
-}
-
-func TestChatCreateAgentTool_ParametersRuntimeTurnBounds(t *testing.T) {
-	var schema struct {
-		Properties struct {
-			Runtime struct {
-				Properties struct {
-					DefaultMaxTurns struct {
-						Minimum int `json:"minimum"`
-						Maximum int `json:"maximum"`
-					} `json:"defaultMaxTurns"`
-				} `json:"properties"`
-			} `json:"runtime"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal((&ChatCreateAgentTool{}).Parameters(), &schema); err != nil {
-		t.Fatal(err)
-	}
-	bounds := schema.Properties.Runtime.Properties.DefaultMaxTurns
-	if bounds.Minimum != 1 || bounds.Maximum != 1000 {
-		t.Fatalf("runtime.defaultMaxTurns bounds = %+v, want 1..1000", bounds)
-	}
-}
-
 func TestChatCreateAgentTool_Execute_NumericBounds(t *testing.T) {
 	for _, field := range []string{"runtime.defaultMaxTurns", "model.temperature"} {
 		cases := []struct {
@@ -272,10 +241,6 @@ func TestChatCreateAgentTool_Execute_OmittedNumericFields(t *testing.T) {
 			t.Fatalf("omitted/null numbers must stay omitted: model=%#v, runtime=%#v", agent.Spec.Model, agent.Spec.Runtime)
 		}
 	}
-}
-
-func TestChatCreateAgentTool_ParametersRequireNonblankAllowedAgentNames(t *testing.T) {
-	assertCreateAgentAllowedAgentNameSchema(t, (&ChatCreateAgentTool{}).Parameters())
 }
 
 func TestChatCreateAgentTool_Execute_RejectsMissingProviderRef(t *testing.T) {

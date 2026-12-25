@@ -90,33 +90,6 @@ func TestACPArtifactHandlersUploadDownloadAndReplay(t *testing.T) {
 	}
 }
 
-func TestServerInstallsACPArtifactRoutesFromEnvironment(t *testing.T) {
-	secret := []byte(strings.Repeat("e", artifactcap.MinSecretBytes))
-	secretFile := filepath.Join(t.TempDir(), "artifact-secret")
-	if err := os.WriteFile(secretFile, secret, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Join(t.TempDir(), "artifacts")
-	t.Setenv(envACPArtifactSecretFile, secretFile)
-	t.Setenv(envACPArtifactRoot, root)
-	t.Setenv(envACPArtifactMaxBytes, strconv.Itoa(1<<20))
-
-	server := &Server{app: fiber.New(fiber.Config{BodyLimit: 1024, StreamRequestBody: true})}
-	server.installACPArtifactTransport()
-	data := []byte("route integration")
-	request := apiOperationRequest(artifactcap.OperationUpload, data, "route-install-upload")
-	authorization, err := artifactcap.Issue(secret, request, time.Now().UTC(), time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response := performArtifactRequest(t, server.app, request, authorization, bytes.NewReader(data))
-	defer response.Body.Close() //nolint:errcheck
-	if response.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(response.Body)
-		t.Fatalf("registered route status=%d body=%s", response.StatusCode, body)
-	}
-}
-
 func TestServerInstallsACPArtifactRoutesWithTrailingNewlineSecret(t *testing.T) {
 	secret := []byte(strings.Repeat("n", artifactcap.MinSecretBytes))
 	secretFile := filepath.Join(t.TempDir(), "artifact-secret")

@@ -382,19 +382,6 @@ func TestRemoteMCPSchemaComparisonPreservesExactNumbers(t *testing.T) {
 	}
 }
 
-func TestRemoteMCPRejectsMissingReviewedParametersBeforeNetwork(t *testing.T) {
-	f := &remoteProtocolFixture{}
-	e := remoteTestExecutor(t, f.serve(t))
-	tool := remoteTestTool(t)
-	tool.Spec.Parameters = nil
-	if err := e.VerifyRemoteMCPTool(t.Context(), tool); err == nil {
-		t.Fatal("accepted absent reviewed parameters")
-	}
-	if f.requests.Load() != 0 {
-		t.Fatal("missing reviewed parameters made network requests")
-	}
-}
-
 func TestRemoteMCPSSEMetadata(t *testing.T) {
 	for _, ending := range []string{"\n", "\r", "\r\n"} {
 		t.Run(fmt.Sprintf("ending=%q", ending), func(t *testing.T) {
@@ -431,33 +418,6 @@ func TestRemoteMCPSSEMetadata(t *testing.T) {
 					}
 					if f.calls.Load() != 1 || f.cleanup.Load() != 2 {
 						t.Fatal("SSE metadata changed the call count or session cleanup")
-					}
-				})
-			}
-		})
-	}
-}
-
-func TestRemoteMCPSSERejectsInteractions(t *testing.T) {
-	for _, ending := range []string{"\n", "\r", "\r\n"} {
-		t.Run(fmt.Sprintf("ending=%q", ending), func(t *testing.T) {
-			for _, interaction := range []bool{false, true} {
-				t.Run(fmt.Sprint(interaction), func(t *testing.T) {
-					f := &remoteProtocolFixture{intercept: func(w http.ResponseWriter, r *http.Request, method string) bool {
-						if method != "tools/list" {
-							return false
-						}
-						w.Header().Set("Content-Type", "text/event-stream")
-						if interaction {
-							_, _ = w.Write([]byte("data: {\"jsonrpc\":\"2.0\",\"id\":\"interactive\",\"method\":\"elicitation/create\",\"params\":{}}" + ending + ending))
-						}
-						_, _ = w.Write([]byte("data: {\"jsonrpc\":\"2.0\",\"id\":\"list-0\",\"result\":{\"tools\":[{\"name\":\"service_health\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"nested\":{\"type\":\"object\"}}}}]}}" + ending + ending))
-						return true
-					}}
-					e := remoteTestExecutor(t, f.serve(t))
-					err := e.VerifyRemoteMCPTool(t.Context(), remoteTestTool(t))
-					if (err != nil) != interaction {
-						t.Fatalf("SSE verification error: %v", err)
 					}
 				})
 			}

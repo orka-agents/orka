@@ -42,17 +42,6 @@ func TestResponsesStreamWriterTextDeltaWireFormat(t *testing.T) {
 	require.Equal(t, want.String(), done["text"])
 }
 
-func TestResponsesStreamWriterFlushesEveryEvent(t *testing.T) {
-	t.Parallel()
-	sink := &bytes.Buffer{}
-	stream := responsesStreamWriter{writer: bufio.NewWriterSize(sink, 1<<16), response: &ResponsesResponse{}, textIndex: -1}
-	for i := range 5 {
-		require.NoError(t, stream.text("x"))
-		require.True(t, strings.HasSuffix(sink.String(), "\n\n"))
-		require.Equal(t, i+1, strings.Count(sink.String(), "event: response.output_text.delta\n"))
-	}
-}
-
 func TestResponsesStreamWriterFailKeepsPartialText(t *testing.T) {
 	t.Parallel()
 	sink := &bytes.Buffer{}

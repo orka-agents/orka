@@ -81,25 +81,6 @@ const (
 	testRuntimeAgentName  = "runtime-agent"
 )
 
-func TestProviderResolver_LookupProvider(t *testing.T) {
-	t.Parallel()
-	provider := makeProvider("my-provider", "default", corev1alpha1.ProviderTypeOpenAI, "my-secret", "gpt-4")
-	k := fake.NewClientBuilder().WithScheme(newScheme()).WithRuntimeObjects(provider).Build()
-	r := NewProviderResolver(k, DefaultChatConfig())
-
-	t.Run("found", func(t *testing.T) {
-		p, err := r.LookupProvider(context.Background(), "my-provider", "default")
-		require.NoError(t, err)
-		assert.Equal(t, "my-provider", p.Name)
-	})
-
-	t.Run("not found", func(t *testing.T) {
-		_, err := r.LookupProvider(context.Background(), "nonexistent", "default")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not found")
-	})
-}
-
 func TestProviderResolver_ResolveAPIKey(t *testing.T) {
 	t.Parallel()
 	provider := makeProvider("p", "default", corev1alpha1.ProviderTypeOpenAI, "my-secret", "")

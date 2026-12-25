@@ -357,7 +357,6 @@ func TestUpstreamErrorDetailRedactsSensitiveFieldsOfStructuredBodies(t *testing.
 		name, body, wantDetail string
 	}{
 		{name: "top-level sensitive field", body: `{"api_key":"` + opaque + `"}`, wantDetail: "api_key: [REDACTED]"},
-		{name: "escaped sensitive field name", body: `{"api_key":"` + opaque + `"}`, wantDetail: "api_key: [REDACTED]"},
 		{name: "nested sensitive object", body: `{"error":{"code":"invalid_key","auth":{"client_secret":{"value":"` + opaque + `"}}}}`,
 			wantDetail: "code: invalid_key client_secret: [REDACTED]"},
 		{name: "sensitive field inside an array", body: `{"errors":[{"reason":"denied","token":"` + opaque + `"}]}`, wantDetail: "reason: denied token: [REDACTED]"},

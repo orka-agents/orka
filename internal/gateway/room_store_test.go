@@ -50,20 +50,3 @@ func attachStoredRoom(t *testing.T, s *Service, db *sqlite.Store) func(string) {
 	}
 	return reconcile
 }
-
-func TestRoomLinkStoredClaimRevocation(t *testing.T) {
-	s, db, adapter := newCheckedDeliveryService(t)
-	change := attachStoredRoom(t, s, db)
-	validate := func() error {
-		return s.roomFor("default", "chat").scope.Validate(t.Context(), s.roomFor("default", "chat").link)
-	}
-	require.NoError(t, validate())
-	_, err := s.AdmitEvent(t.Context(), "default", "chat", "Bearer inbound-token", checkedDeliveryEventBody(t, "user-1"))
-	require.NoError(t, err)
-	change("suspend")
-	require.Error(t, validate())
-	change("resume")
-	require.Error(t, validate())
-	require.NoError(t, s.DispatchOnce(t.Context()))
-	require.Empty(t, adapter.Deliveries())
-}

@@ -109,22 +109,21 @@ func TestTaskProvenanceValidatorCoordinationAncestryImmutable(t *testing.T) {
 		}},
 	}
 
-	for _, user := range []string{
-		trustedWorkerUser, "system:serviceaccount:" + admissionTestNamespace + ":orka-vendor-worker",
-		untrustedUsername, trustedControllerUser,
+	for _, caller := range []struct{ user, subresource string }{
+		{trustedControllerUser, ""},
+		{trustedWorkerUser, statusSubresource},
+		{untrustedUsername, ""},
 	} {
-		for _, subresource := range []string{"", statusSubresource} {
-			for _, tt := range tests {
-				t.Run(user+"/"+subresource+"/"+tt.name, func(t *testing.T) {
-					updated := tt.oldTask.DeepCopy()
-					tt.change(updated)
-					resp := validator.Handle(t.Context(), admissionRequest(t, admissionv1.Update, user, updated, tt.oldTask, subresource))
-					require.Equal(t, tt.allowed, resp.Allowed)
-					if !tt.allowed {
-						require.Contains(t, resp.Result.Message, "coordination ancestry is immutable")
-					}
-				})
-			}
+		for _, tt := range tests {
+			t.Run(caller.user+"/"+caller.subresource+"/"+tt.name, func(t *testing.T) {
+				updated := tt.oldTask.DeepCopy()
+				tt.change(updated)
+				resp := validator.Handle(t.Context(), admissionRequest(t, admissionv1.Update, caller.user, updated, tt.oldTask, caller.subresource))
+				require.Equal(t, tt.allowed, resp.Allowed)
+				if !tt.allowed {
+					require.Contains(t, resp.Result.Message, "coordination ancestry is immutable")
+				}
+			})
 		}
 	}
 
@@ -167,36 +166,35 @@ func TestTaskProvenanceValidatorAutomationOwnerImmutable(t *testing.T) {
 				})
 			}
 		}
-		marked := owned.DeepCopy()
-		marked.Labels = map[string]string{
-			labels.LabelRepositoryMonitor: "monitor", labels.LabelSecurityScanID: "run-1", gateway.TaskGatewayBindingLabel: "binding",
-		}
-		marked.Annotations = map[string]string{labels.AnnotationRepositoryMonitorName: "monitor", gateway.TaskGatewayBindingAnnotation: "binding"}
-		marked.OwnerReferences = nil
-		for name, change := range map[string]func(*corev1alpha1.Task){
-			"remove monitor label":         func(task *corev1alpha1.Task) { delete(task.Labels, labels.LabelRepositoryMonitor) },
-			"remove scan label":            func(task *corev1alpha1.Task) { delete(task.Labels, labels.LabelSecurityScanID) },
-			"remove monitor annotation":    func(task *corev1alpha1.Task) { delete(task.Annotations, labels.AnnotationRepositoryMonitorName) },
-			"change monitor label":         func(task *corev1alpha1.Task) { task.Labels[labels.LabelRepositoryMonitor] = "other" },
-			"remove gateway binding label": func(task *corev1alpha1.Task) { delete(task.Labels, gateway.TaskGatewayBindingLabel) },
-			"remove gateway binding annotation": func(task *corev1alpha1.Task) {
-				delete(task.Annotations, gateway.TaskGatewayBindingAnnotation)
-			},
-		} {
-			for _, user := range []string{untrustedUsername, trustedControllerUser} {
-				t.Run(kind+"/"+user+"/orphaned "+name, func(t *testing.T) {
-					updated := marked.DeepCopy()
-					change(updated)
-					resp := validator.Handle(t.Context(), admissionRequest(t, admissionv1.Update, user, updated, marked, ""))
-					require.False(t, resp.Allowed)
-				})
-			}
-		}
 		t.Run(kind+"/garbage collector orphans the Task", func(t *testing.T) {
 			orphaned := owned.DeepCopy()
 			orphaned.OwnerReferences = nil
 			resp := validator.Handle(t.Context(), admissionRequest(t, admissionv1.Update, genericGarbageCollectorUsername, orphaned, owned, ""))
 			require.True(t, resp.Allowed)
 		})
+	}
+	marked := newAdmissionTestTask()
+	marked.Labels = map[string]string{
+		labels.LabelRepositoryMonitor: "monitor", labels.LabelSecurityScanID: "run-1", gateway.TaskGatewayBindingLabel: "binding",
+	}
+	marked.Annotations = map[string]string{labels.AnnotationRepositoryMonitorName: "monitor", gateway.TaskGatewayBindingAnnotation: "binding"}
+	for name, change := range map[string]func(*corev1alpha1.Task){
+		"remove monitor label":         func(task *corev1alpha1.Task) { delete(task.Labels, labels.LabelRepositoryMonitor) },
+		"remove scan label":            func(task *corev1alpha1.Task) { delete(task.Labels, labels.LabelSecurityScanID) },
+		"remove monitor annotation":    func(task *corev1alpha1.Task) { delete(task.Annotations, labels.AnnotationRepositoryMonitorName) },
+		"change monitor label":         func(task *corev1alpha1.Task) { task.Labels[labels.LabelRepositoryMonitor] = "other" },
+		"remove gateway binding label": func(task *corev1alpha1.Task) { delete(task.Labels, gateway.TaskGatewayBindingLabel) },
+		"remove gateway binding annotation": func(task *corev1alpha1.Task) {
+			delete(task.Annotations, gateway.TaskGatewayBindingAnnotation)
+		},
+	} {
+		for _, user := range []string{untrustedUsername, trustedControllerUser} {
+			t.Run(user+"/orphaned "+name, func(t *testing.T) {
+				updated := marked.DeepCopy()
+				change(updated)
+				resp := validator.Handle(t.Context(), admissionRequest(t, admissionv1.Update, user, updated, marked, ""))
+				require.False(t, resp.Allowed)
+			})
+		}
 	}
 }

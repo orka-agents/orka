@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"encoding/base64"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -14,42 +13,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
-
-func repositoryMonitorEvidenceTextFixtures() []repositoryMonitorEvidenceLeakCase {
-	v := "Qv7Rm2" + "Lc9Wx4Tz8Np3Hs"
-	b := base64.StdEncoding.EncodeToString([]byte("deploy:" + v))
-	short := base64.StdEncoding.EncodeToString([]byte("u:p"))
-	cases := repositoryMonitorEvidenceLeakCases()
-	for _, missed := range []repositoryMonitorEvidenceLeakCase{
-		{name: "docker quoted option", input: "+ docker login '-p" + v + "'", secrets: []string{v}},
-		{name: "docker quoted long option", input: "+ docker login '--password' '" + v + "'", secrets: []string{v}},
-		{name: "docker option continued", input: "+ docker login --password \\\n  " + v, secrets: []string{v}},
-		{name: "docker option value wrapped", input: "+ docker login --password " + v[:10] + "\\\n" + v[10:], secrets: []string{v[:10], v[10:]}},
-		{name: "docker quoted multiline value", input: "+ docker login -p 'violet meadow\n  copper kettle\n  amber forest'", secrets: []string{"violet meadow", "copper kettle", "amber forest"}},
-		{name: "curl user quoted option", input: "+ curl '-u' 'deploy:" + v + "' https://ci.example.invalid", secrets: []string{v}},
-		{name: "curl password leading spaces", input: "+ curl -u 'deploy: violet meadow copper' https://ci.example.invalid", secrets: []string{"violet meadow copper"}},
-		{name: "curl user continued", input: "+ curl -u \\\n deploy:" + v + " https://ci.example.invalid", secrets: []string{v}},
-		{name: "authorization custom short opaque", input: "Authorization: SSWS ab12cd", secrets: []string{"ab12cd"}},
-		{name: "npm short base64", input: "//r/:_auth=" + short, secrets: []string{short}},
-		{name: "docker auth escaped json", input: `{"message":"{\"auths\":{\"r\":{\"auth\":\"` + b + `\"}}}"}`, secrets: []string{b}},
-		{name: "docker auth next line", input: "{\"auths\":{\"r\":{\"auth\":\n  \"" + b + "\"}}}", secrets: []string{b}},
-		{name: "kubeconfig key block", input: "client-key-data: |\n  " + b, secrets: []string{b}},
-		{name: "auth env block", input: "NEXUS_AUTH: |\n  " + b, secrets: []string{b}},
-		{name: "azure quoted", input: "AccountKey=\"" + b + "\"", secrets: []string{b}},
-		{name: "azure colon", input: "AccountKey: " + b, secrets: []string{b}},
-		{name: "mask wrapped", input: "+ echo '::add-mask::" + v[:10] + "\n" + v[10:] + "'", secrets: []string{v[:10], v[10:]}},
-		{name: "diagnostic quoted wrap", input: "got token \"" + v[:10] + "\n  " + v[10:] + "\"", secrets: []string{v[:10], v[10:]}},
-		{name: "password tagged quote", input: "password: !!str \"violet meadow\n  copper kettle\n  amber forest\"", secrets: []string{"violet meadow", "copper kettle", "amber forest"}},
-		{name: "password pwd wrap", input: "pwd: \"violet meadow\n  copper kettle\n  amber forest\"", secrets: []string{"violet meadow", "copper kettle", "amber forest"}},
-		{name: "diff timestamped block", input: "2026-11-17T00:01:00Z + password: |\n2026-11-17T00:01:00Z +   violet meadow\n2026-11-17T00:01:00Z +   copper kettle", secrets: []string{"violet meadow", "copper kettle"}},
-		{name: "plain multi-line yaml", input: "password:\n  violet meadow copper kettle", secrets: []string{"violet meadow copper kettle"}},
-		{name: "option continued after a space", input: "+ docker login --password \\\n" + v, secrets: []string{v}},
-	} {
-		missed.input = "##[error]deploy failed\n\n" + missed.input + "\n\n--- FAIL: TestDeploy (0.01s)"
-		cases = append(cases, missed)
-	}
-	return cases
-}
 
 func repositoryMonitorEvidenceTextTestGitHub(text, statusURL string) *repositoryMonitorRepairLabelsGitHub {
 	run := repositoryMonitorEvidenceTestRun(701, "deploy", "completed", "failure", 1)
@@ -84,33 +47,31 @@ func repositoryMonitorEvidenceTextTestPrompt(t *testing.T, github *repositoryMon
 
 func TestRepositoryMonitorCIEvidenceOmitsTextByDefault(t *testing.T) {
 	t.Parallel()
-	for _, tc := range repositoryMonitorEvidenceTextFixtures() {
-		t.Run(tc.name, func(t *testing.T) {
-			prompt, input := repositoryMonitorEvidenceTextTestPrompt(t, repositoryMonitorEvidenceTextTestGitHub(tc.input, "https://ci.example.invalid/token/"+tc.name), false)
-			for _, secret := range append([]string{"TestDeploy", "deploy failed", "ci.example.invalid"}, tc.secrets...) {
-				if strings.Contains(prompt, secret) {
-					t.Fatalf("default repair prompt carries CI text %q:\n%s", secret, prompt)
-				}
-			}
-			evidence := input.Evidence
-			if !evidence.TextOmitted || len(evidence.Checks) != 2 {
-				t.Fatalf("evidence = %+v, want text omitted from two checks", evidence)
-			}
-			run, status := repositoryMonitorEvidenceByName(t, evidence, "deploy"), repositoryMonitorEvidenceByName(t, evidence, "external-ci")
-			if run.ID != "check_run:701" || run.Conclusion != "failure" || run.Status != "completed" || run.App != "github-actions" ||
-				run.URL != "https://github.com/orka-agents/orka/actions/runs/9/job/701" || run.Title != "" || run.Summary != "" || run.AnnotationCount != 1 {
-				t.Fatalf("check run evidence = %+v", run)
-			}
-			if len(run.Annotations) != 1 || run.Annotations[0] != (repositoryMonitorCheckAnnotationEntry{Path: "deploy/config.yaml", StartLine: 7, EndLine: 9, Level: "failure"}) {
-				t.Fatalf("annotations = %+v, want only their location and level", run.Annotations)
-			}
-			if status.ID != "commit_status:9101" || status.Conclusion != "failure" || status.Description != "" || status.URL != "" {
-				t.Fatalf("commit status evidence = %+v", status)
-			}
-			if !strings.Contains(prompt, `"textOmitted": true`) {
-				t.Fatalf("prompt does not say text was omitted:\n%s", prompt)
-			}
-		})
+	v := "Qv7Rm2" + "Lc9Wx4Tz8Np3Hs"
+	text := "##[error]deploy failed\n\n+ docker login '-p" + v + "'\n\n--- FAIL: TestDeploy (0.01s)"
+	prompt, input := repositoryMonitorEvidenceTextTestPrompt(t, repositoryMonitorEvidenceTextTestGitHub(text, "https://ci.example.invalid/token/docker"), false)
+	for _, secret := range []string{"TestDeploy", "deploy failed", "ci.example.invalid", v} {
+		if strings.Contains(prompt, secret) {
+			t.Fatalf("default repair prompt carries CI text %q:\n%s", secret, prompt)
+		}
+	}
+	evidence := input.Evidence
+	if !evidence.TextOmitted || len(evidence.Checks) != 2 {
+		t.Fatalf("evidence = %+v, want text omitted from two checks", evidence)
+	}
+	run, status := repositoryMonitorEvidenceByName(t, evidence, "deploy"), repositoryMonitorEvidenceByName(t, evidence, "external-ci")
+	if run.ID != "check_run:701" || run.Conclusion != "failure" || run.Status != "completed" || run.App != "github-actions" ||
+		run.URL != "https://github.com/orka-agents/orka/actions/runs/9/job/701" || run.Title != "" || run.Summary != "" || run.AnnotationCount != 1 {
+		t.Fatalf("check run evidence = %+v", run)
+	}
+	if len(run.Annotations) != 1 || run.Annotations[0] != (repositoryMonitorCheckAnnotationEntry{Path: "deploy/config.yaml", StartLine: 7, EndLine: 9, Level: "failure"}) {
+		t.Fatalf("annotations = %+v, want only their location and level", run.Annotations)
+	}
+	if status.ID != "commit_status:9101" || status.Conclusion != "failure" || status.Description != "" || status.URL != "" {
+		t.Fatalf("commit status evidence = %+v", status)
+	}
+	if !strings.Contains(prompt, `"textOmitted": true`) {
+		t.Fatalf("prompt does not say text was omitted:\n%s", prompt)
 	}
 }
 

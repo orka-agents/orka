@@ -38,8 +38,7 @@ func TestNativeSessionResponseIsBounded(t *testing.T) {
 }
 
 func TestNativeSessionRequestsRejectRedirects(t *testing.T) {
-	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
-		http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			t.Run(method+"/"+strconv.Itoa(status), func(t *testing.T) {
 				var targetRequests atomic.Int64

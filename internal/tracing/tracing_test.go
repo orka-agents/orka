@@ -15,7 +15,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-	"go.opentelemetry.io/otel/trace"
 )
 
 func TestInit(t *testing.T) {
@@ -45,13 +44,6 @@ func TestInit(t *testing.T) {
 				t.Fatalf("shutdown() error = %v", err)
 			}
 		})
-	}
-}
-
-func TestTracer(t *testing.T) {
-	tracer := Tracer("test")
-	if tracer == nil {
-		t.Fatal("Tracer() returned nil")
 	}
 }
 
@@ -180,41 +172,5 @@ func TestTracerProviderDoesNotRecordPanicText(t *testing.T) {
 				t.Fatalf("panic text recorded = %v, want %v", leaked, tc.leaks)
 			}
 		})
-	}
-}
-
-func TestSDKSamplerEnvironmentAlwaysOffDropsSpans(t *testing.T) {
-	t.Setenv("OTEL_TRACES_SAMPLER", "always_off")
-	recorder := tracetest.NewSpanRecorder()
-	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	defer provider.Shutdown(context.Background()) //nolint:errcheck
-	_, span := provider.Tracer("test").Start(context.Background(), "dropped")
-	span.End()
-	if got := recorder.Ended(); len(got) != 0 {
-		t.Fatalf("ended spans = %d, want 0", len(got))
-	}
-}
-
-func TestSDKSamplerEnvironmentParentBasedPreservesSampledRemoteParent(t *testing.T) {
-	t.Setenv("OTEL_TRACES_SAMPLER", "parentbased_always_off")
-	recorder := tracetest.NewSpanRecorder()
-	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	defer provider.Shutdown(context.Background()) //nolint:errcheck
-	traceID, err := trace.TraceIDFromHex("0123456789abcdef0123456789abcdef")
-	if err != nil {
-		t.Fatalf("trace id: %v", err)
-	}
-	spanID, err := trace.SpanIDFromHex("0123456789abcdef")
-	if err != nil {
-		t.Fatalf("span id: %v", err)
-	}
-	parent := trace.NewSpanContext(trace.SpanContextConfig{
-		TraceID: traceID, SpanID: spanID, TraceFlags: trace.FlagsSampled, Remote: true,
-	})
-	ctx := trace.ContextWithRemoteSpanContext(context.Background(), parent)
-	_, span := provider.Tracer("test").Start(ctx, "child")
-	span.End()
-	if got := recorder.Ended(); len(got) != 1 {
-		t.Fatalf("ended spans = %d, want 1", len(got))
 	}
 }

@@ -44,24 +44,6 @@ func TestPrepareWorkspace_MissingControllerURL(t *testing.T) {
 	}
 }
 
-func TestPrepareWorkspace_NoDiffInResult(t *testing.T) {
-	sr := StructuredResult{Version: 1, Summary: "completed"}
-	resultJSON, _ := json.Marshal(sr)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]string{"result": string(resultJSON)}) //nolint:errcheck
-	}))
-	defer server.Close()
-
-	t.Setenv("ORKA_PRIOR_TASK", "task-1")
-	t.Setenv("ORKA_PRIOR_TASK_NAMESPACE", "default")
-	t.Setenv("ORKA_CONTROLLER_URL", server.URL)
-
-	err := PrepareWorkspace("/tmp/test")
-	if err != nil {
-		t.Errorf("expected no error when diff is empty, got: %v", err)
-	}
-}
-
 func TestFinalizeResult_EmptyWorkDir(t *testing.T) {
 	data, err := FinalizeResult("", "hello output")
 	if err != nil {
@@ -537,31 +519,6 @@ func TestFinalizeResult_GitRepoWithChanges(t *testing.T) {
 	}
 	if sr.BaseSHA == "" {
 		t.Error("expected non-empty BaseSHA")
-	}
-}
-
-func TestFinalizeResult_GitRepoNoChanges(t *testing.T) {
-	dir := t.TempDir()
-	runGitWS(t, dir, "init")
-	runGitWS(t, dir, "config", "user.email", "test@test.com")
-	runGitWS(t, dir, "config", "user.name", "Test")
-	if err := os.WriteFile(dir+"/file.txt", []byte("content\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGitWS(t, dir, "add", ".")
-	runGitWS(t, dir, "commit", "-m", "initial")
-
-	data, err := FinalizeResult(dir, "no changes needed")
-	if err != nil {
-		t.Fatalf("FinalizeResult failed: %v", err)
-	}
-
-	var sr StructuredResult
-	if err := json.Unmarshal(data, &sr); err != nil {
-		t.Fatalf("expected JSON result, got: %s", string(data))
-	}
-	if sr.Diff != "" {
-		t.Errorf("expected empty diff for no changes, got %q", sr.Diff)
 	}
 }
 

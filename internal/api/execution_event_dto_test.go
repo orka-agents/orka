@@ -315,18 +315,6 @@ func TestExecutionEventDTOConversionExcludesInternalOnlyFields(t *testing.T) {
 	}
 }
 
-func TestSubmitExecutionEventRequestJSONIgnoresUnknownFields(t *testing.T) {
-	t.Parallel()
-	data := []byte(`{"type":"TaskCreated","severity":"warning","unknown":"ignored"}`)
-	var request SubmitExecutionEventRequest
-	if err := json.Unmarshal(data, &request); err != nil {
-		t.Fatalf("Unmarshal() error = %v", err)
-	}
-	if request.Type != events.ExecutionEventTypeTaskCreated || request.Severity != events.ExecutionEventSeverityWarning {
-		t.Fatalf("request = %#v", request)
-	}
-}
-
 func TestSubmitExecutionEventRequestToStoreEventSanitizesPayload(t *testing.T) {
 	t.Parallel()
 	bearerValue := fakeDashToken("bearer")

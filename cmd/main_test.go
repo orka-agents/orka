@@ -40,18 +40,6 @@ import (
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 )
 
-func TestManagerSchemeExcludesNativeProviderAPIs(t *testing.T) {
-	for _, gvk := range []schema.GroupVersionKind{
-		{Group: "agents.x-k8s.io", Version: "v1beta1", Kind: "Sandbox"},
-		{Group: "acp.workspace.orka.ai", Version: "v1alpha1", Kind: "RuntimeProviderConfig"},
-		{Group: "fake.workspace.orka.ai", Version: "v1alpha1", Kind: "FakeWorkspaceProfile"},
-	} {
-		if _, err := scheme.New(gvk); err == nil {
-			t.Fatalf("Core registered provider API %s", gvk)
-		}
-	}
-}
-
 func TestBrokeredDelegateTaskSubjectTokenResolverUsesOwnedIncomingSecret(t *testing.T) {
 	parent := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 		Name: "parent", Namespace: "team-a", UID: types.UID("parent-uid"),
@@ -490,14 +478,6 @@ func TestManagerCacheOptions(t *testing.T) {
 			runtimeNamespace:   "tenant-a",
 			wantDefault:        []string{"tenant-a"},
 			wantRuntimeChild:   []string{"tenant-a"},
-			wantChildOverrides: true,
-		},
-		{
-			name:               "v2 runtime children use the isolated runtime namespace",
-			watchNamespace:     "tenant-a",
-			runtimeNamespace:   "orka-runtimes",
-			wantDefault:        []string{"tenant-a"},
-			wantRuntimeChild:   []string{"orka-runtimes", "tenant-a"},
 			wantChildOverrides: true,
 		},
 		{

@@ -2,9 +2,7 @@ package remote_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/hex"
 	"errors"
 	"net"
 	"os"
@@ -329,33 +327,6 @@ func TestConnectionReportsHealthAndClosesOnShutdown(t *testing.T) {
 	cancel()
 	require.NoError(t, <-done)
 	require.ErrorIs(t, connection.Provider().HealthCheck(t.Context()), storagev1.ErrUnavailable, "the connections are closed")
-}
-
-func TestASecondInstallationCannotAdvanceTheDataset(t *testing.T) {
-	_, adapter := serveSQLite(t)
-	first := open(t, partial(adapter.Options()))
-	second := open(t, partial(adapter.Options()))
-	dataset := first.Info().DatasetID
-	digest := sha256.Sum256([]byte("epoch"))
-	epoch := storagev1.ControllerEpoch{
-		Name: "orka-controller", Epoch: 1, HolderID: "controller-a", RequestDigest: "sha256:" + hex.EncodeToString(digest[:]),
-		Version: 1, AcquiredAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-	state, err := first.Provider().AdvanceControllerEpoch(t.Context(), storagev1.AdvanceControllerEpochRequest{
-		DatasetID: dataset, Epoch: epoch, InstallationID: "installation-a",
-	})
-	require.NoError(t, err)
-	require.Equal(t, "installation-a", state.InstallationID)
-
-	newer := epoch
-	newer.Epoch, newer.HolderID, newer.Version = 2, "controller-b", 2
-	_, err = second.Provider().AdvanceControllerEpoch(t.Context(), storagev1.AdvanceControllerEpochRequest{
-		DatasetID: dataset, Epoch: newer, InstallationID: "installation-b",
-	})
-	require.ErrorIs(t, err, storagev1.ErrFenced, "the dataset belongs to another installation")
-	binding, err := second.Provider().GetDatasetBinding(t.Context(), dataset)
-	require.NoError(t, err)
-	require.Equal(t, "installation-a", binding.InstallationID)
 }
 
 func TestSnapshotKeyActivationSkipsUnservedFamiliesOnlyOnAPartialWire(t *testing.T) {

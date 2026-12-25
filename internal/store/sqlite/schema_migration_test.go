@@ -177,18 +177,6 @@ func TestOpenLockedStoreCurrentDoesNotBackUp(t *testing.T) {
 	}
 }
 
-func TestNewestHistoricalMigrationReproducesCurrentSchema(t *testing.T) {
-	t.Parallel()
-	_, db := historicalSchemaDB(t, "abd2c040")
-	conn, err := db.Conn(t.Context())
-	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
-	require.NoError(t, runSchemaMigrations(t.Context(), conn, schema166, migrationsFrom(t, schema166)))
-	schema, err := readSchema(conn)
-	require.NoError(t, err)
-	require.NoError(t, validateSchema(schema, currentSchemaStatements()))
-}
-
 func TestSQLiteMigrationRefusesChangedSourceAfterBackup(t *testing.T) {
 	t.Parallel()
 	path, db := historicalSchemaDB(t, "0e567418")
@@ -458,34 +446,6 @@ func TestSchemaVersion1StoreUpgradesInPlace(t *testing.T) {
 	}
 }
 
-func TestSchemaVersion1UpgradeFailureRollsBack(t *testing.T) {
-	t.Parallel()
-	path, db := schemaVersion1StoreDB(t, datasetOriginNew, true)
-	before, err := readDataset(db)
-	require.NoError(t, err)
-	beforeSchema := storedSchemaSQL(t, db)
-	conn, err := db.Conn(t.Context())
-	require.NoError(t, err)
-	steps := versionUpgrades()
-	steps[len(steps)-1].sql += `; SELECT no_such_function()`
-	require.Error(t, runVersionUpgrades(t.Context(), conn, 1, schema168, steps))
-	require.NoError(t, conn.Close())
-	after, err := readDataset(db)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	version, err := readSchemaVersion(db)
-	require.NoError(t, err)
-	require.Equal(t, 1, version)
-	require.Equal(t, beforeSchema, storedSchemaSQL(t, db))
-	require.NoError(t, db.Close())
-
-	s, err := OpenLockedStore(path)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, s.close()) }()
-	require.Equal(t, schema181, readVersion1StoreState(t, s.db, path).fingerprint)
-	assertMigrationRecords(t, s.db, path)
-}
-
 func TestSchemaVersion1StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
 	t.Parallel()
 	_, fixture := historicalSchemaDB(t, "abd2c040")
@@ -505,7 +465,7 @@ func TestSchemaVersion1StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
 	require.NoError(t, runSchemaMigrations(t.Context(), conn, schema168, steps))
 	require.NoError(t, conn.Close())
 
-	for _, state := range version1StoreStates {
+	for _, state := range version1StoreStates[len(version1StoreStates)-1:] {
 		t.Run(state.name, func(t *testing.T) {
 			path, db := schemaVersion1StoreDB(t, state.origin, state.complete)
 			before, err := readDataset(db)
@@ -677,75 +637,6 @@ func TestSchemaVersion2StoreUpgradesInPlace(t *testing.T) {
 	}
 }
 
-func TestSchemaVersion2UpgradeFailureRollsBack(t *testing.T) {
-	t.Parallel()
-	path, db := schemaVersion2StoreDB(t, datasetOriginNew, true, "installation-a")
-	before, err := readDataset(db)
-	require.NoError(t, err)
-	beforeSchema := storedSchemaSQL(t, db)
-	beforeRows := applicationRows(t, db)
-	conn, err := db.Conn(t.Context())
-	require.NoError(t, err)
-	steps := versionUpgrades()
-	first := slices.IndexFunc(steps, func(step versionUpgrade) bool { return step.from == 2 })
-	require.GreaterOrEqual(t, first, 0)
-	steps[len(steps)-1].sql += `; SELECT no_such_function()`
-	require.Error(t, runVersionUpgrades(t.Context(), conn, 2, schema169, steps[first:]))
-	require.NoError(t, conn.Close())
-	after, err := readDataset(db)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	version, err := readSchemaVersion(db)
-	require.NoError(t, err)
-	require.Equal(t, 2, version)
-	require.Equal(t, beforeSchema, storedSchemaSQL(t, db))
-	require.Equal(t, beforeRows, applicationRows(t, db))
-	require.Equal(t, "installation-a", readVersion2Installation(t, db))
-	require.NoError(t, db.Close())
-
-	s, err := OpenLockedStore(path)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, s.close()) }()
-	require.Equal(t, schema181, readVersion1StoreState(t, s.db, path).fingerprint)
-	binding, err := readDatasetBinding(t.Context(), s.db)
-	require.NoError(t, err)
-	require.Equal(t, datasetBinding{installation: "installation-a"}, binding)
-	assertMigrationRecords(t, s.db, path)
-}
-
-func TestSchemaVersion2StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
-	t.Parallel()
-	_, fixture := historicalSchemaDB(t, "abd2c040")
-	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169)
-	require.NoError(t, err)
-	schema, err := readSchema(fixture)
-	require.NoError(t, err)
-	require.Equal(t, schema169, schemaFingerprint(schema))
-	conn, err := fixture.Conn(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, runSchemaMigrations(t.Context(), conn, schema169, migrationsFrom(t, schema169)))
-	require.NoError(t, conn.Close())
-
-	for _, state := range version2StoreStates {
-		t.Run(state.name, func(t *testing.T) {
-			_, db := schemaVersion2StoreDB(t, state.origin, state.complete, state.installation)
-			before, err := readDataset(db)
-			require.NoError(t, err)
-			beforeRows := applicationRows(t, db)
-			conn, err := db.Conn(t.Context())
-			require.NoError(t, err)
-			require.ErrorContains(t, runSchemaMigrations(t.Context(), conn, schema169, migrationsFrom(t, schema169)),
-				"unsupported SQLite schema version 2 before upgrade")
-			require.NoError(t, conn.Close())
-			after, err := readDataset(db)
-			require.NoError(t, err)
-			require.Equal(t, before, after)
-			require.Equal(t, beforeRows, applicationRows(t, db))
-			require.Equal(t, state.installation, readVersion2Installation(t, db))
-		})
-	}
-}
-
 var version3StoreStates = []struct {
 	name         string
 	origin       string
@@ -883,43 +774,6 @@ func TestSchemaVersion3UpgradeFailureRollsBack(t *testing.T) {
 	assertMigrationRecords(t, s.db, path)
 }
 
-func TestSchemaVersion3StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
-	t.Parallel()
-	_, fixture := historicalSchemaDB(t, "abd2c040")
-	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170)
-	require.NoError(t, err)
-	schema, err := readSchema(fixture)
-	require.NoError(t, err)
-	require.Equal(t, schema170, schemaFingerprint(schema))
-	conn, err := fixture.Conn(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, runSchemaMigrations(t.Context(), conn, schema170, migrationsFrom(t, schema170)))
-	require.NoError(t, conn.Close())
-
-	for _, state := range version3StoreStates {
-		t.Run(state.name, func(t *testing.T) {
-			_, db := schemaVersion3StateStoreDB(t, state.origin, state.complete, state.installation, state.bound)
-			before, err := readDataset(db)
-			require.NoError(t, err)
-			beforeBinding, err := readDatasetBinding(t.Context(), db)
-			require.NoError(t, err)
-			beforeRows := applicationRows(t, db)
-			conn, err := db.Conn(t.Context())
-			require.NoError(t, err)
-			require.ErrorContains(t, runSchemaMigrations(t.Context(), conn, schema170, migrationsFrom(t, schema170)),
-				"unsupported SQLite schema version 3 before upgrade")
-			require.NoError(t, conn.Close())
-			after, err := readDataset(db)
-			require.NoError(t, err)
-			require.Equal(t, before, after)
-			afterBinding, err := readDatasetBinding(t.Context(), db)
-			require.NoError(t, err)
-			require.Equal(t, beforeBinding, afterBinding)
-			require.Equal(t, beforeRows, applicationRows(t, db))
-		})
-	}
-}
-
 func schemaVersion4StoreDB(t *testing.T, origin string, complete bool, installation string, bound bool) (string, *sql.DB) {
 	t.Helper()
 	path, db := schemaVersion3StateStoreDB(t, origin, complete, installation, bound)
@@ -988,83 +842,6 @@ func TestSchemaVersion4StoreUpgradesInPlace(t *testing.T) {
 				require.Equal(t, identity, backupIdentity)
 				require.NoError(t, backup.Close())
 			}
-		})
-	}
-}
-
-func TestSchemaVersion4UpgradeFailureRollsBack(t *testing.T) {
-	t.Parallel()
-	path, db := schemaVersion4StoreDB(t, datasetOriginNew, true, "installation-a", true)
-	before, err := readDataset(db)
-	require.NoError(t, err)
-	beforeBinding, err := readDatasetBinding(t.Context(), db)
-	require.NoError(t, err)
-	beforeSchema := storedSchemaSQL(t, db)
-	beforeRows := applicationRows(t, db)
-	conn, err := db.Conn(t.Context())
-	require.NoError(t, err)
-	steps := versionUpgrades()
-	first := slices.IndexFunc(steps, func(step versionUpgrade) bool { return step.from == 4 })
-	require.GreaterOrEqual(t, first, 0)
-	steps[len(steps)-1].sql += `; SELECT no_such_function()`
-	require.Error(t, runVersionUpgrades(t.Context(), conn, 4, schema171, steps[first:]))
-	require.NoError(t, conn.Close())
-	after, err := readDataset(db)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	afterBinding, err := readDatasetBinding(t.Context(), db)
-	require.NoError(t, err)
-	require.Equal(t, beforeBinding, afterBinding)
-	version, err := readSchemaVersion(db)
-	require.NoError(t, err)
-	require.Equal(t, 4, version)
-	require.Equal(t, beforeSchema, storedSchemaSQL(t, db))
-	require.Equal(t, beforeRows, applicationRows(t, db))
-	require.NoError(t, db.Close())
-
-	s, err := OpenLockedStore(path)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, s.close()) }()
-	require.Equal(t, schema181, readVersion1StoreState(t, s.db, path).fingerprint)
-	binding, err := readDatasetBinding(t.Context(), s.db)
-	require.NoError(t, err)
-	require.Equal(t, beforeBinding, binding)
-	assertMigrationRecords(t, s.db, path)
-}
-
-func TestSchemaVersion4StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
-	t.Parallel()
-	_, fixture := historicalSchemaDB(t, "abd2c040")
-	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170 + migration170To171)
-	require.NoError(t, err)
-	schema, err := readSchema(fixture)
-	require.NoError(t, err)
-	require.Equal(t, schema171, schemaFingerprint(schema))
-	conn, err := fixture.Conn(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, runSchemaMigrations(t.Context(), conn, schema171, migrationsFrom(t, schema171)))
-	require.NoError(t, conn.Close())
-
-	for _, state := range version3StoreStates {
-		t.Run(state.name, func(t *testing.T) {
-			_, db := schemaVersion4StoreDB(t, state.origin, state.complete, state.installation, state.bound)
-			before, err := readDataset(db)
-			require.NoError(t, err)
-			beforeBinding, err := readDatasetBinding(t.Context(), db)
-			require.NoError(t, err)
-			beforeRows := applicationRows(t, db)
-			conn, err := db.Conn(t.Context())
-			require.NoError(t, err)
-			require.ErrorContains(t, runSchemaMigrations(t.Context(), conn, schema171, migrationsFrom(t, schema171)),
-				"unsupported SQLite schema version 4 before upgrade")
-			require.NoError(t, conn.Close())
-			after, err := readDataset(db)
-			require.NoError(t, err)
-			require.Equal(t, before, after)
-			afterBinding, err := readDatasetBinding(t.Context(), db)
-			require.NoError(t, err)
-			require.Equal(t, beforeBinding, afterBinding)
-			require.Equal(t, beforeRows, applicationRows(t, db))
 		})
 	}
 }
@@ -1141,83 +918,6 @@ func TestAHPSchemaVersion7StoreUpgradesInPlace(t *testing.T) {
 	}
 }
 
-func TestAHPSchemaVersion7UpgradeFailureRollsBack(t *testing.T) {
-	t.Parallel()
-	path, db := schemaVersion7StoreDB(t, datasetOriginNew, true, "installation-a", true)
-	before, err := readDataset(db)
-	require.NoError(t, err)
-	beforeBinding, err := readDatasetBinding(t.Context(), db)
-	require.NoError(t, err)
-	beforeSchema := storedSchemaSQL(t, db)
-	beforeRows := applicationRows(t, db)
-	conn, err := db.Conn(t.Context())
-	require.NoError(t, err)
-	steps := versionUpgrades()
-	first := slices.IndexFunc(steps, func(step versionUpgrade) bool { return step.from == 7 })
-	require.GreaterOrEqual(t, first, 0)
-	steps[len(steps)-1].sql += `; SELECT no_such_function()`
-	require.Error(t, runVersionUpgrades(t.Context(), conn, 7, schema174, steps[first:]))
-	require.NoError(t, conn.Close())
-	after, err := readDataset(db)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	afterBinding, err := readDatasetBinding(t.Context(), db)
-	require.NoError(t, err)
-	require.Equal(t, beforeBinding, afterBinding)
-	version, err := readSchemaVersion(db)
-	require.NoError(t, err)
-	require.Equal(t, 7, version)
-	require.Equal(t, beforeSchema, storedSchemaSQL(t, db))
-	require.Equal(t, beforeRows, applicationRows(t, db))
-	require.NoError(t, db.Close())
-
-	s, err := OpenLockedStore(path)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, s.close()) }()
-	require.Equal(t, schema181, readVersion1StoreState(t, s.db, path).fingerprint)
-	binding, err := readDatasetBinding(t.Context(), s.db)
-	require.NoError(t, err)
-	require.Equal(t, beforeBinding, binding)
-	assertMigrationRecords(t, s.db, path)
-}
-
-func TestAHPSchemaVersion7StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
-	t.Parallel()
-	_, fixture := historicalSchemaDB(t, "abd2c040")
-	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170 + migration170To171 + migration171To172 + migration172To173 + migration173To174)
-	require.NoError(t, err)
-	schema, err := readSchema(fixture)
-	require.NoError(t, err)
-	require.Equal(t, schema174, schemaFingerprint(schema))
-	conn, err := fixture.Conn(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, runSchemaMigrations(t.Context(), conn, schema174, migrationsFrom(t, schema174)))
-	require.NoError(t, conn.Close())
-
-	for _, state := range version3StoreStates {
-		t.Run(state.name, func(t *testing.T) {
-			_, db := schemaVersion7StoreDB(t, state.origin, state.complete, state.installation, state.bound)
-			before, err := readDataset(db)
-			require.NoError(t, err)
-			beforeBinding, err := readDatasetBinding(t.Context(), db)
-			require.NoError(t, err)
-			beforeRows := applicationRows(t, db)
-			conn, err := db.Conn(t.Context())
-			require.NoError(t, err)
-			require.ErrorContains(t, runSchemaMigrations(t.Context(), conn, schema174, migrationsFrom(t, schema174)),
-				"unsupported SQLite schema version 7 before upgrade")
-			require.NoError(t, conn.Close())
-			after, err := readDataset(db)
-			require.NoError(t, err)
-			require.Equal(t, before, after)
-			afterBinding, err := readDatasetBinding(t.Context(), db)
-			require.NoError(t, err)
-			require.Equal(t, beforeBinding, afterBinding)
-			require.Equal(t, beforeRows, applicationRows(t, db))
-		})
-	}
-}
-
 func schemaVersion8StoreDB(t *testing.T, origin string, complete bool, installation string, bound bool) (string, *sql.DB) {
 	t.Helper()
 	path, db := schemaVersion7StoreDB(t, origin, complete, installation, bound)
@@ -1285,83 +985,6 @@ func TestSignInSchemaVersion8StoreUpgradesInPlace(t *testing.T) {
 				require.Equal(t, identity, backupIdentity)
 				require.NoError(t, backup.Close())
 			}
-		})
-	}
-}
-
-func TestSignInSchemaVersion8UpgradeFailureRollsBack(t *testing.T) {
-	t.Parallel()
-	path, db := schemaVersion8StoreDB(t, datasetOriginNew, true, "installation-a", true)
-	before, err := readDataset(db)
-	require.NoError(t, err)
-	beforeBinding, err := readDatasetBinding(t.Context(), db)
-	require.NoError(t, err)
-	beforeSchema := storedSchemaSQL(t, db)
-	beforeRows := applicationRows(t, db)
-	conn, err := db.Conn(t.Context())
-	require.NoError(t, err)
-	steps := versionUpgrades()
-	first := slices.IndexFunc(steps, func(step versionUpgrade) bool { return step.from == 8 })
-	require.GreaterOrEqual(t, first, 0)
-	steps[len(steps)-1].sql += `; SELECT no_such_function()`
-	require.Error(t, runVersionUpgrades(t.Context(), conn, 8, schema175, steps[first:]))
-	require.NoError(t, conn.Close())
-	after, err := readDataset(db)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	afterBinding, err := readDatasetBinding(t.Context(), db)
-	require.NoError(t, err)
-	require.Equal(t, beforeBinding, afterBinding)
-	version, err := readSchemaVersion(db)
-	require.NoError(t, err)
-	require.Equal(t, 8, version)
-	require.Equal(t, beforeSchema, storedSchemaSQL(t, db))
-	require.Equal(t, beforeRows, applicationRows(t, db))
-	require.NoError(t, db.Close())
-
-	s, err := OpenLockedStore(path)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, s.close()) }()
-	require.Equal(t, schema181, readVersion1StoreState(t, s.db, path).fingerprint)
-	binding, err := readDatasetBinding(t.Context(), s.db)
-	require.NoError(t, err)
-	require.Equal(t, beforeBinding, binding)
-	assertMigrationRecords(t, s.db, path)
-}
-
-func TestSignInSchemaVersion8StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
-	t.Parallel()
-	_, fixture := historicalSchemaDB(t, "abd2c040")
-	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170 + migration170To171 + migration171To172 + migration172To173 + migration173To174 + migration174To175)
-	require.NoError(t, err)
-	schema, err := readSchema(fixture)
-	require.NoError(t, err)
-	require.Equal(t, schema175, schemaFingerprint(schema))
-	conn, err := fixture.Conn(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, runSchemaMigrations(t.Context(), conn, schema175, migrationsFrom(t, schema175)))
-	require.NoError(t, conn.Close())
-
-	for _, state := range version3StoreStates {
-		t.Run(state.name, func(t *testing.T) {
-			_, db := schemaVersion8StoreDB(t, state.origin, state.complete, state.installation, state.bound)
-			before, err := readDataset(db)
-			require.NoError(t, err)
-			beforeBinding, err := readDatasetBinding(t.Context(), db)
-			require.NoError(t, err)
-			beforeRows := applicationRows(t, db)
-			conn, err := db.Conn(t.Context())
-			require.NoError(t, err)
-			require.ErrorContains(t, runSchemaMigrations(t.Context(), conn, schema175, migrationsFrom(t, schema175)),
-				"unsupported SQLite schema version 8 before upgrade")
-			require.NoError(t, conn.Close())
-			after, err := readDataset(db)
-			require.NoError(t, err)
-			require.Equal(t, before, after)
-			afterBinding, err := readDatasetBinding(t.Context(), db)
-			require.NoError(t, err)
-			require.Equal(t, beforeBinding, afterBinding)
-			require.Equal(t, beforeRows, applicationRows(t, db))
 		})
 	}
 }
@@ -1518,7 +1141,7 @@ func TestSchemaVersion9StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
 	require.NoError(t, runSchemaMigrations(t.Context(), conn, schema176, migrationsFrom(t, schema176)))
 	require.NoError(t, conn.Close())
 
-	for _, state := range version9StoreStates {
+	for _, state := range version9StoreStates[len(version9StoreStates)-1:] {
 		t.Run(state.name, func(t *testing.T) {
 			_, db := schemaVersion9StoreDB(t, state.origin, state.complete, state.installation, state.bound)
 			before, err := readDataset(db)

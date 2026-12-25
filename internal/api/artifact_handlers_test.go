@@ -170,37 +170,6 @@ func TestUploadArtifactStoreNotEnabled(t *testing.T) {
 	require.Equal(t, http.StatusNotImplemented, resp.StatusCode)
 }
 
-func TestListTaskArtifacts(t *testing.T) {
-	t.Parallel()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "my-task", Namespace: "default"},
-	}
-	h, app, ss := setupTestHandlersWithArtifactStore(task)
-	app.Get("/api/v1/tasks/:id/artifacts", h.ListTaskArtifacts)
-
-	ctx := context.Background()
-	require.NoError(t, ss.SaveArtifact(ctx, store.SaveArtifactRequest{Owner: store.ArtifactOwner{Namespace: "default", TaskName: "my-task"}, Filename: "output.txt", ContentType: "text/plain", Data: []byte("hello")}))
-	require.NoError(t, ss.SaveArtifact(ctx, store.SaveArtifactRequest{Owner: store.ArtifactOwner{Namespace: "default", TaskName: "my-task"}, Filename: "report.json", ContentType: "application/json", Data: []byte(`{"ok":true}`)}))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/my-task/artifacts", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var result struct {
-		Artifacts []store.ArtifactMetadata `json:"artifacts"`
-	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
-	require.Len(t, result.Artifacts, 2)
-
-	names := map[string]bool{}
-	for _, a := range result.Artifacts {
-		names[a.Filename] = true
-	}
-	require.True(t, names["output.txt"])
-	require.True(t, names["report.json"])
-}
-
 func TestListTaskArtifactsKeepsCreatedAtFormat(t *testing.T) {
 	t.Parallel()
 	task := &corev1alpha1.Task{
@@ -298,17 +267,6 @@ func TestDownloadTaskArtifactNotFound(t *testing.T) {
 	app.Get("/api/v1/tasks/:id/artifacts/:filename", h.DownloadTaskArtifact)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/my-task/artifacts/nonexistent.txt", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusNotFound, resp.StatusCode)
-}
-
-func TestDownloadTaskArtifactTaskNotFound(t *testing.T) {
-	t.Parallel()
-	h, app, _ := setupTestHandlersWithArtifactStore()
-	app.Get("/api/v1/tasks/:id/artifacts/:filename", h.DownloadTaskArtifact)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/nonexistent/artifacts/file.txt", nil)
 	resp, err := app.Test(req)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)

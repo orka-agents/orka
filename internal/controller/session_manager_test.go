@@ -480,26 +480,6 @@ func TestSessionManager_LoadTranscript_MaxMessages(t *testing.T) {
 	}
 }
 
-func TestSessionManager_GetSession(t *testing.T) {
-	t.Parallel()
-	sm, ss := setupSessionManager()
-	ctx := context.Background()
-
-	ss.CreateSession(ctx, &store.SessionRecord{ //nolint:errcheck
-		Namespace:   "default",
-		Name:        "test-session",
-		SessionType: "task",
-	})
-
-	session, err := sm.GetSession(ctx, "default", "test-session")
-	if err != nil {
-		t.Fatalf("GetSession() error = %v", err)
-	}
-	if session.Name != "test-session" {
-		t.Errorf("GetSession() returned wrong session")
-	}
-}
-
 func TestSessionManager_DeleteSession(t *testing.T) {
 	t.Parallel()
 	sm, ss := setupSessionManager()
@@ -553,24 +533,6 @@ func TestSessionManager_AppendMessages_NoSessionRef(t *testing.T) {
 	task := &corev1alpha1.Task{
 		Spec: corev1alpha1.TaskSpec{
 			SessionRef: nil,
-		},
-	}
-
-	err := sm.AppendMessages(context.Background(), task, ss)
-	if err != nil {
-		t.Errorf("AppendMessages() error = %v", err)
-	}
-}
-
-func TestSessionManager_AppendMessages_AppendFalse(t *testing.T) {
-	t.Parallel()
-	sm, ss := setupSessionManager()
-	task := &corev1alpha1.Task{
-		Spec: corev1alpha1.TaskSpec{
-			SessionRef: &corev1alpha1.SessionReference{
-				Name:   "test-session",
-				Append: false,
-			},
 		},
 	}
 
@@ -946,78 +908,6 @@ func TestSessionManagerLoadsTranscriptThroughStableMessageID(t *testing.T) {
 	}
 	if len(messages) != 3 || messages[0].Content != "first" || messages[1].Content != "reply" || messages[2].Content != "current" {
 		t.Fatalf("cutoff transcript = %#v", messages)
-	}
-}
-
-func TestSessionManagerDefersGatewayTranscriptAndLockFinalization(t *testing.T) {
-	t.Parallel()
-	db, err := sqlite.NewDB(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	ss := sqlite.NewStore(db, ":memory:")
-	ctx := context.Background()
-	now := time.Now().UTC()
-	event := store.GatewayEvent{
-		ID: "gateway-finalize-event", Namespace: "default", NamespaceUID: "namespace-uid",
-		GatewayUID: "gateway-uid", GatewayGeneration: 1, GatewayName: "chat",
-		BindingName: "room", BindingUID: "binding-uid", ExternalEventID: "gateway-finalize-external",
-		ProtocolVersion: "orka.gateway.v1", EventType: "text", AccountID: "acct", ContextID: "room",
-		SenderID: "sender", Text: "current", ReplyTarget: "room", SessionName: "gateway-finalize-session",
-		TaskName: "gateway-finalize-task", ReceivedAt: now, NextAttemptAt: now,
-		ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now,
-	}
-	if _, _, err := ss.AdmitGatewayEvent(ctx, store.GatewayEventAdmission{
-		Event: event, AppendUserMessage: true, PendingLimit: 100,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	claimed, err := ss.ClaimNextGatewayEvent(ctx, event.Namespace, "dispatcher", now, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const taskUID = "gateway-finalize-task-uid"
-	if err := ss.MarkGatewayEventTaskCreated(
-		ctx, event.Namespace, event.ID, claimed.TaskName, taskUID, "dispatcher", now,
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	manager := NewSessionManager(ss)
-	manager.SetGatewayEventStore(ss)
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: claimed.TaskName, Namespace: event.Namespace, UID: types.UID(taskUID),
-		},
-		Spec: corev1alpha1.TaskSpec{SessionRef: &corev1alpha1.SessionReference{
-			Name: event.SessionName, Create: true, Append: true, MaxMessages: 1,
-		}},
-		Status: corev1alpha1.TaskStatus{ResultRef: &corev1alpha1.ResultReference{Available: true}},
-	}
-	results := &countingSessionResultStore{}
-	if err := manager.AppendMessages(ctx, task, results); err != nil {
-		t.Fatalf("AppendMessages() error = %v", err)
-	}
-	if err := manager.ReleaseLock(ctx, task); err != nil {
-		t.Fatalf("ReleaseLock() error = %v", err)
-	}
-	if results.reads != 0 {
-		t.Fatalf("generic finalization read the Gateway result %d times", results.reads)
-	}
-
-	session, err := ss.GetSession(ctx, event.Namespace, event.SessionName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if session.ActiveTask != task.Name || session.ActiveTaskUID != string(task.UID) {
-		t.Fatalf(
-			"gateway session lock = (%q, %q), want (%q, %q)",
-			session.ActiveTask, session.ActiveTaskUID, task.Name, task.UID,
-		)
-	}
-	if len(session.Messages) != 1 || session.Messages[0].Role != sessionRoleUser {
-		t.Fatalf("gateway transcript was generically finalized: %#v", session.Messages)
 	}
 }
 

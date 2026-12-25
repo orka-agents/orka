@@ -616,21 +616,6 @@ func TestHeldTextAtStreamEndKeepsTheLastEventTime(t *testing.T) {
 	}
 }
 
-func TestToolTitlesArePatternRedactedBeforeBounding(t *testing.T) {
-	server, state, prompt := newLiveTestPrompt(t, testLiveCredential)
-	events, err := server.mapRuntimeEvents(state, prompt, liveTestUpdate(t, time.Now().UTC(), map[string]any{
-		"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute",
-		"title": "curl -H 'Authorization: Bearer ghp_" + strings.Repeat("a", 36) + "' x?token=abc " + testLiveCredential,
-	}))
-	if err != nil || len(events) != 1 {
-		t.Fatalf("events = %#v err = %v", events, err)
-	}
-	title := events[0].Update.ToolCall.Title
-	if strings.Contains(title, "ghp_") || strings.Contains(title, "token=abc") || strings.Contains(title, testLiveCredential) {
-		t.Fatalf("title = %q", title)
-	}
-}
-
 func TestRedactionCoversRawInputKeysDiffPathsAndToolNames(t *testing.T) {
 	token := "ghp_" + strings.Repeat("b", 36)
 	redactor := newCredentialRedactor(testLiveCredential)

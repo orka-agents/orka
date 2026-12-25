@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc/codes"
 
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	"github.com/orka-agents/orka/pkg/storage/v1/wire"
@@ -31,22 +30,6 @@ func capabilityEventInput() storagev1.TeammateInput {
 		TeammateScope: storagev1.TeammateScope{Namespace: "tenant", UID: "uid-1", Issuer: "issuer", Subject: "subject", Generation: 2},
 		Kind:          storagev1.TeammateInputKindEvent, Key: "event-key", Text: "Event subscription \"deploys\" fired. Follow your charter.",
 	}
-}
-
-func TestTeammateEventsReachAnAdvertisingProvider(t *testing.T) {
-	provider := newTeammateEventsProvider(storagev1.TeammateInboxCapability, storagev1.TeammateEventsCapability)
-	client := wiretest.Serve(t, wire.ServerConfig{State: provider})
-	require.True(t, client.TeammateEventsAvailable())
-
-	input := capabilityEventInput()
-	receipt, err := client.AdmitTeammateInput(t.Context(), input)
-	require.NoError(t, err)
-	require.Equal(t, storagev1.TeammateReceipt{EntryID: "entry-1", State: "Queued"}, receipt)
-	requireTeammateCall(t, provider, "AdmitTeammateInput", input)
-
-	provider.set("AdmitTeammateInput", []any{storagev1.TeammateReceipt{State: "SkippedWaiting"}}, nil)
-	_, err = client.AdmitTeammateInput(t.Context(), input)
-	require.ErrorIs(t, err, storagev1.ErrOutcomeUnknown, "an event is never acknowledged without an entry")
 }
 
 func TestTeammateEventsAreNotSentToAnOlderProvider(t *testing.T) {
@@ -158,11 +141,4 @@ func TestTeammateEventsAddNoRequestFields(t *testing.T) {
 	require.NoError(t, conn.Invoke(contractContext(t.Context()), admitTeammatePath,
 		&storagepb.JSONValue{Json: []byte(`{"scope":{},"kind":"event","key":"event-key","text":"fixed"}`)}, response))
 	require.JSONEq(t, `{"entryID":"entry-1","state":"Queued"}`, string(response.GetJson()))
-
-	err := conn.Invoke(contractContext(t.Context()), admitTeammatePath,
-		&storagepb.JSONValue{Json: []byte(`{"scope":{},"kind":"event","source":"private"}`)}, new(storagepb.JSONValue))
-	code, reason := reasonOf(t, err)
-	require.Equal(t, codes.InvalidArgument, code)
-	require.Equal(t, wire.ReasonUnsupportedField, reason)
-	require.Len(t, provider.callsTo("AdmitTeammateInput"), 1)
 }

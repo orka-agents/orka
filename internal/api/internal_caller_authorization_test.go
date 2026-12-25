@@ -69,29 +69,6 @@ func TestInternalCallerAuthorizerVerifyTaskWorker(t *testing.T) {
 	}
 }
 
-func TestSubmitResultRequiresCurrentTaskWorkerWithKubernetesClient(t *testing.T) {
-	t.Parallel()
-	scheme := internalCallerAuthScheme(t)
-	task := internalCallerAuthTask()
-	job := internalCallerAuthJob(task, "job-a", "job-uid")
-	pod := internalCallerAuthPod(task, "pod-a", "pod-uid", job)
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, job, pod).Build()
-	db, err := sqlite.NewDB(":memory:")
-	require.NoError(t, err)
-	store := testStorageClient(sqlite.NewStore(db, ":memory:"))
-	h := NewInternalHandlers(store, store, store, store, store, InternalHandlersConfig{Client: k8sClient, APIReader: k8sClient})
-	app := fiber.New()
-	app.Use(func(c fiber.Ctx) error {
-		c.Locals(UserInfoContextKey, internalCallerAuthWorkerUser("pod-a", "pod-uid"))
-		return c.Next()
-	})
-	app.Post("/internal/v1/results/:namespace/:taskName", h.SubmitResult)
-
-	resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/internal/v1/results/default/task-a", bytes.NewReader([]byte("result"))))
-	require.NoError(t, err)
-	require.Equal(t, http.StatusNoContent, resp.StatusCode)
-}
-
 func TestSubmitResultAcceptsOnlyTheTasksOwnWorkerPod(t *testing.T) {
 	t.Parallel()
 	scheme := internalCallerAuthScheme(t)

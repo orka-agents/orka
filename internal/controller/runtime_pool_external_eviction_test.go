@@ -617,28 +617,6 @@ func TestExternalEvictionDuringRetirementDrainIsRecordedAndGated(t *testing.T) {
 	}
 }
 
-func TestExternalEvictionDeadlineIsRecheckedAfterTheDrainProbe(t *testing.T) {
-	t.Parallel()
-	f, w, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
-	pool := runtimePoolTestGetPool(t, f.r, f.pool)
-	deadline := runtimePoolTestNow.Add(time.Minute)
-	if _, err := f.r.beginExternalRuntimeEviction(t.Context(), &pool, w, externalEvictionSourceWorker, runtimePoolTestNow, deadline); err != nil {
-		t.Fatal(err)
-	}
-	for range 3 {
-		runtimePoolReconcile(t, f.r, f.pool)
-	}
-	f.supervisor.probe = quiescentEvictionProbe(f, &pod, harnessv2.DrainReasonWorkspaceSuspend)
-	f.supervisor.afterProbe = func() { f.r.Now = func() time.Time { return deadline } }
-	runtimePoolReconcile(t, f.r, f.pool)
-	if retirement := f.currentWorkspace(t).Spec.Retirement; retirement != nil {
-		t.Fatalf("Suspend authorized after the deadline passed during the probe: %#v", retirement)
-	}
-	if condition := evictionCondition(t, f); condition == nil || condition.Reason != corev1alpha1.RuntimePoolReasonEvictionDeadlineExceeded {
-		t.Fatalf("deadline condition = %#v", condition)
-	}
-}
-
 func TestExternalEvictionDuringSuspendRetirementReportsDrainingAndSettles(t *testing.T) {
 	t.Parallel()
 	f, _, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))

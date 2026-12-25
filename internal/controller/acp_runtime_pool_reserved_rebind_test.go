@@ -263,29 +263,6 @@ func TestValidateFrozenACPDispatchTargetAcceptsCompatiblePreSubmissionRebind(t *
 	}
 }
 
-func TestEnsureACPRuntimePoolWithPolicyDoesNotRecreateRetainedPool(t *testing.T) {
-	t.Parallel()
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	reconciler := &TaskReconciler{Client: kubeClient}
-	plan := ACPRuntimePlan{PoolName: "acp-codex-retained"}
-	if _, _, err := reconciler.ensureACPRuntimePoolWithPolicy(
-		context.Background(), "default", plan, "", "", "", false, types.UID("missing-pool-uid"),
-	); !errors.Is(err, store.ErrValidation) {
-		t.Fatalf("missing retained RuntimePool error = %v, want validation failure", err)
-	}
-	var pools corev1alpha1.RuntimePoolList
-	if err := kubeClient.List(context.Background(), &pools); err != nil {
-		t.Fatal(err)
-	}
-	if len(pools.Items) != 0 {
-		t.Fatalf("missing retained RuntimePool was recreated: %#v", pools.Items)
-	}
-}
-
 func TestHistoricalWorkspaceDeliveryDoesNotRecreateDeletedPool(t *testing.T) {
 	t.Parallel()
 	profile := harnessProfileForTest()

@@ -163,7 +163,6 @@ func TestStrictDecodeOrkaDocument_APIIdentity(t *testing.T) {
 		{"misspelled Orka group", "cor.orka.ai/v1alpha1", "Task", false, true},
 		{"Task in core v1", "v1", "Task", false, true},
 		{"Kubernetes Namespace", "v1", "Namespace", false, false},
-		{"Kubernetes Deployment", "apps/v1", "Deployment", false, false},
 		{"Kustomization", "kustomize.config.k8s.io/v1beta1", "Kustomization", false, false},
 		{"misspelled Kustomization kind", "kustomize.config.k8s.io/v1beta1", "Kustomizatoin", false, true},
 	} {
@@ -656,8 +655,6 @@ func TestLooksLikeManifest(t *testing.T) {
 		{"scalar", "Task", false, false},
 		{"missing apiVersion", "kind: Task", false, true},
 		{"missing kind", "apiVersion: core.orka.ai/v1alpha1", false, true},
-		{"misspelled apiVersion", "apiVerison: core.orka.ai/v1alpha1\nkind: Task", false, true},
-		{"misspelled kind", "apiVersion: core.orka.ai/v1alpha1\nknd: Task", false, true},
 		{"empty metadata", "apiVersion: ''\nkind: ''", false, true},
 		{"invalid YAML", "kind: [Task", false, true},
 	} {

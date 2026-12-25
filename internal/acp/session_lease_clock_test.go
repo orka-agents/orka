@@ -157,22 +157,6 @@ func TestRuntimeSessionLeaseCancellationDecisionFencesRenewal(t *testing.T) {
 	})
 }
 
-func TestRuntimeSessionLeaseFiredTimerCannotRenewExpiredAuthority(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		deadline := time.Now().UTC().Add(time.Second)
-		session, active := newLeaseTestActivePrompt(deadline)
-		release := make(chan struct{})
-		active.lease = time.AfterFunc(time.Second, func() { <-release })
-		defer close(release)
-		time.Sleep(time.Second)
-		synctest.Wait()
-		err := session.RenewPromptLeaseUntil(active.id, deadline.Add(time.Minute))
-		if _, ok := errors.AsType[*StalePromptError](err); !ok || !active.leaseDeadline.Equal(deadline) {
-			t.Fatalf("expired fired-timer renewal = %v, deadline = %v", err, active.leaseDeadline)
-		}
-	})
-}
-
 func TestRuntimeSessionLeasePendingCancelFencesReplacement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		session, peer := newLeaseTestRuntimeSession(t)

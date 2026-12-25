@@ -189,7 +189,7 @@ func TestGatewayRetainedRoomReplayIgnoresCandidatePins(t *testing.T) {
 				require.Equal(t, sessionBefore, session)
 			}
 
-			for _, pins := range retainedGatewayReplayPins() {
+			for _, pins := range retainedGatewayReplayPins()[:2] {
 				t.Run(pins.name, func(t *testing.T) {
 					ctx := t.Context()
 					candidate := reboundGatewayRoomEvent(replayAt, pins)

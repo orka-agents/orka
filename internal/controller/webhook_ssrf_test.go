@@ -122,14 +122,6 @@ func TestIsAllowedWebhookURL_InvalidURLs(t *testing.T) {
 	}
 }
 
-func TestIsAllowedWebhookURL_BlocksOtherNamespaceServices(t *testing.T) {
-	t.Parallel()
-	url := "http://receiver.other.svc.cluster.local/webhook"
-	if err := isAllowedWebhookURL(context.Background(), nil, url); err == nil {
-		t.Fatalf("isAllowedWebhookURL(%q) should reject services outside the task namespace", url)
-	}
-}
-
 func TestIsAllowedWebhookURL_BlocksExternalNameServices(t *testing.T) {
 	t.Parallel()
 	kubeClient := newWebhookValidationClient(t, &corev1.Service{

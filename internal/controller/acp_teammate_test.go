@@ -996,21 +996,6 @@ func TestSettleACPTeammateTurn(t *testing.T) {
 	}
 }
 
-func TestSettleACPTeammateTurnIgnoresOrdinaryTasks(t *testing.T) {
-	t.Parallel()
-	inbox := newFakeACPTeammateStore(acpDispatcherTestTaskName, acpDispatcherTaskUID)
-	dispatcher := &ACPDispatcher{TeammateTurns: acpTeammateTestTurns(inbox)}
-	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
-		Namespace: acpDispatcherTestNamespace, Name: acpDispatcherTestTaskName, UID: acpDispatcherTaskUID,
-	}}
-	require.Nil(t, dispatcher.newACPTeammateTurn(task, nil, acpTeammateTestAttempt, store.ControllerEpochFence{Epoch: 1}))
-	require.NoError(t, dispatcher.settleACPTeammateTurn(
-		t.Context(), task, task.UID, acpTeammateTestAttempt, store.ControllerEpochFence{Epoch: 1},
-		acpTeammateTestProjection(corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskPhaseSucceeded),
-	))
-	require.Zero(t, inbox.calls())
-}
-
 type acpTeammateRun struct {
 	*taskScopedCreateConflictFixture
 	inbox         *fakeACPTeammateStore

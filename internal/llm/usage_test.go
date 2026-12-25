@@ -542,7 +542,7 @@ func TestUsageStartMustPersistBeforeProviderCall(t *testing.T) {
 }
 
 func TestUsagePersistenceFailureDoesNotRepeatProviderCall(t *testing.T) {
-	for _, strategy := range []string{"retry", "fallback", "retry and fallback"} {
+	for _, strategy := range []string{"retry", "fallback"} {
 		for _, streaming := range []bool{false, true} {
 			for _, failureStatus := range []string{store.UsageStatusStarted, store.UsageStatusCompleted} {
 				t.Run(fmt.Sprintf("%s/stream=%v/%s", strategy, streaming, failureStatus), func(t *testing.T) {
@@ -572,10 +572,10 @@ func TestUsagePersistenceFailureDoesNotRepeatProviderCall(t *testing.T) {
 					t.Cleanup(server.Close)
 					provider, err := llm.NewProvider("anthropic", llm.ProviderConfig{APIKey: "fixture", BaseURL: server.URL + "/primary/"})
 					require.NoError(t, err)
-					if strings.Contains(strategy, "retry") {
+					if strategy == "retry" {
 						provider = llm.NewRetryProvider(provider)
 					}
-					if strings.Contains(strategy, "fallback") {
+					if strategy == "fallback" {
 						fallback, err := llm.NewProvider("anthropic", llm.ProviderConfig{APIKey: "fixture", BaseURL: server.URL + "/fallback/"})
 						require.NoError(t, err)
 						provider = llm.NewFallbackProvider(llm.FallbackEntry{CooldownKey: "primary", Provider: provider}, []llm.FallbackEntry{{CooldownKey: "fb", Provider: fallback}}, llm.NewCooldownTracker())

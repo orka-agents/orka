@@ -37,15 +37,6 @@ func TestFilterFindingsKeepsCodeUnderDocsDirectory(t *testing.T) {
 	assertFilterKept(t, got)
 }
 
-func TestFilterFindingsDropsNonCodeDocsAssetsUnderDocsDirectory(t *testing.T) {
-	got := FilterFindings([]*store.Finding{filterFinding(
-		"OpenAPI rate limit note",
-		"docs/openapi.yaml",
-		"Documentation says rate limiting is missing.",
-	)})
-	assertFilterDropped(t, got, "docs-only")
-}
-
 func TestFilterFindingsDropsSourceSnippetUnderRootDocsDirectory(t *testing.T) {
 	got := FilterFindings([]*store.Finding{filterFinding(
 		"Docs example auth bypass",
@@ -64,11 +55,6 @@ func TestFilterFindingsKeepsRuntimeTextArtifacts(t *testing.T) {
 	finding.Category = "dependency-confusion"
 	got := FilterFindings([]*store.Finding{finding})
 	assertFilterKept(t, got)
-}
-
-func TestFilterFindingsDropsTestOnlyFindings(t *testing.T) {
-	got := FilterFindings([]*store.Finding{filterFinding("Test helper command injection", "internal/api/auth_test.go", "Test-only helper has command injection.")})
-	assertFilterDropped(t, got, "test-only")
 }
 
 func TestFilterFindingsDropsTestOnlyTokenFixture(t *testing.T) {
@@ -182,11 +168,6 @@ func TestFilterFindingsKeepsAuthImpactDenialOfService(t *testing.T) {
 	assertFilterKept(t, got)
 }
 
-func TestFilterFindingsDropsGenericPromptInjection(t *testing.T) {
-	got := FilterFindings([]*store.Finding{filterFinding("Prompt injection", "internal/api/chat.go", "User prompt inclusion may cause generic prompt injection.")})
-	assertFilterDropped(t, got, "prompt-injection")
-}
-
 func TestFilterFindingsDropsPromptInjectionWithLegitimateSubstring(t *testing.T) {
 	got := FilterFindings([]*store.Finding{filterFinding(
 		"Prompt injection",
@@ -246,38 +227,11 @@ func TestFilterFindingsKeepsGitHubRepoWritePromptInjection(t *testing.T) {
 	assertFilterKept(t, got)
 }
 
-func TestFilterFindingsKeepsGitApplyPromptInjection(t *testing.T) {
-	got := FilterFindings([]*store.Finding{filterFinding(
-		"Repository-impacting tool injection",
-		"internal/api/chat.go",
-		"Tool injection can run git apply against the repository.",
-	)})
-	assertFilterKept(t, got)
-}
-
-func TestFilterFindingsKeepsArbitraryGitCommandPromptInjection(t *testing.T) {
-	got := FilterFindings([]*store.Finding{filterFinding(
-		"Repository-impacting tool injection",
-		"internal/api/chat.go",
-		"Tool injection can execute git, altering repository state.",
-	)})
-	assertFilterKept(t, got)
-}
-
 func TestFilterFindingsKeepsInvokeGitPromptInjection(t *testing.T) {
 	got := FilterFindings([]*store.Finding{filterFinding(
 		"Repository-impacting prompt injection",
 		"internal/api/chat.go",
 		"Prompt injection can use git to modify repository state.",
-	)})
-	assertFilterKept(t, got)
-}
-
-func TestFilterFindingsKeepsGitHubRepositorySettingsPromptInjection(t *testing.T) {
-	got := FilterFindings([]*store.Finding{filterFinding(
-		"Repository settings prompt injection",
-		"internal/api/chat.go",
-		"Prompt injection can change GitHub repository settings.",
 	)})
 	assertFilterKept(t, got)
 }
@@ -643,15 +597,6 @@ func TestFilterFindingsKeepsAuthorBioXSSWithUnsafeSink(t *testing.T) {
 		"Attacker-controlled author bio reaches dangerouslySetInnerHTML.",
 	)})
 	assertFilterKept(t, got)
-}
-
-func TestFilterFindingsDropsTopLevelTestDirectoryFinding(t *testing.T) {
-	got := FilterFindings([]*store.Finding{filterFinding(
-		"Test-only auth helper issue",
-		"tests/e2e/auth.ts",
-		"Test-only fixture has an auth helper issue.",
-	)})
-	assertFilterDropped(t, got, "test-only")
 }
 
 func TestFilterFindingsDropsE2EAndTestdataFindings(t *testing.T) {

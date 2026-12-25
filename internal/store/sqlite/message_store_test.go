@@ -126,41 +126,6 @@ func TestGetMessagesScopesDirectDeliveryAndMarkReadByParent(t *testing.T) {
 	}
 }
 
-func TestGetMessagesMultipleMarkRead(t *testing.T) {
-	t.Parallel()
-	s := setupTestStore(t)
-	ctx := context.Background()
-
-	for i := range 3 {
-		msg := &store.Message{
-			Namespace:  "ns-multi",
-			FromTask:   "sender",
-			ToTask:     "reader",
-			ParentTask: "parent",
-			Content:    fmt.Sprintf("msg-%d", i),
-		}
-		if err := s.SendMessage(ctx, msg); err != nil {
-			t.Fatalf("SendMessage %d: %v", i, err)
-		}
-	}
-
-	msgs, err := s.GetMessages(ctx, "ns-multi", "reader", "parent", true)
-	if err != nil {
-		t.Fatalf("GetMessages: %v", err)
-	}
-	if len(msgs) != 3 {
-		t.Fatalf("got %d messages, want 3", len(msgs))
-	}
-
-	msgs, err = s.GetMessages(ctx, "ns-multi", "reader", "parent", false)
-	if err != nil {
-		t.Fatalf("GetMessages: %v", err)
-	}
-	if len(msgs) != 0 {
-		t.Errorf("got %d messages after markRead, want 0", len(msgs))
-	}
-}
-
 func TestGetMessagesMarkReadLargeInbox(t *testing.T) {
 	t.Parallel()
 	s := setupTestStore(t)

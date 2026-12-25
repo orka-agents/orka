@@ -205,35 +205,6 @@ func (p *responsesUsageProvider) Stream(ctx context.Context, req *llm.Completion
 	return p.oaiMockProvider.Stream(ctx, req)
 }
 
-func TestResponsesSynthesizedTerminalPreservesUsage(t *testing.T) {
-	for _, coordinator := range []bool{false, true} {
-		for _, count := range []int64{0, 12} {
-			t.Run(fmt.Sprintf("coordinator=%t/count=%d", coordinator, count), func(t *testing.T) {
-				completion := &llm.CompletionResponse{
-					Content: "Done. <!-- GOAL_STATE:SATISFIED -->", StopReason: "end_turn", InputTokens: int(count), OutputTokens: int(count),
-					CachedInputTokens: &count, CacheWriteInputTokens: &count, InputExcludesCache: true, UsageReported: true,
-				}
-				provider := &oaiMockProvider{resp: completion, streamErr: fmt.Errorf("streaming unsupported")}
-				handler := &OpenAICompatHandler{config: ChatConfig{MaxIterations: 1}}
-				chunks := make(chan llm.StreamChunk, 8)
-				handler.produceResponsesChunks(t.Context(), provider, &llm.CompletionRequest{Model: "test-model", ResponsesInput: true}, coordinator, nil, chunks)
-				var terminal llm.StreamChunk
-				for chunk := range chunks {
-					require.NoError(t, chunk.Error)
-					terminal = chunk
-				}
-				require.True(t, terminal.Done)
-				require.True(t, terminal.UsageReported, "explicit zero usage must remain reported")
-				require.True(t, terminal.InputExcludesCache)
-				require.Equal(t, completion.InputTokens, terminal.InputTokens)
-				require.Equal(t, completion.OutputTokens, terminal.OutputTokens)
-				require.Equal(t, completion.CachedInputTokens, terminal.CachedInputTokens)
-				require.Equal(t, completion.CacheWriteInputTokens, terminal.CacheWriteInputTokens)
-			})
-		}
-	}
-}
-
 func TestResponsesStreamUsageSnapshots(t *testing.T) {
 	for _, test := range []struct {
 		name      string

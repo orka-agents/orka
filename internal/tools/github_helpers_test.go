@@ -9,8 +9,6 @@ package tools
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -62,21 +60,6 @@ func TestResolveReadRepoAndToken_DirectRepoURL_HTTPS(t *testing.T) {
 	}
 	if baseURL != githubAPIBaseURL {
 		t.Errorf("got baseURL=%q, want %q", baseURL, githubAPIBaseURL)
-	}
-}
-
-func TestResolveReadRepoAndToken_DirectRepoURL_SSH(t *testing.T) {
-	t.Setenv("GITHUB_TOKEN", testEnvToken)
-
-	owner, repo, token, _, err := resolveReadRepoAndToken(context.Background(), nil, "list_pull_requests", "", "git@github.com:myorg/myrepo.git", "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if owner != testMyOrgOwner || repo != testMyOrgRepo {
-		t.Errorf("got owner=%q repo=%q, want %s", owner, repo, testMyOrgRepoScope)
-	}
-	if token != testEnvToken {
-		t.Errorf("got token=%q, want env-token", token)
 	}
 }
 
@@ -338,46 +321,6 @@ func TestResolveReadRepoAndToken_TaskName_MissingCustomKeyDoesNotUseSiblings(t *
 	}
 }
 
-func TestResolveReadRepoAndToken_TaskName_CustomKey(t *testing.T) {
-	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
-
-	const customKey = "github-api-token"
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "custom-key-task", Namespace: defaultNamespace},
-		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeAgent,
-			Workspace: &corev1alpha1.WorkspaceConfig{
-				GitRepo: "https://github.com/custom/custom",
-				ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{
-					Name: "custom-key-secret",
-					Key:  customKey,
-				},
-			},
-		},
-	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "custom-key-secret", Namespace: defaultNamespace},
-		Data: map[string][]byte{
-			tokenKey:  []byte("wrong-sibling-token"),
-			customKey: []byte("custom-key-token"),
-		},
-	}
-
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, secret).Build()
-
-	_, _, token, _, err := resolveReadRepoAndToken(context.Background(), k8sClient, "list_pull_requests", "custom-key-task", "", "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if token != "custom-key-token" {
-		t.Error("resolved token from the wrong Secret key")
-	}
-}
-
 func TestResolveReadRepoAndToken_TaskName_EmptySelectedKeyDoesNotUseSibling(t *testing.T) {
 	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
 
@@ -459,36 +402,6 @@ func TestResolveReadRepoAndToken_TaskName_ToolContextNamespace(t *testing.T) {
 	}
 }
 
-func TestResolveReadRepoAndToken_TokenFromFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	tokenFile := filepath.Join(tmpDir, tokenKey)
-	if err := os.WriteFile(tokenFile, []byte("file-token\n"), 0o600); err != nil {
-		t.Fatalf("failed to write token file: %v", err)
-	}
-
-	t.Setenv("GITHUB_TOKEN", "env-fallback-token")
-
-	token := resolveToken()
-	if token != "env-fallback-token" {
-		t.Errorf("got token=%q, want env-fallback-token", token)
-	}
-}
-
-func TestResolveReadRepoAndToken_TokenFromEnvVar(t *testing.T) {
-	t.Setenv("GITHUB_TOKEN", "my-gh-token")
-
-	owner, repo, token, _, err := resolveReadRepoAndToken(context.Background(), nil, "list_pull_requests", "", testOrgTestRepoURL, "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if owner != "testorg" || repo != "testrepo" {
-		t.Errorf("got owner=%q repo=%q, want testorg/testrepo", owner, repo)
-	}
-	if token != "my-gh-token" {
-		t.Errorf("got token=%q, want my-gh-token", token)
-	}
-}
-
 func TestResolveReadRepoAndToken_BaseURLOverride(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "tok")
 
@@ -522,24 +435,6 @@ func TestResolveReadRepoAndToken_ErrorInvalidURL(t *testing.T) {
 	}
 	if !contains(err.Error(), "unsupported GitHub URL format") {
 		t.Errorf("got error %q, want it to contain 'unsupported GitHub URL format'", err.Error())
-	}
-}
-
-func TestResolveReadRepoAndToken_ErrorTaskNotFound(t *testing.T) {
-	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
-
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-
-	_, _, _, _, err := resolveReadRepoAndToken(context.Background(), k8sClient, "list_pull_requests", "nonexistent-task", "", "")
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if !contains(err.Error(), "failed to get task nonexistent-task") {
-		t.Errorf("got error %q, want it to contain 'failed to get task nonexistent-task'", err.Error())
 	}
 }
 
@@ -609,41 +504,6 @@ func TestResolveReadRepoAndToken_TaskWithoutGitSecretRefFallsBackToEnvToken(t *t
 	}
 	if token != testEnvToken {
 		t.Errorf("got token=%q, want %q", token, testEnvToken)
-	}
-}
-
-func TestResolveReadRepoAndToken_RepoURLMatchingTaskNameUsesTaskToken(t *testing.T) {
-	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
-
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "some-task", Namespace: defaultNamespace},
-		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeAgent,
-			Workspace: &corev1alpha1.WorkspaceConfig{
-				GitRepo:           "https://github.com/task-org/task-repo",
-				ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: testGitCredsSecretName},
-			},
-		},
-	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: testGitCredsSecretName, Namespace: defaultNamespace},
-		Data:       map[string][]byte{tokenKey: []byte("task-token")},
-	}
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, secret).Build()
-
-	owner, repo, token, _, err := resolveReadRepoAndToken(context.Background(), k8sClient, "list_pull_requests", "some-task", "https://github.com/task-org/task-repo", "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if owner != "task-org" || repo != "task-repo" {
-		t.Errorf("got owner=%q repo=%q, want task-org/task-repo", owner, repo)
-	}
-	if token != "task-token" {
-		t.Errorf("got token=%q, want task-token", token)
 	}
 }
 

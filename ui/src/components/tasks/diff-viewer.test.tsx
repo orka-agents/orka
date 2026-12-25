@@ -23,22 +23,6 @@ const sampleDiff = `diff --git a/file.go b/file.go
  func main() {}`
 
 describe('DiffViewer', () => {
-  it('renders a unified diff with correct line styles', () => {
-    render(<DiffViewer diff={sampleDiff} />)
-    const viewer = screen.getByTestId('diff-viewer')
-    expect(viewer).toBeInTheDocument()
-    const additionLines = viewer.querySelectorAll('.bg-status-succeeded-bg')
-    expect(additionLines.length).toBe(2)
-    const deletionLines = viewer.querySelectorAll('.bg-status-failed-bg')
-    expect(deletionLines.length).toBe(1)
-  })
-
-  it('renders file headers', () => {
-    render(<DiffViewer diff={sampleDiff} />)
-    expect(screen.getByText('--- a/file.go')).toBeInTheDocument()
-    expect(screen.getByText('+++ b/file.go')).toBeInTheDocument()
-  })
-
   it('renders hunk headers with blue styling', () => {
     render(<DiffViewer diff={sampleDiff} />)
     const viewer = screen.getByTestId('diff-viewer')

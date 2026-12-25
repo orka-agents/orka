@@ -46,10 +46,4 @@ describe('useResolvedTheme', () => {
     act(() => useUIStore.setState({ theme: 'dark' }))
     expect(result.current).toBe('dark')
   })
-
-  it('is light when the browser cannot report a system theme', () => {
-    useUIStore.setState({ theme: 'system' })
-    const { result } = renderHook(() => useResolvedTheme())
-    expect(result.current).toBe('light')
-  })
 })

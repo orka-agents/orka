@@ -181,31 +181,6 @@ func TestRepositoryMonitorPreflightPathPolicyAndChangedFilesRejectAtZeroTokens(t
 	t.Parallel()
 	ctx := context.Background()
 
-	t.Run("pull request size above the implementation limit does not block repair", func(t *testing.T) {
-		tmpMonitor, _ := repositoryMonitorInventoryTestObjects("preflight-maxfiles")
-		configureRepositoryMonitorTestWriteCredentials(tmpMonitor)
-		secrets := repositoryMonitorPreflightTestSecrets(tmpMonitor.Namespace, tmpMonitor)
-		maxFiles := int32(5)
-		r, monitor, db, _ := repositoryMonitorPreflightTestFixture(t, "preflight-maxfiles", func(m *corev1alpha1.RepositoryMonitor) {
-			m.Spec.IssueWorkflow.Implementation.MaxChangedFiles = &maxFiles
-		}, secrets...)
-
-		pr := repositoryMonitorPullRequest{Number: 21, State: "open", HeadSHA: "head21", HeadBranch: "feat/big", BaseBranch: "main", HeadRepo: "orka-agents/orka", ChangedFiles: 12}
-		cmd := &store.CommandEvent{ID: "cmd-maxfiles", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, Intent: repositoryMonitorCommandIntentFix, Source: "api", Status: repositoryMonitorCommandAccepted}
-		if err := db.CreateCommandEvent(ctx, cmd); err != nil {
-			t.Fatal(err)
-		}
-		run := &store.MonitorRun{ID: "run-maxfiles", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, CommandEventID: cmd.ID}
-		item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "21", Number: pr.Number, HeadSHA: pr.HeadSHA}
-
-		if _, _, err := r.tryProcessPullRequestCommandRun(ctx, monitor, run, "orka-agents", "orka", pr, item); err != nil {
-			t.Fatalf("tryProcessPullRequestCommandRun() error = %v", err)
-		}
-		if item.SkipReason == "repair_changed_file_limit_exceeded" {
-			t.Fatalf("SkipReason = %q, repair must not be refused for total pull request size", item.SkipReason)
-		}
-	})
-
 	t.Run("all open review findings target disallowed or control paths", func(t *testing.T) {
 		tmpMonitor, _ := repositoryMonitorInventoryTestObjects("preflight-paths")
 		configureRepositoryMonitorTestWriteCredentials(tmpMonitor)

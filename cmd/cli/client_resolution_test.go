@@ -1278,43 +1278,42 @@ func pipeStdin(t *testing.T, content string) {
 }
 
 func TestCredentialFileAndOtherStdinReaders(t *testing.T) {
+	const stdin = "-"
 	for _, flag := range []string{"--token-file", "--txn-token-file"} {
-		for _, stdin := range []string{"-", "/dev/stdin"} {
-			t.Run(flag+" "+stdin+" with --file", func(t *testing.T) {
-				t.Setenv("HOME", t.TempDir())
-				pipeStdin(t, "kind: Agent\n")
-				root := newRootCmd()
-				root.SetOut(new(bytes.Buffer))
-				root.SetErr(new(bytes.Buffer))
-				root.Flags().StringP("file", "f", "", "manifest")
-				root.SetArgs([]string{"--server", "http://orka.invalid", flag, stdin, "--file", "-"})
-				root.RunE = func(cmd *cobra.Command, _ []string) error {
-					_, err := resolveClient(cmd, "")
-					return err
-				}
-				require.ErrorContains(t, root.Execute(), flag+" and --file cannot both read stdin")
-			})
-			for name, tc := range map[string]struct {
-				args []string
-				want string
-			}{
-				"a piped prompt":      {args: []string{"run"}, want: "orka run uses for the prompt"},
-				"an empty prompt":     {args: []string{"run", ""}, want: "orka run uses for the prompt"},
-				"orka task exec -i":   {args: []string{"task", "exec", "my-task", "-i", "--", "cat"}, want: "orka task exec -i or -t passes to the command"},
-				"orka task exec -t":   {args: []string{"task", "exec", "my-task", "-t", "--", "cat"}, want: "orka task exec -i or -t passes to the command"},
-				"orka task cp from -": {args: []string{"task", "cp", "-", "my-task:notes.txt"}, want: "orka task cp uses for the file to copy in"},
-				"orka task cp from /dev/stdin": {
-					args: []string{"task", "cp", "/dev/stdin", "my-task:notes.txt"},
-					want: "orka task cp uses for the file to copy in",
-				},
-			} {
-				t.Run(flag+" "+stdin+" with "+name, func(t *testing.T) {
-					t.Setenv("HOME", t.TempDir())
-					pipeStdin(t, "fix bugs\n")
-					err := executeCLI(t, append([]string{"--server", "http://orka.invalid", flag, stdin}, tc.args...)...)
-					require.ErrorContains(t, err, fmt.Sprintf("%s %s reads stdin, which %s", flag, stdin, tc.want))
-				})
+		t.Run(flag+" "+stdin+" with --file", func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			pipeStdin(t, "kind: Agent\n")
+			root := newRootCmd()
+			root.SetOut(new(bytes.Buffer))
+			root.SetErr(new(bytes.Buffer))
+			root.Flags().StringP("file", "f", "", "manifest")
+			root.SetArgs([]string{"--server", "http://orka.invalid", flag, stdin, "--file", "-"})
+			root.RunE = func(cmd *cobra.Command, _ []string) error {
+				_, err := resolveClient(cmd, "")
+				return err
 			}
+			require.ErrorContains(t, root.Execute(), flag+" and --file cannot both read stdin")
+		})
+		for name, tc := range map[string]struct {
+			args []string
+			want string
+		}{
+			"a piped prompt":      {args: []string{"run"}, want: "orka run uses for the prompt"},
+			"an empty prompt":     {args: []string{"run", ""}, want: "orka run uses for the prompt"},
+			"orka task exec -i":   {args: []string{"task", "exec", "my-task", "-i", "--", "cat"}, want: "orka task exec -i or -t passes to the command"},
+			"orka task exec -t":   {args: []string{"task", "exec", "my-task", "-t", "--", "cat"}, want: "orka task exec -i or -t passes to the command"},
+			"orka task cp from -": {args: []string{"task", "cp", "-", "my-task:notes.txt"}, want: "orka task cp uses for the file to copy in"},
+			"orka task cp from /dev/stdin": {
+				args: []string{"task", "cp", "/dev/stdin", "my-task:notes.txt"},
+				want: "orka task cp uses for the file to copy in",
+			},
+		} {
+			t.Run(flag+" "+stdin+" with "+name, func(t *testing.T) {
+				t.Setenv("HOME", t.TempDir())
+				pipeStdin(t, "fix bugs\n")
+				err := executeCLI(t, append([]string{"--server", "http://orka.invalid", flag, stdin}, tc.args...)...)
+				require.ErrorContains(t, err, fmt.Sprintf("%s %s reads stdin, which %s", flag, stdin, tc.want))
+			})
 		}
 	}
 }

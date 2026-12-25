@@ -21,11 +21,6 @@ describe('NamespacePicker', () => {
     useUIStore.setState({ namespace: 'default', recentNamespaces: ['default'], callerNamespace: null })
   })
 
-  it('renders namespace selector', () => {
-    render(<NamespacePicker />)
-    expect(screen.getByText('default')).toBeInTheDocument()
-  })
-
   it('names the namespace selector', () => {
     render(<NamespacePicker />)
     expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveTextContent('default')

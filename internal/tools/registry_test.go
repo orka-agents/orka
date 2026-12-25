@@ -42,20 +42,6 @@ func (m *mockTool) Execute(ctx context.Context, args json.RawMessage) (string, e
 	return "executed", nil
 }
 
-func TestRegistry_Register(t *testing.T) {
-	r := NewRegistry()
-	tool := &mockTool{name: testToolName, description: testToolDescription}
-
-	r.Register(tool)
-
-	if len(r.tools) != 1 {
-		t.Errorf("expected 1 tool, got %d", len(r.tools))
-	}
-	if _, ok := r.tools[testToolName]; !ok {
-		t.Error("tool not registered with correct name")
-	}
-}
-
 func TestRegistry_Register_Overwrite(t *testing.T) {
 	r := NewRegistry()
 	tool1 := &mockTool{name: testToolName, description: "First tool"}

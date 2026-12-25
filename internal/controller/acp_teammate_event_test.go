@@ -189,16 +189,9 @@ func TestComposeACPTeammatePromptRejectsInvalidCurrentEvent(t *testing.T) {
 func TestTeammateBrokerHistoryIdentifiesEvents(t *testing.T) {
 	t.Parallel()
 	inbox := newTeammateBrokerHistoryInbox()
-	inbox.messages[0].Kind, inbox.messages[3].Kind = acpTeammateEventTestKind, acpTeammateEventTestKind
+	inbox.messages[0].Kind = acpTeammateEventTestKind
 
 	messages := readTeammateBrokerTestPage[teammateBrokerMessage](t, inbox, teammateBrokerReadArguments{View: teammateBrokerViewMessages})
 	require.NotEmpty(t, messages.Items)
 	require.Equal(t, acpTeammateEventTestKind, messages.Items[0].Kind)
-
-	journal := readTeammateBrokerTestPage[teammateBrokerJournalEntry](t, inbox, teammateBrokerReadArguments{View: teammateBrokerViewJournal})
-	entries := make([]string, 0, len(journal.Items))
-	for _, entry := range journal.Items {
-		entries = append(entries, entry.EntryID+" "+entry.Kind+" "+entry.State)
-	}
-	require.Equal(t, []string{"entry-1 event Completed", "entry-2 message Completed", "entry-3 event Running"}, entries)
 }

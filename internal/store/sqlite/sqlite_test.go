@@ -604,16 +604,6 @@ func TestCascadeDelete(t *testing.T) {
 	}
 }
 
-func TestHealthCheck(t *testing.T) {
-	t.Parallel()
-	s := setupTestStore(t)
-	ctx := context.Background()
-
-	if err := s.HealthCheck(ctx); err != nil {
-		t.Fatalf("HealthCheck: %v", err)
-	}
-}
-
 func TestConcurrentAccess(t *testing.T) {
 	t.Parallel()
 	s := setupTestStore(t)

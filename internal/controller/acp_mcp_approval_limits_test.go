@@ -83,61 +83,64 @@ func TestMCPApprovalExpiresDuringSecretReload(t *testing.T) {
 
 func TestBuildAgentRuntimeMCPConfigurationBoundsApprovalReadTimeout(t *testing.T) {
 	t.Parallel()
-	for _, provider := range []string{"agentkit", "foundry"} {
-		for _, test := range []struct {
-			name     string
-			timeout  *metav1.Duration
-			required []string
-			reject   bool
-		}{
-			{name: "default", required: []string{"long_read"}},
-			{name: "below bound", timeout: &metav1.Duration{Duration: harnessv2.MCPApprovalExecutionTimeout - time.Second}, required: []string{"long_read"}},
-			{name: "at bound", timeout: &metav1.Duration{Duration: harnessv2.MCPApprovalExecutionTimeout}, required: []string{"long_read"}, reject: true},
-			{name: "over bound", timeout: &metav1.Duration{Duration: harnessv2.MCPApprovalExecutionTimeout + time.Second}, required: []string{"long_read"}, reject: true},
-			{name: "ungated long read", timeout: &metav1.Duration{Duration: 10 * time.Minute}, required: []string{}},
-			{name: "another tool requires approval", timeout: &metav1.Duration{Duration: 10 * time.Minute}, required: []string{"bounded_read"}},
-		} {
-			t.Run(provider+"/"+test.name, func(t *testing.T) {
-				longRead := &corev1alpha1.Tool{
-					ObjectMeta: metav1.ObjectMeta{Name: "long_read", Namespace: "default", UID: "long-read-uid", Generation: 1},
-					Spec: corev1alpha1.ToolSpec{Description: "Read inventory", BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead,
-						HTTP: &corev1alpha1.HTTPExecution{URL: "https://tools.example/read", Method: "GET", Timeout: test.timeout}},
-				}
-				boundedRead := longRead.DeepCopy()
-				boundedRead.Name, boundedRead.UID = "bounded_read", "bounded-read-uid"
-				boundedRead.Spec.HTTP.Timeout = &metav1.Duration{Duration: time.Second}
-				scheme := runtime.NewScheme()
-				require.NoError(t, corev1alpha1.AddToScheme(scheme))
-				reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(longRead, boundedRead).Build()
-				policy := &corev1alpha1.AgentRuntimeMCPPolicySpec{
-					AllowedTools: []string{"bounded_read", "long_read"}, DisallowedTools: []string{}, ApprovalRequiredTools: test.required,
-				}
-				external := &corev1alpha1.AgentRuntime{
-					ObjectMeta: metav1.ObjectMeta{Name: "read-runtime", Namespace: "default"},
-					Spec:       corev1alpha1.AgentRuntimeRegistrySpec{Capabilities: &corev1alpha1.AgentRuntimeCapabilitiesSpec{MCPPolicy: policy}},
-				}
-				_, profile := testMCPBrokerRequest(t, harnessv2.MCPToolEffectReadOnly)
-				profile.ProviderKind = provider
-				var err error
-				profile.ToolPolicyDigest, err = harnessv2.CanonicalRuntimeToolPolicyDigest(policy.AllowedTools, policy.DisallowedTools, policy.AllowBash)
-				require.NoError(t, err)
-				profile.ApprovalPolicyDigest, err = harnessv2.CanonicalMCPApprovalPolicyDigest(agentRuntimeMCPApprovalPolicy(policy))
-				require.NoError(t, err)
-				profile.MCPConfigurationDigest, err = harnessv2.CanonicalMCPConfigurationDigest(policy.AllowedTools)
-				require.NoError(t, err)
-				configuration, err := buildAgentRuntimeMCPConfigurationWithRegistry(t.Context(), reader, external, profile, tools.NewRegistry())
-				if test.reject {
-					require.ErrorContains(t, err, "must be less than the approval-required call duration")
-					require.True(t, isPermanentACPAgentConfigurationError(err))
-					return
-				}
-				require.NoError(t, err)
-				descriptor, ok := configuration.ToolPolicy.Descriptor(longRead.Name)
-				require.True(t, ok)
-				require.Equal(t, harnessv2.MCPToolEffectReadOnly, descriptor.Effect)
-				require.NoError(t, configuration.ValidateProfile(profile))
-			})
-		}
+	for _, test := range []struct {
+		name     string
+		provider string
+		timeout  *metav1.Duration
+		required []string
+		reject   bool
+	}{
+		{name: "default", required: []string{"long_read"}},
+		{name: "below bound", timeout: &metav1.Duration{Duration: harnessv2.MCPApprovalExecutionTimeout - time.Second}, required: []string{"long_read"}},
+		{name: "at bound", timeout: &metav1.Duration{Duration: harnessv2.MCPApprovalExecutionTimeout}, required: []string{"long_read"}, reject: true},
+		{name: "over bound", timeout: &metav1.Duration{Duration: harnessv2.MCPApprovalExecutionTimeout + time.Second}, required: []string{"long_read"}, reject: true},
+		{name: "ungated long read", timeout: &metav1.Duration{Duration: 10 * time.Minute}, required: []string{}},
+		{name: "another tool requires approval", timeout: &metav1.Duration{Duration: 10 * time.Minute}, required: []string{"bounded_read"}},
+		{name: "foundry default", provider: "foundry", required: []string{"long_read"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			longRead := &corev1alpha1.Tool{
+				ObjectMeta: metav1.ObjectMeta{Name: "long_read", Namespace: "default", UID: "long-read-uid", Generation: 1},
+				Spec: corev1alpha1.ToolSpec{Description: "Read inventory", BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead,
+					HTTP: &corev1alpha1.HTTPExecution{URL: "https://tools.example/read", Method: "GET", Timeout: test.timeout}},
+			}
+			boundedRead := longRead.DeepCopy()
+			boundedRead.Name, boundedRead.UID = "bounded_read", "bounded-read-uid"
+			boundedRead.Spec.HTTP.Timeout = &metav1.Duration{Duration: time.Second}
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1alpha1.AddToScheme(scheme))
+			reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(longRead, boundedRead).Build()
+			policy := &corev1alpha1.AgentRuntimeMCPPolicySpec{
+				AllowedTools: []string{"bounded_read", "long_read"}, DisallowedTools: []string{}, ApprovalRequiredTools: test.required,
+			}
+			external := &corev1alpha1.AgentRuntime{
+				ObjectMeta: metav1.ObjectMeta{Name: "read-runtime", Namespace: "default"},
+				Spec:       corev1alpha1.AgentRuntimeRegistrySpec{Capabilities: &corev1alpha1.AgentRuntimeCapabilitiesSpec{MCPPolicy: policy}},
+			}
+			_, profile := testMCPBrokerRequest(t, harnessv2.MCPToolEffectReadOnly)
+			profile.ProviderKind = "agentkit"
+			if test.provider != "" {
+				profile.ProviderKind = test.provider
+			}
+			var err error
+			profile.ToolPolicyDigest, err = harnessv2.CanonicalRuntimeToolPolicyDigest(policy.AllowedTools, policy.DisallowedTools, policy.AllowBash)
+			require.NoError(t, err)
+			profile.ApprovalPolicyDigest, err = harnessv2.CanonicalMCPApprovalPolicyDigest(agentRuntimeMCPApprovalPolicy(policy))
+			require.NoError(t, err)
+			profile.MCPConfigurationDigest, err = harnessv2.CanonicalMCPConfigurationDigest(policy.AllowedTools)
+			require.NoError(t, err)
+			configuration, err := buildAgentRuntimeMCPConfigurationWithRegistry(t.Context(), reader, external, profile, tools.NewRegistry())
+			if test.reject {
+				require.ErrorContains(t, err, "must be less than the approval-required call duration")
+				require.True(t, isPermanentACPAgentConfigurationError(err))
+				return
+			}
+			require.NoError(t, err)
+			descriptor, ok := configuration.ToolPolicy.Descriptor(longRead.Name)
+			require.True(t, ok)
+			require.Equal(t, harnessv2.MCPToolEffectReadOnly, descriptor.Effect)
+			require.NoError(t, configuration.ValidateProfile(profile))
+		})
 	}
 }
 

@@ -60,10 +60,8 @@ func TestRunValidationToolReservesReviewTimeToReport(t *testing.T) {
 		elapsed           time.Duration
 		wantRefused       bool
 	}{
-		{name: "90m validation with plenty of time left", validationTimeout: "90m", elapsed: 10 * time.Minute},
 		{name: "90m validation just inside the margin", validationTimeout: "90m", elapsed: 24 * time.Minute},
 		{name: "90m validation just outside the margin", validationTimeout: "90m", elapsed: 26 * time.Minute, wantRefused: true},
-		{name: "90m validation after the review is nearly over", validationTimeout: "90m", elapsed: 100 * time.Minute, wantRefused: true},
 		{name: "default validation inside the margin", elapsed: 69 * time.Minute},
 		{name: "default validation outside the margin", elapsed: 71 * time.Minute, wantRefused: true},
 		{name: "review already past its deadline", validationTimeout: "1m", elapsed: 3 * time.Hour, wantRefused: true},

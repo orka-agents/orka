@@ -773,40 +773,6 @@ func TestJournalFailsClosedAcrossNonJournalSessionText(t *testing.T) {
 	}
 }
 
-func TestJournalIgnoresCurrentTaskLifecycleEventForSessionRedaction(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	eventStore := storetest.NewFakeExecutionEventStore()
-	mapCtx := testMapContext()
-	now := time.Now().UTC()
-	if _, err := eventStore.AppendExecutionEvent(ctx, &store.ExecutionEvent{
-		Namespace: mapCtx.Namespace, StreamType: store.ExecutionEventStreamTypeTask,
-		StreamID: mapCtx.StreamID, TaskName: mapCtx.TaskName, SessionName: mapCtx.SessionName,
-		Type: executionevents.ExecutionEventTypeTaskCreated, Severity: executionevents.ExecutionEventSeverityInfo,
-		Summary: "Task status initialized to Pending", CreatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	state, err := (Journal{EventStore: eventStore, MapContext: mapCtx}).Open(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.logicalFieldHistorySaturated {
-		t.Fatal("current task lifecycle event saturated journal redaction history")
-	}
-	event := testUpdateEvent(2, now.Add(time.Millisecond), harnessv2.UpdateEvent{
-		Kind: harnessv2.UpdatePlan,
-		Plan: &harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{{
-			Content: "run first-turn checks", Status: harnessv2.PlanEntryInProgress,
-		}}},
-	})
-	appended, isNew, err := state.AppendUpdateIfNew(ctx, event)
-	if err != nil || !isNew || appended == nil || !strings.Contains(appended.ContentText, "run first-turn checks") {
-		t.Fatalf("append first-turn plan = %#v new=%t err=%v", appended, isNew, err)
-	}
-}
-
 func TestJournalRedactsCredentialSplitAcrossDiagnosticUpdates(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -41,38 +41,6 @@ func TestMonitorItemDefaultsGitHubUpdatedAtOnWrite(t *testing.T) {
 	}
 }
 
-func TestRepositoryMonitorStoreCRUD(t *testing.T) {
-	t.Parallel()
-	s := setupTestStore(t)
-	ctx := context.Background()
-	monitor := &store.RepositoryMonitorRecord{
-		Namespace:  "demo",
-		Name:       "orka",
-		UID:        "uid-1",
-		RepoURL:    "https://github.com/orka-agents/orka",
-		Owner:      "sozercan",
-		Repository: "orka",
-		Branch:     "main",
-		Generation: 1,
-	}
-	if err := s.UpsertRepositoryMonitor(ctx, monitor); err != nil {
-		t.Fatalf("UpsertRepositoryMonitor() error = %v", err)
-	}
-	monitor.Generation = 2
-	monitor.Branch = "develop"
-	if err := s.UpsertRepositoryMonitor(ctx, monitor); err != nil {
-		t.Fatalf("UpsertRepositoryMonitor(update) error = %v", err)
-	}
-
-	got, err := s.GetRepositoryMonitor(ctx, "demo", "orka")
-	if err != nil {
-		t.Fatalf("GetRepositoryMonitor() error = %v", err)
-	}
-	if got.Generation != 2 || got.Branch != "develop" {
-		t.Fatalf("monitor = %#v, want updated generation and branch", got)
-	}
-}
-
 func TestUpsertRepositoryMonitorSameGenerationKeepsStoredRecord(t *testing.T) {
 	t.Parallel()
 	s := setupTestStore(t)

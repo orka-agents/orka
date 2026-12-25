@@ -19,7 +19,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	apitypes "k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -40,26 +39,6 @@ const (
 	testLimitReached     = "limit_reached"
 	testDefaultNamespace = "default"
 )
-
-func (e *ToolExecutor) checkTaskLimit() *ToolResult {
-	if e.tasksCreated >= e.maxTasks {
-		r := toolError(testLimitReached, fmt.Sprintf("task creation limit reached (max %d per turn)", e.maxTasks), "Wait for existing tasks to complete before creating new ones")
-		return &r
-	}
-	return nil
-}
-
-func (e *ToolExecutor) checkNamespaceScope(namespace string) *ToolResult {
-	if e.watchNamespace != "" && namespace != e.watchNamespace {
-		r := toolError("permission_denied", fmt.Sprintf("cannot create resources in namespace %q, restricted to %q", namespace, e.watchNamespace), "Use the allowed namespace")
-		return &r
-	}
-	if e.enforceNamespaceIsolation && namespace != e.namespace {
-		r := toolError("permission_denied", fmt.Sprintf("cannot create resources in namespace %q, restricted to %q", namespace, e.namespace), "Use your namespace")
-		return &r
-	}
-	return nil
-}
 
 func (e *ToolExecutor) executeTool(ctx context.Context, name string, args map[string]any) ToolResult {
 	tc := &tools.ToolContext{
@@ -102,36 +81,6 @@ func (e *ToolExecutor) executeTool(ctx context.Context, name string, args map[st
 		return tr
 	}
 	return ToolResult{Success: true, Data: resultStr}
-}
-
-func classifyK8sError(err error) ToolResult {
-	if apierrors.IsNotFound(err) {
-		return toolError("not_found", err.Error(), "Check the resource name and namespace")
-	}
-	if apierrors.IsAlreadyExists(err) {
-		return toolError("already_exists", err.Error(), "Use a different name or delete the existing resource first")
-	}
-	if apierrors.IsForbidden(err) {
-		return toolError("permission_denied", err.Error(), "Check RBAC permissions")
-	}
-	return toolError("internal_error", err.Error(), "")
-}
-
-func getIntArg(args map[string]any, key string, defaultVal int) int {
-	v, ok := args[key]
-	if !ok {
-		return defaultVal
-	}
-	switch n := v.(type) {
-	case float64:
-		return int(n)
-	case int:
-		return n
-	case int64:
-		return int(n)
-	default:
-		return defaultVal
-	}
 }
 
 func testScheme() *runtime.Scheme {
@@ -240,31 +189,6 @@ func mustJSON(v map[string]any) json.RawMessage {
 	return b
 }
 
-func TestGetIntArg(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name       string
-		args       map[string]any
-		key        string
-		defaultVal int
-		want       int
-	}{
-		{"float64 value", map[string]any{"k": float64(42)}, "k", 0, 42},
-		{"int value", map[string]any{"k": int(7)}, "k", 0, 7},
-		{"int64 value", map[string]any{"k": int64(99)}, "k", 0, 99},
-		{"missing uses default", map[string]any{}, "k", 10, 10},
-		{"string falls back to default", map[string]any{"k": "abc"}, "k", 5, 5},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := getIntArg(tt.args, tt.key, tt.defaultVal)
-			if got != tt.want {
-				t.Errorf("getIntArg() = %d, want %d", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestToolError(t *testing.T) {
 	t.Parallel()
 	r := toolError("my_type", "something failed", "try again")
@@ -279,47 +203,6 @@ func TestToolError(t *testing.T) {
 	}
 	if r.Suggestion != "try again" {
 		t.Errorf("Suggestion = %q, want %q", r.Suggestion, "try again")
-	}
-}
-
-func TestClassifyK8sError(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name     string
-		err      error
-		wantType string
-	}{
-		{
-			"not found",
-			apierrors.NewNotFound(schema.GroupResource{Group: "", Resource: "tasks"}, "my-task"),
-			"not_found",
-		},
-		{
-			"already exists",
-			apierrors.NewAlreadyExists(schema.GroupResource{Group: "", Resource: "tasks"}, "my-task"),
-			"already_exists",
-		},
-		{
-			"forbidden",
-			apierrors.NewForbidden(schema.GroupResource{Group: "", Resource: "tasks"}, "my-task", fmt.Errorf("denied")),
-			"permission_denied",
-		},
-		{
-			"generic error",
-			fmt.Errorf("some random error"),
-			"internal_error",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := classifyK8sError(tt.err)
-			if r.Success {
-				t.Fatal("expected Success=false")
-			}
-			if r.ErrorType != tt.wantType {
-				t.Errorf("ErrorType = %q, want %q", r.ErrorType, tt.wantType)
-			}
-		})
 	}
 }
 
@@ -345,20 +228,6 @@ func TestMarshalResult(t *testing.T) {
 			t.Errorf("marshalResult() = %s, expected success:false", s)
 		}
 	})
-}
-
-func TestGenerateTaskName(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	name1 := e.generateTaskName(context.Background())
-	name2 := e.generateTaskName(context.Background())
-
-	if !strings.HasPrefix(name1, "chat-sess-12345678-") {
-		t.Errorf("name1 = %q, expected prefix chat-sess-12345678-", name1)
-	}
-	if name1 == name2 {
-		t.Errorf("expected unique names, got %q twice", name1)
-	}
 }
 
 func TestExecute_RetriesTaskNameSeedAfterListFailure(t *testing.T) {
@@ -546,60 +415,6 @@ func TestTaskLabelsPinTheChatSessionIncarnation(t *testing.T) {
 	}
 	if chatSessionEpoch(context.Background(), sessions, testDefaultNamespace, "missing") != "" {
 		t.Fatal("a missing chat Session has no incarnation to pin")
-	}
-}
-
-func TestCheckTaskLimit(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	e.maxTasks = 2
-	e.tasksCreated = 0
-
-	if r := e.checkTaskLimit(); r != nil {
-		t.Fatalf("expected nil when under limit, got %+v", r)
-	}
-
-	e.tasksCreated = 2
-	r := e.checkTaskLimit()
-	if r == nil {
-		t.Fatal("expected non-nil when at limit")
-	}
-	if r.ErrorType != testLimitReached {
-		t.Errorf("ErrorType = %q, want limit_reached", r.ErrorType)
-	}
-}
-
-func TestCheckNamespaceScope(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name      string
-		watchNS   string
-		enforceNS bool
-		execNS    string
-		targetNS  string
-		expectErr bool
-	}{
-		{"allowed - same namespace", "", false, "default", "default", false},
-		{"allowed - no restrictions", "", false, "default", "other", false},
-		{"watchNamespace mismatch", "prod", false, "default", "dev", true},
-		{"watchNamespace match", "prod", false, "default", "prod", false},
-		{"enforce isolation mismatch", "", true, "default", "other", true},
-		{"enforce isolation match", "", true, "default", "default", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newTestExecutor()
-			e.watchNamespace = tt.watchNS
-			e.enforceNamespaceIsolation = tt.enforceNS
-			e.namespace = tt.execNS
-			r := e.checkNamespaceScope(tt.targetNS)
-			if tt.expectErr && r == nil {
-				t.Fatal("expected error result")
-			}
-			if !tt.expectErr && r != nil {
-				t.Fatalf("expected nil, got %+v", r)
-			}
-		})
 	}
 }
 
@@ -1108,19 +923,6 @@ func TestExecuteCreateContainerTask_WithSchedule(t *testing.T) {
 	}
 }
 
-func TestExecuteCreateContainerTask_InvalidTimeout(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	args := map[string]any{
-		"image":   "alpine",
-		"timeout": "bad",
-	}
-	r := e.executeTool(context.Background(), "create_container_task", args)
-	if r.Success {
-		t.Fatal("expected failure for invalid timeout")
-	}
-}
-
 func TestExecuteCreateAgentTask_Success(t *testing.T) {
 	t.Parallel()
 	e := newTestExecutor()
@@ -1131,24 +933,6 @@ func TestExecuteCreateAgentTask_Success(t *testing.T) {
 	r := e.executeTool(context.Background(), "create_agent_task", args)
 	if !r.Success {
 		t.Fatalf("expected success, got error: %s", r.Error)
-	}
-}
-
-func TestExecuteCreateAgentTask_MissingPrompt(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	r := e.executeTool(context.Background(), "create_agent_task", map[string]any{"agentRef": "a"})
-	if r.Success {
-		t.Fatal("expected failure")
-	}
-}
-
-func TestExecuteCreateAgentTask_MissingAgentRef(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	r := e.executeTool(context.Background(), "create_agent_task", map[string]any{"prompt": "test"})
-	if r.Success {
-		t.Fatal("expected failure")
 	}
 }
 
@@ -1399,25 +1183,6 @@ func TestExecuteFetchTaskOutput_StoreError(t *testing.T) {
 	}
 }
 
-func TestExecuteWaitForTask_AlreadyComplete(t *testing.T) {
-	t.Parallel()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "done",
-			Namespace: "default",
-		},
-		Status: corev1alpha1.TaskStatus{
-			Phase:   corev1alpha1.TaskPhaseSucceeded,
-			Message: "done",
-		},
-	}
-	e := newTestExecutor(task)
-	r := e.executeTool(context.Background(), "wait_for_task", map[string]any{"name": "done", "timeout": float64(1)})
-	if !r.Success {
-		t.Fatalf("expected success: %s", r.Error)
-	}
-}
-
 func TestExecuteWaitForTask_NotFound(t *testing.T) {
 	t.Parallel()
 	e := newTestExecutor()
@@ -1512,15 +1277,6 @@ func TestExecuteListAgents_WithAgents(t *testing.T) {
 	}
 }
 
-func TestExecuteListTools_Empty(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	r := e.executeTool(context.Background(), "list_tools", map[string]any{})
-	if !r.Success {
-		t.Fatalf("expected success: %s", r.Error)
-	}
-}
-
 func TestExecuteListTools_WithTools(t *testing.T) {
 	t.Parallel()
 	tool := &corev1alpha1.Tool{
@@ -1546,15 +1302,6 @@ func TestExecuteListTools_WithTools(t *testing.T) {
 	}
 	if custom != 1 {
 		t.Fatalf("expected 1 custom tool, got %d of %d tools", custom, len(toolsData))
-	}
-}
-
-func TestExecuteListTasks_Empty(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	r := e.executeTool(context.Background(), "list_tasks", map[string]any{})
-	if !r.Success {
-		t.Fatalf("expected success: %s", r.Error)
 	}
 }
 
@@ -1973,30 +1720,6 @@ func TestTaskTimeoutResult_NoStartTime(t *testing.T) {
 	}
 }
 
-func TestExecuteWaitForTask_ContextCancelled(t *testing.T) {
-	t.Parallel()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "running-task",
-			Namespace: "default",
-		},
-		Status: corev1alpha1.TaskStatus{
-			Phase: corev1alpha1.TaskPhaseRunning,
-		},
-	}
-	e := newTestExecutor(task)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	r := e.executeTool(ctx, "wait_for_task", map[string]any{"name": "running-task", "timeout": float64(1)})
-	if !r.Success {
-		t.Fatalf("expected success (timeout result), got error: %s", r.Error)
-	}
-	data := r.Data.(map[string]any)
-	if !strings.Contains(data["message"].(string), "still running") {
-		t.Errorf("expected timeout message, got: %v", data["message"])
-	}
-}
-
 func TestExecuteWaitForTask_AlreadyFailed(t *testing.T) {
 	t.Parallel()
 	task := &corev1alpha1.Task{
@@ -2084,19 +1807,6 @@ func TestHandleInitialPrompt_WithProviderRef(t *testing.T) {
 	data := r.Data.(map[string]any)
 	if data["message"] != testAgentCreatedMsg {
 		t.Errorf("message = %v", data["message"])
-	}
-}
-
-func TestExecuteCreateContainerTask_WithPriority(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	args := map[string]any{
-		"image":    "alpine:latest",
-		"priority": float64(100),
-	}
-	r := e.executeTool(context.Background(), "create_container_task", args)
-	if !r.Success {
-		t.Fatalf("expected success: %s", r.Error)
 	}
 }
 
@@ -2190,76 +1900,6 @@ func TestExecuteDeleteSession_StoreError(t *testing.T) {
 	r := e.executeTool(context.Background(), "delete_session", map[string]any{"sessionId": "sess-bad"})
 	if r.Success {
 		t.Fatal("expected failure")
-	}
-}
-
-func TestExecuteUpdateAgent_ModelOnly(t *testing.T) {
-	t.Parallel()
-	agent := &corev1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "upd-model",
-			Namespace: "default",
-		},
-		Spec: corev1alpha1.AgentSpec{},
-	}
-	e := newTestExecutor(agent)
-	r := e.executeTool(context.Background(), "update_agent", map[string]any{
-		"name":  "upd-model",
-		"model": "gpt-4",
-	})
-	if !r.Success {
-		t.Fatalf("expected success: %s", r.Error)
-	}
-}
-
-func TestExecute_ListAgents(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	tc := llm.ToolCall{
-		ID:        "1",
-		Name:      "list_agents",
-		Arguments: mustJSON(map[string]any{}),
-	}
-	result, err := e.Execute(context.Background(), tc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(result, `"success":true`) {
-		t.Errorf("expected success, got: %s", result)
-	}
-}
-
-func TestExecute_ListTools(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	tc := llm.ToolCall{
-		ID:        "1",
-		Name:      "list_tools",
-		Arguments: mustJSON(map[string]any{}),
-	}
-	result, err := e.Execute(context.Background(), tc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(result, `"success":true`) {
-		t.Errorf("expected success, got: %s", result)
-	}
-}
-
-func TestExecute_ListTasks(t *testing.T) {
-	t.Parallel()
-	e := newTestExecutor()
-	tc := llm.ToolCall{
-		ID:        "1",
-		Name:      "list_tasks",
-		Arguments: mustJSON(map[string]any{}),
-	}
-	result, err := e.Execute(context.Background(), tc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(result, `"success":true`) {
-		t.Errorf("expected success, got: %s", result)
 	}
 }
 

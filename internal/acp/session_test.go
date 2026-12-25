@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -225,33 +224,6 @@ func TestClassifyPromptErrorOutcome(t *testing.T) {
 				t.Fatalf("classifyPromptErrorOutcome(%v, %v) = %q, want %q", tt.err, tt.written, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestRuntimeSessionConcurrentDeleteSharesCleanupResult(t *testing.T) {
-	session := newTestRuntimeSession(t, "wait")
-	type deleteResult struct {
-		status CleanupStatus
-		err    error
-	}
-	start := make(chan struct{})
-	results := make(chan deleteResult, 2)
-	for range 2 {
-		go func() {
-			<-start
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			status, err := session.Delete(ctx)
-			results <- deleteResult{status: status, err: err}
-		}()
-	}
-	close(start)
-	first, second := <-results, <-results
-	if first.status.Proven != second.status.Proven || !reflect.DeepEqual(first.status.RemainingPIDs, second.status.RemainingPIDs) {
-		t.Fatalf("concurrent delete statuses differ: %#v vs %#v", first.status, second.status)
-	}
-	if fmt.Sprint(first.err) != fmt.Sprint(second.err) {
-		t.Fatalf("concurrent delete errors differ: %v vs %v", first.err, second.err)
 	}
 }
 

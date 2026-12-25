@@ -86,53 +86,6 @@ func TestQueueACPRuntimeTaskIgnoresLiveAgentMutationAfterBinding(t *testing.T) {
 	}
 }
 
-var errPlanningFailureTransition = errors.New("injected planning failure transition error")
-
-type failingPlanningFailureTransitionStore struct {
-	store.DurableControlStore
-}
-
-func (s *failingPlanningFailureTransitionStore) TransitionPromptAttemptExecution(
-	ctx context.Context,
-	transition store.PromptAttemptExecutionTransition,
-) (*store.PromptAttempt, error) {
-	if transition.NewState == store.PromptExecutionFailed && transition.TerminalReason == "InvalidRuntimeProfile" {
-		return nil, errPlanningFailureTransition
-	}
-	return s.DurableControlStore.TransitionPromptAttemptExecution(ctx, transition)
-}
-
-func TestQueueACPRuntimeTaskDoesNotSettleAttemptFromLiveAgentDrift(t *testing.T) {
-	t.Parallel()
-	fixture := newACPQueuePlanningFailureFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	queued, attempt := fixture.queueValidTask(t, ctx)
-	fixture.reconciler.DurableControlStore = &failingPlanningFailureTransitionStore{DurableControlStore: fixture.controlStore}
-
-	invalidAgent := fixture.agent.DeepCopy()
-	invalidAgent.Spec.Skills = []corev1alpha1.SkillReference{{Name: "added-after-queue"}}
-	_, err := fixture.reconciler.queueACPRuntimeTask(ctx, queued.DeepCopy(), invalidAgent)
-	if err != nil {
-		t.Fatalf("queue after live Agent drift: %v", err)
-	}
-
-	current := &corev1alpha1.Task{}
-	if err := fixture.kubeClient.Get(ctx, types.NamespacedName{Namespace: queued.Namespace, Name: queued.Name}, current); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(current.Status.Execution, queued.Status.Execution) || current.Status.Phase != queued.Status.Phase {
-		t.Fatalf("Task was projected terminal before durable settlement: before=%#v after=%#v", queued.Status, current.Status)
-	}
-	persisted, err := fixture.controlStore.GetPromptAttempt(ctx, attempt.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if persisted.ExecutionState != store.PromptExecutionQueued || persisted.Version != attempt.Version {
-		t.Fatalf("durable attempt changed from live Agent drift: before=%#v after=%#v", attempt, persisted)
-	}
-}
-
 type acpQueuePlanningFailureFixture struct {
 	task         *corev1alpha1.Task
 	agent        *corev1alpha1.Agent

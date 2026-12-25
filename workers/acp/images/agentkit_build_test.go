@@ -107,12 +107,10 @@ func TestAgentKitDockerBuildWithShelllessRuntime(t *testing.T) {
 	if !ok || repository != address+"/"+namespace || !strings.HasPrefix(digest, "sha256:") {
 		t.Fatalf("unexpected loopback fixture RepoDigest %q", frozen)
 	}
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	docker("build", "--progress=plain", "-f", filepath.Join(root, "workers/acp/images/agentkit/Dockerfile"),
-		"--build-arg", "AGENTKIT_RUNTIME_IMAGE="+frozen, "--build-arg", "AGENTKIT_ADAPTER_DIGEST="+digest, "-t", result, root)
+	buildContext := agentKitStubBuildContext(t)
+	docker("build", "--progress=plain", "-f", filepath.Join(buildContext, "workers/acp/images/agentkit/Dockerfile"),
+		"--build-arg", "AGENTKIT_RUNTIME_IMAGE="+frozen, "--build-arg", "AGENTKIT_ADAPTER_DIGEST="+digest,
+		"-t", result, buildContext)
 	metadata := docker("image", "inspect", "--format", "{{.Config.User}} {{json .Config.Entrypoint}}", result)
 	if metadata != `0:0 ["/usr/local/bin/orka-acp-runtime"]` {
 		t.Fatalf("unexpected final image user/entrypoint: %s", metadata)
@@ -130,6 +128,38 @@ func TestAgentKitDockerBuildWithShelllessRuntime(t *testing.T) {
 		}
 	}()
 	assertAgentKitRuntimeArchive(t, tar.NewReader(file))
+}
+
+func agentKitStubBuildContext(t *testing.T) string {
+	t.Helper()
+	buildContext := t.TempDir()
+	files := map[string]string{
+		"go.mod":                           "module stub\n\ngo 1.27\n",
+		"go.sum":                           "",
+		"pkg/storage/go.mod":               "module stub/pkg/storage\n\ngo 1.27\n",
+		"pkg/storage/go.sum":               "",
+		"cmd/orka-acp-runtime/main.go":     "package main\n\nfunc main() {}\n",
+		"cmd/orka-acp-exec-helper/main.go": "package main\n\nfunc main() {}\n",
+	}
+	for _, name := range []string{
+		"LICENSE", "NOTICE.md", "workers/acp/images/agentkit/Dockerfile", "workers/acp/images/agentkit/prepare-overlay.sh",
+	} {
+		contents, err := os.ReadFile(filepath.Join("../../..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(contents)
+	}
+	for name, contents := range files {
+		path := filepath.Join(buildContext, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return buildContext
 }
 
 func assertAgentKitRuntimeArchive(t *testing.T, reader *tar.Reader) {

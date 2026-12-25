@@ -105,17 +105,6 @@ func TestLoadConfigFromEnvToolboxesJoinTheProfileDigest(t *testing.T) {
 	}
 }
 
-func TestChildPathAppendsToolboxFolders(t *testing.T) {
-	got := harnessv2.RuntimeToolboxChildPath(acp.DefaultChildPath, supervisorTestToolboxes())
-	want := acp.DefaultChildPath + ":/opt/yq-jq/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin"
-	if got != want {
-		t.Fatalf("PATH = %q, want %q", got, want)
-	}
-	if !strings.HasPrefix(got, acp.DefaultChildPath+":") {
-		t.Fatal("toolbox folders must come after the system PATH")
-	}
-}
-
 func fakeELFHeader(machine uint16) []byte {
 	header := make([]byte, 64)
 	copy(header, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})

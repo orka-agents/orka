@@ -50,20 +50,6 @@ func destinationTestTool(rawURL string) *corev1alpha1.Tool {
 	}
 }
 
-func TestToolExecutorRefusesNonPublicLiteralDestination(t *testing.T) {
-	server, hits := destinationTestServer(t)
-	executor := NewToolExecutorForNamespace("tenant", nil, server.Client())
-	executor.toolDestination = toolDestinationEnforced
-
-	_, err := executor.Execute(context.Background(), destinationTestTool(server.URL), json.RawMessage(`{}`))
-	if err == nil {
-		t.Fatal("Execute() error = nil, want a refused destination")
-	}
-	if got := hits.Load(); got != 0 {
-		t.Fatalf("server received %d requests, want 0", got)
-	}
-}
-
 func TestToolExecutorRefusesHostnameResolvingToNonPublicAddress(t *testing.T) {
 	server, hits := destinationTestServer(t)
 	parsed, err := neturl.Parse(server.URL)

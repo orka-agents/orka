@@ -27,34 +27,6 @@ import (
 	chattools "github.com/orka-agents/orka/internal/tools"
 )
 
-func TestBuildIdentitySection(t *testing.T) {
-	t.Parallel()
-	s := buildIdentitySection()
-	if !strings.Contains(s, "<identity>") {
-		t.Error("missing <identity> tag")
-	}
-	if !strings.Contains(s, "</identity>") {
-		t.Error("missing </identity> tag")
-	}
-	if !strings.Contains(s, "Orka orchestrator") {
-		t.Error("missing orchestrator mention")
-	}
-}
-
-func TestBuildCapabilitiesSection(t *testing.T) {
-	t.Parallel()
-	s := buildCapabilitiesSection()
-	if !strings.Contains(s, "<capabilities>") {
-		t.Error("missing <capabilities> tag")
-	}
-	if !strings.Contains(s, "</capabilities>") {
-		t.Error("missing </capabilities> tag")
-	}
-	if !strings.Contains(s, "three types of tasks") {
-		t.Error("missing task types mention")
-	}
-}
-
 func TestBuildBehaviorSection(t *testing.T) {
 	t.Parallel()
 	s := buildBehaviorSection()
@@ -66,17 +38,6 @@ func TestBuildBehaviorSection(t *testing.T) {
 	}
 	if !strings.Contains(s, "Agent tasks (Copilot, Claude Code, Codex, OpenCode)") {
 		t.Error("missing complete agent runtime list")
-	}
-}
-
-func TestBuildToolCallStyleSection(t *testing.T) {
-	t.Parallel()
-	s := buildToolCallStyleSection()
-	if !strings.Contains(s, "<tool_call_style>") {
-		t.Error("missing <tool_call_style> tag")
-	}
-	if !strings.Contains(s, "narrate") {
-		t.Error("missing narrate guidance")
 	}
 }
 
@@ -159,12 +120,10 @@ func TestBuildCoordinationSection(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name     string
-		wantLen  bool
 		wantText string
 	}{
 		{
 			name:     "includes coordination",
-			wantLen:  true,
 			wantText: "<coordination>",
 		},
 	}
@@ -172,53 +131,19 @@ func TestBuildCoordinationSection(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := buildCoordinationSection()
-			if tt.wantLen {
-				if !strings.Contains(s, tt.wantText) {
-					t.Errorf("missing %q", tt.wantText)
-				}
-				if !strings.Contains(s, "delegate_task") {
-					t.Error("missing delegate_task mention")
-				}
-				for _, want := range []string{
-					"use create_agent_task only when the",
-					"coordinator has runtime listed",
-					"use create_ai_task with agentRef",
-				} {
-					if !strings.Contains(s, want) {
-						t.Errorf("missing %q", want)
-					}
-				}
-			} else {
-				if s != "" {
-					t.Errorf("expected empty string for minimal mode, got %d bytes", len(s))
-				}
+			if !strings.Contains(s, tt.wantText) {
+				t.Errorf("missing %q", tt.wantText)
 			}
-		})
-	}
-}
-
-func TestBuildSchedulingSection(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		wantLen bool
-	}{
-		{"includes scheduling", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s := buildSchedulingSection()
-			if tt.wantLen {
-				if !strings.Contains(s, "<scheduling>") {
-					t.Error("missing <scheduling> tag")
-				}
-				if !strings.Contains(s, "cron") {
-					t.Error("missing cron mention")
-				}
-			} else {
-				if s != "" {
-					t.Error("expected empty for minimal mode")
+			if !strings.Contains(s, "delegate_task") {
+				t.Error("missing delegate_task mention")
+			}
+			for _, want := range []string{
+				"use create_agent_task only when the",
+				"coordinator has runtime listed",
+				"use create_ai_task with agentRef",
+			} {
+				if !strings.Contains(s, want) {
+					t.Errorf("missing %q", want)
 				}
 			}
 		})
@@ -254,34 +179,6 @@ func TestBuildRulesSection(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q", want)
 		}
-	}
-}
-
-func TestBuildExamplesSection(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		wantLen bool
-	}{
-		{"includes examples", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s := buildExamplesSection()
-			if tt.wantLen {
-				if !strings.Contains(s, "<examples>") {
-					t.Error("missing <examples> tag")
-				}
-				if !strings.Contains(s, "Example 1") {
-					t.Error("missing Example 1")
-				}
-			} else {
-				if s != "" {
-					t.Error("expected empty for minimal mode")
-				}
-			}
-		})
 	}
 }
 
@@ -602,19 +499,6 @@ func TestBuildDynamicContext(t *testing.T) {
 		}
 		if got := strings.Count(providers, "opencode"); got != 1 {
 			t.Errorf("providers = %q, expected one built-in OpenCode entry, got %d", providers, got)
-		}
-	})
-
-	t.Run("configured opencode does not require credential-backed runtime secrets", func(t *testing.T) {
-		c := fake.NewClientBuilder().WithScheme(scheme).Build()
-		b := NewSystemPromptBuilder(c, "default", ACPRuntimeAvailability{OpenCode: true})
-
-		_, _, providers, _, err := b.buildDynamicContext(context.Background())
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !strings.Contains(providers, "agent_runtimes=[opencode]") {
-			t.Errorf("providers = %q, expected only built-in OpenCode ACP runtime", providers)
 		}
 	})
 
@@ -1276,10 +1160,6 @@ func buildBehaviorSection() string {
 	return (&SystemPromptBuilder{}).behaviorSection()
 }
 
-func buildToolCallStyleSection() string {
-	return (&SystemPromptBuilder{}).render(toolCallStyleParts())
-}
-
 func buildTaskTypesSection() string {
 	return (&SystemPromptBuilder{}).taskTypesSection()
 }
@@ -1292,14 +1172,6 @@ func buildCoordinationSection() string {
 	return (&SystemPromptBuilder{}).coordinationSection()
 }
 
-func buildSchedulingSection() string {
-	return (&SystemPromptBuilder{}).render(schedulingParts())
-}
-
 func buildRulesSection() string {
 	return (&SystemPromptBuilder{}).rulesSection()
-}
-
-func buildExamplesSection() string {
-	return (&SystemPromptBuilder{}).examplesSection()
 }

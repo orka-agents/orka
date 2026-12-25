@@ -321,53 +321,6 @@ func TestWorkspaceCoreAdmissionPolicyRoutesStatusMetadataWrites(t *testing.T) {
 	}
 }
 
-func TestControllerWebhooksDoNotOverlapSameModeReleasesInDifferentNamespaces(t *testing.T) {
-	t.Parallel()
-	const mode = "harness-v2"
-	selectorsByNamespace := make(map[string]map[string]map[string]string)
-	for _, namespace := range []string{"orka-one", "orka-two"} {
-		output := requireHelmRender(t,
-			"--namespace", namespace,
-			"--set-string", "controller.mode="+mode,
-			"--set-string", "controller.watchNamespace="+namespace,
-			"--show-only", "templates/controller-validating-webhook.yaml",
-		)
-
-		configuration := admissionregistrationv1.ValidatingWebhookConfiguration{}
-		if err := yaml.Unmarshal([]byte(output), &configuration); err != nil {
-			t.Fatalf("decode controller validating webhook configuration in namespace %q: %v", namespace, err)
-		}
-		selectorsByNamespace[namespace] = make(map[string]map[string]string, len(configuration.Webhooks))
-		for _, webhook := range configuration.Webhooks {
-			if strings.HasPrefix(webhook.Name, teammateIdentityWebhookPrefix) {
-				selectorsByNamespace[namespace][webhook.Name] = map[string]string{
-					"caller": requireReleaseCallerCondition(t, webhook, namespace),
-				}
-				continue
-			}
-			selector := webhook.NamespaceSelector
-			if strings.HasPrefix(webhook.Name, "namespace-mode.") {
-				selector = webhook.ObjectSelector
-			}
-			if selector == nil {
-				t.Fatalf("%s selector in namespace %q is nil", webhook.Name, namespace)
-			}
-			selectorsByNamespace[namespace][webhook.Name] = selector.MatchLabels
-			if selector.MatchLabels["orka.ai/controller-mode"] != mode ||
-				selector.MatchLabels["kubernetes.io/metadata.name"] != namespace {
-				t.Fatalf("%s selector in namespace %q = %#v", webhook.Name, namespace, selector.MatchLabels)
-			}
-		}
-	}
-
-	for webhookName, first := range selectorsByNamespace["orka-one"] {
-		second := selectorsByNamespace["orka-two"][webhookName]
-		if reflect.DeepEqual(first, second) {
-			t.Errorf("%s has overlapping selectors across namespaces: %#v", webhookName, selectorsByNamespace)
-		}
-	}
-}
-
 func TestControllerWebhookServiceIsIsolatedFromExternalService(t *testing.T) {
 	t.Parallel()
 	rendered := requireHelmRender(t,

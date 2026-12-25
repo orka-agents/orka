@@ -138,37 +138,29 @@ func TestTaskSessionRefImmutabilityMarkerAdmission(t *testing.T) {
 		},
 	}
 
-	for _, taskType := range []string{"agent", "ai", "container"} {
-		for _, tt := range tests {
-			t.Run(taskType+"/"+tt.name, func(t *testing.T) {
-				oldSpec := maps.Clone(tt.oldSpec)
-				newSpec := maps.Clone(tt.newSpec)
-				if oldSpec != nil {
-					oldSpec["type"] = taskType
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errs, _ := validator.Validate(
+				context.Background(),
+				nil,
+				structural,
+				tt.newSpec,
+				tt.oldSpec,
+				celconfig.RuntimeCELCostBudget,
+			)
+			if tt.wantErr {
+				if len(errs) == 0 {
+					t.Fatal("sessionRef mutation unexpectedly passed admission")
 				}
-				newSpec["type"] = taskType
-				errs, _ := validator.Validate(
-					context.Background(),
-					nil,
-					structural,
-					newSpec,
-					oldSpec,
-					celconfig.RuntimeCELCostBudget,
-				)
-				if tt.wantErr {
-					if len(errs) == 0 {
-						t.Fatal("sessionRef mutation unexpectedly passed admission")
-					}
-					if got := errs.ToAggregate().Error(); !strings.Contains(got, "sessionRef is immutable") {
-						t.Fatalf("admission error = %q, want sessionRef immutability message", got)
-					}
-					return
+				if got := errs.ToAggregate().Error(); !strings.Contains(got, "sessionRef is immutable") {
+					t.Fatalf("admission error = %q, want sessionRef immutability message", got)
 				}
-				if len(errs) != 0 {
-					t.Fatalf("admission unexpectedly rejected update: %v", errs.ToAggregate())
-				}
-			})
-		}
+				return
+			}
+			if len(errs) != 0 {
+				t.Fatalf("admission unexpectedly rejected update: %v", errs.ToAggregate())
+			}
+		})
 	}
 }
 

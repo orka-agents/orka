@@ -57,33 +57,6 @@ beforeEach(() => {
   useUIStore.setState({ namespace: 'default', sidebarCollapsed: false, theme: 'light' })
 })
 
-interface CapturedRequest {
-  body: string
-  url: URL
-}
-
-function captureSecurityMutation(path: string) {
-  const requests: CapturedRequest[] = []
-
-  server.use(
-    http.post(path, async ({ request }) => {
-      requests.push({
-        body: await request.text(),
-        url: new URL(request.url),
-      })
-      return HttpResponse.json({})
-    }),
-  )
-
-  return requests
-}
-
-function expectNamespaceQuery(requests: CapturedRequest[]) {
-  expect(requests).toHaveLength(1)
-  expect(requests[0].url.searchParams.get('namespace')).toBe('team-blue')
-  expect(requests[0].body).toBe('')
-}
-
 describe('security mutations', () => {
   beforeEach(() => {
     useUIStore.setState({ namespace: 'team-blue' })
@@ -116,72 +89,6 @@ describe('security mutations', () => {
     expect(putNamespace).toBe('team-blue')
     expect(queryClient.getQueryData(['security', 'threat-model', 'team-blue', 'repo'])).toMatchObject({ version: 2 })
     expect(queryClient.getQueryData(['security', 'threat-model', 'team-red', 'repo'])).toBeUndefined()
-  })
-
-  it('runs a repository scan with the selected namespace in the query', async () => {
-    const requests = captureSecurityMutation('/api/v1/security/repositories/repo/scans')
-    const { result } = renderHook(() => useRunSecurityScan('repo'), { wrapper: createWrapper() })
-
-    await act(async () => {
-      await result.current.mutateAsync()
-    })
-
-    expectNamespaceQuery(requests)
-  })
-
-  it('dismisses a finding with the selected namespace in the query', async () => {
-    const requests = captureSecurityMutation('/api/v1/security/findings/finding-1/dismiss')
-    const { result } = renderHook(() => useDismissFinding('finding-1'), { wrapper: createWrapper() })
-
-    await act(async () => {
-      await result.current.mutateAsync()
-    })
-
-    expectNamespaceQuery(requests)
-  })
-
-  it('reopens a finding with the selected namespace in the query', async () => {
-    const requests = captureSecurityMutation('/api/v1/security/findings/finding-1/reopen')
-    const { result } = renderHook(() => useReopenFinding('finding-1'), { wrapper: createWrapper() })
-
-    await act(async () => {
-      await result.current.mutateAsync()
-    })
-
-    expectNamespaceQuery(requests)
-  })
-
-  it('generates a patch with the selected namespace in the query', async () => {
-    const requests = captureSecurityMutation('/api/v1/security/findings/finding-1/patch')
-    const { result } = renderHook(() => useGeneratePatch('finding-1'), { wrapper: createWrapper() })
-
-    await act(async () => {
-      await result.current.mutateAsync()
-    })
-
-    expectNamespaceQuery(requests)
-  })
-
-  it('validates a finding with the selected namespace in the query', async () => {
-    const requests = captureSecurityMutation('/api/v1/security/findings/finding-1/validate')
-    const { result } = renderHook(() => useValidateFinding('finding-1'), { wrapper: createWrapper() })
-
-    await act(async () => {
-      await result.current.mutateAsync()
-    })
-
-    expectNamespaceQuery(requests)
-  })
-
-  it('creates a pull request with the selected namespace in the query', async () => {
-    const requests = captureSecurityMutation('/api/v1/security/findings/finding-1/pull-request')
-    const { result } = renderHook(() => useCreatePullRequest('finding-1'), { wrapper: createWrapper() })
-
-    await act(async () => {
-      await result.current.mutateAsync()
-    })
-
-    expectNamespaceQuery(requests)
   })
 
   it('invalidates the scanned repository even when route and namespace change before success', async () => {

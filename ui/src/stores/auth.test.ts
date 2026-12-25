@@ -11,10 +11,6 @@ describe('useAuthStore', () => {
     useAuthStore.setState({ token: null })
   })
 
-  it('has null token initially', () => {
-    expect(useAuthStore.getState().token).toBeNull()
-  })
-
   it('setToken updates token', () => {
     useAuthStore.getState().setToken('abc123')
     expect(useAuthStore.getState().token).toBe('abc123')

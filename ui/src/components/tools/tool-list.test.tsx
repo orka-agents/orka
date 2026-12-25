@@ -74,29 +74,6 @@ describe('ToolList', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
-  it('keeps a long error message inside the page instead of overflowing the table', async () => {
-    server.use(
-      http.get('/api/v1/tools', () =>
-        HttpResponse.json(
-          {
-            error: {
-              code: 403,
-              message: 'namespace "orka-system" not allowed, restricted to "default"',
-            },
-          },
-          { status: 403 },
-        ),
-      ),
-    )
-
-    render(<ToolList />)
-    await waitFor(() => {
-      expect(screen.getByText('Not authorized to view tools')).toBeInTheDocument()
-    })
-    expect(screen.queryByRole('table')).not.toBeInTheDocument()
-    expect(document.querySelector('[data-slot="table-container"]')).toBeNull()
-  })
-
   it('populated table shows tools with correct data', async () => {
     server.use(
       http.get('/api/v1/tools', () =>

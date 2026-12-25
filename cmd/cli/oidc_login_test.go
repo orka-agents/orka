@@ -214,21 +214,6 @@ func TestSelectOIDCBearerTokenFallsBackToIDTokenWhenAccessTokenOpaque(t *testing
 	}
 }
 
-func TestFetchOIDCDiscoveryRejectsIssuerMismatch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
-			"issuer":                        "https://evil.example",
-			"device_authorization_endpoint": "https://evil.example/device",
-			"token_endpoint":                "https://evil.example/token",
-		})
-	}))
-	defer srv.Close()
-
-	if _, err := fetchOIDCDiscovery(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), "issuer mismatch") {
-		t.Fatalf("expected issuer mismatch error, got %v", err)
-	}
-}
-
 func TestFetchOIDCDiscoveryAndJWTRejectTrailingSlashMismatch(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

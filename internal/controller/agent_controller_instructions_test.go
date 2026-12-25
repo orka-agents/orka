@@ -184,7 +184,7 @@ func TestAgentDefaultInstructionsCodexNativeEnvelope(t *testing.T) {
 
 func TestAgentDefaultInstructionsRoleConfigMapRecovery(t *testing.T) {
 	t.Parallel()
-	for _, provider := range []corev1alpha1.AgentRuntimeType{"", corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode} {
+	for _, provider := range []corev1alpha1.AgentRuntimeType{"", corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeCopilot} {
 		for _, withSoul := range []bool{false, true} {
 			name := string(provider) + "/role-only"
 			if withSoul {

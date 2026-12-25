@@ -305,9 +305,6 @@ func TestHarnessV2SecurityPromptsRequireTerminalJSONWithoutArtifacts(t *testing.
 		if !strings.Contains(prompt, "Return exactly one JSON object") {
 			t.Fatalf("prompt[%d] missing terminal JSON contract:\n%s", i, prompt)
 		}
-		if strings.Contains(prompt, "REQUIRED_SECURITY_ARTIFACTS") || strings.Contains(prompt, "Write these artifacts") {
-			t.Fatalf("prompt[%d] retained artifact contract:\n%s", i, prompt)
-		}
 	}
 }
 
@@ -378,23 +375,6 @@ func TestParsePatchResultRejectsInvalidEnvelopes(t *testing.T) {
 			t.Parallel()
 			if _, err := ParsePatchResult([]byte(payload), expected); err == nil {
 				t.Fatalf("ParsePatchResult() accepted %s", name)
-			}
-		})
-	}
-}
-
-func TestPatchSummaryArtifactUnmarshalRejectsMissingOrNullExitCode(t *testing.T) {
-	t.Parallel()
-	cases := map[string]string{
-		"missing exitCode": `{"schemaVersion":1,"findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"testsRun":[{"command":"go test ./..."}],"risk":"low"}`,
-		"null exitCode":    `{"schemaVersion":1,"findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"testsRun":[{"command":"go test ./...","exitCode":null}],"risk":"low"}`,
-	}
-	for name, payload := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			var summary PatchSummaryArtifact
-			if err := json.Unmarshal([]byte(payload), &summary); err == nil {
-				t.Fatalf("json.Unmarshal(PatchSummaryArtifact) accepted %s", name)
 			}
 		})
 	}

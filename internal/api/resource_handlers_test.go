@@ -538,14 +538,11 @@ func TestHandlers_ResourceUpdateExhaustedConflictReturnsConflict(t *testing.T) {
 	}
 }
 
-func TestHandlers_SubstrateActorPoolCRUD(t *testing.T) {
+func TestHandlers_SubstrateActorPoolCreatesFromMetadataName(t *testing.T) {
 	t.Parallel()
 	handlers, app := setupTestHandlers()
-	app.Get("/substrate-actor-pools", handlers.ListSubstrateActorPools)
 	app.Post("/substrate-actor-pools", handlers.CreateSubstrateActorPool)
 	app.Get("/substrate-actor-pools/:name", handlers.GetSubstrateActorPool)
-	app.Put("/substrate-actor-pools/:name", handlers.UpdateSubstrateActorPool)
-	app.Delete("/substrate-actor-pools/:name", handlers.DeleteSubstrateActorPool)
 
 	body := map[string]any{
 		"metadata": map[string]any{"name": "pool-a"},
@@ -562,18 +559,6 @@ func TestHandlers_SubstrateActorPoolCRUD(t *testing.T) {
 	var pool corev1alpha1.SubstrateActorPool
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&pool))
 	require.Equal(t, int32(2), pool.Spec.TargetActors)
-
-	update := map[string]any{
-		"spec": map[string]any{
-			"templateRef":  map[string]any{"name": "template-a"},
-			"targetActors": 3,
-		},
-	}
-	resp = testJSONRequest(t, app, http.MethodPut, "/substrate-actor-pools/pool-a", update)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	resp = testJSONRequest(t, app, http.MethodDelete, "/substrate-actor-pools/pool-a", nil)
-	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 }
 
 func TestServer_HandleAuthWhoAmI_Sanitized(t *testing.T) {

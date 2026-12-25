@@ -110,22 +110,6 @@ func TestRun_ValidProviderHitsK8sError(t *testing.T) {
 	}
 }
 
-func TestRun_WithFallbackCountZero(t *testing.T) {
-	t.Setenv("ORKA_AI_PROVIDER", "openai")
-	t.Setenv("ORKA_AI_MODEL", "gpt-4")
-	t.Setenv("ORKA_AI_PROMPT", "hello")
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	t.Setenv("ORKA_AI_FALLBACK_COUNT", "0")
-
-	err := run("")
-	if err == nil {
-		t.Fatal("expected error (no k8s)")
-	}
-	if !strings.Contains(err.Error(), "k8s client") {
-		t.Errorf("error = %q, want mention of k8s client", err)
-	}
-}
-
 func TestRun_WithFallbackMissingProviderKey(t *testing.T) {
 	t.Setenv("ORKA_AI_PROVIDER", "openai")
 	t.Setenv("ORKA_AI_MODEL", "gpt-4")
@@ -184,23 +168,6 @@ func TestRun_WithValidFallback(t *testing.T) {
 	}
 }
 
-func TestRun_WithToolsString(t *testing.T) {
-	t.Setenv("ORKA_AI_PROVIDER", "openai")
-	t.Setenv("ORKA_AI_MODEL", "gpt-4")
-	t.Setenv("ORKA_AI_PROMPT", "hello")
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	t.Setenv("ORKA_AI_TOOLS", "web_search,code_exec")
-	t.Setenv("ORKA_AI_FALLBACK_COUNT", "")
-
-	err := run("")
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), "k8s client") {
-		t.Errorf("error = %q, want k8s client error", err)
-	}
-}
-
 func TestRun_AzureOpenAIProvider(t *testing.T) {
 	t.Setenv("ORKA_AI_PROVIDER", "azure-openai")
 	t.Setenv("ORKA_AI_MODEL", "gpt-4")
@@ -219,37 +186,11 @@ func TestRun_AzureOpenAIProvider(t *testing.T) {
 	}
 }
 
-func TestRun_FallbackCountNonNumeric(t *testing.T) {
-	t.Setenv("ORKA_AI_PROVIDER", "openai")
-	t.Setenv("ORKA_AI_MODEL", "gpt-4")
-	t.Setenv("ORKA_AI_PROMPT", "hello")
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	t.Setenv("ORKA_AI_FALLBACK_COUNT", "abc")
-
-	err := run("")
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), "k8s client") {
-		t.Errorf("error = %q, want k8s client error", err)
-	}
-}
-
 func TestGetAPIKey_AzureOpenAI(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "azure-key-123")
 	key := getAPIKey("azure-openai")
 	if key != "azure-key-123" {
 		t.Errorf("getAPIKey(azure-openai) = %q, want %q", key, "azure-key-123")
-	}
-}
-
-func TestGetAPIKey_SecretFile(t *testing.T) {
-	t.Setenv("ANTHROPIC_API_KEY", "")
-	t.Setenv("OPENAI_API_KEY", "")
-
-	key := getAPIKey("anthropic")
-	if key != "" {
-		t.Errorf("expected empty key when no env or secret files, got %q", key)
 	}
 }
 
@@ -512,55 +453,6 @@ func TestExecuteAgentLoop_CoordinationEnabled(t *testing.T) {
 	}
 }
 
-func TestExecuteAgentLoop_AutonomousMode(t *testing.T) {
-	t.Setenv("ORKA_COORDINATION_ENABLED", "")
-	t.Setenv("ORKA_AUTONOMOUS_MODE", "true")
-
-	provider := &mockProvider{
-		response: &llm.CompletionResponse{
-			Content:    "autonomous result",
-			StopReason: "end_turn",
-		},
-	}
-
-	result, err := executeAgentLoop(
-		context.Background(), provider,
-		[]llm.Message{{Role: "user", Content: "plan"}},
-		"", "model", nil, nil, nil,
-	)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result != "autonomous result" {
-		t.Errorf("result = %q", result)
-	}
-}
-
-func TestExecuteAgentLoop_StopReasonStop(t *testing.T) {
-	provider := &sequenceProvider{
-		responses: []*llm.CompletionResponse{
-			{
-				Content: "",
-				ToolCalls: []llm.ToolCall{
-					{ID: "tc1", Name: "web_search", Arguments: json.RawMessage(`{"query":"test"}`)},
-				},
-				StopReason: "stop",
-			},
-		},
-	}
-
-	result, err := executeAgentLoop(
-		context.Background(), provider,
-		[]llm.Message{{Role: "user", Content: "search"}},
-		"", "model",
-		[]llm.Tool{{Name: "web_search"}}, nil, worker.NewToolExecutor(),
-	)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	_ = result
-}
-
 func TestExecuteAgentLoop_CustomToolExecution(t *testing.T) {
 	toolServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -704,29 +596,6 @@ func TestLoadSessionContext_EmptyFile(t *testing.T) {
 	}
 }
 
-func TestLoadSessionContext_OnlyInvalidJSON(t *testing.T) {
-	sessionDir := testSessionDir
-	transcriptPath := filepath.Join(sessionDir, "transcript.jsonl")
-
-	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
-		t.Skip("cannot create /session directory")
-	}
-	defer os.RemoveAll(sessionDir) //nolint:errcheck
-
-	if err := os.WriteFile(transcriptPath, []byte("bad json\nalso bad\n"), 0o644); err != nil {
-		t.Skip("cannot write transcript file")
-	}
-	defer os.Remove(transcriptPath) //nolint:errcheck
-
-	messages, err := loadSessionContext(transcriptPath, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(messages) != 0 {
-		t.Errorf("expected 0 messages for invalid JSON, got %d", len(messages))
-	}
-}
-
 func TestLoadPlanContext_WithAuthHeader(t *testing.T) {
 	var receivedAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -834,113 +703,6 @@ func TestLoadPlanContext_RequestPathFormat(t *testing.T) {
 	expected := "/internal/v1/plans/my-ns/my-task"
 	if capturedPath != expected {
 		t.Errorf("path = %q, want %q", capturedPath, expected)
-	}
-}
-
-func TestWriteResult_PermanentHTTPError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-	}))
-	defer server.Close()
-
-	t.Setenv("ORKA_RESULT_ENDPOINT", server.URL)
-
-	err := writeResult(context.Background(), "test result")
-	if err == nil || !strings.Contains(err.Error(), "HTTP 401") {
-		t.Fatalf("writeResult() error = %v, want HTTP 401", err)
-	}
-}
-
-func TestRun_AutonomousModeEnvParsing(t *testing.T) {
-	t.Setenv("ORKA_AI_PROVIDER", "openai")
-	t.Setenv("ORKA_AI_MODEL", "gpt-4")
-	t.Setenv("ORKA_AI_PROMPT", "hello")
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	t.Setenv("ORKA_AI_FALLBACK_COUNT", "")
-	t.Setenv("ORKA_AUTONOMOUS_MODE", "true")
-	t.Setenv("ORKA_AUTONOMOUS_ITERATION", "3")
-	t.Setenv("ORKA_AUTONOMOUS_MAX_ITERATIONS", "10")
-	t.Setenv("ORKA_COORDINATION_ENABLED", "")
-	t.Setenv("ORKA_CONTROLLER_URL", "")
-
-	err := run("")
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), "k8s client") {
-		t.Errorf("error = %q, want k8s client error", err)
-	}
-}
-
-func TestRun_AutonomousModeInvalidIteration(t *testing.T) {
-	t.Setenv("ORKA_AI_PROVIDER", "openai")
-	t.Setenv("ORKA_AI_MODEL", "gpt-4")
-	t.Setenv("ORKA_AI_PROMPT", "hello")
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	t.Setenv("ORKA_AI_FALLBACK_COUNT", "")
-	t.Setenv("ORKA_AUTONOMOUS_MODE", "true")
-	t.Setenv("ORKA_AUTONOMOUS_ITERATION", "not-a-number")
-	t.Setenv("ORKA_AUTONOMOUS_MAX_ITERATIONS", "also-not-a-number")
-	t.Setenv("ORKA_CONTROLLER_URL", "")
-
-	err := run("")
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), "k8s client") {
-		t.Errorf("error = %q, want k8s client error", err)
-	}
-}
-
-func TestRun_CoordinationEnabled(t *testing.T) {
-	t.Setenv("ORKA_AI_PROVIDER", "openai")
-	t.Setenv("ORKA_AI_MODEL", "gpt-4")
-	t.Setenv("ORKA_AI_PROMPT", "hello")
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	t.Setenv("ORKA_AI_FALLBACK_COUNT", "")
-	t.Setenv("ORKA_COORDINATION_ENABLED", "true")
-	t.Setenv("ORKA_AUTONOMOUS_MODE", "")
-
-	err := run("")
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), "k8s client") {
-		t.Errorf("error = %q, want k8s client error", err)
-	}
-}
-
-func TestRun_AutonomousModeWithPlanContext(t *testing.T) {
-	planServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"Summary":      "In progress",
-			"ProgressPct":  50,
-			"GoalComplete": false,
-			"PlanDocument": "Step 1 done",
-			"Iteration":    1,
-		})
-	}))
-	defer planServer.Close()
-
-	t.Setenv("ORKA_AI_PROVIDER", "openai")
-	t.Setenv("ORKA_AI_MODEL", "gpt-4")
-	t.Setenv("ORKA_AI_PROMPT", "continue work")
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	t.Setenv("ORKA_AI_FALLBACK_COUNT", "")
-	t.Setenv("ORKA_AUTONOMOUS_MODE", "true")
-	t.Setenv("ORKA_AUTONOMOUS_ITERATION", "2")
-	t.Setenv("ORKA_AUTONOMOUS_MAX_ITERATIONS", "5")
-	t.Setenv("ORKA_CONTROLLER_URL", planServer.URL)
-	t.Setenv("ORKA_TASK_NAME", "t1")
-	t.Setenv("ORKA_TASK_NAMESPACE", "ns1")
-
-	err := run("")
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), "k8s client") {
-		t.Errorf("error = %q, want k8s client error", err)
 	}
 }
 

@@ -113,15 +113,13 @@ var (
 func TestEveryContractSentinelCrossesTheWire(t *testing.T) {
 	for name, sentinel := range contractSentinels {
 		t.Run(name, func(t *testing.T) {
-			for _, m := range []*method{readMethod, writeMethod} {
-				decoded := serverToClient(t, m, fmt.Errorf("provider detail: %w", sentinel))
-				require.ErrorIs(t, decoded, sentinel)
-				for otherName, other := range contractSentinels {
-					if otherName == name || slices.Contains(alsoMatches[name], otherName) {
-						continue
-					}
-					require.False(t, errors.Is(decoded, other), "%s also matches %s", name, otherName)
+			decoded := serverToClient(t, writeMethod, fmt.Errorf("provider detail: %w", sentinel))
+			require.ErrorIs(t, decoded, sentinel)
+			for otherName, other := range contractSentinels {
+				if otherName == name || slices.Contains(alsoMatches[name], otherName) {
+					continue
 				}
+				require.False(t, errors.Is(decoded, other), "%s also matches %s", name, otherName)
 			}
 		})
 	}

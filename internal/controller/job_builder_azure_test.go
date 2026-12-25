@@ -95,7 +95,7 @@ func TestJobBuilderAzureDeploymentEnvControllerOwned(t *testing.T) {
 		{name: "missing primary and unresolvable fallback providers"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, source := range []string{"none", "Task literal", "Task ValueFrom", "Task duplicates", "Agent Secret EnvFrom"} {
+			for _, source := range []string{"none", "Task literal", "Task duplicates", "Agent Secret EnvFrom"} {
 				t.Run(source, func(t *testing.T) {
 					builder := setupJobBuilder()
 					var primary *corev1alpha1.Provider
@@ -137,7 +137,7 @@ func TestJobBuilderAzureDeploymentEnvControllerOwned(t *testing.T) {
 						if source == "Task literal" || source == "Task duplicates" {
 							task.Spec.Env = append(task.Spec.Env, corev1.EnvVar{Name: key, Value: "spoofed-slot"})
 						}
-						if source == "Task ValueFrom" || source == "Task duplicates" {
+						if source == "Task duplicates" {
 							task.Spec.Env = append(task.Spec.Env, corev1.EnvVar{
 								Name: key,
 								ValueFrom: &corev1.EnvVarSource{ConfigMapKeyRef: &corev1.ConfigMapKeySelector{

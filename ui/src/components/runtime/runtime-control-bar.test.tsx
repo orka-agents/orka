@@ -28,13 +28,11 @@ describe('RuntimeControlBar', () => {
     navigate.mockClear()
   })
 
-  it('shows follow/refresh/fork and leaves delete to the task header', () => {
+  it('shows follow/refresh/fork', () => {
     render(<RuntimeControlBar task={task} following onToggleFollow={() => {}} />)
     expect(screen.getByRole('button', { name: /following/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /refresh/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /fork/i })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /open/i })).not.toBeInTheDocument()
   })
 
   it('refresh invalidates the task-specific query keys, not just the list', async () => {

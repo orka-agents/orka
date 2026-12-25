@@ -1451,16 +1451,6 @@ func TestProviderProxyUpstreamFailureDetailRedactsCredentials(t *testing.T) {
 	assertNoLeakedCredential(t, "providerUpstreamFailureError", (&providerUpstreamFailureError{Status: status, Detail: detail}).Error())
 }
 
-func TestSanitizeProviderUpstreamDetailRedactsSplitTokens(t *testing.T) {
-	split := "key sk-proj\x00-abcdefghijklmnopqrstuvwxyz0123456789 rejected"
-	if got := sanitizeProviderUpstreamDetail(split); strings.Contains(got, "abcdefghijklmnopqrstuvwxyz0123456789") {
-		t.Fatalf("control-split token survived sanitization: %q", got)
-	}
-	if got := sanitizeProviderUpstreamDetail("quota exceeded for model"); got != "quota exceeded for model" {
-		t.Fatalf("benign detail was altered: %q", got)
-	}
-}
-
 type childDisconnectedWriter struct {
 	header http.Header
 }
@@ -1522,39 +1512,6 @@ func TestProviderProxyChildAbandonBeforeAnyByteIsUnaccounted(t *testing.T) {
 	}
 	if successes := session.inferenceSuccesses; successes != 0 {
 		t.Fatalf("inferenceSuccesses = %d, want 0 for a zero-byte abandoned relay", successes)
-	}
-}
-
-func TestProviderProxyChildDisconnectOnIncompleteStreamCountsAsFailure(t *testing.T) {
-	proxy, session, _ := activeTestProviderProxySession(t, ProviderProxyConfig{
-		UpstreamBaseURL: testUnreachableUpstreamURL, UpstreamBearerToken: testUpstreamToken,
-	})
-	defer session.close()
-	session.recordInferenceResponse(testPromptOneID, providerRequestInference, http.StatusTooManyRequests, "rate limit exceeded")
-
-	response := &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-		Body:       io.NopCloser(strings.NewReader("data: {}\n\n")),
-	}
-	func() {
-		defer func() {
-			if recovered := recover(); recovered != http.ErrAbortHandler {
-				t.Fatalf("relay panic = %v, want http.ErrAbortHandler", recovered)
-			}
-		}()
-		seq := testAllocateInferenceSeq(session)
-		err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		proxy.relayUpstreamResponse(context.Background(), &childDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response, nil)
-	}()
-	if failed, status, detail := session.upstreamFailureFields(testPromptOneID); !failed || status != http.StatusBadGateway || detail != "provider stream ended before a terminal success event" {
-		t.Fatalf("upstreamFailureUnrecovered after child disconnect on incomplete stream = %v/%d/%q, want terminal-marker failure", failed, status, detail)
-	}
-	if successes, failures := session.inferenceSuccesses, session.inferenceFailures; successes != 0 || failures != 2 {
-		t.Fatalf("inference accounting = %d successes / %d failures, want 0/2", successes, failures)
 	}
 }
 

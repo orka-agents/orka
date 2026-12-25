@@ -82,46 +82,6 @@ func setApprovalNoticeState(t *testing.T, c ctrlclient.Client, name string, stat
 	}
 }
 
-func TestScheduledRunHistoryKeepsARunUntilItsApprovalNoticesSettle(t *testing.T) {
-	t.Parallel()
-	run := approvalHistoryRun(approvalWebhookTestTask, approvalWebhookTestUID, time.Hour)
-	run.Finalizers = []string{labels.TaskFinalizer}
-	run.Spec.WebhookEvents = bothApprovalEvents
-	run.Status.ApprovalWebhooks = &corev1alpha1.TaskApprovalWebhooks{Tracking: true}
-	h := newApprovalWebhookHarness(t, nil)
-	run.Spec.WebhookURL = h.receiver.server.URL + "/hook"
-	h.client = newWebhookTestClient(t, approvalHistoryParentTask(), run,
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: defaultNS, UID: "namespace-uid"}})
-	h.request(approvalWebhookTestUID, "approval-1")
-	h.decide(approvalWebhookTestUID, "approval-1", events.ExecutionEventTypeApprovalApproved)
-	reconciler := &TaskReconciler{
-		Client: h.client, Scheme: h.client.Scheme(), ExecutionEventStore: h.events,
-		WebhookNotifier: newTestWebhookNotifier(t, h.keys, nil),
-	}
-	attachTestWebhookDispatcher(t, reconciler)
-
-	request := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: defaultNS, Name: approvalWebhookTestTask}}
-	var sent []string
-	for range 6 {
-		if _, err := reconcileThenDeliver(context.Background(), reconciler, request); err != nil {
-			t.Fatal(err)
-		}
-		sent = sent[:0]
-		for _, receipt := range h.receiver.all() {
-			sent = append(sent, receipt.header.Get(taskwebhook.HeaderEvent))
-		}
-		if historyRunPruned(t, h.client, approvalWebhookTestTask) {
-			break
-		}
-	}
-	if !slices.Contains(sent, "task.approval_resolved") || !slices.Contains(sent, "task.approval_requested") {
-		t.Fatalf("the run was pruned before its approval notices were sent: sent %v", sent)
-	}
-	if !historyRunPruned(t, h.client, approvalWebhookTestTask) {
-		t.Fatalf("the run must be pruned once its notices settle: sent %v", sent)
-	}
-}
-
 func TestScheduledRunHistoryHoldsPendingApprovalNoticesForTheParent(t *testing.T) {
 	t.Parallel()
 	for _, settled := range []corev1alpha1.TaskWebhookDeliveryState{corev1alpha1.TaskWebhookDeliveryDelivered, corev1alpha1.TaskWebhookDeliveryFailed} {

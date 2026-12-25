@@ -110,18 +110,6 @@ func TestKubeconfigNamespace_NoNamespace(t *testing.T) {
 	}
 }
 
-func TestKubeconfigNamespace_NoCurrentContext(t *testing.T) {
-	dir := t.TempDir()
-
-	config := clientcmdapi.NewConfig()
-
-	path := writeKubeconfig(t, dir, config)
-
-	if ns := kubeconfigNamespace(path); ns != "" {
-		t.Errorf("namespace = %q, want empty", ns)
-	}
-}
-
 func TestKubeconfigNamespace_BadPath(t *testing.T) {
 	if ns := kubeconfigNamespace("/nonexistent/kubeconfig"); ns != "" {
 		t.Errorf("namespace = %q, want empty for bad path", ns)
@@ -264,13 +252,6 @@ func TestExtractToken_BadTokenFile(t *testing.T) {
 	}
 }
 
-func TestExtractToken_BadPath(t *testing.T) {
-	_, err := extractToken("/nonexistent/kubeconfig")
-	if err == nil {
-		t.Error("expected error for nonexistent kubeconfig")
-	}
-}
-
 func TestExtractToken_MissingContext(t *testing.T) {
 	dir := t.TempDir()
 
@@ -282,17 +263,6 @@ func TestExtractToken_MissingContext(t *testing.T) {
 	_, err := extractToken(path)
 	if err == nil {
 		t.Error("expected error for missing context")
-	}
-}
-
-func TestOpenBrowser_DoesNotPanic(t *testing.T) { //nolint:unparam
-	orig := openBrowserFunc
-	openBrowserFunc = func(string) error { return nil }
-	t.Cleanup(func() { openBrowserFunc = orig })
-
-	err := openBrowser("http://example.com")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
 	}
 }
 

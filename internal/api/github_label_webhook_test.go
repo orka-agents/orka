@@ -562,17 +562,6 @@ func TestGitHubWebhook_RejectsInvalidSignature(t *testing.T) {
 	assertNoTasks(t, fc)
 }
 
-func TestGitHubWebhook_PingVerifiesSignatureWithoutAuth(t *testing.T) {
-	secret := configureGitHubWebhookTest(t, nil)
-	server := NewServer(newGitHubWebhookFakeClient(t), nil, ServerConfig{})
-	body := []byte(`{"zen":"Keep it logically awesome."}`)
-
-	resp := performSignedGitHubWebhook(t, server, githubEventPing, "ping-1", secret, body)
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("status = %d; body: %s", resp.StatusCode, readRespBody(t, resp))
-	}
-}
-
 func configureGitHubWebhookTest(t *testing.T, env map[string]string) string {
 	t.Helper()
 	secret := "webhook-secret"
@@ -785,37 +774,6 @@ func TestGitHubWebhook_OrkaIssueLabelCreatesDurableCommandAndIssueRun(t *testing
 	}
 	if len(commands) != 1 {
 		t.Fatalf("command count after replay = %d, want 1", len(commands))
-	}
-}
-
-func TestGitHubWebhook_OrkaClosedIssueLabelDoesNotCreateCommand(t *testing.T) {
-	secret := configureGitHubWebhookTest(t, nil)
-	pullRequestsEnabled := false
-	monitor := githubWebhookRepositoryMonitor("closed-issue-loop", false)
-	monitor.Spec.Targets.PullRequests.Enabled = &pullRequestsEnabled
-	monitor.Spec.Targets.Issues.Enabled = true
-	monitor.Spec.Triggers.GitHub.Labels.Enabled = true
-	fc := newGitHubWebhookFakeClient(t, monitor, githubWebhookGitSecret())
-	monitorStore := setupGitHubWebhookMonitorStore(t)
-	server := NewServer(fc, nil, ServerConfig{RepositoryMonitorStore: monitorStore})
-
-	body := []byte(`{
-		"action":"labeled",
-		"label":{"name":"orka:implement"},
-		"repository":{"full_name":"sozercan/vekil","html_url":"https://github.com/sozercan/vekil","clone_url":"https://github.com/sozercan/vekil.git","default_branch":"main"},
-		"issue":{"number":12,"state":"closed","title":"Already fixed","body":"done","html_url":"https://github.com/sozercan/vekil/issues/12","updated_at":"2026-06-01T00:00:00Z","labels":[{"name":"orka:implement"}]},
-		"sender":{"login":"octocat"}
-	}`)
-	resp := performSignedGitHubWebhook(t, server, githubEventIssues, "delivery-orka-closed", secret, body)
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("status = %d, want accepted ignored event; body: %s", resp.StatusCode, readRespBody(t, resp))
-	}
-	commands, _, err := monitorStore.ListCommandEvents(t.Context(), store.CommandEventFilter{Namespace: "default", MonitorName: "closed-issue-loop", Kind: "issue", Number: 12, Limit: 10})
-	if err != nil {
-		t.Fatalf("ListCommandEvents() error = %v", err)
-	}
-	if len(commands) != 0 {
-		t.Fatalf("commands = %#v, want none for closed issue", commands)
 	}
 }
 

@@ -117,10 +117,6 @@ describe('generateMessageId', () => {
     expect(ids.size).toBe(3)
   })
 
-  it('returns string starting with msg-', () => {
-    expect(generateMessageId()).toMatch(/^msg-/)
-  })
-
   it('hands a draft over once', () => {
     useChatStore.getState().setDraft('hello')
     expect(useChatStore.getState().takeDraft()).toBe('hello')

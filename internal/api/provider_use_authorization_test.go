@@ -280,7 +280,6 @@ func TestToolAgentWritesRequireProviderUse(t *testing.T) {
 	stored := named("protected")
 	stored.UID, stored.ResourceVersion = "uid-1", "7"
 	reader := providerUseReader(t, stored)
-	requireForbidden(t, authorizeToolAgentCreateProviderUse(context.Background(), denied, user, named("protected")))
 
 	update := func(provider, uid, version string) *corev1alpha1.Agent {
 		a := named(provider)

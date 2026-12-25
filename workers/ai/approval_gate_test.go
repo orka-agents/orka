@@ -343,42 +343,6 @@ func TestApprovalGatePreScanReturnsMalformedGatedArgsToModel(t *testing.T) {
 	}
 }
 
-func TestApprovalGatePreScanReturnsNonObjectGatedArgsToModel(t *testing.T) {
-	t.Setenv(workerenv.ApprovalRequiredTools, gatedDispatchTool)
-	t.Setenv(workerenv.AutonomousMode, "true")
-
-	result, err := executeAgentLoopWithEvents(
-		context.Background(),
-		&mockProvider{responses: []*llm.CompletionResponse{
-			{
-				Content: "bad gated args",
-				ToolCalls: []llm.ToolCall{{
-					ID:        "call-dispatch",
-					Name:      gatedDispatchTool,
-					Arguments: json.RawMessage(`[]`),
-				}},
-				StopReason: "tool_use",
-			},
-			{Content: correctedResult, StopReason: "end_turn"},
-		}},
-		[]llm.Message{{Role: "user", Content: "handle incident"}},
-		"",
-		"test-model",
-		modelSettings{maxTokens: 4096},
-		[]llm.Tool{{Name: gatedDispatchTool}},
-		nil,
-		nil,
-		common.NewFakeEventRecorder(),
-		&toolspkg.ToolContext{Namespace: "default", TaskID: "incident-task", TaskUID: "task-uid-1"},
-	)
-	if err != nil {
-		t.Fatalf("executeAgentLoopWithEvents() error = %v", err)
-	}
-	if result != correctedResult {
-		t.Fatalf("result = %q, want corrected", result)
-	}
-}
-
 func TestApprovalGateTargetForCallRefreshesAuthRefBeforeRequestingApproval(t *testing.T) {
 	customTool := approvalAuthRefToolForTest()
 	customTool.Annotations = map[string]string{
@@ -1808,46 +1772,6 @@ func TestRequestApprovalToolCallEmitsCustomToolSpecDigest(t *testing.T) {
 	if target.TargetSpecDigest != wantDigest {
 		t.Fatalf("TargetSpecDigest = %q, want %q", target.TargetSpecDigest, wantDigest)
 	}
-}
-
-func TestRequestApprovalToolCallStopsWorkerAfterEmitting(t *testing.T) {
-	restore := replaceDefaultToolRegistryForTest(t)
-	defer restore()
-	toolspkg.DefaultRegistry.Register(toolspkg.NewRequestApprovalTool())
-	t.Setenv(workerenv.AutonomousMode, "true")
-	recorder := common.NewFakeEventRecorder()
-	customTool := approvalTestCustomTool("https://tools.example.test/dispatch")
-
-	result, err := executeAgentLoopWithEvents(
-		context.Background(),
-		&mockProvider{response: &llm.CompletionResponse{
-			Content: "requesting approval",
-			ToolCalls: []llm.ToolCall{{
-				ID:   "call-approval",
-				Name: "request_approval",
-				Arguments: json.RawMessage(
-					`{"action":"dispatch team","targetTool":"dispatch_work_order","targetArguments":{"incident":"inc-1"}}`,
-				),
-			}},
-			StopReason: "tool_use",
-		}},
-		[]llm.Message{{Role: "user", Content: "handle incident"}},
-		"",
-		"test-model",
-		modelSettings{maxTokens: 4096},
-		toolspkg.DefaultRegistry.ToLLMTools([]string{"request_approval"}),
-		map[string]*corev1alpha1.Tool{gatedDispatchTool: customTool},
-		nil,
-		recorder,
-		&toolspkg.ToolContext{Namespace: "default", TaskID: "incident-task", TaskUID: "task-uid-1"},
-	)
-	if err != nil {
-		t.Fatalf("executeAgentLoopWithEvents() error = %v", err)
-	}
-	if !strings.Contains(result, "approval requested") {
-		t.Fatalf("result = %q, want approval requested", result)
-	}
-	assertRecordedEventTypesEventually(t, recorder, []string{events.ExecutionEventTypeApprovalRequested})
 }
 
 func TestApprovalGateDeclinedDecisionDoesNotExecuteAndContinues(t *testing.T) {

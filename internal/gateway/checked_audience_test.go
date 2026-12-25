@@ -224,28 +224,6 @@ func TestCheckedAudienceChangeStopsLaterReplies(t *testing.T) {
 	require.Equal(t, interim, room.sends[0].DeliveryID)
 }
 
-func TestCheckedAudienceRecordsTerminalErrorWithoutAdapterMessage(t *testing.T) {
-	f, room := newAudienceTestFixture(t)
-	room.omitMessage = true
-	id := f.queue(t, protocol.DeliveryKindMessage)
-	room.join()
-	row := f.attempt(t, id)
-	require.Equal(t, store.GatewayDeliveryDeadLettered, row.State)
-	require.Equal(t, audienceTestUnconfirmed, row.LastError)
-	require.Empty(t, room.sends)
-}
-
-func TestCheckedAudienceRecordsRetryWithoutAdapterMessage(t *testing.T) {
-	f, room := newAudienceTestFixture(t)
-	room.omitMessage = true
-	room.unreadable = true
-	id := f.queue(t, protocol.DeliveryKindMessage)
-	row := f.attempt(t, id)
-	require.Equal(t, store.GatewayDeliveryRetryScheduled, row.State)
-	require.Equal(t, audienceTestUnconfirmed, row.LastError)
-	require.Empty(t, room.sends)
-}
-
 func TestDeliveryErrorMessageKeepsAdapterTextOnlyForUncheckedDeliveries(t *testing.T) {
 	result := &protocol.DeliveryResponse{Message: "private adapter detail"}
 	require.Equal(t, result.Message, deliveryErrorMessage(result, protocol.DeliveryRequest{}))

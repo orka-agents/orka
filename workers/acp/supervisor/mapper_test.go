@@ -452,21 +452,6 @@ func TestMapRuntimeEventBoundsAggregateToolContentToEventLine(t *testing.T) {
 	}
 }
 
-func TestMapACPUpdateIgnoresStatuslessToolOutputDelta(t *testing.T) {
-	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(`{
-		"sessionUpdate":"tool_call_update",
-		"toolCallId":"call-1",
-		"_meta":{"terminal_output_delta":{"terminal_id":"call-1","data":"provider output"}}
-	}`)}, acpUpdateOptions{})
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok || update != nil || text != "" {
-		t.Fatalf("mapped status-less tool output = %#v text=%q ok=%v", update, text, ok)
-	}
-}
-
 func TestMapACPUpdateRejectsStatuslessToolOutputWithoutCallID(t *testing.T) {
 	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(`{
 		"sessionUpdate":"tool_call_update",

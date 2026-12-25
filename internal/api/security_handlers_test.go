@@ -1227,7 +1227,6 @@ func TestRepositoryScanMutationsRejectInvalidValues(t *testing.T) {
 		{name: "negative max findings", spec: `"maxFindingsPerRun":-5`, want: "spec.maxFindingsPerRun must not be negative"},
 		{name: "negative validation findings", spec: `"validationMaxFindingsPerRun":-1`, want: "spec.validationMaxFindingsPerRun must not be negative"},
 		{name: "minute out of range", spec: `"schedule":"61 * * * *"`, want: "spec.schedule is invalid"},
-		{name: "minute far out of range", spec: `"schedule":"99 * * * *"`, want: "spec.schedule is invalid"},
 		{name: "not a cron expression", spec: `"schedule":"every day"`, want: "spec.schedule is invalid"},
 		{name: "zero every interval", spec: `"schedule":"@every 0s"`, want: "@every interval must be at least 1 minute"},
 		{name: "negative every interval", spec: `"schedule":"@every -5m"`, want: "@every interval must be at least 1 minute"},

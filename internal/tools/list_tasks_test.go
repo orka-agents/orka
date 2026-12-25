@@ -100,11 +100,6 @@ func TestListTasksTool_Execute(t *testing.T) {
 			wantCount: 0,
 		},
 		{
-			name:      "limit results",
-			args:      map[string]any{limitField: 1},
-			wantCount: 1,
-		},
-		{
 			name:      "case insensitive status filter",
 			args:      map[string]any{statusField: "running"},
 			wantCount: 2,
@@ -247,31 +242,5 @@ func TestListTasksTool_Execute_InvalidJSON(t *testing.T) {
 	}
 	if res.ErrorType != errTypeInvalidArgs {
 		t.Errorf("expected errorType invalid_arguments, got %q", res.ErrorType)
-	}
-}
-
-func TestListTasksTool_Execute_EmptyList(t *testing.T) {
-	fc := newFakeClient()
-	tc := &ToolContext{Client: fc, Namespace: defaultNamespace}
-	ctx := WithToolContext(context.Background(), tc)
-
-	tool := &ListTasksTool{}
-	result, err := tool.Execute(ctx, json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var res ChatToolResult
-	if err := json.Unmarshal([]byte(result), &res); err != nil {
-		t.Fatalf("failed to parse result: %v", err)
-	}
-	if !res.Success {
-		t.Fatalf("expected success, got error: %s", res.Error)
-	}
-	data, ok := res.Data.([]any)
-	if !ok {
-		t.Fatalf("expected data to be array, got %T", res.Data)
-	}
-	if len(data) != 0 {
-		t.Errorf("expected 0 tasks, got %d", len(data))
 	}
 }

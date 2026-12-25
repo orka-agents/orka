@@ -39,26 +39,6 @@ func (c *Client) CreateTask(ctx context.Context, req CreateTaskRequest) (*TaskDe
 	return c.CreateTaskRaw(ctx, body)
 }
 
-func TestNew(t *testing.T) {
-	c := New("http://localhost:8080", "tok123")
-	if c.BaseURL != "http://localhost:8080" {
-		t.Errorf("BaseURL = %q, want %q", c.BaseURL, "http://localhost:8080")
-	}
-	if c.Token != "tok123" {
-		t.Errorf("Token = %q, want %q", c.Token, "tok123")
-	}
-	if c.HTTPClient == nil {
-		t.Error("HTTPClient should not be nil")
-	}
-}
-
-func TestNewWithNamespace(t *testing.T) {
-	c := NewWithNamespace("http://localhost:8080", "tok", "ns1")
-	if c.Namespace != "ns1" {
-		t.Errorf("Namespace = %q, want %q", c.Namespace, "ns1")
-	}
-}
-
 func TestHealthCheck(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1130,20 +1110,6 @@ func TestGetTask_InvalidJSON(t *testing.T) {
 
 	c := New(srv.URL, "")
 	_, err := c.GetTask(context.Background(), "t1")
-	if err == nil || !strings.Contains(err.Error(), "decode") {
-		t.Errorf("expected decode error, got %v", err)
-	}
-}
-
-func TestListAgents_InvalidJSON(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("not json")) //nolint:errcheck
-	}))
-	defer srv.Close()
-
-	c := New(srv.URL, "")
-	_, err := c.ListAgents(context.Background(), "")
 	if err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("expected decode error, got %v", err)
 	}

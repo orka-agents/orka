@@ -24,49 +24,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-func TestPrepareTaskSessionCompositeStoreOpensTurn(t *testing.T) {
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := coordinationv1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-
-	const (
-		namespaceName = "orka-system"
-		namespaceUID  = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-		taskUID       = "11111111-2222-3333-4444-555555555555"
-	)
-	task := runtimePoolReservationTestTask("session-composite", taskUID, "runtime-pool-uid")
-	task.Namespace = namespaceName
-	task.Spec.Prompt = "first message in session"
-	task.Spec.SessionRef = &corev1alpha1.SessionReference{
-		Name: "session-composite", Create: true, Append: true,
-	}
-	task.Status.Attempts = 1
-	task.Status.Execution.State = corev1alpha1.TaskExecutionStateReserved
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-		Name: namespaceName, UID: types.UID(namespaceUID),
-	}}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(
-			&corev1alpha1.Task{},
-			&corev1alpha1.ControllerEpoch{},
-			&corev1alpha1.PromptAttempt{},
-			&corev1alpha1.RuntimeSessionControl{},
-		).
-		WithObjects(namespace, task.DeepCopy()).
-		Build()
-	kubeClient = withControllerEpochLeaseUIDs(t, kubeClient)
-	testPrepareTaskSessionCompositeStoreOpensTurn(t, kubeClient, task, namespaceUID, sessionCompositeTestOptions{
-		expectedPrompt: task.Spec.Prompt,
-	})
-}
-
 func TestPrepareTaskSessionCompositeStoreEstablishesGatewayLineage(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {

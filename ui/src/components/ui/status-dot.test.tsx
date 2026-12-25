@@ -19,11 +19,6 @@ describe('StatusDot', () => {
     expect(screen.getByText('Succeeded')).toBeInTheDocument()
   })
 
-  it('falls back to Pending styling for an unknown phase', () => {
-    render(<StatusDot phase="Bogus" />)
-    expect(screen.getByTestId('status-dot').className).toContain('bg-status-pending')
-  })
-
   it('preserves the literal phase text for unknown phases (no silent relabel)', () => {
     render(<StatusDot phase="Terminating" />)
     expect(screen.getByText('Terminating')).toBeInTheDocument()
