@@ -15,15 +15,18 @@ import (
 	"go/ast"
 	"go/format"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -216,20 +219,64 @@ func Scan(root, path string) ([]Comment, error) {
 	if err != nil {
 		return nil, err
 	}
+	if language(path, src) != langPython {
+		return scanSource(path, src)
+	}
+	results, err := pythonComments([][]byte{src})
+	if err != nil {
+		return nil, err
+	}
+	return scanPython(path, src, results[0])
+}
+
+func scanSource(path string, src []byte) ([]Comment, error) {
 	switch language(path, src) {
 	case langGo:
 		return scanGo(path, src)
 	case langShell:
-		return scanHash(path, src, shellDirective)
-	case langPython:
-		return scanHash(path, src, pythonDirective)
+		starts, err := shellComments(path, src)
+		if err != nil {
+			return nil, err
+		}
+		return scanHash(path, src, starts, shellDirective), nil
 	}
 	return nil, nil
 }
 
-func scanGo(path string, src []byte) ([]Comment, error) {
+func scanPython(path string, src []byte, result pythonResult) ([]Comment, error) {
+	if result.Error != "" {
+		return nil, fmt.Errorf("python3 tokenize: %s", result.Error)
+	}
+	return scanHash(path, src, result.Starts, pythonDirective), nil
+}
+
+func commentsAfterPackage(src []byte) bool {
+	var s scanner.Scanner
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+	s.Init(fset.AddFile("", fset.Base(), len(src)), src, nil, scanner.ScanComments)
+	inFile := false
+	for {
+		_, tok, text := s.Scan()
+		switch tok {
+		case token.EOF:
+			return false
+		case token.PACKAGE:
+			inFile = true
+		case token.COMMENT:
+			if inFile && !goDirective.MatchString(text) {
+				return true
+			}
+		}
+	}
+}
+
+func scanGo(path string, src []byte) ([]Comment, error) {
+	mode := parser.ParseComments
+	if !commentsAfterPackage(src) {
+		mode |= parser.PackageClauseOnly
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, src, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -319,17 +366,7 @@ func scanGo(path string, src []byte) ([]Comment, error) {
 	return out, nil
 }
 
-func scanHash(path string, src []byte, directive *regexp.Regexp) ([]Comment, error) {
-	var starts []int
-	var err error
-	if language(path, src) == langShell {
-		starts, err = shellComments(path, src)
-	} else {
-		starts, err = pythonComments(src)
-	}
-	if err != nil {
-		return nil, err
-	}
+func scanHash(path string, src []byte, starts []int, directive *regexp.Regexp) []Comment {
 	var out []Comment
 	var current *Comment
 	prevLine := 0
@@ -366,7 +403,7 @@ func scanHash(path string, src []byte, directive *regexp.Regexp) ([]Comment, err
 	if current != nil {
 		out = append(out, *current)
 	}
-	return slices.DeleteFunc(out, func(c Comment) bool { return licenseHeader(src, c) }), nil
+	return slices.DeleteFunc(out, func(c Comment) bool { return licenseHeader(src, c) })
 }
 
 func licenseHeader(src []byte, c Comment) bool {
@@ -441,38 +478,59 @@ func shellComments(path string, src []byte) ([]int, error) {
 	return slices.Compact(starts), nil
 }
 
-const pythonTokenizer = `import io, json, sys, tokenize
+const pythonTokenizer = `import base64, io, json, sys, tokenize
 if sys.version_info < (3, 12):
     sys.exit("python3 3.12 or newer is required to tokenize f-strings")
-data = sys.stdin.buffer.read()
-lines = data.split(b"\n")
-offsets = [0]
-for line in lines:
-    offsets.append(offsets[-1] + len(line) + 1)
-out = []
-encoding = "utf-8"
-for tok in tokenize.tokenize(io.BytesIO(data).readline):
-    if tok.type == tokenize.ENCODING:
-        encoding = tok.string
-    if tok.type == tokenize.COMMENT:
-        row, col = tok.start
-        line, base = lines[row - 1], offsets[row - 1]
-        if row == 1 and line.startswith(b"\xef\xbb\xbf"):
-            line, base = line[3:], base + 3
-        out.append(base + len(line.decode(encoding)[:col].encode(encoding)))
-print(json.dumps(out))
+
+def comments(data):
+    lines = data.split(b"\n")
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line) + 1)
+    out = []
+    encoding = "utf-8"
+    for tok in tokenize.tokenize(io.BytesIO(data).readline):
+        if tok.type == tokenize.ENCODING:
+            encoding = tok.string
+        if tok.type == tokenize.COMMENT:
+            row, col = tok.start
+            line, base = lines[row - 1], offsets[row - 1]
+            if row == 1 and line.startswith(b"\xef\xbb\xbf"):
+                line, base = line[3:], base + 3
+            out.append(base + len(line.decode(encoding)[:col].encode(encoding)))
+    return out
+
+results = []
+for source in json.load(sys.stdin):
+    try:
+        results.append({"starts": comments(base64.b64decode(source))})
+    except Exception as err:
+        results.append({"error": f"{type(err).__name__}: {err}"})
+print(json.dumps(results))
 `
 
-func pythonComments(src []byte) ([]int, error) {
-	out, err := runPython(src, pythonTokenizer)
+type pythonResult struct {
+	Starts []int  `json:"starts"`
+	Error  string `json:"error"`
+}
+
+func pythonComments(sources [][]byte) ([]pythonResult, error) {
+	in, err := json.Marshal(sources)
 	if err != nil {
 		return nil, err
 	}
-	var starts []int
-	if err := json.Unmarshal(out, &starts); err != nil {
+	out, err := runPython(in, pythonTokenizer)
+	if err != nil {
+		return nil, err
+	}
+	var results []pythonResult
+	if err := json.Unmarshal(out, &results); err != nil {
 		return nil, fmt.Errorf("python tokenizer output: %w", err)
 	}
-	return starts, nil
+	if len(results) != len(sources) {
+		return nil, fmt.Errorf("python tokenizer returned %d results for %d files", len(results), len(sources))
+	}
+	return results, nil
 }
 
 func runPython(src []byte, program string) ([]byte, error) {
@@ -528,23 +586,59 @@ func Inventory(root string, prefixes []string) ([]Comment, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Comment
-	var errs []error
-	for _, path := range files {
-		if len(prefixes) > 0 && !slices.ContainsFunc(prefixes, func(p string) bool {
-			p = filepath.ToSlash(filepath.Clean(p))
-			return p == "." || path == p || strings.HasPrefix(path, p+"/")
-		}) {
-			continue
-		}
-		comments, err := Scan(root, path)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", path, err))
-			continue
-		}
-		out = append(out, comments...)
+	if len(prefixes) > 0 {
+		files = slices.DeleteFunc(files, func(path string) bool {
+			return !slices.ContainsFunc(prefixes, func(p string) bool {
+				p = filepath.ToSlash(filepath.Clean(p))
+				return p == "." || path == p || strings.HasPrefix(path, p+"/")
+			})
+		})
 	}
-	return out, errors.Join(errs...)
+	comments := make([][]Comment, len(files))
+	errs := make([]error, len(files))
+	python := make([][]byte, len(files))
+	var group errgroup.Group
+	group.SetLimit(runtime.GOMAXPROCS(0))
+	for i, path := range files {
+		group.Go(func() error {
+			src, err := os.ReadFile(filepath.Join(root, path))
+			switch {
+			case err != nil:
+				errs[i] = err
+			case language(path, src) == langPython:
+				python[i] = src
+			default:
+				comments[i], errs[i] = scanSource(path, src)
+			}
+			return nil
+		})
+	}
+	_ = group.Wait()
+
+	var indexes []int
+	var sources [][]byte
+	for i, src := range python {
+		if src != nil {
+			indexes = append(indexes, i)
+			sources = append(sources, src)
+		}
+	}
+	if len(sources) > 0 {
+		results, err := pythonComments(sources)
+		if err != nil {
+			return nil, err
+		}
+		for n, i := range indexes {
+			comments[i], errs[i] = scanPython(files[i], sources[n], results[n])
+		}
+	}
+
+	for i, path := range files {
+		if errs[i] != nil {
+			errs[i] = fmt.Errorf("%s: %w", path, errs[i])
+		}
+	}
+	return slices.Concat(comments...), errors.Join(errs...)
 }
 
 func Counts(comments []Comment) map[string]int {
