@@ -17,6 +17,8 @@ The vendored runtime starts from that snapshot and carries only the behavior ove
 - Claude defaults to `claude-opus-5` with `max` reasoning instead of upstream's `claude-fable-5` default.
 - Codex preserves `openai_base_url` from an external `CODEX_HOME/config.toml`, passes it through an internal OpenAI-compatible provider because isolated runs use `--ignore-user-config`, and disables WebSocket transport for that provider.
 
+One line is ahead of the snapshot: the `projects={...}` form of the workspace trust level is upstream's own later fix, taken early because Codex 0.179 refuses to start without it. The next sync replaces it.
+
 No other runtime behavior is intentionally changed.
 
 ## Packaging
