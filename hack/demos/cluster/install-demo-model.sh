@@ -43,9 +43,14 @@ if [[ "${needs_docker}" == "1" ]]; then
   docker info >/dev/null 2>&1 || die "docker daemon is not reachable"
 fi
 
+kind_clusters=""
+if command -v kind >/dev/null 2>&1; then
+  kind_clusters="$(kind get clusters)" || die "cannot list kind clusters"
+fi
+
 publish_worker_image() {
   local image="$1"
-  if command -v kind >/dev/null 2>&1 && grep -Fxq -- "${cluster_name}" <<<"$(kind get clusters 2>/dev/null)"; then
+  if grep -Fxq -- "${cluster_name}" <<<"${kind_clusters}"; then
     log "Loading ${image} into kind/${cluster_name}"
     kind load docker-image "${image}" --name "${cluster_name}"
   else
@@ -54,7 +59,7 @@ publish_worker_image() {
   fi
 }
 
-if command -v kind >/dev/null 2>&1 && grep -Fxq -- "${cluster_name}" <<<"$(kind get clusters 2>/dev/null)"; then
+if grep -Fxq -- "${cluster_name}" <<<"${kind_clusters}"; then
   log "Selecting kubectl context kind-${cluster_name}"
   kubectl config use-context "kind-${cluster_name}" >/dev/null
 else
