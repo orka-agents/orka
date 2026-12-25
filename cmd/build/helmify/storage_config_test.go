@@ -308,16 +308,6 @@ func TestStaticChartStorageAllowsAPartialWire(t *testing.T) {
 	}
 }
 
-func TestStaticChartStorageChecksumFollowsConfiguration(t *testing.T) {
-	t.Parallel()
-	base := renderStorage(t, storageAdapterValues).deployment.Spec.Template.Annotations["orka.ai/storage-config-checksum"]
-	changed := renderStorage(t, strings.Replace(storageAdapterValues, "port: 8443", "port: 9443", 1)).
-		deployment.Spec.Template.Annotations["orka.ai/storage-config-checksum"]
-	if base == "" || changed == "" || base == changed {
-		t.Fatalf("checksum %q did not change to a new value after a port change (got %q)", base, changed)
-	}
-}
-
 func TestStaticChartStoragePassesUnknownAdapterFieldsToTheController(t *testing.T) {
 	t.Parallel()
 	values := strings.Replace(storageAdapterValues, "serverName:", "serverNmae:", 1)

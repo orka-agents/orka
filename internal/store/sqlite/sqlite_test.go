@@ -604,16 +604,6 @@ func TestCascadeDelete(t *testing.T) {
 	}
 }
 
-func TestHealthCheck(t *testing.T) {
-	t.Parallel()
-	s := setupTestStore(t)
-	ctx := context.Background()
-
-	if err := s.HealthCheck(ctx); err != nil {
-		t.Fatalf("HealthCheck: %v", err)
-	}
-}
-
 func TestConcurrentAccess(t *testing.T) {
 	t.Parallel()
 	s := setupTestStore(t)
@@ -1002,29 +992,6 @@ func TestClosedDBErrors(t *testing.T) {
 	if err := s.SendMessage(ctx, &store.Message{Namespace: "ns", FromTask: "a", ToTask: "b", ParentTask: "p", Content: "c"}); err == nil {
 		t.Error("expected error from SendMessage on closed DB")
 	}
-}
-
-func TestUpdateDBSizeMetricEdgeCases(t *testing.T) {
-	t.Parallel()
-	t.Run("empty path is no-op", func(t *testing.T) {
-		db, err := NewDB(":memory:")
-		if err != nil {
-			t.Fatalf("NewDB: %v", err)
-		}
-		defer db.Close() //nolint:errcheck
-		s := NewStore(db, "")
-		s.updateDBSizeMetric()
-	})
-
-	t.Run("nonexistent file path is no-op", func(t *testing.T) {
-		db, err := NewDB(":memory:")
-		if err != nil {
-			t.Fatalf("NewDB: %v", err)
-		}
-		defer db.Close() //nolint:errcheck
-		s := NewStore(db, "/tmp/nonexistent-orka-test-file.db")
-		s.updateDBSizeMetric()
-	})
 }
 
 func TestAcquireLockNonexistentSession(t *testing.T) {

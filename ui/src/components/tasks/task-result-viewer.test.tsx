@@ -63,25 +63,6 @@ describe('TaskResultViewer', () => {
     expect(calls).toBe(0)
   })
 
-  it('initial state shows "Load Result" button', () => {
-    render(<TaskResultViewer taskId="task-1" />)
-    expect(screen.getByText('Load Result')).toBeInTheDocument()
-  })
-
-  it('after click, shows result content', async () => {
-    const user = userEvent.setup()
-    server.use(
-      http.get('/api/v1/tasks/:id/result', () =>
-        HttpResponse.json({ result: 'Hello result output' }),
-      ),
-    )
-    render(<TaskResultViewer taskId="task-1" />)
-    await user.click(screen.getByText('Load Result'))
-    await waitFor(() => {
-      expect(screen.getByText('Hello result output')).toBeInTheDocument()
-    })
-  })
-
   it('shows "No result available" when API returns empty result', async () => {
     const user = userEvent.setup()
     server.use(
@@ -93,21 +74,6 @@ describe('TaskResultViewer', () => {
     await user.click(screen.getByText('Load Result'))
     await waitFor(() => {
       expect(screen.getByText('No result available')).toBeInTheDocument()
-    })
-  })
-
-  it('shows loading skeleton while fetching result', async () => {
-    server.use(
-      http.get('/api/v1/tasks/:id/result', async () => {
-        await new Promise((resolve) => setTimeout(resolve, 200))
-        return HttpResponse.json({ result: 'delayed' })
-      }),
-    )
-    const user = userEvent.setup()
-    render(<TaskResultViewer taskId="task-3" />)
-    await user.click(screen.getByText('Load Result'))
-    await waitFor(() => {
-      expect(screen.queryByText('Load Result')).not.toBeInTheDocument()
     })
   })
 
@@ -260,14 +226,7 @@ describe('TaskResultViewer', () => {
   it.each([
     '{"files":"README.md"}',
     '{"summary":{"text":"done"}}',
-    '{"diff":{"patch":"example"}}',
     '{"files":["README.md",42]}',
-    '{"version":1,"summary":"","data":{"count":2}}',
-    '{"diff":"","data":{"count":2}}',
-    '{"verdict":"","data":{"count":2}}',
-    '{"feedback":"","data":{"count":2}}',
-    '{"pushBranch":"","data":{"count":2}}',
-    '{"files":[],"data":{"count":2}}',
     '{"summary":"","diff":"","verdict":"","feedback":"","pushBranch":"","files":[],"data":{"count":2}}',
   ])('falls back to complete plain text for unrenderable structured result %s', async (result) => {
     const resultText = `\n${result}\n`

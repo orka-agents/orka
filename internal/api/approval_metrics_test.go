@@ -60,7 +60,7 @@ func requestWorkerMetricApproval(t *testing.T, f *v2ApprovalAPIFixture) approval
 		ControllerURL: "http://controller.example", Namespace: f.task.Namespace, TaskName: f.task.Name,
 		BearerPath: tokenPath,
 		Client: &http.Client{Transport: approvalMetricTransport(func(req *http.Request) (*http.Response, error) {
-			return app.Test(req)
+			return app.Test(req, testRequestConfig)
 		})},
 	})
 	ctx := tools.WithToolContext(t.Context(), &tools.ToolContext{

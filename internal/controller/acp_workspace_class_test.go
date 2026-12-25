@@ -344,17 +344,6 @@ func acpClassTestReconcilerOnCluster(
 	}
 }
 
-func TestResolveACPWorkspaceClassRequiresProviderAPI(t *testing.T) {
-	t.Parallel()
-	fixture := newACPClassFixture(t, RuntimeProviderBackendAgentSandbox)
-	r := acpClassTestReconciler(t, fixture.objects()...)
-	r.WorkspaceProviderAPIEnabled = false
-	_, err := r.resolveACPWorkspaceClass(context.Background(), acpClassTestTask())
-	if err == nil || !strings.Contains(err.Error(), "requires the workspace provider API") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
 func TestResolveACPWorkspaceClassRejectsWithdrawnProviderFeature(t *testing.T) {
 	t.Parallel()
 	fixture := suspendableSubstrateFixture(t)

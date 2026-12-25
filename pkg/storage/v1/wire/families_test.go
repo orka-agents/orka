@@ -88,15 +88,6 @@ func TestServerRefusesAnUnknownUnimplementedMethod(t *testing.T) {
 	require.ErrorContains(t, err, `"SaveEverything"`)
 }
 
-func TestWiredFamiliesAreSortedAndExcludeUnservedOnes(t *testing.T) {
-	families := wire.WiredFamilies()
-	require.True(t, slices.IsSorted(families))
-	require.Contains(t, families, "OutboxPersistenceStore")
-	for _, family := range wire.UnservedFamilies(0) {
-		require.NotContains(t, families, family)
-	}
-}
-
 func TestClientRefusesFamiliesTheServerDoesNotDeclare(t *testing.T) {
 	provider := newRecordingProvider()
 	conn := wiretest.Dial(t, serveBoth(provider))

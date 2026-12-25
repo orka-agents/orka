@@ -103,7 +103,7 @@ func listTaskNamesAs(t *testing.T, events *memoryGatewayEvents, user *UserInfo) 
 	})
 	app.Get("/tasks", handlers.ListTasks)
 
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/tasks?namespace=default&limit=0", nil))
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/tasks?namespace=default&limit=0", nil), testRequestConfig)
 	require.NoError(t, err)
 	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode, nil

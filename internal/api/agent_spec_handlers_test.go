@@ -30,7 +30,7 @@ func agentSpecRequest(t *testing.T, app *fiber.App, path, body string) (int, []b
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, testRequestConfig)
 	require.NoError(t, err)
 	defer resp.Body.Close() //nolint:errcheck
 	data, err := io.ReadAll(resp.Body)

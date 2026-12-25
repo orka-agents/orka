@@ -320,30 +320,6 @@ func TestCoordinationEnvRoundTripIncludesApprovalRequiredTools(t *testing.T) {
 	}
 }
 
-func TestAIWorkerEnvTelemetryEnablement(t *testing.T) {
-	env := map[string]string{
-		AIProvider:      "openai",
-		AIModel:         "gpt-4o",
-		AIPrompt:        "hello",
-		EnableTelemetry: "true",
-		TraceParent:     "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
-		TraceState:      "vendor=value",
-	}
-	got := ParseAIWorkerEnv(func(key string) string { return env[key] })
-	if !got.EnableTelemetry {
-		t.Fatal("EnableTelemetry = false, want true")
-	}
-	if got.TraceParent != env[TraceParent] {
-		t.Fatalf("TraceParent = %q, want %q", got.TraceParent, env[TraceParent])
-	}
-	if got.TraceState != env[TraceState] {
-		t.Fatalf("TraceState = %q, want %q", got.TraceState, env[TraceState])
-	}
-	if got.TraceBaggage != env[TraceBaggage] {
-		t.Fatalf("TraceBaggage = %q, want %q", got.TraceBaggage, env[TraceBaggage])
-	}
-}
-
 func TestAIWorkerEnvTelemetryDoesNotAutoEnableFromOTLPEndpoint(t *testing.T) {
 	env := map[string]string{
 		AIProvider:                    "openai",

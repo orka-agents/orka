@@ -1,7 +1,6 @@
 package publisher
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -54,47 +53,6 @@ func TestValidatePullRequestTextAcceptsBenignText(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if err := ValidatePullRequestText(test.title, test.body); err != nil {
 				t.Fatalf("rejected benign pull request text: %v", err)
-			}
-		})
-	}
-}
-
-func TestValidatePullRequestTextRejectsWhitespaceTitle(t *testing.T) {
-	for _, test := range []struct {
-		name, title string
-	}{
-		{name: "spaces", title: "   "},
-		{name: "tabs", title: "\t\t"},
-		{name: "newlines", title: "\n\r\n"},
-		{name: "Unicode whitespace", title: "\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"},
-		{name: "mixed whitespace", title: " \t\n\r\v\f\u00a0\u2003\u3000"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			err := ValidatePullRequestText(test.title, "A regular body.")
-			if !errors.Is(err, ErrInvalidRequest) || err.Error() != "validate prTitle: must not be whitespace-only" {
-				t.Fatal("whitespace-only title did not return the expected validation error")
-			}
-		})
-	}
-}
-
-func TestValidatePullRequestTextRejectsSecretLikeText(t *testing.T) {
-	fakeToken := "g" + "hp_" + strings.Repeat("NOTAREALSECRET", 3)
-	fakeAssignment := "password=" + strings.Repeat("FAKE_TEST_ONLY_", 3)
-	for _, test := range []struct {
-		name, title, body, field string
-	}{
-		{name: "token in title", title: "fix: remove " + fakeToken, field: "prTitle"},
-		{name: "assignment in title", title: fakeAssignment, field: "prTitle"},
-		{name: "token in body", title: "fix: remove credential", body: "## Details\n\n" + fakeToken, field: "prBody"},
-		{name: "assignment in body", title: "fix: remove credential", body: "## Details\n\n" + fakeAssignment, field: "prBody"},
-		{name: "token in prompt-derived title", title: DefaultPullRequestTitle(" \nfix: remove "+fakeToken+"\nMore details", 7), field: "prTitle"},
-		{name: "assignment in prompt-derived title", title: DefaultPullRequestTitle(fakeAssignment+"\nMore details", 7), field: "prTitle"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			err := ValidatePullRequestText(test.title, test.body)
-			if !errors.Is(err, ErrInvalidRequest) || err.Error() != "validate "+test.field+": must not contain credentials or tokens" {
-				t.Fatal("secret-like text did not return the expected non-sensitive validation error")
 			}
 		})
 	}

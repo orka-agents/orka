@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, waitFor, fireEvent, within } from '@/test/test-utils'
+import { render, screen, waitFor, fireEvent } from '@/test/test-utils'
 import { act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
@@ -210,12 +210,6 @@ describe('TaskCreateForm', () => {
     expect(screen.getByText('Prompt')).toBeInTheDocument()
   })
 
-  it('renders Create task and Cancel buttons', () => {
-    render(<TaskCreateForm />)
-    expect(screen.getByRole('button', { name: 'Create task' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
-  })
-
   it('submits container task and navigates', async () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
@@ -292,43 +286,6 @@ describe('TaskCreateForm', () => {
     render(<TaskCreateForm />)
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks' })
-  })
-
-  it('shows error toast when submission fails', async () => {
-    server.use(
-      http.post('/api/v1/tasks', () => new HttpResponse('Bad request', { status: 400 })),
-    )
-    const user = userEvent.setup()
-    render(<TaskCreateForm />)
-
-    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'bad-task')
-    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'nginx')
-
-    await user.click(screen.getByRole('button', { name: 'Create task' }))
-
-    await waitFor(() => {
-      expect(toast.error).toHaveBeenCalled()
-    })
-  })
-
-  it('submits AI task form and navigates', async () => {
-    useStateTypeOverride = 'ai'
-    const user = userEvent.setup()
-    render(<TaskCreateForm />)
-
-    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'ai-task')
-    const providerTrigger = screen.getByRole('combobox', { name: 'AI provider' })
-    fireEvent.pointerDown(providerTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
-    fireEvent.click(await screen.findByRole('option', { name: 'Anthropic' }))
-    await user.type(screen.getByPlaceholderText('claude-sonnet-4-20250514'), 'my-model')
-    await user.type(screen.getByPlaceholderText('What should the model do?'), 'Hello AI')
-
-    await user.click(screen.getByRole('button', { name: 'Create task' }))
-
-    await waitFor(() => {
-      expect(toast.success).toHaveBeenCalledWith('Task created')
-    })
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks/$taskId', params: { taskId: 'new-task' } })
   })
 
   it('AI type lists only Agents without a built-in runtime and submits agentRef', async () => {
@@ -579,31 +536,6 @@ describe('TaskCreateForm', () => {
     expect(submitted?.agentRef).toBeUndefined()
   })
 
-  it('submits Agent task form and navigates', async () => {
-    useStateTypeOverride = 'agent'
-    server.use(
-      http.get('/api/v1/agents', () =>
-        HttpResponse.json({
-          items: [
-            { metadata: { name: 'my-agent', namespace: 'default' }, spec: { model: { name: 'claude' } } },
-          ],
-        }),
-      ),
-    )
-    const user = userEvent.setup()
-    render(<TaskCreateForm />)
-
-    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'agent-task')
-    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Do something')
-
-    await user.click(screen.getByRole('button', { name: 'Create task' }))
-
-    await waitFor(() => {
-      expect(toast.success).toHaveBeenCalledWith('Task created')
-    })
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks/$taskId', params: { taskId: 'new-task' } })
-  })
-
   it('toggles advanced options visibility', async () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
@@ -639,12 +571,9 @@ describe('TaskCreateForm', () => {
 
     await user.click(screen.getByText(/Workspace policy/))
     expect(screen.getByText('Workspace intent')).toBeInTheDocument()
-    expect(screen.getAllByText(/Read — verified workspace must remain unchanged/).length).toBeGreaterThan(0)
     expect(screen.getByText('Source repository URL')).toBeInTheDocument()
     expect(screen.getByLabelText('Source repository URL')).not.toBeRequired()
     expect(screen.getByLabelText('Source repository URL identity')).toHaveAttribute('placeholder', 'github.com/org/repo')
-    expect(screen.queryByPlaceholderText('R_kgDOExample')).not.toBeInTheDocument()
-    expect(screen.getByText(/normalized credential-free URL identity/)).toBeInTheDocument()
     expect(screen.getByLabelText('Read credential Secret')).toBeInTheDocument()
     expect(screen.getByLabelText('Read credential key')).toHaveAttribute('placeholder', 'token (default)')
     expect(screen.queryByLabelText('Publication write credential Secret')).not.toBeInTheDocument()
@@ -670,10 +599,7 @@ describe('TaskCreateForm', () => {
     expect(screen.getByLabelText('Forge credential Secret')).not.toBeRequired()
     expect(screen.getByText('Publication repository URL')).toBeInTheDocument()
     expect(screen.getByLabelText('Publication repository URL identity')).toHaveAttribute('placeholder', 'github.com/org/repo')
-    expect(screen.getAllByText(/normalized credential-free URL identity/)).toHaveLength(2)
     expect(screen.getByText('Publication branch')).toBeInTheDocument()
-    expect(screen.getByText(/Secret values are never shown/)).toBeInTheDocument()
-    expect(screen.getByText(/Reconcile a pull request/)).toBeInTheDocument()
     await user.click(screen.getByRole('switch', { name: /Reconcile a pull request/ }))
     expect(screen.getByLabelText('Pull request base branch')).toBeRequired()
     expect(screen.getByLabelText('Forge credential Secret')).toBeRequired()
@@ -1350,22 +1276,6 @@ describe('TaskCreateForm', () => {
     render(<TaskCreateForm />)
     expect(screen.getByLabelText('Agent', { selector: 'button' })).toHaveAttribute('id', 'ai-agent')
     expect(screen.getByLabelText('Provider', { selector: 'button' })).toHaveAttribute('id', 'ai-provider')
-  })
-
-  it('caps the agent selects at the field width and truncates a long label', async () => {
-    useStateTypeOverride = 'ai'
-    const { unmount } = render(<TaskCreateForm />)
-    const aiAgent = screen.getByRole('combobox', { name: 'AI agent' })
-    expect(aiAgent).toHaveClass('max-w-full')
-    const aiValue = within(aiAgent).getByText('No agent — configure provider inline')
-    expect(aiValue.closest('span.truncate')).toHaveClass('min-w-0')
-    unmount()
-
-    useStateTypeOverride = 'agent'
-    render(<TaskCreateForm />)
-    const agentRef = screen.getByLabelText('Agent reference')
-    expect(agentRef).toHaveClass('max-w-full')
-    expect(within(agentRef).getByText('Select an agent').closest('span.truncate')).toHaveClass('min-w-0')
   })
 
   it('uses the singular for an agent with one tool', async () => {

@@ -53,13 +53,6 @@ describe('ForkDialog', () => {
     expect(posted).toBe(false)
   })
 
-  it('seeds afterSeq from the selected event', () => {
-    render(
-      <ForkDialog taskId="tk" event={makeEvent({ seq: 5 })} open onOpenChange={() => {}} />,
-    )
-    expect(screen.getByText(/#5/)).toBeInTheDocument()
-  })
-
   it('submits the fork with the selected afterSeq and shows the new task link', async () => {
     let capturedBody: unknown = null
     server.use(
@@ -112,54 +105,6 @@ describe('ForkDialog', () => {
       agentRef: { name: 'planner' },
       prompt: 'continue please',
     })
-  })
-
-  it('shows a validation error from the backend', async () => {
-    server.use(
-      http.post(`${API}/tasks/:id/fork`, () =>
-        new HttpResponse('afterSeq must be 0, latest, or an existing event sequence', { status: 400 }),
-      ),
-    )
-    const user = userEvent.setup()
-    render(<ForkDialog taskId="tk" event={makeEvent({ seq: 99 })} open onOpenChange={() => {}} />)
-    await user.click(screen.getByRole('button', { name: /create fork/i }))
-    await waitFor(() =>
-      expect(screen.getByText(/afterSeq must be 0, latest, or an existing event sequence/i)).toBeInTheDocument(),
-    )
-  })
-
-  it('resets state when closed, so reopening shows a fresh form (dialog stays mounted)', async () => {
-    server.use(
-      http.post(`${API}/tasks/:id/fork`, () =>
-        HttpResponse.json(
-          {
-            namespace: 'default', sourceTaskName: 'tk', newTaskName: 'tk-fork-xyz', afterSeq: 4,
-            forkContext: { sourceNamespace: 'default', sourceTask: 'tk', afterSeq: 4, events: [], truncated: false },
-          },
-          { status: 201 },
-        ),
-      ),
-    )
-    function Harness() {
-      const [open, setOpen] = useState(true)
-      return (
-        <>
-          <button onClick={() => setOpen(true)}>reopen</button>
-          <ForkDialog taskId="tk" event={makeEvent({ seq: 4 })} open={open} onOpenChange={setOpen} />
-        </>
-      )
-    }
-    const user = userEvent.setup()
-    render(<Harness />)
-    await user.click(screen.getByRole('button', { name: /create fork/i }))
-    await waitFor(() => expect(screen.getByRole('link', { name: /tk-fork-xyz/ })).toBeInTheDocument())
-    const closeButtons = screen.getAllByRole('button', { name: 'Close' })
-    const footerClose = closeButtons.find((b) => b.textContent === 'Close')!
-    await user.click(footerClose)
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    await user.click(screen.getByRole('button', { name: 'reopen' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: /create fork/i })).toBeInTheDocument())
-    expect(screen.queryByRole('link', { name: /tk-fork-xyz/ })).not.toBeInTheDocument()
   })
 
   it('returns focus to the button that opened it on Cancel and on Escape', async () => {

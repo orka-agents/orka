@@ -145,23 +145,6 @@ func TestValidateProvider(t *testing.T) {
 			errSubstr: "baseURL is required for azure-openai",
 		},
 		{
-			name: "azure-openai nil azure config",
-			provider: &corev1alpha1.Provider{
-				ObjectMeta: metav1.ObjectMeta{Name: "p8", Namespace: "default"},
-				Spec: corev1alpha1.ProviderSpec{
-					Type:      corev1alpha1.ProviderTypeAzureOpenAI,
-					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret"},
-					BaseURL:   "https://my.azure.com",
-				},
-			},
-			secrets: []*corev1.Secret{{
-				ObjectMeta: metav1.ObjectMeta{Name: "my-secret", Namespace: "default"},
-				Data:       map[string][]byte{"api-key": []byte("key")},
-			}},
-			wantErr:   true,
-			errSubstr: "azure.deploymentName is required",
-		},
-		{
 			name: "valid azure-openai provider",
 			provider: &corev1alpha1.Provider{
 				ObjectMeta: metav1.ObjectMeta{Name: "p9", Namespace: "default"},

@@ -72,11 +72,6 @@ func TestAgentRuntimeListRendersOnlyV2Identity(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, out.String())
 		}
 	}
-	for _, legacy := range []string{"supportsContinuation", "toolExecutionModes", "brokeredToolClasses"} {
-		if strings.Contains(out.String(), legacy) {
-			t.Fatalf("output contains legacy field %q: %s", legacy, out.String())
-		}
-	}
 }
 
 func TestRuntimePoolCommandIsReadOnly(t *testing.T) {

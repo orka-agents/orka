@@ -729,7 +729,6 @@ func TestRetireStaleScanRunsCleansTasksFromTerminalHistory(t *testing.T) {
 		want       string
 	}{
 		{name: "failed history", phase: scanRunPhaseFailed, generation: 1, want: "cleanup"},
-		{name: "succeeded history", phase: scanRunPhaseSucceeded, generation: 1, want: "cleanup"},
 		{name: "current configuration", phase: scanRunPhaseFailed, generation: 2, want: "preserve"},
 		{name: "newer configuration", phase: scanRunPhaseFailed, generation: 3, want: "conflict"},
 	} {

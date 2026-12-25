@@ -385,7 +385,7 @@ func callPublisherCredentialBroker(
 	httpRequest := httptest.NewRequest(http.MethodPost, publisherservice.CredentialBrokerPath, bytes.NewReader(body))
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+publisherToken)
-	httpResponse, err := app.Test(httpRequest)
+	httpResponse, err := app.Test(httpRequest, testRequestConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

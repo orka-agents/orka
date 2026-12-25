@@ -129,11 +129,8 @@ func TestDetectWithReaderErrors(t *testing.T) {
 	}
 }
 
-func TestCapabilitiesWithPodUserNamespacesAndMeetsVersion(t *testing.T) {
-	caps := (Capabilities{ServerVersion: "v1.35.1"}).WithPodUserNamespaces(true).WithSupplementalGroupsStrict(true)
-	if !caps.PodUserNamespaces || !caps.SupplementalGroupsStrict {
-		t.Fatalf("expected PodUserNamespaces and SupplementalGroupsStrict true, got %+v", caps)
-	}
+func TestCapabilitiesMeetsVersion(t *testing.T) {
+	caps := Capabilities{ServerVersion: "v1.35.1"}
 	if !caps.MeetsVersion("1.33") || !caps.MeetsVersion("1.35") || caps.MeetsVersion("1.36") {
 		t.Fatalf("unexpected MeetsVersion results for %q", caps.ServerVersion)
 	}

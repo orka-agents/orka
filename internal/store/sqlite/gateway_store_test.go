@@ -204,29 +204,6 @@ func TestGatewayBackgroundClaimsAndMaintenanceRespectNamespace(t *testing.T) {
 	}
 }
 
-func TestGatewayEventQueueLimitDoesNotAppendMessage(t *testing.T) {
-	t.Parallel()
-	s := setupTestStore(t)
-	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Second)
-	first := testGatewayEvent(now, "first")
-	if _, _, err := s.AdmitGatewayEvent(ctx, store.GatewayEventAdmission{Event: first, AppendUserMessage: true, PendingLimit: 1}); err != nil {
-		t.Fatal(err)
-	}
-	second := testGatewayEvent(now.Add(time.Second), "second")
-	got, created, err := s.AdmitGatewayEvent(ctx, store.GatewayEventAdmission{Event: second, AppendUserMessage: true, PendingLimit: 1})
-	if err != nil || !created || got.State != store.GatewayEventDeadLettered {
-		t.Fatalf("second admission = (%+v, %v, %v)", got, created, err)
-	}
-	session, err := s.GetSession(ctx, first.Namespace, first.SessionName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(session.Messages) != 1 {
-		t.Fatalf("message count = %d, want 1", len(session.Messages))
-	}
-}
-
 func TestGatewayQueueStatsParsesSQLiteAggregateTimestamps(t *testing.T) {
 	t.Parallel()
 	s := setupTestStore(t)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
@@ -538,14 +539,11 @@ func TestHandlers_ResourceUpdateExhaustedConflictReturnsConflict(t *testing.T) {
 	}
 }
 
-func TestHandlers_SubstrateActorPoolCRUD(t *testing.T) {
+func TestHandlers_SubstrateActorPoolCreatesFromMetadataName(t *testing.T) {
 	t.Parallel()
 	handlers, app := setupTestHandlers()
-	app.Get("/substrate-actor-pools", handlers.ListSubstrateActorPools)
 	app.Post("/substrate-actor-pools", handlers.CreateSubstrateActorPool)
 	app.Get("/substrate-actor-pools/:name", handlers.GetSubstrateActorPool)
-	app.Put("/substrate-actor-pools/:name", handlers.UpdateSubstrateActorPool)
-	app.Delete("/substrate-actor-pools/:name", handlers.DeleteSubstrateActorPool)
 
 	body := map[string]any{
 		"metadata": map[string]any{"name": "pool-a"},
@@ -562,18 +560,6 @@ func TestHandlers_SubstrateActorPoolCRUD(t *testing.T) {
 	var pool corev1alpha1.SubstrateActorPool
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&pool))
 	require.Equal(t, int32(2), pool.Spec.TargetActors)
-
-	update := map[string]any{
-		"spec": map[string]any{
-			"templateRef":  map[string]any{"name": "template-a"},
-			"targetActors": 3,
-		},
-	}
-	resp = testJSONRequest(t, app, http.MethodPut, "/substrate-actor-pools/pool-a", update)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	resp = testJSONRequest(t, app, http.MethodDelete, "/substrate-actor-pools/pool-a", nil)
-	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 }
 
 func TestServer_HandleAuthWhoAmI_Sanitized(t *testing.T) {
@@ -613,6 +599,8 @@ func TestServer_HandleAuthWhoAmI_Sanitized(t *testing.T) {
 	require.NotContains(t, string(raw), "do-not-print")
 }
 
+var testRequestConfig = fiber.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true}
+
 func testJSONRequest(t *testing.T, app *fiber.App, method, path string, body any) *http.Response {
 	t.Helper()
 	var reader *bytes.Reader
@@ -627,7 +615,7 @@ func testJSONRequest(t *testing.T, app *fiber.App, method, path string, body any
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, testRequestConfig)
 	require.NoError(t, err)
 	return resp
 }

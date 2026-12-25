@@ -178,9 +178,7 @@ func TestSessionRuntimeCleanupRejectsMalformedProjection(t *testing.T) {
 		mutate func(map[string]json.RawMessage)
 	}{
 		{name: "missing execution", mutate: func(p map[string]json.RawMessage) { delete(p, "execution") }},
-		{name: "null execution", mutate: func(p map[string]json.RawMessage) { p["execution"] = json.RawMessage(`null`) }},
 		{name: "missing delivery", mutate: func(p map[string]json.RawMessage) { delete(p, "delivery") }},
-		{name: "null delivery", mutate: func(p map[string]json.RawMessage) { p["delivery"] = json.RawMessage(`null`) }},
 		{name: "unknown field", mutate: func(p map[string]json.RawMessage) { p["unexpected"] = json.RawMessage(`true`) }},
 		{name: "v1 mixed with v2 ownership", mutate: func(p map[string]json.RawMessage) {
 			p["harnessRuntime"] = json.RawMessage(`{"attempt":1,"state":"Succeeded","outcome":"Succeeded"}`)

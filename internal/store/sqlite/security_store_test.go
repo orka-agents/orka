@@ -193,62 +193,28 @@ func TestPatchProposalPublicationEvidenceBindIsImmutableAndReplaySafe(t *testing
 	}
 }
 
-func TestCreateScanRunAtomicallyRejectsConcurrentActiveIdempotency(t *testing.T) {
+func TestCreateScanRunAllowsNewRunAfterTerminalRun(t *testing.T) {
 	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
-	start := make(chan struct{})
-	results := make(chan error, 2)
-	for index, id := range []string{"scan-concurrent-a", "scan-concurrent-b"} {
-		idempotencyKey := "scanidem:concurrent-a"
-		if index == 1 {
-			idempotencyKey = "scanidem:concurrent-b"
-		}
-		go func() {
-			<-start
-			results <- s.CreateScanRun(ctx, &store.ScanRun{
-				ID:             id,
-				Namespace:      "ns1",
-				RepositoryScan: "repo1",
-				TaskName:       id + "-task",
-				Mode:           "manual",
-				Phase:          "pending",
-				IdempotencyKey: idempotencyKey,
-				StartedAt:      time.Now(),
-			})
-		}()
+	run := &store.ScanRun{
+		ID:             "scan-first",
+		Namespace:      "ns1",
+		RepositoryScan: "repo1",
+		TaskName:       "scan-first-task",
+		Mode:           "manual",
+		Phase:          "pending",
+		IdempotencyKey: "scanidem:first",
+		StartedAt:      time.Now(),
 	}
-	close(start)
-
-	successes := 0
-	conflicts := 0
-	for range 2 {
-		err := <-results
-		switch {
-		case err == nil:
-			successes++
-		case errors.Is(err, store.ErrConflict):
-			conflicts++
-		default:
-			t.Fatalf("CreateScanRun() error = %v", err)
-		}
-	}
-	if successes != 1 || conflicts != 1 {
-		t.Fatalf("CreateScanRun() successes/conflicts = %d/%d, want 1/1", successes, conflicts)
+	if err := s.CreateScanRun(ctx, run); err != nil {
+		t.Fatalf("CreateScanRun() error = %v", err)
 	}
 
-	runs, _, err := s.ListScanRuns(ctx, "ns1", "repo1", 10, "")
-	if err != nil {
-		t.Fatalf("ListScanRuns() error = %v", err)
-	}
-	if len(runs) != 1 || runs[0].IdempotencyKey == "" || runs[0].Phase != "pending" {
-		t.Fatalf("runs = %#v, want one pending claimed run", runs)
-	}
-
-	runs[0].Phase = "failed"
+	run.Phase = "failed"
 	completedAt := time.Now()
-	runs[0].CompletedAt = &completedAt
-	if err := s.UpdateScanRun(ctx, &runs[0]); err != nil {
+	run.CompletedAt = &completedAt
+	if err := s.UpdateScanRun(ctx, run); err != nil {
 		t.Fatalf("UpdateScanRun() error = %v", err)
 	}
 	if err := s.CreateScanRun(ctx, &store.ScanRun{

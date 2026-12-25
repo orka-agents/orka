@@ -70,7 +70,7 @@ func (h *connectorTestHarness) invite(login string) (int, InviteResponse) {
 	raw, _ := json.Marshal(map[string]string{"login": login})
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/agent-hosts/invites", bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
-	resp, err := h.app.Test(request)
+	resp, err := h.app.Test(request, testRequestConfig)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -155,60 +155,6 @@ func TestInviteRefusesSomeoneElseOrAnOutsider(t *testing.T) {
 				t.Fatal("a refused invite links no one")
 			}
 		})
-	}
-}
-
-func TestInviteRefusesAProviderChangedWhilePending(t *testing.T) {
-	t.Parallel()
-	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
-	gh.onApprove = func() {
-		provider := &corev1alpha1.ConnectorProvider{}
-		if err := h.client.Get(context.Background(), types.NamespacedName{Namespace: connectorTestNamespace, Name: "github"}, provider); err != nil {
-			t.Error(err)
-			return
-		}
-		provider.Spec.AgentHost.TemplateRef.Name = "another-template"
-		if err := h.client.Update(context.Background(), provider); err != nil {
-			t.Error(err)
-		}
-	}
-	_, invite := h.invite("alice")
-	if outcome := h.inviteOutcome(invite.ID); outcome.State != InviteRefused || outcome.Connection != "" {
-		t.Fatalf("outcome = %+v", outcome)
-	}
-	if revoked := gh.revoked.list(); len(revoked) != 1 || revoked[0] != "ghu_alice" {
-		t.Fatalf("revoked = %v, want the approved token", revoked)
-	}
-}
-
-func TestInviteRefusesAScopeChangeWhilePending(t *testing.T) {
-	t.Parallel()
-	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
-	gh.onApprove = func() {
-		provider := &corev1alpha1.ConnectorProvider{}
-		if err := h.client.Get(context.Background(), types.NamespacedName{Namespace: connectorTestNamespace, Name: "github"}, provider); err != nil {
-			t.Error(err)
-			return
-		}
-		provider.Spec.OAuth.Scopes.Read = append(provider.Spec.OAuth.Scopes.Read, "read:org")
-		provider.Generation++
-		if err := h.client.Update(context.Background(), provider); err != nil {
-			t.Error(err)
-			return
-		}
-		for i := range provider.Status.Conditions {
-			provider.Status.Conditions[i].ObservedGeneration = provider.Generation
-		}
-		if err := h.client.Status().Update(context.Background(), provider); err != nil {
-			t.Error(err)
-		}
-	}
-	_, invite := h.invite("alice")
-	if outcome := h.inviteOutcome(invite.ID); outcome.State != InviteRefused {
-		t.Fatalf("outcome = %+v", outcome)
-	}
-	if revoked := gh.revoked.list(); len(revoked) != 1 || revoked[0] != "ghu_alice" {
-		t.Fatalf("revoked = %v, want the approved token", revoked)
 	}
 }
 

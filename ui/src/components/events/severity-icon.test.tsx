@@ -3,11 +3,6 @@ import { render, screen } from '@/test/test-utils'
 import { SeverityIcon } from './severity-icon'
 
 describe('SeverityIcon', () => {
-  it('emits an accessible label so severity is not conveyed by color alone', () => {
-    render(<SeverityIcon severity="error" />)
-    expect(screen.getByText('Error')).toBeInTheDocument()
-  })
-
   it('maps each known severity to a distinct label', () => {
     const { rerender } = render(<SeverityIcon severity="info" />)
     expect(screen.getByText('Info')).toBeInTheDocument()

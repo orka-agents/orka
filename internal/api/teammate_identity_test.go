@@ -90,7 +90,7 @@ func teammateIdentityApp(t *testing.T, user authenticationv1.UserInfo, guard *Te
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, "/test", nil)
 		request.Header.Set(AuthHeader, BearerPrefix+token)
-		response, err := app.Test(request)
+		response, err := app.Test(request, testRequestConfig)
 		require.NoError(t, err)
 		body, err := io.ReadAll(response.Body)
 		require.NoError(t, err)

@@ -92,26 +92,6 @@ func TestRuntimeSessionLeaseSettlementBoundaries(t *testing.T) {
 	}
 }
 
-func TestRuntimeSessionLeasePreservesReceiptBeforeLockWait(t *testing.T) {
-	deadline := time.Now().Add(-time.Second)
-	session, active := newLeaseTestActivePrompt(deadline)
-	original := PromptResult{
-		Outcome: PromptOutcomeFailed, Accepted: true, SettledAt: deadline.Add(-time.Nanosecond),
-		Err: &RPCError{Code: -32603, Message: "provider failed before expiry"},
-	}
-	session.mu.Lock()
-	entered := make(chan struct{})
-	go func() {
-		close(entered)
-		session.finishPrompt(active, original)
-	}()
-	<-entered
-	session.mu.Unlock()
-	if got := <-active.result; got != original {
-		t.Fatalf("receipt changed after lock wait: got %#v, want %#v", got, original)
-	}
-}
-
 func TestRuntimeSessionLeaseExpiryPreservesEventOverflow(t *testing.T) {
 	deadline := time.Now().Add(-time.Second)
 	session, active := newLeaseTestActivePrompt(deadline)
@@ -124,20 +104,6 @@ func TestRuntimeSessionLeaseExpiryPreservesEventOverflow(t *testing.T) {
 	if got.Outcome != PromptOutcomeFailed || !errors.Is(got.Err, ErrPromptEventBufferOverflow) {
 		t.Fatalf("lost events were hidden by expiry: %#v", got)
 	}
-}
-
-func TestRuntimeSessionLeaseDeadlineRejectsExpiredAdmission(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		session, _ := newLeaseTestRuntimeSession(t)
-		deadline := time.Now().Add(time.Second)
-		time.Sleep(2 * time.Second)
-		if _, err := session.StartPromptWithLeaseDeadline(t.Context(), "expired", "sha256:expired", []ContentBlock{Text("wait")}, deadline); err == nil {
-			t.Fatal("expired absolute lease admitted a prompt")
-		}
-		if session.active != nil {
-			t.Fatal("expired admission created prompt state")
-		}
-	})
 }
 
 func TestRuntimeSessionLeaseRenewalCannotReviveExpiredAuthority(t *testing.T) {

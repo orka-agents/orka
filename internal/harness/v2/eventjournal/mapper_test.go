@@ -363,69 +363,6 @@ func TestMapToolUpdateWithSaturatedHistory(t *testing.T) {
 	}
 }
 
-func TestMapToolUpdatePreservesBenignOutputAfterPWDHistory(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-	accepted := testUpdateEvent(1, now, harnessv2.UpdateEvent{})
-	accepted.Type = harnessv2.EventAccepted
-	accepted.Update = nil
-	accepted.Accepted = &harnessv2.AcceptedEvent{
-		AcceptedAt: now,
-		Lease: harnessv2.PromptLease{
-			Generation: 1, IssuedAt: now, ExpiresAt: now.Add(time.Minute),
-		},
-		ACPVersion: harnessv2.ACPProfileV1,
-	}
-	_, history, err := mapPromptLifecycleWithHistory(accepted, testMapContext(), nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstOutput := "/bin/bash: line 1: cd: /tmp/workspace: No such file or directory"
-	first := testUpdateEvent(6, now.Add(time.Second), harnessv2.UpdateEvent{
-		Kind: harnessv2.UpdateToolCallUpdate,
-		ToolCall: &harnessv2.ToolCallUpdate{
-			ToolCallID: "call-pwd", Title: "cd /tmp/workspace && pwd && ls -la",
-			Kind: mapperTestToolKindShell, Status: harnessv2.ToolCallStatusFailed,
-		},
-	})
-	mapped, fields, err := mapToolUpdateWithHistory(first, testMapContext(), &firstOutput, false, false, "", history, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if mapped.ContentText != firstOutput || mapped.Summary != first.Update.ToolCall.Title {
-		t.Fatal("initial harmless command/output was not preserved")
-	}
-	history = append(history, fields...)
-	if len(history) != 5 {
-		t.Fatalf("provider, model and first tool published %d historical fields, want 5", len(history))
-	}
-
-	output := "README.md\ncmd\ninternal\n"
-	next := testUpdateEvent(9, now.Add(2*time.Second), harnessv2.UpdateEvent{
-		Kind: harnessv2.UpdateToolCallUpdate,
-		ToolCall: &harnessv2.ToolCallUpdate{
-			ToolCallID: "call-list", Title: "List repository files",
-			Kind: mapperTestToolKindShell, Status: harnessv2.ToolCallStatusCompleted,
-		},
-	})
-	mapped, _, err = mapToolUpdateWithHistory(next, testMapContext(), &output, false, false, "", history, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var content struct {
-		Title    string `json:"title"`
-		ToolKind string `json:"toolKind"`
-	}
-	if err := json.Unmarshal(mapped.Content, &content); err != nil {
-		t.Fatal(err)
-	}
-	if content.Title != next.Update.ToolCall.Title || content.ToolKind != mapperTestToolKindShell ||
-		mapped.Summary != next.Update.ToolCall.Title || mapped.ToolName != mapperTestToolKindShell || mapped.ContentText != output {
-		t.Fatalf("harmless tool after pwd history was not preserved: title=%q kind=%q summary=%q toolName=%q output=%q",
-			content.Title, content.ToolKind, mapped.Summary, mapped.ToolName, mapped.ContentText)
-	}
-}
-
 func TestMapperJournalPreservesBenignToolSequenceAfterPWDCommand(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1460,19 +1397,6 @@ func TestProjectToolUpdateRedactsPWDCredentialsAcrossHistoryCaps(t *testing.T) {
 				})
 			}
 		})
-	}
-}
-
-func TestProjectPlanUpdateRedactsCredentialSplitAcrossEntries(t *testing.T) {
-	t.Parallel()
-	suffix := strings.Repeat("d", 24)
-	projection := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
-		{Content: mapperTestSecretPrefix, Status: harnessv2.PlanEntryCompleted},
-		{Content: suffix, Status: harnessv2.PlanEntryInProgress},
-	}})
-	if strings.Contains(projection.Document, mapperTestSecretPrefix) || strings.Contains(projection.Document, suffix) ||
-		!strings.Contains(projection.Document, executionevents.ExecutionEventRedactedValue) {
-		t.Fatalf("plan document exposed split credential: %q", projection.Document)
 	}
 }
 

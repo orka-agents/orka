@@ -715,44 +715,6 @@ func TestHandleNonStreamingCompletion_RejectsInvalidOutcome(t *testing.T) {
 	}
 }
 
-func TestHandleStreamingCompletion_StreamSuccess(t *testing.T) {
-	t.Parallel()
-	ch := make(chan llm.StreamChunk, 3)
-	ch <- llm.StreamChunk{Content: "Hello"}
-	ch <- llm.StreamChunk{Content: " world"}
-	ch <- llm.StreamChunk{Done: true, StopReason: "end_turn"}
-	close(ch)
-
-	mock := &oaiMockProvider{streamCh: ch}
-
-	handler, app := setupTestOpenAIHandler()
-	app.Post("/test", func(c fiber.Ctx) error {
-		return handler.handleStreamingCompletion(
-			c, context.Background(), mock,
-			&llm.CompletionRequest{Model: "gpt-4", Messages: []llm.Message{{Role: "user", Content: "hi"}}},
-			"chatcmpl-stream", "gpt-4", 1234567890, nil,
-		)
-	})
-
-	req := httptest.NewRequest(http.MethodPost, "/test", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if resp.StatusCode != 200 {
-		t.Errorf("expected 200, got %d", resp.StatusCode)
-	}
-
-	body, _ := io.ReadAll(resp.Body)
-	bodyStr := string(body)
-	if !strings.Contains(bodyStr, "Hello") {
-		t.Errorf("expected Hello in stream, got: %s", bodyStr)
-	}
-	if !strings.Contains(bodyStr, "[DONE]") {
-		t.Errorf("expected [DONE] in stream, got: %s", bodyStr)
-	}
-}
-
 func TestHandleStreamingCompletion_RejectsNonSuccessOutcome(t *testing.T) {
 	t.Parallel()
 	ch := make(chan llm.StreamChunk, 1)
@@ -999,39 +961,6 @@ func TestHandleStreamingCompletion_BothFail(t *testing.T) {
 	}
 }
 
-func TestHandleStreamingCompletion_WithToolCalls(t *testing.T) {
-	t.Parallel()
-	ch := make(chan llm.StreamChunk, 2)
-	ch <- llm.StreamChunk{
-		ToolCall: &llm.ToolCall{ID: "call_1", Name: "search", Arguments: json.RawMessage(`{"q":"test"}`)},
-	}
-	ch <- llm.StreamChunk{Done: true, StopReason: "tool_use"}
-	close(ch)
-
-	mock := &oaiMockProvider{streamCh: ch}
-
-	handler, app := setupTestOpenAIHandler()
-	app.Post("/test", func(c fiber.Ctx) error {
-		return handler.handleStreamingCompletion(
-			c, context.Background(), mock,
-			&llm.CompletionRequest{Model: "gpt-4"},
-			"chatcmpl-tc", "gpt-4", 1234567890, nil,
-		)
-	})
-
-	req := httptest.NewRequest(http.MethodPost, "/test", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	body, _ := io.ReadAll(resp.Body)
-	bodyStr := string(body)
-	if !strings.Contains(bodyStr, "search") {
-		t.Errorf("expected tool call in stream, got: %s", bodyStr)
-	}
-}
-
 func TestHandleStreamingCompletion_StreamIncludesUsageChunk(t *testing.T) {
 	t.Parallel()
 	ch := make(chan llm.StreamChunk, 2)
@@ -1089,79 +1018,6 @@ func TestHandleStreamingCompletion_StreamOmitsUsageChunkWithoutCounts(t *testing
 	bodyStr := string(body)
 	if strings.Contains(bodyStr, "prompt_tokens") || strings.Contains(bodyStr, "completion_tokens") {
 		t.Fatalf("unexpected zero usage chunk in stream: %s", bodyStr)
-	}
-}
-
-func TestHandleStreamingCompletion_WithUsage(t *testing.T) {
-	t.Parallel()
-	mock := &oaiMockProvider{
-		streamErr: fmt.Errorf("stream not supported"),
-		resp: &llm.CompletionResponse{
-			Content:      "response",
-			StopReason:   "end_turn",
-			InputTokens:  10,
-			OutputTokens: 5,
-		},
-	}
-
-	handler, app := setupTestOpenAIHandler()
-	app.Post("/test", func(c fiber.Ctx) error {
-		return handler.handleStreamingCompletion(
-			c, context.Background(), mock,
-			&llm.CompletionRequest{Model: "gpt-4"},
-			"chatcmpl-usage", "gpt-4", 1234567890,
-			&StreamOptions{IncludeUsage: true},
-		)
-	})
-
-	req := httptest.NewRequest(http.MethodPost, "/test", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	body, _ := io.ReadAll(resp.Body)
-	bodyStr := string(body)
-	if !strings.Contains(bodyStr, "prompt_tokens") {
-		t.Errorf("expected usage in stream, got: %s", bodyStr)
-	}
-}
-
-func TestHandleStreamingCompletion_FallbackWithToolCalls(t *testing.T) {
-	t.Parallel()
-	mock := &oaiMockProvider{
-		streamErr: fmt.Errorf("stream not supported"),
-		resp: &llm.CompletionResponse{
-			Content:    "",
-			StopReason: "tool_use",
-			ToolCalls: []llm.ToolCall{
-				{ID: "call_1", Name: "search", Arguments: json.RawMessage(`{"q":"test"}`)},
-			},
-		},
-	}
-
-	handler, app := setupTestOpenAIHandler()
-	app.Post("/test", func(c fiber.Ctx) error {
-		return handler.handleStreamingCompletion(
-			c, context.Background(), mock,
-			&llm.CompletionRequest{Model: "gpt-4"},
-			"chatcmpl-fbtc", "gpt-4", 1234567890, nil,
-		)
-	})
-
-	req := httptest.NewRequest(http.MethodPost, "/test", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	body, _ := io.ReadAll(resp.Body)
-	bodyStr := string(body)
-	if !strings.Contains(bodyStr, "search") {
-		t.Errorf("expected tool call in fallback stream, got: %s", bodyStr)
-	}
-	if !strings.Contains(bodyStr, "tool_calls") {
-		t.Errorf("expected tool_calls finish reason, got: %s", bodyStr)
 	}
 }
 

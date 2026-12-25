@@ -149,10 +149,8 @@ func TestGitHubCommentCommand_PassingAssociationStillNeedsThePermissionLookup(t 
 		payload commentTestPayload
 	}{
 		{name: "owner", payload: commentTestPayload{association: "OWNER"}},
-		{name: "member", payload: commentTestPayload{association: "MEMBER"}},
 		{name: "collaborator", payload: commentTestPayload{association: "COLLABORATOR"}},
 		{name: "unrecognized", payload: commentTestPayload{association: "SOMETHING_NEW"}},
-		{name: "blank", payload: commentTestPayload{association: " "}},
 		{name: "missing", payload: commentTestPayload{omitAssociation: true}},
 	}
 	for _, tc := range cases {

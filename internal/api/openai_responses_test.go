@@ -35,7 +35,12 @@ const responsesPath = "/openai/v1/responses"
 
 func setupResponsesHTTP(t testing.TB, upstream http.HandlerFunc, handleProbe ...bool) (*OpenAICompatHandler, *fiber.App) {
 	t.Helper()
+	const fixtureKey = "local-fixture-only"
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+fixtureKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 		r.Body = io.NopCloser(strings.NewReader(string(body)))
@@ -52,7 +57,7 @@ func setupResponsesHTTP(t testing.TB, upstream http.HandlerFunc, handleProbe ...
 	provider := &corev1alpha1.Provider{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Spec: corev1alpha1.ProviderSpec{
 		Type: corev1alpha1.ProviderTypeOpenAI, DefaultModel: "test-model", BaseURL: fixture.URL + "/v1", SecretRef: &corev1alpha1.ProviderSecretRef{Name: "fixture", Key: "key"},
 	}}
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Data: map[string][]byte{"key": []byte("local-fixture-only")}}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Data: map[string][]byte{"key": []byte(fixtureKey)}}
 	h, app := setupTestOpenAIHandler(provider, secret)
 	h.config.MaxDuration = 10 * time.Second
 	h.config.MaxIterations = 4

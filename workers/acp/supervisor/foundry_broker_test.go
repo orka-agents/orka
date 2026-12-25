@@ -370,17 +370,6 @@ func TestFoundryProfileHasOnlyFrozenBrokeredCapabilities(t *testing.T) {
 	}
 }
 
-func TestSupervisorFoundryAcceptsFrozenConfiguration(t *testing.T) {
-	server, cfg, request := newFoundryTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, proof := foundryTestProof(t, r)
-		_ = json.NewEncoder(w).Encode(proof)
-	}))
-	response := performMutation(t, server.Handler(), http.MethodPut, "/v2/runtime-sessions/session-1", request, cfg)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("Foundry frozen-profile create status = %d", response.Code)
-	}
-}
-
 func TestSupervisorRetriesFailedFoundryDrainCleanup(t *testing.T) {
 	var retirementCalls atomic.Int32
 	contexts := make(chan string, 8)

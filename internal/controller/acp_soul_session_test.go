@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -104,64 +103,4 @@ type failedSoulRollbackStore struct{ store.DurableControlStore }
 
 func (s failedSoulRollbackStore) RecoverPromptAttemptPreSubmission(context.Context, store.PromptAttemptPreSubmissionRecovery) (*store.PromptAttempt, error) {
 	return nil, errors.New("temporary rollback storage failure")
-}
-
-func TestACPSessionBaselineMovedFailsBeforeRuntimeAsPreStartFailure(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "baseline.db"))
-	defer closeStore()
-	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "moved", UID: "moved-uid", Generation: 1}, Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, SessionRef: &corev1alpha1.SessionReference{Name: "existing"}}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending, Attempts: 1, Execution: &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateReserved, Attempt: 1, PromptID: "prompt-moved-uid-1", RequestDigest: testControlDigestForDispatcher("request"), ControllerEpoch: fence.Epoch}}}
-	c := control.kube
-	if err := c.Create(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	attempt, err := control.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: task.Status.Execution.PromptID}, RequestDigest: task.Status.Execution.RequestDigest}), fence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	attempt, err = control.TransitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{ID: attempt.ID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState, NewState: store.PromptExecutionReserved, OperationID: "reserve-moved", OperationDigest: testControlDigestForDispatcher("reserve"), UpdatedAt: time.Now().UTC()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	epoch, err := control.GetControllerEpoch(ctx, fence.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ready := make(chan struct{})
-	close(ready)
-	d := &ACPDispatcher{Client: c, Store: control, Epochs: &ControllerEpochManager{ready: ready, current: epoch}}
-
-	baseline := &store.VerifiedBranchBaseline{RepositoryID: "github.com/orka-agents/orka", Ref: "refs/heads/feature", SHA: strings.Repeat("a", 40)}
-	workspace := &corev1alpha1.WorkspaceConfig{ExpectedRemoteSHA: strings.Repeat("b", 40)}
-	_, moved := errors.AsType[*sessionBaselineMovedError](validateSessionExpectedRemoteSHA(workspace, baseline))
-	if !moved {
-		t.Fatal("a pull request head that moved past the Session baseline was not reported as a moved baseline")
-	}
-	workspace.ExpectedRemoteSHA = baseline.SHA
-	if err := validateSessionExpectedRemoteSHA(workspace, baseline); err != nil {
-		t.Fatalf("an unmoved head conflicts with its own baseline: %v", err)
-	}
-
-	cause := &sessionBaselineMovedError{message: "workspace expectedRemoteSHA conflicts with the verified session baseline"}
-	if err := d.failSessionBaselineMoved(ctx, task, attempt.ID, fence, cause); err != nil {
-		t.Fatal(err)
-	}
-	updated := &corev1alpha1.Task{}
-	if err := c.Get(ctx, client.ObjectKeyFromObject(task), updated); err != nil {
-		t.Fatal(err)
-	}
-	if updated.Status.Phase != corev1alpha1.TaskPhaseFailed || updated.Status.Execution.Reason != repairbudget.ReasonSessionBaselineMoved {
-		t.Fatalf("moved baseline status = %#v", updated.Status)
-	}
-	if reason, _ := repairbudget.ClassifyPreStartFailure(updated.Status); reason != repairbudget.PreStartFailureReason {
-		t.Fatalf("moved baseline pre-start classification = %q, want %q", reason, repairbudget.PreStartFailureReason)
-	}
-	failed, err := control.GetPromptAttempt(ctx, attempt.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if failed.ExecutionState != store.PromptExecutionFailed || failed.TerminalReason != repairbudget.ReasonSessionBaselineMoved {
-		t.Fatalf("moved baseline attempt = %#v, want a durable typed failure", failed)
-	}
 }

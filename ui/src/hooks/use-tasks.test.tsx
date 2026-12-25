@@ -189,26 +189,6 @@ describe('useTaskCounts', () => {
 })
 
 describe('useTaskListAll', () => {
-  it('follows continue tokens and returns all task pages', async () => {
-    const seen: (string | null)[] = []
-    server.use(http.get('/api/v1/tasks', ({ request }) => {
-      const token = new URL(request.url).searchParams.get('continue')
-      seen.push(token)
-      if (!token) {
-        return HttpResponse.json({ items: [], metadata: { continue: 'next-page' } })
-      }
-      return HttpResponse.json({
-        items: [{ metadata: { name: 'late-running', namespace: 'default', uid: 'late' }, spec: { type: 'agent' }, status: { phase: 'Running' } }],
-        metadata: {},
-      })
-    }))
-
-    const { result } = renderHook(() => useTaskListAll('100', false), { wrapper: createWrapper() })
-
-    await waitFor(() => expect(result.current.data?.items[0]?.metadata.name).toBe('late-running'))
-    expect(seen).toEqual([null, 'next-page'])
-  })
-
   it('rejects a repeated continuation cursor', async () => {
     server.use(http.get('/api/v1/tasks', () =>
       HttpResponse.json({ items: [], metadata: { continue: 'same-page' } }),

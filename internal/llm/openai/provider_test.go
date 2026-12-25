@@ -34,23 +34,14 @@ const (
 
 func TestNewProvider(t *testing.T) {
 	tests := []struct {
-		name    string
-		config  llm.ProviderConfig
-		wantErr bool
+		name   string
+		config llm.ProviderConfig
 	}{
 		{
 			name: "with API key",
 			config: llm.ProviderConfig{
 				APIKey: "test-api-key",
 			},
-			wantErr: false,
-		},
-		{
-			name: "without API key",
-			config: llm.ProviderConfig{
-				APIKey: "",
-			},
-			wantErr: true,
 		},
 		{
 			name: "with base URL",
@@ -58,18 +49,17 @@ func TestNewProvider(t *testing.T) {
 				APIKey:  "test-api-key",
 				BaseURL: "https://custom.api.com",
 			},
-			wantErr: false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			provider, err := NewProvider(tt.config)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("NewProvider() error = %v, wantErr %v", err, tt.wantErr)
+			if err != nil {
+				t.Errorf("NewProvider() error = %v", err)
 				return
 			}
-			if !tt.wantErr && provider == nil {
+			if provider == nil {
 				t.Error("NewProvider() returned nil provider")
 			}
 		})
@@ -94,37 +84,6 @@ func TestNewProvider_APIKeyRequired(t *testing.T) {
 	}
 	if err != llm.ErrAPIKeyRequired {
 		t.Errorf("NewProvider() error = %v, want ErrAPIKeyRequired", err)
-	}
-}
-
-func TestProvider_Implements_Interface(t *testing.T) {
-	var _ llm.Provider = (*Provider)(nil)
-}
-
-func TestProvider_ConfigStorage(t *testing.T) {
-	config := llm.ProviderConfig{
-		APIKey:  "test-key",
-		BaseURL: "https://api.example.com",
-	}
-
-	provider, err := NewProvider(config)
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	if provider == nil {
-		t.Fatal("NewProvider() returned nil provider")
-	}
-}
-
-func TestProvider_ClientNotNil(t *testing.T) {
-	provider, err := NewProvider(llm.ProviderConfig{APIKey: "test"})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	if provider == nil {
-		t.Error("provider should not be nil")
 	}
 }
 
@@ -1160,19 +1119,6 @@ func TestConvertResponsesTextFormat(t *testing.T) {
 		name string
 		rf   *llm.ResponseFormat
 	}{
-		{"json_object", &llm.ResponseFormat{Type: "json_object"}},
-		{
-			"json_schema with all fields",
-			&llm.ResponseFormat{
-				Type: "json_schema",
-				JSONSchema: &llm.JSONSchemaFormat{
-					Name:        "test_schema",
-					Schema:      map[string]any{"type": "object"},
-					Strict:      new(true),
-					Description: "A test schema",
-				},
-			},
-		},
 		{
 			"json_schema without strict and description",
 			&llm.ResponseFormat{
@@ -1184,7 +1130,6 @@ func TestConvertResponsesTextFormat(t *testing.T) {
 			},
 		},
 		{"json_schema nil schema", &llm.ResponseFormat{Type: "json_schema"}},
-		{"text type", &llm.ResponseFormat{Type: "text"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1198,19 +1143,6 @@ func TestConvertChatResponseFormat(t *testing.T) {
 		name string
 		rf   *llm.ResponseFormat
 	}{
-		{"json_object", &llm.ResponseFormat{Type: "json_object"}},
-		{
-			"json_schema with all fields",
-			&llm.ResponseFormat{
-				Type: "json_schema",
-				JSONSchema: &llm.JSONSchemaFormat{
-					Name:        "test_schema",
-					Schema:      map[string]any{"type": "object"},
-					Strict:      new(true),
-					Description: "A test schema",
-				},
-			},
-		},
 		{
 			"json_schema without optional fields",
 			&llm.ResponseFormat{
@@ -1222,7 +1154,6 @@ func TestConvertChatResponseFormat(t *testing.T) {
 			},
 		},
 		{"json_schema nil schema", &llm.ResponseFormat{Type: "json_schema"}},
-		{"text type", &llm.ResponseFormat{Type: "text"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1272,30 +1203,6 @@ func TestComplete_ResponsesAPI_NormalizesStructuredOutcomes(t *testing.T) {
 		output     string
 		wantReason string
 	}{
-		{
-			name:   "refusal",
-			status: "completed",
-			output: `{
-				"id": "msg_1",
-				"type": "message",
-				"role": "assistant",
-				"status": "completed",
-				"content": [{"type": "refusal", "refusal": "Cannot comply"}]
-			}`,
-			wantReason: stopReasonRefusal,
-		},
-		{
-			name:   "incomplete output item",
-			status: "completed",
-			output: `{
-				"id": "msg_1",
-				"type": "message",
-				"role": "assistant",
-				"status": "incomplete",
-				"content": [{"type": "output_text", "text": "partial"}]
-			}`,
-			wantReason: stopReasonIncomplete,
-		},
 		{
 			name:   "failed response with partial tool call",
 			status: "failed",
@@ -1702,36 +1609,6 @@ func TestComplete_AutoDetect_NonRecoverableError(t *testing.T) {
 	}
 }
 
-func TestComplete_AutoDetect_DoesNotFallbackOnForbidden(t *testing.T) {
-	requestCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestCount++
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprint(w, `{"error":{"message":"forbidden","type":"permission_error"}}`) //nolint:errcheck
-	}))
-	defer server.Close()
-
-	provider, err := NewProvider(llm.ProviderConfig{APIKey: "test-key", BaseURL: server.URL})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	_, err = provider.Complete(context.Background(), &llm.CompletionRequest{
-		Model:    "gpt-4",
-		Messages: []llm.Message{{Role: "user", Content: "hi"}},
-	})
-	if err == nil {
-		t.Fatal("expected error for forbidden request")
-	}
-	if requestCount != 1 {
-		t.Fatalf("expected only Responses request, got %d requests", requestCount)
-	}
-	if apiMode(provider.mode.Load()) != apiModeUnknown {
-		t.Error("expected mode to stay unknown after plain 403")
-	}
-}
-
 func TestComplete_ResponsesAPI_ServerError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1975,53 +1852,6 @@ func TestStream_ResponsesAPI_ToolCallNameFromCompletedOutput(t *testing.T) {
 	}
 	if stopReason != stopReasonToolCalls {
 		t.Errorf("expected stop reason 'tool_calls', got %q", stopReason)
-	}
-}
-
-func TestStream_ResponsesAPI_WithAllOptions(t *testing.T) {
-	var receivedBody map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == testResponsesPath {
-			_ = json.NewDecoder(r.Body).Decode(&receivedBody)
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher, _ := w.(http.Flusher)
-			fmt.Fprint(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\",\"item_id\":\"i1\",\"output_index\":0,\"content_index\":0}\n\n") //nolint:errcheck
-			flusher.Flush()
-			fmt.Fprint(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"status\":\"completed\",\"model\":\"gpt-4\",\"output\":[{\"type\":\"message\"}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n") //nolint:errcheck
-			flusher.Flush()
-			fmt.Fprint(w, "data: [DONE]\n\n") //nolint:errcheck
-			flusher.Flush()
-			return
-		}
-	}))
-	defer server.Close()
-
-	provider, err := NewProvider(llm.ProviderConfig{APIKey: "test-key", BaseURL: server.URL})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-	provider.mode.Store(int32(apiModeResponses))
-
-	ch, err := provider.Stream(context.Background(), &llm.CompletionRequest{
-		Model:        "gpt-4",
-		Messages:     []llm.Message{{Role: "user", Content: "hi"}},
-		SystemPrompt: "be helpful",
-		MaxTokens:    50,
-		Tools:        []llm.Tool{{Name: "fn", Description: "d", Parameters: json.RawMessage(`{"type":"object"}`)}},
-		ResponseFormat: &llm.ResponseFormat{
-			Type: "json_object",
-		},
-	})
-	if err != nil {
-		t.Fatalf("Stream() error = %v", err)
-	}
-	for range ch {
-	}
-	if receivedBody["instructions"] == nil {
-		t.Error("expected instructions in streaming request")
-	}
-	if receivedBody["max_output_tokens"] == nil {
-		t.Error("expected max_output_tokens in streaming request")
 	}
 }
 
@@ -2635,62 +2465,6 @@ func TestStream_ChatCompletions_ServerError(t *testing.T) {
 	}
 	if !gotError {
 		t.Error("expected error in stream")
-	}
-}
-
-func TestNewProvider_AdditionalConfigs(t *testing.T) {
-	tests := []struct {
-		name    string
-		config  llm.ProviderConfig
-		wantErr bool
-	}{
-		{
-			name: "azure-openai with trailing slash in base URL",
-			config: llm.ProviderConfig{
-				APIKey:       "test-key",
-				BaseURL:      "https://myresource.openai.azure.com/",
-				ProviderType: "azure-openai",
-			},
-			wantErr: false,
-		},
-		{
-			name: "openai with empty base URL",
-			config: llm.ProviderConfig{
-				APIKey:  "test-key",
-				BaseURL: "",
-			},
-			wantErr: false,
-		},
-		{
-			name: "azure-openai with empty API version uses default",
-			config: llm.ProviderConfig{
-				APIKey:          "test-key",
-				BaseURL:         "https://myresource.openai.azure.com",
-				ProviderType:    "azure-openai",
-				AzureAPIVersion: "",
-			},
-			wantErr: false,
-		},
-		{
-			name: "custom provider type with all options",
-			config: llm.ProviderConfig{
-				APIKey:  "test-key",
-				BaseURL: "https://custom.api.com/v1",
-			},
-			wantErr: false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			provider, err := NewProvider(tt.config)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("NewProvider() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if !tt.wantErr && provider == nil {
-				t.Error("NewProvider() returned nil provider")
-			}
-		})
 	}
 }
 

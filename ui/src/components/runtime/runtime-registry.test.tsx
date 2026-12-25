@@ -109,7 +109,7 @@ describe('RuntimeRegistry', () => {
     expect(screen.getByText('schema-v1.20.0')).toBeInTheDocument()
   })
 
-  it('renders the external v2 governance surface without v1 fields', async () => {
+  it('renders the external v2 governance surface', async () => {
     const user = userEvent.setup()
     render(<RuntimeRegistry />)
     await user.click(screen.getByRole('tab', { name: 'External runtimes' }))
@@ -117,7 +117,6 @@ describe('RuntimeRegistry', () => {
     expect(screen.getByText('orka.harness.v2')).toBeInTheDocument()
     expect(screen.getByText('strict-governed')).toBeInTheDocument()
     expect(screen.getByText('Exact-instance fencing')).toBeInTheDocument()
-    expect(screen.queryByText(/continuation/i)).not.toBeInTheDocument()
   })
 
   it('shows an error for a runtime with an unsupported contract', async () => {

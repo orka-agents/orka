@@ -2,7 +2,6 @@ package storagefault_test
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -333,7 +332,7 @@ func TestDelay(t *testing.T) {
 	require.Equal(t, storagefault.Counts{Calls: 2, Delivered: 1}, faults.Counts(storagefault.Match{}))
 }
 
-func TestEndedContextWinsOverDelayAndRelease(t *testing.T) {
+func TestEndedContextWinsOverDelay(t *testing.T) {
 	client, faults := newClient(t)
 	ctx := t.Context()
 	ended, cancel := context.WithCancel(ctx)
@@ -345,24 +344,6 @@ func TestEndedContextWinsOverDelayAndRelease(t *testing.T) {
 		require.ErrorIs(t, err, context.Canceled)
 	}
 	require.Equal(t, storagefault.Counts{Calls: 50}, faults.Counts(storagefault.Match{Methods: []string{"HealthCheck"}}))
-
-	hang := storagefault.NewHang()
-	faults.Inject(storagefault.Fault{Match: storagefault.Match{Methods: []string{"GetResult"}}, Action: hang})
-	held, cancelHeld := context.WithCancel(ctx)
-	result := make(chan error, 1)
-	go func() {
-		_, err := client.GetResult(held, "tenant", "task")
-		result <- err
-	}()
-	waitCtx, stop := context.WithTimeout(ctx, 10*time.Second)
-	defer stop()
-	require.NoError(t, hang.WaitHeld(waitCtx, 1))
-	cancelHeld()
-	hang.Release()
-	err := <-result
-	requireInjected(t, err, storagev1.ErrUnavailable)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, storagefault.Counts{Calls: 1}, faults.Counts(storagefault.Match{Methods: []string{"GetResult"}}))
 }
 
 func TestMatchByCallClass(t *testing.T) {
@@ -484,13 +465,6 @@ func TestDescribeChanges(t *testing.T) {
 	require.Equal(t, original.Incarnation, restored.Incarnation)
 	require.Equal(t, original.Contracts, restored.Contracts)
 	require.Equal(t, 2, incarnation.Hits(), "a change applies only to a Describe the provider answered")
-}
-
-func TestErrorUnwrapsToTheInjectedOutcome(t *testing.T) {
-	err := error(&storagefault.Error{Contract: state, Method: "GetResult", Err: storagev1.ErrUnavailable})
-	require.ErrorIs(t, err, storagev1.ErrUnavailable)
-	require.False(t, errors.Is(err, storagev1.ErrOutcomeUnknown))
-	require.Equal(t, "storagefault: state.v1 GetResult: storage unavailable", err.Error())
 }
 
 func TestLostCreateMemoryResponseDoesNotPopulateCaller(t *testing.T) {

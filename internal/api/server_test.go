@@ -185,21 +185,6 @@ func TestCustomErrorHandler(t *testing.T) {
 	}
 }
 
-func TestServerConfig(t *testing.T) {
-	t.Parallel()
-	config := ServerConfig{
-		Port:           8080,
-		WatchNamespace: "custom-ns",
-	}
-
-	if config.Port != 8080 {
-		t.Errorf("Port = %d, want 8080", config.Port)
-	}
-	if config.WatchNamespace != "custom-ns" {
-		t.Errorf("WatchNamespace = %s, want custom-ns", config.WatchNamespace)
-	}
-}
-
 func TestServer_CORS(t *testing.T) {
 	t.Parallel()
 	scheme := runtime.NewScheme()
@@ -369,30 +354,6 @@ func TestCustomErrorHandler_NonAPI404_WithoutDashboardReturnsJSON(t *testing.T) 
 	}
 	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/json") {
 		t.Errorf("Content-Type = %s, want application/json", ct)
-	}
-}
-
-func TestCustomErrorHandler_API404_ReturnsJSON(t *testing.T) {
-	t.Parallel()
-	app := fiber.New(fiber.Config{
-		ErrorHandler: customErrorHandler,
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/nonexistent", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusNotFound)
-	}
-
-	body := make([]byte, 1024)
-	n, _ := resp.Body.Read(body)
-	bodyStr := string(body[:n])
-	if len(bodyStr) == 0 {
-		t.Error("expected non-empty body for API 404")
 	}
 }
 

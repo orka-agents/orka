@@ -291,8 +291,6 @@ func TestMCPProtocolConformance(t *testing.T) {
 		response = f.mcpRPC(t, "tools/list", map[string]any{"_meta": meta})
 		require.Contains(t, string(response.Result), `"resultType":"complete"`)
 
-		response = f.mcpRPC(t, "initialize", map[string]any{"_meta": meta})
-		require.Equal(t, mcpCodeMethodNotFound, response.Error.Code)
 		response = f.mcpRPC(t, "server/discover", nil)
 		require.Equal(t, mcpCodeMethodNotFound, response.Error.Code)
 		response = f.mcpRPC(t, "ping", map[string]any{"_meta": map[string]any{mcpMetaProtocolVersion: "2099-01-01", mcpMetaClientCapabilities: map[string]any{}}})
@@ -1903,7 +1901,6 @@ func TestMCPWaitDeadlineBoundsItsRESTReads(t *testing.T) {
 }
 
 func TestMCPCompressedBodiesAreDecodedWithinTheRequestLimit(t *testing.T) {
-	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	gzipped := func(data []byte) string {

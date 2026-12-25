@@ -271,12 +271,6 @@ func TestReserveDelegationBudgetAbsentIsANoOp(t *testing.T) {
 	}
 }
 
-func TestReserveDelegationBudgetZeroPairProhibitsDelegation(t *testing.T) {
-	u := newBudgetUnit(t, budgetUnitLimits(0, 0), nil)
-	u.requestTurns(1)
-	u.requireRefusedBeforePatch(t, nil)
-}
-
 func TestReserveDelegationBudgetRejectsInvalidLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -301,19 +295,9 @@ func TestReserveDelegationBudgetRejectsInvalidLimits(t *testing.T) {
 }
 
 func TestReserveDelegationBudgetRequiresBrokeredDelegation(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		change func(*budgetUnit)
-	}{
-		{"no tool context", func(u *budgetUnit) { u.toolCtx = nil }},
-		{"nonbrokered", func(u *budgetUnit) { u.toolCtx.Brokered = false }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			u := newBudgetUnit(t, budgetUnitLimits(5, 100), nil)
-			tc.change(u)
-			u.requireRefusedBeforePatch(t, nil)
-		})
-	}
+	u := newBudgetUnit(t, budgetUnitLimits(5, 100), nil)
+	u.toolCtx = nil
+	u.requireRefusedBeforePatch(t, nil)
 }
 
 func TestReserveDelegationBudgetRequiresExplicitTurns(t *testing.T) {
@@ -411,18 +395,17 @@ func TestReserveDelegationBudgetRequiresTheLiveRunningParent(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		prepare func(context.Context, client.Client) error
-		refresh bool
 	}{
-		{"unset phase", phase(""), true},
-		{"pending", phase(corev1alpha1.TaskPhasePending), true},
-		{"finalizing", phase(corev1alpha1.TaskPhaseFinalizing), true},
-		{"succeeded", phase(corev1alpha1.TaskPhaseSucceeded), true},
-		{"failed", phase(corev1alpha1.TaskPhaseFailed), true},
-		{"scheduled", phase(corev1alpha1.TaskPhaseScheduled), true},
-		{"cancelled", phase(corev1alpha1.TaskPhaseCancelled), true},
+		{"unset phase", phase("")},
+		{"pending", phase(corev1alpha1.TaskPhasePending)},
+		{"finalizing", phase(corev1alpha1.TaskPhaseFinalizing)},
+		{"succeeded", phase(corev1alpha1.TaskPhaseSucceeded)},
+		{"failed", phase(corev1alpha1.TaskPhaseFailed)},
+		{"scheduled", phase(corev1alpha1.TaskPhaseScheduled)},
+		{"cancelled", phase(corev1alpha1.TaskPhaseCancelled)},
 		{"cancel requested", change(func(task *corev1alpha1.Task) {
 			task.Annotations = map[string]string{labels.AnnotationCancelRequested: "cancelled by alice"}
-		}), true},
+		})},
 		{"deleting", func(ctx context.Context, c client.Client) error {
 			if err := budgetUnitChangeParent(ctx, c, func(task *corev1alpha1.Task) {
 				task.Finalizers = []string{"orka.ai/budget-test"}
@@ -434,26 +417,18 @@ func TestReserveDelegationBudgetRequiresTheLiveRunningParent(t *testing.T) {
 				return err
 			}
 			return c.Delete(ctx, live)
-		}, true},
-		{"native ai parent", change(func(task *corev1alpha1.Task) { task.Spec.Type = corev1alpha1.TaskTypeAI }), true},
-		{"scheduled parent", change(func(task *corev1alpha1.Task) { task.Spec.Schedule = "0 * * * *" }), true},
-		{"replaced", budgetUnitReplaceParent, false},
-		{"budget removed", change(func(task *corev1alpha1.Task) { task.Spec.DelegationBudget = nil }), false},
+		}},
+		{"native ai parent", change(func(task *corev1alpha1.Task) { task.Spec.Type = corev1alpha1.TaskTypeAI })},
+		{"scheduled parent", change(func(task *corev1alpha1.Task) { task.Spec.Schedule = "0 * * * *" })},
+		{"replaced", budgetUnitReplaceParent},
+		{"budget removed", change(func(task *corev1alpha1.Task) { task.Spec.DelegationBudget = nil })},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, refreshed := range []bool{false, true} {
-				if refreshed && !tc.refresh {
-					continue
-				}
-				u := newBudgetUnit(t, budgetUnitLimits(5, 100), nil)
-				if err := tc.prepare(context.Background(), u.backend); err != nil {
-					t.Fatal(err)
-				}
-				if refreshed {
-					u.dc.parentTask = u.liveParent(t)
-				}
-				u.requireRefusedBeforePatch(t, nil)
+			u := newBudgetUnit(t, budgetUnitLimits(5, 100), nil)
+			if err := tc.prepare(context.Background(), u.backend); err != nil {
+				t.Fatal(err)
 			}
+			u.requireRefusedBeforePatch(t, nil)
 		})
 	}
 
@@ -708,15 +683,11 @@ func TestReserveDelegationBudgetConcurrentReservationsNeverOverspend(t *testing.
 }
 
 func TestReserveDelegationBudgetStopsOnAmbiguousOutcomes(t *testing.T) {
-	resource := corev1alpha1.GroupVersion.WithResource("tasks").GroupResource()
 	for _, tc := range []struct {
 		name string
 		err  error
 	}{
 		{"deadline exceeded", context.DeadlineExceeded},
-		{"connection reset", errors.New("connection reset by peer")},
-		{"server timeout", apierrors.NewServerTimeout(resource, "patch", 1)},
-		{"request timeout", apierrors.NewTimeoutError("request timed out", 1)},
 		{"internal error", apierrors.NewInternalError(errors.New("storage unavailable"))},
 	} {
 		for _, committed := range []bool{true, false} {

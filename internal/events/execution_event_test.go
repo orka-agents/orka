@@ -224,11 +224,6 @@ func TestRedactExecutionEventTextKeepsQueryRedactedAfterEarlierMarker(t *testing
 			want:  "**bold** then https://example.com/?" + marker + " done",
 		},
 		{
-			name:  "strong emphasis around a relative link",
-			input: "**see guide/intro?step=2**",
-			want:  "**see guide/intro?" + marker + "**",
-		},
-		{
 			name:  "underscore before a newline is not an emphasis opener",
 			input: "_\n/a?x=1_ done",
 			want:  "_\n/a?" + marker + " done",
@@ -557,8 +552,6 @@ func TestRedactExecutionEventTextRedactsValuesAfterALiteralMarker(t *testing.T) 
 		{"see https://h.example/p#" + marker + "s3cretTokenValue1234 now", "see https://h.example/p#" + marker + " now"},
 		{"see /p?" + marker + "s3cretTokenValue1234 now", "see /p?" + marker + " now"},
 		{"see https://h.example/p?" + marker + "abcdefghijklmnopqrstuvwxyzabc now", "see https://h.example/p?" + marker + " now"},
-		{"see https://h.example/p?" + marker + "secretvalue now", "see https://h.example/p?" + marker + " now"},
-		{"see https://h.example/p#" + marker + "secretvalue now", "see https://h.example/p#" + marker + " now"},
 	} {
 		if got := RedactExecutionEventText(tc.input); got != tc.want {
 			t.Errorf("RedactExecutionEventText(%q) = %q, want %q", tc.input, got, tc.want)

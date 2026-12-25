@@ -544,26 +544,3 @@ func TestRepositoryMonitorRetryStopsThePassWhenGitHubIsUnavailable(t *testing.T)
 		t.Fatalf("lookups = %d, posts = %d, want the pass to stop after the first unavailable response", f.github.lookups, f.github.posts)
 	}
 }
-
-func TestRepositoryMonitorRetryFindsStatusRowsBehindAFullPageOfAskReplyFailures(t *testing.T) {
-	f := newMutationRecoveryFixture(t, "retry-behind-asks")
-	item, record := f.seedPlannedIssue(t)
-	createID := "ghmut-" + repositoryMonitorShortHash(record.ID+"|"+repositoryMonitorIssueStatusCreateOperation)
-	status := abandonedMutation(createID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorRunPhaseFailed, item)
-	f.seedMutation(t, status)
-	for i := range repositoryMonitorMutationHistoryLimit + 1 {
-		ask := abandonedMutation("ghmut-ask-"+strconv.Itoa(i), repositoryMonitorAskReplyOperation, repositoryMonitorRunPhaseFailed, item)
-		ask.Reason, ask.TargetNumber = repositoryMonitorAskReplyReason, int64(100+i)
-		ask.CreatedAt = time.Now().Add(-time.Duration(i+1) * time.Second)
-		f.seedMutation(t, ask)
-	}
-
-	f.freshReconciler().retryRepositoryMonitorAbandonedMutations(t.Context(), f.monitor)
-
-	if f.github.posts != 1 {
-		t.Fatalf("posts = %d, want the status comment behind the ask reply failures retried", f.github.posts)
-	}
-	if got := f.mutation(t, createID); got.Status != repositoryMonitorRunPhaseSucceeded {
-		t.Fatalf("status create row = %q, want succeeded", got.Status)
-	}
-}

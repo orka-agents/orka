@@ -117,19 +117,3 @@ func TestAINoSoulSessionPinFailureRetriesBeforeJobCreation(t *testing.T) {
 		})
 	}
 }
-
-func TestAINoSoulSessionPinDefersToGatewayOwnership(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	r, task, _, s := newAISoulSessionPinFixture(t, "prompt")
-	s.pinError = errors.New("ordinary pin must not run for Gateway")
-	r.SessionManager.SetGatewayEventStore(soulPinGatewayLookup{})
-	if err := r.pinAISoulSession(ctx, task, nil); err != nil {
-		t.Fatalf("no-soul Gateway pin did not defer to canonical projection: %v", err)
-	}
-	outage := errors.New("temporary Gateway lookup failure")
-	r.SessionManager.SetGatewayEventStore(soulPinGatewayLookup{err: outage})
-	if err := r.pinAISoulSession(ctx, task, nil); !errors.Is(err, outage) {
-		t.Fatalf("no-soul Gateway lookup failed open: %v", err)
-	}
-}

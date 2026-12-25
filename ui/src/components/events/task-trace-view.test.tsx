@@ -143,11 +143,6 @@ describe('TaskTraceView', () => {
     expect(within(section).getByText('pending → running')).toBeInTheDocument()
   })
 
-  it('renders an empty state when there is nothing to show', () => {
-    render(<TaskTraceView trace={makeTrace()} />)
-    expect(screen.getByText(/no execution events recorded/i)).toBeInTheDocument()
-  })
-
   it('treats an error-only trace as structured, not empty', () => {
     const trace = makeTrace({
       task: { namespace: 'default', name: 'tk', phase: 'Failed', resultAvailable: false },

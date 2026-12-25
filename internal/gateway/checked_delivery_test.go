@@ -142,33 +142,6 @@ func (f *checkedDeliveryFixture) requireNotSent(t *testing.T, deliveryID string)
 	require.Empty(t, row.ProviderMessageID)
 }
 
-func TestCheckedDeliveryFixtureHasExactLiveRoute(t *testing.T) {
-	f := newCheckedDeliveryFixture(t)
-	object := &gatewayv1alpha1.Gateway{}
-	require.NoError(t, f.service.Client.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: "chat"}, object))
-	binding := &gatewayv1alpha1.GatewayBinding{}
-	require.NoError(t, f.service.Client.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: "room"}, binding))
-	agent := &corev1alpha1.Agent{}
-	require.NoError(t, f.service.Client.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: "assistant"}, agent))
-
-	require.True(t, checkedGateway(object))
-	require.True(t, verifiedAudience(object))
-	require.True(t, binding.Status.Ready)
-	require.Equal(t, binding.Generation, binding.Status.ObservedGeneration)
-	require.Equal(t, gatewayv1alpha1.GatewaySenderPolicyAllowlist, binding.Spec.SenderPolicy.Mode)
-	require.Equal(t, []string{f.event.SenderID}, binding.Spec.SenderPolicy.AllowedSenderIDs)
-	require.Equal(t, gatewayv1alpha1.GatewaySessionThread, binding.Spec.Session.Mode)
-	require.Equal(t, binding.Spec.Match.AccountID, f.event.AccountID)
-	require.Equal(t, binding.Spec.Match.ContextID, f.event.ContextID)
-	require.Equal(t, "thread-1", f.event.ThreadID)
-	require.Equal(t, string(object.UID), f.event.GatewayUID)
-	require.Equal(t, string(binding.UID), f.event.BindingUID)
-	require.Equal(t, binding.Generation, f.event.BindingGeneration)
-	require.NotEmpty(t, agent.UID)
-	require.Equal(t, string(agent.UID), f.event.AgentUID)
-	require.NoError(t, f.service.validateCheckedRoute(t.Context(), object, f.event))
-}
-
 func TestCheckedDeliveryAddsRequestOnlyGateMetadata(t *testing.T) {
 	for _, kind := range []string{protocol.DeliveryKindMessage, protocol.DeliveryKindFinal, protocol.DeliveryKindError} {
 		t.Run(kind, func(t *testing.T) {

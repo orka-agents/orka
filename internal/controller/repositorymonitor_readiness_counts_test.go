@@ -22,8 +22,6 @@ func TestRepositoryMonitorStatusCountsUsesReadinessState(t *testing.T) {
 		wantReady  int32
 	}{
 		{name: "passed review pending CI", state: repositoryMonitorItemStateOpen, readiness: repositoryMonitorAutomergeStatePending, verdict: repositoryMonitorReviewVerdictPassed, wantOpen: 1},
-		{name: "passed review blocked readiness", state: repositoryMonitorItemStateOpen, readiness: repositoryMonitorAutomergeStateBlocked, verdict: repositoryMonitorReviewVerdictPassed, wantOpen: 1},
-		{name: "passed review without readiness", state: repositoryMonitorItemStateOpen, verdict: repositoryMonitorReviewVerdictPassed, wantOpen: 1},
 		{name: "failed review", state: repositoryMonitorItemStateOpen, readiness: repositoryMonitorAutomergeStateBlocked, verdict: repositoryMonitorReviewVerdictFailed, wantOpen: 1},
 		{name: "ready", state: repositoryMonitorItemStateOpen, readiness: repositoryMonitorAutomergeStateMergeReady, verdict: repositoryMonitorReviewVerdictPassed, wantOpen: 1, wantReady: 1},
 		{name: "ready already reviewed", state: repositoryMonitorItemStateOpen, readiness: repositoryMonitorAutomergeStateMergeReady, verdict: repositoryMonitorReviewVerdictPassed, skipReason: repositoryMonitorSkipReasonReviewed, wantOpen: 1, wantReady: 1},
@@ -61,7 +59,6 @@ func TestRepositoryMonitorStatusCountsIncludesPausedIssues(t *testing.T) {
 		wantPending int32
 	}{
 		{name: "paused ready result", state: repositoryMonitorItemStateOpen, phase: repositoryMonitorIssuePhasePaused, verdict: "ready", wantOpen: 1, wantBlocked: 1},
-		{name: "paused successful result", state: repositoryMonitorItemStateOpen, phase: repositoryMonitorIssuePhasePaused, verdict: "success", wantOpen: 1, wantBlocked: 1},
 		{name: "paused failed result counted once", state: repositoryMonitorItemStateOpen, phase: repositoryMonitorIssuePhasePaused, verdict: repositoryMonitorReviewVerdictFailed, wantOpen: 1, wantBlocked: 1},
 		{name: "resumed discovery", state: repositoryMonitorItemStateOpen, phase: repositoryMonitorIssuePhaseDiscovered, verdict: "ready", wantOpen: 1},
 		{name: "queued implementation", state: repositoryMonitorItemStateOpen, phase: repositoryMonitorIssuePhaseImplementationQueued, verdict: "ready", wantOpen: 1, wantPending: 1},

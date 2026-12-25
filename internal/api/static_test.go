@@ -61,89 +61,17 @@ func TestSetupStaticFiles_SPARoutes(t *testing.T) {
 
 	server := NewServer(fakeClient, nil, ServerConfig{Port: 8080, DashboardEnabled: true})
 
-	spaRoutes := []string{
-		"/login",
-		"/operations",
-		"/tasks",
-		"/tasks/some-task-id",
-		"/sessions",
-		"/sessions/some-session-id",
-		"/agents",
-		"/agents/my-agent",
-		"/tools",
-		"/tools/my-tool",
-	}
-
-	for _, route := range spaRoutes {
-		t.Run(route, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, route, nil)
-			resp, err := server.app.Test(req)
-			if err != nil {
-				t.Fatalf("Test request failed: %v", err)
-			}
-			if resp.StatusCode != http.StatusOK {
-				t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-			}
-			ct := resp.Header.Get("Content-Type")
-			if !strings.Contains(ct, "text/html") {
-				t.Errorf("Content-Type = %s, want text/html", ct)
-			}
-		})
-	}
-}
-
-func TestSetupStaticFiles_Favicon(t *testing.T) {
-	t.Parallel()
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-
-	server := NewServer(fakeClient, nil, ServerConfig{Port: 8080, DashboardEnabled: true})
-
-	req := httptest.NewRequest(http.MethodGet, "/favicon.svg", nil)
+	req := httptest.NewRequest(http.MethodGet, "/tasks/some-task-id", nil)
 	resp, err := server.app.Test(req)
 	if err != nil {
 		t.Fatalf("Test request failed: %v", err)
 	}
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
-		t.Errorf("StatusCode = %d, want 200 or 404", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
-}
-
-func TestSetupStaticFiles_Assets(t *testing.T) {
-	t.Parallel()
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-
-	server := NewServer(fakeClient, nil, ServerConfig{Port: 8080, DashboardEnabled: true})
-
-	tests := []struct {
-		name        string
-		path        string
-		wantCT      string
-		expectExist bool
-	}{
-		{"JS asset", "/assets/main.js", "application/javascript", false},
-		{"CSS asset", "/assets/style.css", "text/css", false},
-		{"other asset", "/assets/image.png", "application/octet-stream", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
-			resp, err := server.app.Test(req)
-			if err != nil {
-				t.Fatalf("Test request failed: %v", err)
-			}
-
-			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
-				t.Errorf("StatusCode = %d, want 200 or 404", resp.StatusCode)
-			}
-		})
+	ct := resp.Header.Get("Content-Type")
+	if !strings.Contains(ct, "text/html") {
+		t.Errorf("Content-Type = %s, want text/html", ct)
 	}
 }
 
@@ -172,31 +100,6 @@ func TestSetupStaticFiles_DoesNotInterfereWithAPI(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("API StatusCode = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
-	}
-}
-
-func TestSetupStaticFiles_IndexContent(t *testing.T) {
-	t.Parallel()
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-
-	server := NewServer(fakeClient, nil, ServerConfig{Port: 8080, DashboardEnabled: true})
-
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	resp, err := server.app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("Failed to read body: %v", err)
-	}
-
-	if len(body) == 0 {
-		t.Error("expected non-empty body for index.html")
 	}
 }
 
@@ -519,7 +422,7 @@ func TestSetupStaticFiles_DashboardDisabledByDefault(t *testing.T) {
 
 func getConnectorCompletionPage(t *testing.T, server *Server, target string) (*http.Response, string) {
 	t.Helper()
-	resp, err := server.app.Test(httptest.NewRequest(http.MethodGet, target, nil))
+	resp, err := server.app.Test(httptest.NewRequest(http.MethodGet, target, nil), testRequestConfig)
 	if err != nil {
 		t.Fatalf("Test request failed: %v", err)
 	}

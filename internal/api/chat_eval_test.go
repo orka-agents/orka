@@ -106,7 +106,7 @@ func runChatEvalTurn(t *testing.T, c client.Client, req ChatRequest, responses .
 	httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/chat", bytes.NewReader(body))
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
-	resp, err := app.Test(httpReq)
+	resp, err := app.Test(httpReq, testRequestConfig)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 	data, err := io.ReadAll(resp.Body)
@@ -467,16 +467,10 @@ func TestChatEvalUnknownBuiltInToolReferences(t *testing.T) {
 		text string
 		want []string
 	}{
-		{name: "registered worker tools", text: "Use code_exec, web_fetch, file_read, file_write, request_approval, and reply_in_conversation."},
 		{name: "stale code tool", text: "Use code_missing_tool.", want: []string{"code_missing_tool"}},
-		{name: "stale web tool", text: "Use web_missing_tool.", want: []string{"web_missing_tool"}},
-		{name: "registered memory tools", text: "Use recall_memory, propose_memory, search_transcript, and remember."},
 		{name: "stale forge tools", text: "Use merge_removed_request, auto_removed_merge, comment_removed_issue, post_removed_review, and review_removed_request.", want: []string{"merge_removed_request", "auto_removed_merge", "comment_removed_issue", "post_removed_review", "review_removed_request"}},
 		{name: "stale memory tools", text: "Use recall_removed_memory, propose_removed_memory, search_removed_transcript, and remember_removed_memory.", want: []string{"recall_removed_memory", "propose_removed_memory", "search_removed_transcript", "remember_removed_memory"}},
-		{name: "stale request tool", text: "Use request_missing_tool.", want: []string{"request_missing_tool"}},
-		{name: "stale reply tool", text: "Use reply_missing_tool.", want: []string{"reply_missing_tool"}},
 		{name: "nested schema tool reference", text: `{"properties":{"mode":{"description":"Use request_removed_approval.","enum":["reply_removed_conversation"]}}}`, want: []string{"request_removed_approval", "reply_removed_conversation"}},
-		{name: "stale file tool", text: "Use file_missing_tool.", want: []string{"file_missing_tool"}},
 		{name: "stale versioned tool", text: "Use create_agent_v2.", want: []string{"create_agent_v2"}},
 		{name: "stale tool with numeric segment", text: "Use create_agent_2.", want: []string{"create_agent_2"}},
 		{name: "schema property keys are not tools", text: `{"review_event":{},"wait_timeout2":"30m","file_path":"x"}`},

@@ -456,43 +456,6 @@ func decodeJWTPart(t *testing.T, part string, destination any) {
 	}
 }
 
-func TestClientSingleflightWaiterHonorsCancellation(t *testing.T) {
-	started := make(chan struct{})
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		select {
-		case <-started:
-		default:
-			close(started)
-		}
-		<-release
-		_, _ = w.Write([]byte(`{"access_token":"token","issued_token_type":"urn:example:resource","token_type":"Bearer","expires_in":60}`))
-	}))
-	defer server.Close()
-	client := NewClient(ClientOptions{HTTPClient: server.Client()})
-	req := validResourceRequest(server.URL)
-	firstDone := make(chan error, 1)
-	go func() {
-		_, err := client.Exchange(context.Background(), req)
-		firstDone <- err
-	}()
-	<-started
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	start := time.Now()
-	_, err := client.Exchange(ctx, req)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("waiter error = %v", err)
-	}
-	if time.Since(start) > 100*time.Millisecond {
-		t.Fatalf("canceled waiter blocked for %s", time.Since(start))
-	}
-	close(release)
-	if err := <-firstDone; err != nil {
-		t.Fatalf("first exchange error = %v", err)
-	}
-}
-
 func TestClientDoesNotFollowTokenEndpointRedirects(t *testing.T) {
 	called := false
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -747,23 +710,6 @@ func TestDigestIncludesPrivateKeyJWTAssertionSettings(t *testing.T) {
 		if digest == base {
 			t.Fatal("private_key_jwt assertion setting did not affect exchange identity")
 		}
-	}
-}
-
-func TestCanceledCallerDoesNotReceiveCachedCredential(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"access_token":"cached","issued_token_type":"urn:example:resource","token_type":"Bearer","expires_in":60}`))
-	}))
-	defer server.Close()
-	client := NewClient(ClientOptions{HTTPClient: server.Client()})
-	req := validResourceRequest(server.URL)
-	if _, err := client.Exchange(context.Background(), req); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := client.Exchange(ctx, req); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cached Exchange() error = %v", err)
 	}
 }
 

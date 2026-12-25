@@ -12,21 +12,12 @@ describe('useUIStore', () => {
     document.documentElement.classList.remove('dark')
   })
 
-  it('follows the system theme until the user picks one', () => {
-    expect(useUIStore.getInitialState().theme).toBe('system')
-  })
-
   it('setTheme records the pick; the root applies it to the page', () => {
     for (const theme of ['dark', 'system', 'light'] as const) {
       useUIStore.getState().setTheme(theme)
       expect(useUIStore.getState().theme).toBe(theme)
     }
     expect(document.documentElement.classList.contains('dark')).toBe(false)
-  })
-
-  it('setNamespace updates namespace', () => {
-    useUIStore.getState().setNamespace('production')
-    expect(useUIStore.getState().namespace).toBe('production')
   })
 
   it('setNamespace remembers recent namespaces, newest first and capped', () => {

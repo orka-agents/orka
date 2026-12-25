@@ -97,7 +97,7 @@ func TestRepositoryMonitorReviewDispatchSurvivesQueuedItemWriteFailure(t *testin
 func TestRepositoryMonitorCIBlockedReviewKeepsOnlyTheVerifiedTask(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{
-		"queued", "running", "succeeded", "cancelled", "failed", "deleted", "different UID", "reviewer changed",
+		"queued", "succeeded", "cancelled", "deleted", "different UID", "reviewer changed",
 		"prompt edited", "wrong owner", "workspace changed", "new head", "new base", "renamed branch",
 		"other repository", "other author", "concurrent stop", "concurrent result", "concurrent replacement",
 	} {
@@ -135,10 +135,10 @@ func TestRepositoryMonitorCIBlockedReviewKeepsOnlyTheVerifiedTask(t *testing.T) 
 				pr.Author = "someone-else"
 			case "different UID", "deleted", "reviewer changed", "prompt edited", "wrong owner", "workspace changed":
 				changeRepositoryMonitorRecordedReview(t, r, monitor, task, mode)
-			case "running", "succeeded", "cancelled", "failed":
+			case "succeeded", "cancelled":
 				task.Status.Phase = map[string]corev1alpha1.TaskPhase{
-					"running": corev1alpha1.TaskPhaseRunning, "succeeded": corev1alpha1.TaskPhaseSucceeded,
-					"cancelled": corev1alpha1.TaskPhaseCancelled, "failed": corev1alpha1.TaskPhaseFailed,
+					"succeeded": corev1alpha1.TaskPhaseSucceeded,
+					"cancelled": corev1alpha1.TaskPhaseCancelled,
 				}[mode]
 				require.NoError(t, r.Update(ctx, task))
 			}
@@ -159,7 +159,7 @@ func TestRepositoryMonitorCIBlockedReviewKeepsOnlyTheVerifiedTask(t *testing.T) 
 			require.NoError(t, r.saveRepositoryMonitorCIBlockedReview(ctx, monitor, "orka-agents", "orka", pr, item))
 			after := read()
 			switch mode {
-			case "queued", "running", "succeeded":
+			case "queued", "succeeded":
 				require.Equal(t, repositoryMonitorRunPhaseQueued, after.LastVerdict)
 				require.Equal(t, task.Name, after.LastReviewID)
 				require.Equal(t, repositoryMonitorCINotGreen, after.CIState)

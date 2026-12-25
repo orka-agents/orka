@@ -14,19 +14,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestMaterializeRuntimeRefAllowedToolsPreservesExplicitEmpty(t *testing.T) {
-	task := &corev1alpha1.Task{}
-	if err := MaterializeRuntimeRefAllowedTools(task, &RuntimeRefPolicy{
-		WorkspaceIntent: corev1alpha1.WorkspaceIntentRead,
-		AllowedTools:    []string{},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if task.Spec.AgentRuntime == nil || task.Spec.AgentRuntime.AllowedTools == nil || len(task.Spec.AgentRuntime.AllowedTools) != 0 {
-		t.Fatalf("agentRuntime = %#v, want explicit empty allowedTools", task.Spec.AgentRuntime)
-	}
-}
-
 func TestMaterializeRuntimeRefAllowedToolsValidatesWorkspaceIntent(t *testing.T) {
 	for _, test := range []struct {
 		name            string

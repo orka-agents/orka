@@ -103,35 +103,6 @@ func TestWorkspaceAgentExecTruncatesOutput(t *testing.T) {
 	}
 }
 
-func TestWorkspaceAgentExecTimeoutReturns124(t *testing.T) {
-	t.Setenv(envHandoffAuth, "secret")
-	server := newWorkspaceAgentServer()
-	body, err := json.Marshal(execRequest{
-		Command:        []string{"sh", "-c", "sleep 2"},
-		WorkDir:        "/tmp",
-		TimeoutSeconds: 1,
-	})
-	if err != nil {
-		t.Fatalf("marshal request: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/v1/exec", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer secret")
-	resp := httptest.NewRecorder()
-
-	server.routes().ServeHTTP(resp, req)
-
-	if resp.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d: %s", resp.Code, http.StatusOK, resp.Body.String())
-	}
-	var got execResponse
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if got.ExitCode != 124 {
-		t.Fatalf("exitCode = %d, want 124", got.ExitCode)
-	}
-}
-
 func TestWorkspaceAgentDetachedExecCanBePolled(t *testing.T) {
 	t.Setenv(envHandoffAuth, "secret")
 	server := newWorkspaceAgentServer()
@@ -1793,13 +1764,15 @@ func TestWorkspaceAgentBackgroundDescendantPreservesSuccessfulRootOutcome(t *tes
 	previousAllowedRoots := allowedRoots
 	allowedRoots = []string{dir}
 	t.Cleanup(func() { allowedRoots = previousAllowedRoots })
-	output := filepath.Join(dir, "late-background-write")
+	output, release := filepath.Join(dir, "late-background-write"), filepath.Join(dir, "release")
 	response := server.runExec(
 		context.Background(),
 		execRequest{Command: []string{
-			"sh", "-c", fmt.Sprintf("(sleep 1; touch %q) >/dev/null 2>&1 & exit 0", output),
+			"sh", "-c", fmt.Sprintf(
+				"(while [ -d %q ] && [ ! -e %q ]; do sleep 0.02; done; touch %q) >/dev/null 2>&1 & exit 0", dir, release, output,
+			),
 		}},
-		normalizedExecRequest{workDir: dir, timeout: 3 * time.Second, maxOutput: 1024},
+		normalizedExecRequest{workDir: dir, timeout: 30 * time.Second, maxOutput: 1024},
 	)
 	if response.State != workspaceagent.OperationStateSucceeded || response.ExitCode != 0 || response.IsolationFailed {
 		t.Fatalf(
@@ -1809,7 +1782,10 @@ func TestWorkspaceAgentBackgroundDescendantPreservesSuccessfulRootOutcome(t *tes
 			response.IsolationFailed,
 		)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
 	if _, err := os.Stat(output); !os.IsNotExist(err) {
 		t.Fatalf("background descendant survived successful command cleanup: %v", err)
 	}

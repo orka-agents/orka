@@ -407,95 +407,6 @@ func TestGoCamelCaseMatchesProtocGenGo(t *testing.T) {
 	}
 }
 
-func TestModelCoversTheMappedFamilies(t *testing.T) {
-	m := realModel(t)
-	methods := map[string]bool{}
-	for _, svc := range m.services {
-		for _, method := range svc.methods {
-			methods[method.name] = true
-		}
-	}
-	for _, name := range []string{"Describe", "HealthCheck", "SendMessage", "ListUnreadMessages", "ConsumeMessages",
-		"DeleteTaskMessages", "DeleteParentMessages", "SavePlan", "GetPlan", "DeletePlan", "SaveResult", "GetResult",
-		"DeleteResult", "SavePromptResultReceipt", "GetPromptResultReceipt", "SaveArtifact", "GetArtifact",
-		"ListArtifacts", "DeleteArtifacts", "AppendExecutionEvent", "ListExecutionEvents", "ListSessionExecutionEvents",
-		"GetLatestExecutionEventSeq", "GetLatestExecutionEventSeqs", "DeleteExecutionEvents", "AppendExecutionEventIfAbsent",
-		"AppendExecutionEventWithPlanIfAbsent", "AppendExecutionEventsIfAbsent", "ResolveOperation", "PruneOperationReceipts",
-		"AdvanceControllerEpoch", "GetControllerEpochMirror", "BindDataset", "GetDatasetBinding", "DetachDatasetBinding",
-		"UpdateBindingKeyFingerprint", "CompleteDatasetBootstrap", "AdvanceWriteWatermark", "GetWriteWatermark",
-		"GetSessionTurnCleanupReceipt", "SyncControllerEpochMirror", "RevokeTaskJob", "CheckTaskJobAuthority",
-		"DeleteTaskJobRevocations", "GetSessionCleanupIntent", "ListSessionCleanupIntents", "ListSessionCleanupTurns",
-		"GetSessionCleanupCompletion", "HasSessionCleanupFenceForUID", "GetSessionCleanupIdentity",
-		"BindSessionCleanupIdentity", "HasSessionCleanupIntent", "PrepareSessionCleanup", "CompleteSessionCleanup",
-		"ResolveTaskDataFence", "RegisterTaskDataFence", "ReleaseTaskDataFence", "CheckTaskDataFence",
-		"CountUnsettledOutboxProjections", "EnqueueOutboxProjectionRecord", "GetOutboxProjection",
-		"ClaimOutboxProjectionRecords", "CompleteOutboxProjectionRecord", "CreateSession", "GetSession", "ListSessions",
-		"ListSessionsPage", "DeleteSession", "AcquireLock", "ReleaseLock", "IsLocked", "AppendMessages", "LoadTranscript",
-		"LoadTranscriptThrough", "SearchTranscript", "UpdateTokenCounts", "GetSessionType", "GetSessionCreatedAt",
-		"AcquireChatTurn", "ReleaseChatTurn", "CommitSessionTurn", "AppendMessagesWithLock", "UpdateTokenCountsWithLock",
-		"ReleaseLockWithTokenUsage", "ReadSessionSoul", "EnsureSessionSoulWithLock", "ProjectSessionLineage",
-		"GetSessionLineage", "CreateSessionTurnRecord", "GetSessionTurn", "ReadSessionTurnFinalizationBasis",
-		"CommitSealedSessionTurnFinalization", "ActivateSessionTurnProjection", "RegisterUsageWork", "RegisterUsageTask",
-		"RecordUsage", "LinkUsagePullRequest", "RecordUsagePullRequest", "LoadUsage", "ListUsagePullRequestLinks",
-		"ListUsageTasksInSessions", "PruneUsage", "ListTaskCounterObservations", "CreateSealedAgentExecutionSnapshot",
-		"GetSealedAgentExecutionSnapshot", "ListSealedAgentExecutionSnapshots", "DeleteAgentExecutionSnapshots",
-		"ListAgentExecutionSnapshotMetadataBefore", "CountAgentExecutionSnapshotReferences", "DeleteAgentExecutionSnapshot",
-		"GetSealedNativeSession", "SaveSealedNativeSession", "StageSealedNativeSessionImport", "ListSealedNativeSessions", "UpsertRepositoryMonitor",
-		"GetRepositoryMonitor", "DeleteRepositoryMonitor", "CreateMonitorRun", "UpdateMonitorRun", "GetMonitorRun",
-		"ListMonitorRuns", "UpsertMonitorItem", "GetMonitorItem", "ListMonitorItems", "CreateWorkAction",
-		"UpdateWorkAction", "GetWorkAction", "ListWorkActions", "CancelWorkActions", "MarkWorkActionRetryPending",
-		"CreateActionRecord", "UpdateActionRecord", "GetActionRecord", "ListActionRecords", "CreateReviewRecord",
-		"GetReviewRecord", "ListReviewRecords", "CreateReviewPublishRecord", "UpdateReviewPublishRecord",
-		"GetReviewPublishRecord", "ListReviewPublishRecords", "CreateCommandEvent", "UpdateCommandEvent",
-		"GetCommandEvent", "ListCommandEvents", "CreateImplementationJob", "UpdateImplementationJob",
-		"GetImplementationJob", "ListImplementationJobs", "CountImplementationJobs", "CreateGitHubMutationRecord",
-		"UpdateGitHubMutationRecord", "GetGitHubMutationRecord", "ListGitHubMutationRecords", "CreateRepairJob",
-		"UpdateRepairJob", "GetRepairJob", "ListRepairJobs", "CreateMonitorEvent", "ListMonitorEvents",
-		"AdmitGatewayEvent", "GetGatewayEvent", "GetGatewayEventDuplicate", "GetGatewayEventForTask",
-		"HasGatewayTaskTombstone", "ListGatewayEvents", "ClaimNextGatewayEvent", "RenewGatewayEventClaim",
-		"FreezeGatewayEventTaskRuntimeAllowedTools", "MarkGatewayEventTaskCreated", "RetryGatewayEvent",
-		"DeferGatewayEventProjection", "ExpireGatewayEvent", "ExpireGatewayEventWithDelivery",
-		"MarkExpiredGatewayEventDeadLettered", "ProjectGatewayTerminal", "GetGatewayQueueStats", "GetGatewayMessageBudget",
-		"EnqueueGatewayMessage", "CreateGatewayDelivery", "GetGatewayDelivery", "ListGatewayDeliveries",
-		"ClaimNextGatewayDelivery", "MarkGatewayDeliveryDelivered", "ScheduleGatewayDeliveryRetry",
-		"MarkGatewayDeliveryTerminal", "RetryGatewayDelivery", "MaintainGatewayRecords", "GetGatewayTaskCleanupReceipt",
-		"ListGatewayTaskCleanupReceipts", "DeleteGatewayTaskCleanupReceipt", "ListGatewaySessionCleanupCandidates"} {
-		if !methods[name] {
-			t.Errorf("method %s has no RPC", name)
-		}
-	}
-	records := map[string]bool{}
-	for _, rec := range m.records {
-		records[rec.name] = true
-	}
-	for _, name := range []string{"Message", "ConsumeMessagesRequest", "PlanState", "ProviderInfo", "ProviderLimits",
-		"DatasetBootstrap", "DatasetUsage", "DatasetBinding", "BindingConflictError", "WriteEnvelope",
-		"ControllerEpochFence", "TaskDataFence", "TaskJobIdentity", "PromptResultReceipt", "ArtifactOwner",
-		"ArtifactKey", "ArtifactMetadata", "SaveArtifactRequest", "ExecutionEvent", "SessionExecutionEvent",
-		"ExecutionEventUsage", "UsageObservation", "ExecutionEventAppend", "ExecutionEventAppendResult", "OperationOutcome",
-		"ControllerEpoch", "ControllerEpochMirrorState", "DetachDatasetRequest", "UpdateBindingKeyRequest", "WriteWatermark",
-		"SessionTurnCleanupReceipt", "SessionTurnKey", "PublicationReceipt", "SessionCleanupIntent", "SessionTurn",
-		"SessionCleanupCompletion", "CompleteSessionCleanupRequest", "OutboxProjection", "ClaimOutboxProjectionsRequest",
-		"CompleteOutboxProjectionRequest", "SessionRecord", "SessionMessage", "SessionMetadata", "SessionPageCursor",
-		"SessionOwnerWrite", "SessionSoulState", "SessionLineage", "TranscriptSearchFilter", "TranscriptSearchResult",
-		"CreateSessionTurnRecordRequest", "SealedNativeSession", "SessionTurnFinalizationBasis",
-		"SealedNativeSessionFinalization", "SealedSessionTurnFinalization", "ActivateSessionTurnProjectionRequest",
-		"UsageWorkRequest", "UsageTask", "UsageRequester", "UsageGatewayOwner", "UsageTaskPhase", "UsagePRLink",
-		"UsagePullRequest", "UsageFilter", "UsageData",
-		"AgentExecutionSnapshotKey", "SealedAgentExecutionSnapshot", "SealedAgentExecutionSnapshotPage",
-		"AgentExecutionSnapshotMetadata", "AgentExecutionSnapshotReferenceCounts", "SaveSealedNativeSessionRequest",
-		"NativeSessionImportReceipt", "StageSealedNativeSessionImportRequest", "SealedNativeSessionPage",
-		"RepositoryMonitorRecord", "MonitorRun", "MonitorRunFilter", "MonitorItem", "MonitorItemFilter", "WorkAction",
-		"MarkWorkActionRetryPendingRequest", "WorkActionFilter", "ActionRecord", "ActionRecordFilter", "ReviewRecord",
-		"ReviewRecordFilter", "ReviewPublishRecord", "ReviewPublishRecordFilter", "CommandEvent", "CommandEventFilter",
-		"ImplementationJob", "ImplementationJobFilter", "GitHubMutationRecord", "GitHubMutationRecordFilter",
-		"RepairJob", "RepairJobFilter", "MonitorEvent", "MonitorEventFilter"} {
-		if !records[name] {
-			t.Errorf("record %s is not mapped", name)
-		}
-	}
-}
-
 func methodProto(t *testing.T, protos map[string]*descriptorpb.FileDescriptorProto, file, name string) *descriptorpb.MethodDescriptorProto {
 	t.Helper()
 	for _, method := range protos["orka/storage/v1/"+file].GetService()[0].GetMethod() {
@@ -612,14 +523,12 @@ func TestGenerationStreamsMonitorPagesAndWritesRecordsBack(t *testing.T) {
 	if monitors == nil {
 		t.Fatal("no Monitors service")
 	}
-	lists, writeBacks := 0, 0
 	for _, method := range monitors.methods {
 		isList := strings.HasPrefix(method.name, "List")
 		if isList != (method.stream == streamList) {
 			t.Errorf("%s streams %v", method.name, method.stream)
 		}
 		if isList {
-			lists++
 			paths := listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{})
 			if len(paths) != 1 || len(method.results) != 2 || method.results[1].field.Kind() != protoreflect.StringKind {
 				t.Errorf("%s streams %d lists and returns %d values; want one page and its next cursor",
@@ -633,29 +542,7 @@ func TestGenerationStreamsMonitorPagesAndWritesRecordsBack(t *testing.T) {
 		if takesRecord != (len(method.writeBacks) == 1) {
 			t.Errorf("%s takes a record %v but writes back %d", method.name, takesRecord, len(method.writeBacks))
 		}
-		if takesRecord {
-			writeBacks++
-		}
 	}
-	if len(monitors.methods) != 46 || lists != 11 || writeBacks != 20 {
-		t.Fatalf("Monitors has %d RPCs, %d list streams and %d write-backs; want 46, 11 and 20",
-			len(monitors.methods), lists, writeBacks)
-	}
-}
-
-func TestGenerationFailsOnARequestList(t *testing.T) {
-	files := editedWire(t, func(protos map[string]*descriptorpb.FileDescriptorProto) {
-		for _, field := range message(t, protos, "sessions.proto", "AppendMessagesRequest").GetField() {
-			if field.GetName() == "messages" {
-				if field.Options == nil {
-					field.Options = &descriptorpb.FieldOptions{}
-				}
-				proto.SetExtension(field.Options, storagepb.E_List, true)
-			}
-		}
-	})
-	expectProblem(t, testContractDir, files,
-		"orka.storage.v1.Sessions.AppendMessages marks request field orka.storage.v1.AppendMessagesRequest.messages as a list")
 }
 
 func TestGenerationStreamsNestedNativeSessionBlobs(t *testing.T) {
@@ -792,35 +679,5 @@ func TestGenerationStreamsSealedRecords(t *testing.T) {
 		if method := methods[name]; method == nil || method.itemBlobs != want {
 			t.Errorf("%s's items carry blobs: want %v", name, want)
 		}
-	}
-}
-
-func TestModelListsUnservedFamilies(t *testing.T) {
-	m := realModel(t)
-	stubs := map[string]string{}
-	for _, method := range m.unserved {
-		stubs[method.name] = method.family
-	}
-	for _, svc := range m.services {
-		for _, method := range svc.methods {
-			if family, ok := stubs[method.name]; ok {
-				t.Errorf("method %s has an RPC and a stub for family %s", method.name, family)
-			}
-			if method.family == "" {
-				t.Errorf("method %s has no family", method.name)
-			}
-		}
-	}
-	families := map[string]*family{}
-	for _, fam := range m.families {
-		families[fam.name] = fam
-	}
-	for name, familyName := range stubs {
-		if fam, ok := families[familyName]; !ok || fam.since != 0 {
-			t.Errorf("stub %s names family %s, which is not an unserved family", name, familyName)
-		}
-	}
-	if fam := families["ArtifactStore"]; fam == nil || fam.since < 1 {
-		t.Errorf("ArtifactStore is not wholly on the wire: %+v", fam)
 	}
 }

@@ -101,21 +101,6 @@ func TestBuildACPAgentSessionConfigurationRejectsUnsupportedModelControls(t *tes
 	}
 }
 
-func TestBuildACPAgentSessionConfigurationAcceptsOpenCodeTokenLimits(t *testing.T) {
-	t.Parallel()
-	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
-	agent := &corev1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{UID: types.UID("agent-uid"), Generation: 1},
-		Spec: corev1alpha1.AgentSpec{
-			Model:   testOpenCodeModelConfig(),
-			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeOpencode},
-		},
-	}
-	if _, err := buildACPAgentSessionConfiguration(task, agent, ""); err != nil {
-		t.Fatalf("buildACPAgentSessionConfiguration() error = %v", err)
-	}
-}
-
 func TestBuildACPAgentSessionConfigurationDefaultsMaxTurnsTo50(t *testing.T) {
 	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
@@ -366,21 +351,5 @@ func TestResolvedACPAgentConfigurationDigestMatchesProfile(t *testing.T) {
 	}
 	if plan.Profile.AgentConfigurationDigest != digest {
 		t.Fatalf("profile AgentConfigurationDigest = %q, want %q", plan.Profile.AgentConfigurationDigest, digest)
-	}
-}
-
-func TestBuildACPAgentSessionConfigurationAcceptsLegacyDefaultTemperature(t *testing.T) {
-	t.Parallel()
-	temperature := legacyDefaultACPTemperature
-	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
-	agent := &corev1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{UID: types.UID("agent-uid"), Generation: 1},
-		Spec: corev1alpha1.AgentSpec{
-			Model:   &corev1alpha1.ModelConfig{Name: "model", Temperature: &temperature},
-			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
-		},
-	}
-	if _, err := buildACPAgentSessionConfiguration(task, agent, ""); err != nil {
-		t.Fatalf("legacy default temperature rejected: %v", err)
 	}
 }

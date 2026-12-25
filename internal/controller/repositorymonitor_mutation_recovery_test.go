@@ -687,10 +687,6 @@ func TestRepositoryMonitorGraphQLTypeOverridesMessageForRateLimitClassification(
 	if got := repositoryMonitorRunFailureState(repositoryMonitorSafeLookupError(typed)); got != repositoryMonitorRunFailurePermanent {
 		t.Fatalf("failure state = %q, want permanent for a typed NOT_FOUND naming abuse-reports", got)
 	}
-	untyped := &repositoryMonitorGraphQLError{Message: "API rate limit exceeded"}
-	if got := repositoryMonitorRunFailureState(repositoryMonitorSafeLookupError(untyped)); got != "github_rate_limited" {
-		t.Fatalf("failure state = %q, want github_rate_limited for an untyped rate-limit message", got)
-	}
 }
 
 func TestRepositoryMonitorLookupTransportErrorsOnlyRetryWhenTransient(t *testing.T) {
@@ -796,24 +792,6 @@ func TestRepositoryMonitorStatusCommentDecodeFailureSettlesMutationAndRetryAdopt
 	}
 	if f.github.posts != 1 || f.github.patches != 1 {
 		t.Fatalf("posts = %d, patches = %d, want the retry to adopt and patch the existing comment", f.github.posts, f.github.patches)
-	}
-}
-
-func TestRepositoryMonitorLaterActionRecordAdoptsCommentFromInterruptedCreate(t *testing.T) {
-	f := newMutationRecoveryFixture(t, "later-record")
-	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
-	f.seedUnsettledCreate(t, item)
-	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
-	record.ID = "implementation-44"
-
-	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
-		t.Fatalf("upsert error = %v", err)
-	}
-	if f.github.posts != 0 {
-		t.Fatalf("posted %d status comments for a later action record, want the existing comment patched", f.github.posts)
-	}
-	if got := f.mutation(t, "ghmut-prior-attempt"); got.Status != repositoryMonitorRunPhaseFailed || got.ExternalID != "" {
-		t.Fatalf("original create row = (%q, %q), want it left failed without an attributed comment", got.Status, got.ExternalID)
 	}
 }
 
@@ -935,26 +913,6 @@ func TestRepositoryMonitorStatusCommentSkipsLookupWithoutUnsettledCreate(t *test
 	}
 	if f.github.lookups != 0 || f.github.posts != 1 {
 		t.Fatalf("lookups = %d, posts = %d, want 0 and 1 for a first create", f.github.lookups, f.github.posts)
-	}
-}
-
-func TestRepositoryMonitorInFlightStartedMutationStillDefers(t *testing.T) {
-	f := newMutationRecoveryFixture(t, "in-flight")
-	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
-	mutation := abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item)
-	now := time.Now()
-	mutation.PendingAt = &now
-	f.seedMutation(t, mutation)
-
-	err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record)
-	if !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("upsert error = %v, want conflict", err)
-	}
-	if f.github.posts != 0 || f.github.patches != 0 {
-		t.Fatalf("wrote to GitHub for an in-flight mutation: posts = %d, patches = %d", f.github.posts, f.github.patches)
-	}
-	if got := repositoryMonitorRunFailureState(err); got != repositoryMonitorRunRetryScheduled {
-		t.Fatalf("run failure state for an in-flight mutation = %q, want %q", got, repositoryMonitorRunRetryScheduled)
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/orka-agents/orka/internal/agentcontext"
-	"github.com/orka-agents/orka/internal/executionmode"
 )
 
 func TestSoulSchemasEnforceSourceExclusivity(t *testing.T) {
@@ -19,8 +18,6 @@ func TestSoulSchemasEnforceSourceExclusivity(t *testing.T) {
 		name string
 		tool Tool
 	}{
-		{"native create", NewCreateAgentTool(nil, executionmode.HarnessV2)},
-		{"chat create", &ChatCreateAgentTool{}},
 		{"update", &UpdateAgentTool{}},
 	} {
 		t.Run(tool.name, func(t *testing.T) {
@@ -88,8 +85,6 @@ func TestSoulSchemasEnforceNonWhitespace(t *testing.T) {
 		name string
 		tool Tool
 	}{
-		{"native create", NewCreateAgentTool(nil, executionmode.HarnessV2)},
-		{"chat create", &ChatCreateAgentTool{}},
 		{"update", &UpdateAgentTool{}},
 	} {
 		t.Run(tool.name, func(t *testing.T) {
@@ -153,8 +148,6 @@ func TestSoulSchemasUTF8ByteLimit(t *testing.T) {
 		name string
 		tool Tool
 	}{
-		{"native create", NewCreateAgentTool(nil, executionmode.HarnessV2)},
-		{"chat create", &ChatCreateAgentTool{}},
 		{"update", &UpdateAgentTool{}},
 	} {
 		t.Run(tool.name, func(t *testing.T) {

@@ -30,22 +30,6 @@ func (p *mockProvider) Name() string {
 	return p.name
 }
 
-func TestRegisterProvider(t *testing.T) {
-	originalRegistry := providerRegistry
-	providerRegistry = make(map[string]ProviderFactory)
-	defer func() { providerRegistry = originalRegistry }()
-
-	factory := func(config ProviderConfig) (Provider, error) {
-		return &mockProvider{name: "test"}, nil
-	}
-
-	RegisterProvider("test-provider", factory)
-
-	if _, ok := providerRegistry["test-provider"]; !ok {
-		t.Error("RegisterProvider did not register the provider")
-	}
-}
-
 func TestNewProvider(t *testing.T) {
 	originalRegistry := providerRegistry
 	providerRegistry = make(map[string]ProviderFactory)
@@ -122,66 +106,6 @@ func TestProviderError_Error(t *testing.T) {
 				t.Errorf("ProviderError.Error() = %v, want %v", got, tt.wantMsg)
 			}
 		})
-	}
-}
-
-func TestProviderConfig(t *testing.T) {
-	config := ProviderConfig{
-		APIKey:  "test-api-key",
-		BaseURL: "https://api.example.com",
-	}
-
-	if config.APIKey != "test-api-key" {
-		t.Errorf("APIKey = %v, want %v", config.APIKey, "test-api-key")
-	}
-	if config.BaseURL != "https://api.example.com" {
-		t.Errorf("BaseURL = %v, want %v", config.BaseURL, "https://api.example.com")
-	}
-}
-
-func TestCompletionRequest(t *testing.T) {
-	req := &CompletionRequest{
-		Model: "gpt-4",
-		Messages: []Message{
-			{Role: "user", Content: "Hello"},
-		},
-		SystemPrompt:  "You are helpful",
-		MaxTokens:     100,
-		Temperature:   0.7,
-		StopSequences: []string{"END"},
-	}
-
-	if req.Model != "gpt-4" {
-		t.Errorf("Model = %v, want %v", req.Model, "gpt-4")
-	}
-	if len(req.Messages) != 1 {
-		t.Errorf("Messages length = %v, want 1", len(req.Messages))
-	}
-	if req.SystemPrompt != "You are helpful" {
-		t.Errorf("SystemPrompt = %v, want %v", req.SystemPrompt, "You are helpful")
-	}
-}
-
-func TestCompletionResponse(t *testing.T) {
-	resp := &CompletionResponse{
-		Content:      "Hello!",
-		StopReason:   "end_turn",
-		InputTokens:  10,
-		OutputTokens: 5,
-		Model:        "gpt-4",
-	}
-
-	if resp.Content != "Hello!" {
-		t.Errorf("Content = %v, want %v", resp.Content, "Hello!")
-	}
-	if resp.StopReason != "end_turn" {
-		t.Errorf("StopReason = %v, want %v", resp.StopReason, "end_turn")
-	}
-	if resp.InputTokens != 10 {
-		t.Errorf("InputTokens = %v, want 10", resp.InputTokens)
-	}
-	if resp.OutputTokens != 5 {
-		t.Errorf("OutputTokens = %v, want 5", resp.OutputTokens)
 	}
 }
 

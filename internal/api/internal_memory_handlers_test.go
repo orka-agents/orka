@@ -151,7 +151,7 @@ func (f workerMemoryFixture) request(t *testing.T, method, path, body string) (i
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := f.app.Test(req)
+	resp, err := f.app.Test(req, testRequestConfig)
 	require.NoError(t, err)
 	defer resp.Body.Close() //nolint:errcheck
 	data, err := io.ReadAll(resp.Body)

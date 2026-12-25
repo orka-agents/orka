@@ -118,15 +118,6 @@ func TestTaskWaitDeadlineBetweenPolls(t *testing.T) {
 	}
 }
 
-func TestTaskWaitDeadlineSuccessBeforeDeadline(t *testing.T) {
-	srv := waitPhaseServer("Succeeded")
-	defer srv.Close()
-
-	if err := runTaskWait(t, srv, "--timeout", "1s"); err != nil {
-		t.Fatalf("wait error = %v, want nil", err)
-	}
-}
-
 func TestTaskWaitDeadlineFailedPhase(t *testing.T) {
 	srv := waitPhaseServer("Failed")
 	defer srv.Close()

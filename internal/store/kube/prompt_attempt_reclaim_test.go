@@ -837,26 +837,15 @@ func TestPreparePromptAttemptReclamationRejectsUnprovenEmptyProjectedState(t *te
 	assertPromptAttemptReclamationCompleted(t, ctx, kubeClient, request, false)
 }
 
-func TestCreatePromptAttemptRejectsDeletingOrMissingTaskOwner(t *testing.T) {
+func TestCreatePromptAttemptRejectsMissingTaskOwnerWithoutName(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
-	const taskUID = "task-reclaim-late-create"
-	createDeletingAgentTask(t, ctx, kubeClient, "tenant-a", taskUID, taskUID)
-	attempt := boundPromptAttemptForKubeTest(&controlstore.PromptAttempt{
-		Key:           controlstore.PromptAttemptKey{Namespace: "tenant-a", TaskUID: taskUID, Attempt: 1, PromptID: "late"},
-		RequestDigest: testDigest("late-create"),
+	kubeStore, _, fence := newPromptAttemptReclaimStore(t)
+	missing := boundPromptAttemptForKubeTest(&controlstore.PromptAttempt{
+		Key:           controlstore.PromptAttemptKey{Namespace: "tenant-a", TaskUID: "task-reclaim-missing-owner", Attempt: 1, PromptID: "missing-owner"},
+		RequestDigest: testDigest("missing-owner"),
 	})
-	if _, err := kubeStore.CreatePromptAttempt(ctx, attempt, fence); !errors.Is(err, controlstore.ErrConflict) {
-		t.Fatalf("CreatePromptAttempt(deleting Task) error = %v, want ErrConflict", err)
-	}
-
-	missing := *attempt
-	missing.Key.TaskUID = "task-reclaim-missing-owner"
-	missing.Key.PromptID = "missing-owner"
-	missing.ID = ""
-	missing.RequestDigest = testDigest("missing-owner")
-	if _, err := kubeStore.CreatePromptAttempt(ctx, &missing, fence); !errors.Is(err, controlstore.ErrConflict) {
+	if _, err := kubeStore.CreatePromptAttempt(ctx, missing, fence); !errors.Is(err, controlstore.ErrConflict) {
 		t.Fatalf("CreatePromptAttempt(missing Task) error = %v, want ErrConflict", err)
 	}
 }

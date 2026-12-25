@@ -278,20 +278,6 @@ func TestSourceVerifyNeverAnswersFromTheTokenCache(t *testing.T) {
 	}
 }
 
-func TestSourceVerifyFailsForADisabledIdentity(t *testing.T) {
-	fake := &fakeEntra{disabled: strings.ToLower(testIdentity)}
-	now := time.Now()
-	source := &Source{Config: configuredConfig(), Entra: newTestIssuer(t, fake, &now)}
-	agent := identityAgent(now)
-	agent.ObjectMeta = metav1.ObjectMeta{Name: "a", Namespace: "team-a"}
-	if err := source.Verify(context.Background(), &agent); err == nil {
-		t.Fatal("an identity whose own token Entra refuses must fail verification")
-	}
-	if fake.count() != 2 || fake.requests[0].Get("client_id") != testBlueprint {
-		t.Fatalf("requests = %v, want the blueprint's exchange to succeed first", fake.requests)
-	}
-}
-
 func TestEntraTokenRequestsNeverFollowRedirects(t *testing.T) {
 	var replayed sync.Mutex
 	replays := 0

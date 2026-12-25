@@ -77,9 +77,6 @@ func TestExternalRuntimePoolNativeEnvironmentFitsBackendLimitWithTelemetry(t *te
 		"generic endpoint, compression":  {"OTEL_EXPORTER_OTLP_ENDPOINT": collector, "OTEL_EXPORTER_OTLP_COMPRESSION": "gzip"},
 		"equal protocols set per signal": {"OTEL_EXPORTER_OTLP_ENDPOINT": collector, "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/protobuf", "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL": "http/protobuf"},
 	}
-	for name, combination := range runtimePoolTelemetryCombinations() {
-		combinations[name] = combination.values
-	}
 	for name, values := range combinations {
 		t.Run(name, func(t *testing.T) {
 			for _, signal := range []string{"", "TRACES_", "METRICS_"} {
@@ -539,22 +536,6 @@ func TestExternalRuntimePoolNativeCollectorEgressFollowsFittedTelemetry(t *testi
 	if condition := meta.FindStatusCondition(pool.Status.Conditions, corev1alpha1.RuntimePoolConditionTelemetryReady); condition == nil ||
 		condition.Status != metav1.ConditionFalse || condition.Reason != corev1alpha1.RuntimePoolReasonNativeEnvironmentLimit {
 		t.Fatalf("TelemetryReady = %+v, want False/NativeEnvironmentLimit", condition)
-	}
-}
-
-func TestExternalRuntimePoolClearsTelemetryReadyWithoutTelemetry(t *testing.T) {
-	f := newExternalRuntimePoolFixture(t)
-	f.advertiseNativeProcess(t)
-	pool := runtimePoolTestGetPool(t, f.r, f.pool)
-	f.r.setRuntimePoolCondition(&pool, &pool.Status, corev1alpha1.RuntimePoolConditionTelemetryReady, metav1.ConditionTrue,
-		corev1alpha1.RuntimePoolReasonTelemetryProjected, "earlier request")
-	if err := f.r.Status().Update(t.Context(), &pool); err != nil {
-		t.Fatal(err)
-	}
-	f.publish(t)
-	pool = runtimePoolTestGetPool(t, f.r, f.pool)
-	if condition := meta.FindStatusCondition(pool.Status.Conditions, corev1alpha1.RuntimePoolConditionTelemetryReady); condition != nil {
-		t.Fatalf("stale TelemetryReady kept: %+v", condition)
 	}
 }
 

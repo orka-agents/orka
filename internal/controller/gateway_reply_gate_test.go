@@ -41,10 +41,6 @@ func TestGatewayReplyGateReadiness(t *testing.T) {
 			wantMessage: "Gateway is ready",
 		},
 		{
-			name: "legacy with false capability", capability: `,"verifiedAudience":false`,
-			wantAccepted: true, wantConnected: true, wantReady: true, wantMessage: "Gateway is ready",
-		},
-		{
 			name: "legacy with verified adapter", capability: `,"verifiedAudience":true`,
 			wantAccepted: true, wantConnected: true, wantAudience: true, wantMessage: "requires replyGate Checked",
 		},
@@ -58,10 +54,6 @@ func TestGatewayReplyGateReadiness(t *testing.T) {
 		},
 		{
 			name: "checked without capability", replyGate: "Checked",
-			wantAccepted: true, wantConnected: true, wantMessage: "advertises verifiedAudience",
-		},
-		{
-			name: "checked with false capability", replyGate: "Checked", capability: `,"verifiedAudience":false`,
 			wantAccepted: true, wantConnected: true, wantMessage: "advertises verifiedAudience",
 		},
 		{

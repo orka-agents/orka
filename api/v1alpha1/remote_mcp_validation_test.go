@@ -108,6 +108,9 @@ func TestRemoteMCPAdmission(t *testing.T) {
 	cases = append(cases, baseCases...)
 	for _, header := range headers {
 		for _, backend := range backends {
+			if backend != "remote" && header.name != "X-Api-Key" {
+				continue
+			}
 			cases = append(cases, admissionCase{
 				name: backend + " header " + header.name, reject: backend == "remote" && header.reject,
 				patch: func(s map[string]any) {

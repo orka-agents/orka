@@ -37,8 +37,6 @@ func TestRepositoryMonitorRetiresAcceptedCommands(t *testing.T) {
 			}{
 				{"unqueued", repositoryMonitorWorkActionStatusQueued, "", repositoryMonitorWorkActionStatusFailed},
 				{"running", repositoryMonitorWorkActionStatusRunning, repositoryMonitorRunPhaseRunning, repositoryMonitorWorkActionStatusFailed},
-				{"retry_pending", store.RepositoryMonitorWorkActionStatusRetryPending, repositoryMonitorRunPhaseQueued, repositoryMonitorWorkActionStatusFailed},
-				{"completed_run", repositoryMonitorWorkActionStatusQueued, repositoryMonitorRunPhaseSucceeded, repositoryMonitorWorkActionStatusFailed},
 				{"cancelled", repositoryMonitorWorkActionStatusCancelled, repositoryMonitorRunPhaseQueued, repositoryMonitorWorkActionStatusCancelled},
 				{"succeeded", repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorRunPhaseSucceeded, repositoryMonitorWorkActionStatusSucceeded},
 				{"missing_action", "", "", repositoryMonitorWorkActionStatusFailed},

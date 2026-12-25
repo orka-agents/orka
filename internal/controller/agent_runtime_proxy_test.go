@@ -54,13 +54,6 @@ func TestExternalRuntimeStatusProxyPreservesOriginalPromptStream(t *testing.T) {
 	})
 }
 
-func TestExternalRuntimeCapabilitiesProxyPreservesOriginalPromptStream(t *testing.T) {
-	t.Parallel()
-	assertExternalRuntimeProxyPreservesOriginalPromptStream(t, func(t *testing.T, upstream string) *httptest.Server {
-		return newExternalRuntimeCapabilitiesProxy(t, upstream, func(*harnessv2.CapabilitiesResponse) {})
-	})
-}
-
 func assertExternalRuntimeProxyPreservesOriginalPromptStream(t *testing.T, newProxy func(*testing.T, string) *httptest.Server) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

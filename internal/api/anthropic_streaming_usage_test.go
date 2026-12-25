@@ -367,7 +367,7 @@ func runAnthropicUsageStream(t *testing.T, provider llm.Provider, toolLoop bool,
 		}
 		return handler.handleStreamingProxy(c, context.Background(), provider, req, req.Model)
 	})
-	response, err := app.Test(httptest.NewRequest(http.MethodPost, "/test", nil))
+	response, err := app.Test(httptest.NewRequest(http.MethodPost, "/test", nil), testRequestConfig)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)

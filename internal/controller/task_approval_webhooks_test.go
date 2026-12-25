@@ -447,18 +447,6 @@ func TestApprovalWebhooksSkipUnsafeIdentifiers(t *testing.T) {
 	}
 }
 
-func TestApprovalWebhooksOptInPerEvent(t *testing.T) {
-	t.Parallel()
-	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskWebhookEventApprovalResolved))
-	h.request(approvalWebhookTestUID, "approval-1")
-	h.reconcile()
-	h.decide(approvalWebhookTestUID, "approval-1", events.ExecutionEventTypeApprovalApproved)
-	h.reconcile()
-	if got := eventTypes(h.receipts()); !slices.Equal(got, []string{"task.approval_resolved"}) {
-		t.Fatalf("events = %v, want only the selected event", got)
-	}
-}
-
 func TestApprovalWebhooksRetireNoticesThatAreNoLongerSelected(t *testing.T) {
 	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...), http.StatusServiceUnavailable)

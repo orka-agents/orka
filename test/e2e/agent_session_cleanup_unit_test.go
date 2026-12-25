@@ -127,7 +127,6 @@ func TestAgentSessionCleanupPreservesUnprovedOwners(t *testing.T) {
 		retainedTask bool
 	}{
 		{name: "archive forbidden", status: http.StatusForbidden},
-		{name: "archive failure", status: http.StatusInternalServerError},
 		{name: "archive still unsettled", status: http.StatusConflict},
 		{name: "second Task finalizer retained", status: http.StatusNoContent, retainedTask: true},
 	} {

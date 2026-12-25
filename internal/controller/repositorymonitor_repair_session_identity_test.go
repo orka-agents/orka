@@ -109,20 +109,6 @@ func TestRepositoryMonitorRepairKeepsSessionWhenIdentityCannotBeResolvedOrIsNotR
 	require.Empty(t, stub.probes)
 }
 
-func TestRepositoryMonitorRepairWaitsForActiveTurnBeforeRotatingChangedIdentity(t *testing.T) {
-	head := strings.Repeat("a", 40)
-	h := newRepairSessionHarness(t)
-	name := repositoryMonitorRepairSessionNames(h.monitor, repairSessionHeadBranch)[0]
-	h.seedSession(name, "session-0", head)
-	h.seedLineage(name, &repairSessionIdentityStub{expected: ACPSessionLineageExpectation{RuntimeIdentity: repairSessionRuntime, ConfigDigest: repairSessionNewDigest}})
-	h.controls.leased[name] = true
-
-	_, err := h.createRepair(head)
-	require.ErrorIs(t, err, errRepositoryMonitorBranchClaimHandoffPending)
-	require.True(t, h.sessionExists(name))
-	require.Zero(t, repositoryMonitorTestTaskCount(t, h.reconciler))
-}
-
 func TestRepositoryMonitorRepairKeepsAfterFailureRetirementWhenIdentityLooksUnchanged(t *testing.T) {
 	head := strings.Repeat("a", 40)
 	h := newRepairSessionHarness(t)

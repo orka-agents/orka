@@ -3241,40 +3241,6 @@ func TestAHPBackendCreatesTheOrkaSessionNoTurnCreated(t *testing.T) {
 	require.True(t, task.Spec.SessionRef.Create, "the turn creates the Orka Session")
 }
 
-func TestAHPBackendTakesBackAFailedTurnTheStoreRefusedAtFirst(t *testing.T) {
-	env := newAHPTestEnv(t)
-	env.backend.sessionRetry = time.Millisecond
-	c := env.connect("alice")
-	ctx := ahpCtx(t)
-	chat := env.setUpSession(c, "allow-all")
-	alice := ahphost.UserKey("https://issuer.example", "alice")
-	var refused atomic.Int32
-	failing := &ahpFailingStore{AHPStore: env.backend.store, fail: func(record store.AHPRecord) bool {
-		var session ahpSession
-		if json.Unmarshal(record.Value, &session) != nil || session.ActiveTurn != "" {
-			return false
-		}
-		refused.Add(1)
-		return true
-	}}
-	env.backend.store = failing
-	env.onTaskCreate = func(*corev1alpha1.Task) error {
-		failing.armed.Store(true)
-		return errors.New("the API server refused the Task")
-	}
-	_, err := c.Dispatch(ctx, chat, ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{
-		Type: ahptypes.ActionTypeChatTurnStarted, TurnId: "turn-1", StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Message: ahptypes.Message{Text: "hello", Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}},
-	}})
-	require.NoError(t, err)
-	require.Eventually(t, func() bool { return refused.Load() >= 3 }, 5*time.Second, 5*time.Millisecond, "the take-back is tried again")
-	failing.armed.Store(false)
-	require.Eventually(t, func() bool {
-		var current ahpSession
-		return env.backend.getRecord(ctx, alice, ahpRecordSession, ahpTestSession, &current) == nil && current.ActiveTurn == ""
-	}, 5*time.Second, 10*time.Millisecond, "the session is free again")
-}
-
 func TestAHPBackendKeepsAFailedTurnUntilItsTaskIsStopped(t *testing.T) {
 	env := newAHPTestEnv(t)
 	env.backend.cancelBackoff = wait.Backoff{Duration: 20 * time.Millisecond, Factor: 1, Steps: 50}

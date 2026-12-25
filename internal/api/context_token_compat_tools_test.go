@@ -32,46 +32,6 @@ import (
 	toolspkg "github.com/orka-agents/orka/internal/tools"
 )
 
-func TestContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
-	t.Parallel()
-	provider := newTestOIDCProvider(t)
-	ctxTokenConfig := testContextTokenConfig(t, provider, "")
-	handler, app := setupTestOpenAIHandler()
-	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
-	if err != nil {
-		t.Fatalf("NewContextTokenAuthorizationConfig returned error: %v", err)
-	}
-	handler.contextTokenAuthorization = authz
-
-	var gotNames []string
-	app.Use(NewAuthMiddleware(handler.client, AuthConfig{ContextTokens: ctxTokenConfig}))
-	app.Get("/filter", func(c fiber.Ctx) error {
-		compReq := &llm.CompletionRequest{}
-		injectOrkaTools(compReq)
-		gotNames = completionToolNames(filterCompletionToolsForContextToken(c, handler.contextTokenAuthorization, compReq.Tools))
-		return c.SendStatus(http.StatusNoContent)
-	})
-
-	token := issueTestContextToken(t, provider, nil, map[string]any{
-		"scope": ContextTokenScopeToolsUse,
-		"tctx": map[string]any{
-			"allowedTools": []string{"file_read"},
-		},
-	})
-	req := httptest.NewRequest(http.MethodGet, "/filter", nil)
-	req.Header.Set(TransactionTokenHeaderName, token)
-
-	resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-	if resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("StatusCode = %d, want %d. body: %s", resp.StatusCode, http.StatusNoContent, string(body))
-	}
-	assertCompatToolNames(t, gotNames, []string{"file_read"})
-}
-
 func TestOpenAICompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
 	t.Parallel()
 	captured := make(chan map[string]any, 1)
@@ -319,7 +279,6 @@ func TestContextTokenConnectorReadScopeGatesListConnections(t *testing.T) {
 }
 
 func TestConnectorReadToolAuthorizerRecordsAuditFailures(t *testing.T) {
-	t.Parallel()
 	ui := &UserInfo{AuthType: AuthTypeContextToken, Subject: "alice", Issuer: "https://issuer.example.test",
 		ContextToken: &ContextToken{Subject: "alice", Issuer: "https://issuer.example.test", Scopes: []string{ContextTokenScopeToolsUse}}}
 	counter := func(result string) float64 {

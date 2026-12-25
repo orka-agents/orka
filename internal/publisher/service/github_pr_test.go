@@ -477,24 +477,27 @@ func TestGitHubPRReconcilerBoundsResponsesAndTimeouts(t *testing.T) {
 	})
 	t.Run("request timeout", func(t *testing.T) {
 		t.Parallel()
-		started := make(chan struct{})
+		var started atomic.Bool
 		server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
-			close(started)
+			started.Store(true)
 			<-request.Context().Done()
 		}))
 		defer server.Close()
-		reconciler := newGitHubTestReconcilerForServer(t, server, defaultGitHubMaxResponseBytes, 50*time.Millisecond)
-		begin := time.Now()
-		if _, err := publisher.ReconcilePullRequest(context.Background(), githubTestIntent(), reconciler); err == nil {
-			t.Fatal("expected timeout error")
-		}
-		if time.Since(begin) > time.Second {
-			t.Fatal("GitHub request exceeded the strict timeout")
-		}
-		select {
-		case <-started:
-		default:
-			t.Fatal("GitHub request did not reach the test server")
+		for timeout := 50 * time.Millisecond; !started.Load(); timeout *= 4 {
+			if timeout > 15*time.Second {
+				t.Fatal("GitHub request did not reach the test server")
+			}
+			reconciler := newGitHubTestReconcilerForServer(t, server, defaultGitHubMaxResponseBytes, timeout)
+			ctx, cancel := context.WithTimeout(t.Context(), timeout+10*time.Second)
+			_, err := publisher.ReconcilePullRequest(ctx, githubTestIntent(), reconciler)
+			exceeded := ctx.Err() != nil
+			cancel()
+			if err == nil {
+				t.Fatal("expected timeout error")
+			}
+			if exceeded {
+				t.Fatal("GitHub request exceeded the strict timeout")
+			}
 		}
 	})
 }

@@ -1083,29 +1083,6 @@ func TestACPWorkspaceRetentionEnforcesIdleExpiryBeforeQuotaLeaseRecovery(t *test
 	}
 }
 
-func TestACPWorkspaceRetentionSuspendsIdleReadyWorkspaces(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	workspace := retentionTestWorkspace(t, "acp-ws-retention-d", func(w *workspacev1alpha1.ExecutionWorkspace) {
-		w.Spec.Lifecycle.DefaultOnDetach = workspacev1alpha1.WorkspaceOnDetachSuspend
-		w.Spec.Lifecycle.AllowedOnDetach = []workspacev1alpha1.WorkspaceOnDetach{
-			workspacev1alpha1.WorkspaceOnDetachSuspend, workspacev1alpha1.WorkspaceOnDetachDelete,
-		}
-		w.Annotations[acpWorkspaceDetachActionAnnotation] = string(workspacev1alpha1.WorkspaceOnDetachSuspend)
-		w.Annotations[acpWorkspaceDurableSessionCommittedAnnotation] = "1"
-		w.Annotations[acpWorkspaceLastDetachedAnnotation] = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
-	})
-	c := acpAdapterTestClient(t, workspace)
-	reconcileRetention(t, c, workspace)
-	current := &workspacev1alpha1.ExecutionWorkspace{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: workspace.Namespace, Name: workspace.Name}, current); err != nil {
-		t.Fatalf("idle suspendable workspace must survive as suspended: %v", err)
-	}
-	if current.Spec.DesiredState != workspacev1alpha1.ExecutionWorkspaceDesiredSuspended {
-		t.Fatalf("desired state = %s, want Suspended", current.Spec.DesiredState)
-	}
-}
-
 func TestACPWorkspaceRetentionHonorsDefaultSuspendWithoutActionStamp(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

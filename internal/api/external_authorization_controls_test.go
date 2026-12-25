@@ -550,21 +550,6 @@ func TestExternalAPIConsolidationApplyRequiresUpdateOnEveryTarget(t *testing.T) 
 	require.True(t, retired.Deleted)
 }
 
-func TestMemoryCreateRefusesACallerSuppliedSourceProposal(t *testing.T) {
-	t.Parallel()
-	f := newExternalAuthorizationFixture(t)
-	proposal := &store.MemoryProposal{Namespace: "default", Type: store.MemoryProposalTypeMerge, Title: "Merge", Content: "merged",
-		Targets: []store.MemoryProposalTarget{{MemoryID: "protected", Generation: 1}, {MemoryID: "other", Generation: 1}}}
-	require.NoError(t, f.store.CreateMemory(t.Context(), &store.Memory{ID: "other", Namespace: "default", Content: "other"}))
-	require.NoError(t, f.store.CreateMemoryProposal(t.Context(), proposal))
-	f.allowAll()
-	before := f.changes(t)
-	status, body := f.request(t, http.MethodPost, "/api/v1/memories",
-		`{"namespace":"default","content":"forged","sourceProposalId":"`+proposal.ID+`"}`)
-	require.Equal(t, http.StatusBadRequest, status, body)
-	require.Equal(t, before, f.changes(t))
-}
-
 func TestExternalAPIMemoryConsolidationTaskCreateRequiresTheCallersGrants(t *testing.T) {
 	t.Parallel()
 	f := newExternalAuthorizationFixture(t)

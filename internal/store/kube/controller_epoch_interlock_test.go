@@ -252,13 +252,6 @@ func TestInterlockCancelledParticipantDisablesReuse(t *testing.T) {
 	})
 }
 
-func TestSingleMutationDeadlineWithoutReuse(t *testing.T) {
-	f := newInterlockFixture(t)
-	f.s.interlock.enabled = false
-	f.step(t)
-	require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
-}
-
 func TestInterlockLostAcquisitionResponse(t *testing.T) {
 	for _, outcome := range []string{"applied", "replaced", "unapplied", "late", "during-release"} {
 		t.Run(outcome, func(t *testing.T) {

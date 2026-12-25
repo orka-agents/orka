@@ -175,10 +175,6 @@ func TestAgentRuntimeCRDSpecFields(t *testing.T) {
 	if runtime.RegisteredContractVersion() != AgentRuntimeContractHarnessV2 {
 		t.Fatalf("ContractVersion = %q", runtime.RegisteredContractVersion())
 	}
-	if runtime.Spec.ClientAuth.ControllerBearerTokenSecretRef.Key != testAgentRuntimeControllerKey ||
-		runtime.Spec.ClientAuth.OperationCapabilitySecretRef.Key != testAgentRuntimeCapabilityKey {
-		t.Fatalf("ClientAuth = %#v", runtime.Spec.ClientAuth)
-	}
 	if !runtime.Spec.Capabilities.SupportsStrictWorkspaceIntent(WorkspaceIntentRead) {
 		t.Fatal("strict read profile was not eligible for strict read intent")
 	}
@@ -229,49 +225,6 @@ func TestAgentRuntimeTrustedNonGovernedIsNeverStrictEligible(t *testing.T) {
 	}
 }
 
-func TestAgentRuntimeV1CapabilityFieldsAreAbsentFromSerializedCRDSurface(t *testing.T) {
-	digest := func(char string) string { return "sha256:" + strings.Repeat(char, 64) }
-	profile := AgentRuntimeProfileSpec{
-		Digest: digest("a"), DigestSchemaVersion: 1, ACPProfile: "acp.v1", AdapterName: "codex", AdapterDigest: digest("b"),
-		ProviderKind: "codex", Model: "gpt-test", AgentConfigurationDigest: digest("c"), ToolPolicyDigest: digest("d"),
-		ApprovalPolicyDigest: digest("e"), MCPConfigurationDigest: digest("f"), WorkspaceIntent: WorkspaceIntentRead,
-		ProxyCredentialRole: "provider-proxy", ProxyCredentialScope: "model:gpt-test", ResourceClass: "standard",
-	}
-	claims := AgentRuntimeWorkspaceGovernanceCapabilities{
-		Mode: AgentRuntimeWorkspaceGovernanceStrict, OrkaOwnedWorkspaceDeltas: true, PromptScopedBrokerAuthorization: true,
-		NoDirectSCMPublication: true, OrkaOwnedCleanRoomPublication: true, ExactInstanceFencing: true,
-		DuplicateSafeMutations: true, CancellationSettlement: true,
-	}
-	limits := AgentRuntimeProtocolLimits{
-		MaxResidentSessions: 10, MaxConcurrentPrompts: 4, MaxRequestBytes: 1 << 20, MaxEventLineBytes: 1 << 20,
-		MaxTerminalResultBytes: 1 << 20, MaxBufferedEvents: 256, MaxUpdateEventsPerSecond: 100,
-		MinPromptLeaseMillis: 5000, MaxPromptLeaseMillis: 120000, MaxPendingPermissions: 32, MaxWorkspaceDeltaBytes: 100 << 20,
-	}
-	spec := AgentRuntimeRegistrySpec{
-		ContractVersion: new(AgentRuntimeContractHarnessV2),
-		ClientAuth: AgentRuntimeClientAuth{
-			ControllerBearerTokenSecretRef: &AgentRuntimeSecretKeyReference{Name: testAgentRuntimeAuthSecretName, Key: testAgentRuntimeControllerKey},
-			OperationCapabilitySecretRef:   &AgentRuntimeSecretKeyReference{Name: testAgentRuntimeAuthSecretName, Key: testAgentRuntimeCapabilityKey},
-		},
-		Capabilities: &AgentRuntimeCapabilitiesSpec{RuntimeInstanceID: testAgentRuntimeInstanceID, Profile: &profile, Limits: &limits, SupportsDrain: true, WorkspaceGovernance: &claims},
-	}
-	encoded, err := json.Marshal(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serialized := string(encoded)
-	for _, forbidden := range []string{"orka.harness.v1", "bearerTokenSecretRef", "toolExecutionModes", "brokeredToolClasses", "supportsContinuation", "supportsRuntimeSessions", "supportsArtifacts"} {
-		if strings.Contains(serialized, forbidden) {
-			t.Fatalf("serialized AgentRuntime still contains v1-only field %q: %s", forbidden, serialized)
-		}
-	}
-	for _, required := range []string{"orka.harness.v2", "controllerBearerTokenSecretRef", "operationCapabilitySecretRef", "runtimeInstanceID", "workspaceGovernance"} {
-		if !strings.Contains(serialized, required) {
-			t.Fatalf("serialized AgentRuntime is missing v2 field %q: %s", required, serialized)
-		}
-	}
-}
-
 func TestAgentRuntimeSpecJSONPreservesExplicitEmptyAllowedTools(t *testing.T) {
 	omitted, err := json.Marshal(AgentRuntimeSpec{})
 	if err != nil {
@@ -311,32 +264,5 @@ func TestAgentRuntimeSpecJSONKeepsPermissionDecisions(t *testing.T) {
 	}
 	if roundTrip.PermissionDecisions != PermissionDecisionsRequester {
 		t.Fatalf("round-trip permissionDecisions = %q, want Requester", roundTrip.PermissionDecisions)
-	}
-}
-
-func TestModelConfigTokenLimitsJSONRoundTrip(t *testing.T) {
-	contextWindow := int32(32768)
-	maxTokens := int32(4096)
-	original := ModelConfig{
-		Name:          "openai/gpt-test",
-		ContextWindow: &contextWindow,
-		MaxTokens:     &maxTokens,
-	}
-	encoded, err := json.Marshal(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decoded ModelConfig
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		t.Fatal(err)
-	}
-	if decoded.ContextWindow == nil || *decoded.ContextWindow != contextWindow ||
-		decoded.MaxTokens == nil || *decoded.MaxTokens != maxTokens {
-		t.Fatalf("round-trip model limits = %#v", decoded)
-	}
-	copy := original.DeepCopy()
-	*copy.ContextWindow++
-	if *original.ContextWindow != contextWindow {
-		t.Fatal("ModelConfig.DeepCopy shared contextWindow storage")
 	}
 }

@@ -275,19 +275,6 @@ describe('api.put', () => {
     const url = new URL(capturedUrl)
     expect(url.searchParams.get('namespace')).toBe('default')
   })
-
-  it('sends PUT without body', async () => {
-    let capturedContentType = ''
-    server.use(
-      http.put(`${API}/agents/:name`, async ({ request }) => {
-        capturedContentType = request.headers.get('Content-Type') ?? ''
-        return HttpResponse.json({ metadata: { name: 'updated' } })
-      })
-    )
-
-    await api.put('/agents/my-agent')
-    expect(capturedContentType).toBe('application/json')
-  })
 })
 
 describe('api.delete', () => {

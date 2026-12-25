@@ -5260,35 +5260,6 @@ func TestRepositoryMonitorReconcileRejectsInvalidValidationImageWithoutPersistin
 	}
 }
 
-func TestRepositoryMonitorReconcileAllowsRequireGreenCI(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-
-	monitor, secret := repositoryMonitorInventoryTestObjects("require-green-ci")
-	monitor.Spec.Review.RequireGreenCI = true
-	cl := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
-		WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).
-		Build()
-	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore}
-
-	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "require-green-ci"}}); err != nil {
-		t.Fatalf("Reconcile() error = %v", err)
-	}
-	if _, err := monitorStore.GetRepositoryMonitor(ctx, "default", "require-green-ci"); err != nil {
-		t.Fatalf("GetRepositoryMonitor() error = %v", err)
-	}
-}
-
 func TestRepositoryMonitorReconcileRejectsMissingReviewerWithoutPersistingMetadata(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

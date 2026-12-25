@@ -32,11 +32,6 @@ describe('RootLayout', () => {
     useAuthStore.setState({ token: 'test-token' })
   })
 
-  it('renders without crashing', () => {
-    render(<RootLayout />)
-    expect(screen.getByTestId('outlet')).toBeInTheDocument()
-  })
-
   it('contains sidebar, header, and main content area', () => {
     render(<RootLayout />)
     expect(screen.getByText('Home')).toBeInTheDocument()

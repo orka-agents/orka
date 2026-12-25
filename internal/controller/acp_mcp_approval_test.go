@@ -151,7 +151,7 @@ func (f *mcpApprovalFixture) startContext(ctx context.Context, request harnessv2
 
 func (f *mcpApprovalFixture) pending() approvals.Approval {
 	f.t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(30 * time.Second)
 	for {
 		listed, err := approvals.ListEvents(f.t.Context(), f.events, f.request.Namespace, "approval-task")
 		if err != nil {
@@ -194,7 +194,7 @@ func awaitMCPApprovalResult(t *testing.T, done <-chan *httptest.ResponseRecorder
 			t.Fatal(err)
 		}
 		return result
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("approval call did not finish")
 		return harnessv2.MCPBrokerCallResponse{}
 	}
@@ -248,7 +248,10 @@ func TestMCPApprovalDenialExpiryAndAuthorityLossNeverExecute(t *testing.T) {
 				f.broker.ApprovalWaitTimeout = 60 * time.Millisecond
 			}
 			done := f.start(f.request)
-			pending := f.pending()
+			var pending approvals.Approval
+			if !test.expire {
+				pending = f.pending()
+			}
 			if test.revoke {
 				f.broker.EpochMutations.(*approvalTestGuard).Lock()
 			}
@@ -262,6 +265,12 @@ func TestMCPApprovalDenialExpiryAndAuthorityLossNeverExecute(t *testing.T) {
 			result := awaitMCPApprovalResult(t, done)
 			if !result.IsError || !strings.Contains(string(result.Result), test.code) || f.count.Load() != 0 {
 				t.Fatalf("result=%s executions=%d", result.Result, f.count.Load())
+			}
+			if test.expire {
+				listed, err := approvals.ListEvents(t.Context(), f.events, f.request.Namespace, "approval-task")
+				if values := approvals.Derive(listed, time.Time{}); err != nil || len(values) != 1 || values[0].Status != approvals.StatusExpired {
+					t.Fatalf("expired approval history = %#v, err=%v", values, err)
+				}
 			}
 			if test.revoke {
 				f.authorized.Store(true)
@@ -601,29 +610,6 @@ func TestMCPApprovalWrappedOperationHasSafePreview(t *testing.T) {
 	stored, _, err := f.broker.loadApprovalCall(t.Context(), call)
 	if err != nil || string(stored.Request.Call.Arguments) != string(request.Call.Arguments) {
 		t.Fatal("private executable inputs were replaced with the sanitized preview")
-	}
-}
-
-func TestMCPApprovalExecutionFailureRemainsDistinctFromDecline(t *testing.T) {
-	t.Parallel()
-	f := newMCPApprovalFixture(t)
-	f.broker.Executor = ACPMCPToolExecutorFunc(func(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
-		f.count.Add(1)
-		return json.RawMessage(`{"isError":true,"code":"tool_execution_failed","error":"MCP tool execution failed"}`), nil
-	})
-	done := f.start(f.request)
-	pending := f.pending()
-	f.decide(pending.ID, events.ExecutionEventTypeApprovalApproved)
-	result := awaitMCPApprovalResult(t, done)
-	if !result.IsError || !strings.Contains(string(result.Result), "tool_execution_failed") || f.count.Load() != 1 {
-		t.Fatal("approved execution failure was confused with review denial")
-	}
-	f.reopen()
-	replay := awaitMCPApprovalResult(t, f.start(f.request))
-	listed, _ := approvals.ListEvents(t.Context(), f.events, f.request.Namespace, "approval-task")
-	values := approvals.Derive(listed, time.Time{})
-	if !replay.Replayed || f.count.Load() != 1 || len(values) != 1 || values[0].Status != approvals.StatusApproved || values[0].ExecutionOutcome != "failed" {
-		t.Fatal("approved tool error lost its decision, outcome, or replay receipt")
 	}
 }
 

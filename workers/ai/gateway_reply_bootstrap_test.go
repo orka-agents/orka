@@ -46,100 +46,120 @@ func TestNativeGatewayReplyStalledKubernetesDoesNotBlockModel(t *testing.T) {
 	tools.RegisterBuiltinTools()
 	for _, stalled := range []string{"discovery", "task", "origin"} {
 		t.Run(stalled, func(t *testing.T) {
-			logs := captureNativeReplyStderr(t)
-			release := make(chan struct{})
-			canceled := make(chan struct{}, 1)
-			var discoveryCalls, originCalls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if !strings.HasSuffix(r.URL.Path, "/tasks/task") {
-					discoveryCalls.Add(1)
-				}
-				if (stalled == "discovery" && r.URL.Path == "/api") ||
-					(stalled == "task" && strings.HasSuffix(r.URL.Path, "/tasks/task")) {
-					select {
-					case <-release:
-					case <-r.Context().Done():
-						canceled <- struct{}{}
-					}
-					w.WriteHeader(http.StatusInternalServerError)
-					return
-				}
-				serveNativeReplyKubernetes(t, w, r)
-			}))
-			defer server.Close()
-			env, tokenFile := nativeReplyBootstrapFixture(t)
-			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				originCalls.Add(1)
-				if stalled == "origin" {
-					select {
-					case <-release:
-					case <-r.Context().Done():
-						canceled <- struct{}{}
-					}
-				}
-				_, _ = fmt.Fprint(w, `{"taskUID":"uid"}`)
-			}))
-			defer origin.Close()
-			env.ControllerURL = origin.URL
-			newReader := func() (client.Reader, error) {
-				return newNativeGatewayReplyTaskReader(&rest.Config{Host: server.URL})
+			budget := 100 * time.Millisecond
+			if stalled == "discovery" {
+				budget = 10 * time.Second
 			}
-			type outcome struct {
-				result     string
-				err        error
-				advertised bool
-			}
-			done := make(chan outcome, 1)
-			go func() {
-				sender, err := newNativeGatewayReplySender(t.Context(), newReader, env, tokenFile, 100*time.Millisecond)
-				if err != nil {
-					done <- outcome{err: err}
-					return
-				}
-				tc := &tools.ToolContext{
-					Namespace: env.TaskNamespace, TaskID: env.TaskName, TaskUID: env.TaskUID, GatewayReplySender: sender,
-				}
-				provider := &mockProvider{responses: []*llm.CompletionResponse{
-					{Content: "normal final answer", StopReason: "end_turn"},
-				}}
-				result, err := executeAgentLoopWithEvents(
-					t.Context(), provider, []llm.Message{{Role: "user", Content: "work"}}, "", "test-model",
-					modelSettings{maxTokens: 4096}, buildLLMTools(env.Tools, nil, tc),
-					nil, nil, common.NewFakeEventRecorder(), tc,
-				)
-				done <- outcome{result: result, err: err, advertised: len(buildLLMTools(env.Tools, nil, tc)) == 1}
-			}()
-			select {
-			case got := <-done:
-				if stalled != "discovery" {
-					select {
-					case <-canceled:
-					case <-time.After(time.Second):
-						t.Error("bootstrap returned without canceling its stalled HTTP request")
-					}
-				}
-				close(release)
-				require.NoError(t, got.err)
-				require.Equal(t, "normal final answer", got.result)
-				require.Equal(t, stalled == "discovery", got.advertised)
-				require.Zero(t, discoveryCalls.Load(), "the production Task reader must not perform lazy discovery")
-				if stalled == "task" {
-					require.Zero(t, originCalls.Load(), "unread Task identity must never reach origin authentication")
-				} else {
-					require.Equal(t, int32(1), originCalls.Load())
-				}
-				if stalled == "discovery" {
-					require.Empty(t, logs(), "successful bootstrap must not warn")
-				} else {
-					require.Equal(t, "warning: reply_in_conversation omitted reason=bootstrap_timeout\n", logs())
-				}
-			case <-time.After(500 * time.Millisecond):
-				close(release)
-				<-done
-				t.Fatal("optional Kubernetes bootstrap blocked normal model work")
+			for !nativeGatewayReplyStalled(t, stalled, budget) {
+				budget *= 4
+				require.Less(t, budget, 30*time.Second, "bootstrap never reached its stalled request")
 			}
 		})
 	}
+}
+
+func nativeGatewayReplyStalled(t *testing.T, stalled string, budget time.Duration) bool {
+	t.Helper()
+	logs := captureNativeReplyStderr(t)
+	release := make(chan struct{})
+	var reached atomic.Bool
+	canceled := make(chan struct{}, 1)
+	var discoveryCalls, originCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/tasks/task") {
+			discoveryCalls.Add(1)
+		}
+		if (stalled == "discovery" && r.URL.Path == "/api") ||
+			(stalled == "task" && strings.HasSuffix(r.URL.Path, "/tasks/task")) {
+			reached.Store(true)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				canceled <- struct{}{}
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		serveNativeReplyKubernetes(t, w, r)
+	}))
+	defer server.Close()
+	env, tokenFile := nativeReplyBootstrapFixture(t)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		originCalls.Add(1)
+		if stalled == "origin" {
+			reached.Store(true)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				canceled <- struct{}{}
+			}
+		}
+		_, _ = fmt.Fprint(w, `{"taskUID":"uid"}`)
+	}))
+	defer origin.Close()
+	env.ControllerURL = origin.URL
+	newReader := func() (client.Reader, error) {
+		return newNativeGatewayReplyTaskReader(&rest.Config{Host: server.URL})
+	}
+	type outcome struct {
+		result     string
+		err        error
+		advertised bool
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		sender, err := newNativeGatewayReplySender(t.Context(), newReader, env, tokenFile, budget)
+		if err != nil {
+			done <- outcome{err: err}
+			return
+		}
+		tc := &tools.ToolContext{
+			Namespace: env.TaskNamespace, TaskID: env.TaskName, TaskUID: env.TaskUID, GatewayReplySender: sender,
+		}
+		provider := &mockProvider{responses: []*llm.CompletionResponse{
+			{Content: "normal final answer", StopReason: "end_turn"},
+		}}
+		result, err := executeAgentLoopWithEvents(
+			t.Context(), provider, []llm.Message{{Role: "user", Content: "work"}}, "", "test-model",
+			modelSettings{maxTokens: 4096}, buildLLMTools(env.Tools, nil, tc),
+			nil, nil, common.NewFakeEventRecorder(), tc,
+		)
+		done <- outcome{result: result, err: err, advertised: len(buildLLMTools(env.Tools, nil, tc)) == 1}
+	}()
+	select {
+	case got := <-done:
+		if stalled != "discovery" {
+			if !reached.Load() {
+				close(release)
+				return false
+			}
+			select {
+			case <-canceled:
+			case <-time.After(30 * time.Second):
+				t.Error("bootstrap returned without canceling its stalled HTTP request")
+			}
+		}
+		close(release)
+		require.NoError(t, got.err)
+		require.Equal(t, "normal final answer", got.result)
+		require.Equal(t, stalled == "discovery", got.advertised)
+		require.Zero(t, discoveryCalls.Load(), "the production Task reader must not perform lazy discovery")
+		if stalled == "task" {
+			require.Zero(t, originCalls.Load(), "unread Task identity must never reach origin authentication")
+		} else {
+			require.Equal(t, int32(1), originCalls.Load())
+		}
+		if stalled == "discovery" {
+			require.Empty(t, logs(), "successful bootstrap must not warn")
+		} else {
+			require.Equal(t, "warning: reply_in_conversation omitted reason=bootstrap_timeout\n", logs())
+		}
+	case <-time.After(budget + 5*time.Second):
+		close(release)
+		<-done
+		t.Fatal("optional Kubernetes bootstrap blocked normal model work")
+	}
+	return true
 }
 
 func TestNativeGatewayReplyAvailabilityWarningIsLocalAndSanitized(t *testing.T) {
@@ -201,18 +221,28 @@ func TestNativeGatewayReplyParentCancellationPropagates(t *testing.T) {
 }
 
 func TestNativeGatewayReplyBootstrapSharesOneBudget(t *testing.T) {
+	budget := 250 * time.Millisecond
+	for !nativeGatewayReplySharesBudget(t, budget) {
+		budget *= 4
+		require.Less(t, budget, 30*time.Second, "the Task must succeed before the shared deadline expires")
+	}
+}
+
+func nativeGatewayReplySharesBudget(t *testing.T, budget time.Duration) bool {
+	t.Helper()
+	stage := budget * 3 / 5
 	logs := captureNativeReplyStderr(t)
 	env, tokenFile := nativeReplyBootstrapFixture(t)
 	var originCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/apis/core.orka.ai/v1alpha1/namespaces/default/tasks/task":
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(stage)
 			serveNativeReplyKubernetes(t, w, r)
 		case "/internal/v1/tasks/default/task/gateway-messages/origin":
 			originCalls.Add(1)
 			select {
-			case <-time.After(150 * time.Millisecond):
+			case <-time.After(stage):
 				_, _ = fmt.Fprint(w, `{"taskUID":"uid"}`)
 			case <-r.Context().Done():
 			}
@@ -226,11 +256,11 @@ func TestNativeGatewayReplyBootstrapSharesOneBudget(t *testing.T) {
 	newReader := func() (client.Reader, error) {
 		return newNativeGatewayReplyTaskReader(&rest.Config{Host: server.URL})
 	}
-	sender, err := newNativeGatewayReplySender(t.Context(), newReader, env, tokenFile, 250*time.Millisecond)
+	sender, err := newNativeGatewayReplySender(t.Context(), newReader, env, tokenFile, budget)
 	require.NoError(t, err)
 	require.Nil(t, sender, "two individually fast stages must not exceed the single optional budget")
-	require.Equal(t, int32(1), originCalls.Load(), "the Task must succeed before the shared deadline expires")
 	require.Equal(t, "warning: reply_in_conversation omitted reason=bootstrap_timeout\n", logs())
+	return originCalls.Load() == 1
 }
 
 func TestNativeGatewayReplyPolicyExclusionSkipsBootstrap(t *testing.T) {

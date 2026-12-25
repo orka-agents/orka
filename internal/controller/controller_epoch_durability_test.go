@@ -273,11 +273,11 @@ func TestRestoredSQLiteDatasetHoldsTheInstallation(t *testing.T) {
 	if err := restartedClient.SaveResult(ctx, "tenant", "task", []byte("after recovery")); err != nil {
 		t.Fatalf("a write after the acknowledgement: %v", err)
 	}
+	ack, _ := storageRecord(t, authority).Acknowledgement(storagev1.StateContract)
 	stored, err := restored.GetWriteWatermark(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ack, _ := storageRecord(t, authority).Acknowledgement(storagev1.StateContract)
 	if ack.Epoch != 3 || ack.Watermark > stored.Value {
 		t.Fatalf("acknowledgement after the release = %#v, dataset holds %d: the restored dataset is the new baseline", ack, stored.Value)
 	}
@@ -391,6 +391,7 @@ func TestReleaseRecordsTheAcceptedEpochBeforeAdvancing(t *testing.T) {
 	eventually(t, "a recorded hold", func() bool { return recordedHold(t, authority) != nil })
 	hold := recordedHold(t, authority)
 	require.Equal(t, store.StorageRecoveryEpochRegressed, hold.Reason)
+	eventually(t, "the held dataset to refuse the fencing advance", func() bool { return len(restored.refusedBelowFloor()) > 0 })
 	acknowledgeHold(t, kubeClient, hold.ID)
 	eventually(t, "the acknowledged hold to clear", func() bool { return successor.StorageHold() == nil })
 	if _, err := fenceWithTimeout(successor); err != nil {

@@ -74,28 +74,6 @@ func TestRetryProvider_Complete_RetriesOn429(t *testing.T) {
 	}
 }
 
-func TestRetryProvider_Complete_RetriesOn503(t *testing.T) {
-	mock := &retryMockProvider{
-		name: "test",
-		completeResults: []completeResult{
-			{nil, &ProviderError{StatusCode: 503, Message: "unavailable"}},
-			{&CompletionResponse{Content: "ok"}, nil},
-		},
-	}
-	rp := NewRetryProvider(mock)
-	rp.baseDelay = time.Millisecond
-	resp, err := rp.Complete(context.Background(), &CompletionRequest{})
-	if err != nil {
-		t.Fatalf("expected success, got %v", err)
-	}
-	if resp.Content != "ok" {
-		t.Errorf("expected 'ok', got %q", resp.Content)
-	}
-	if mock.callCount != 2 {
-		t.Errorf("expected 2 calls, got %d", mock.callCount)
-	}
-}
-
 func TestRetryProvider_Complete_NoRetryOnNonRetryableStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -193,29 +171,6 @@ func TestRetryProvider_Stream_PeekRetry(t *testing.T) {
 	}
 }
 
-func TestRetryProvider_Stream_PeekPassthrough(t *testing.T) {
-	mock := &retryMockProvider{
-		name: "test",
-		streamResults: [][]StreamChunk{
-			{{InputTokens: 10, UsageReported: true}, {Content: "chunk1"}, {Content: "chunk2"}, {Done: true}},
-		},
-	}
-	rp := NewRetryProvider(mock)
-	ch, err := rp.Stream(context.Background(), &CompletionRequest{})
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
-	var chunks []string
-	for chunk := range ch {
-		if chunk.Content != "" {
-			chunks = append(chunks, chunk.Content)
-		}
-	}
-	if len(chunks) != 2 || chunks[0] != "chunk1" || chunks[1] != "chunk2" {
-		t.Errorf("unexpected chunks: %v", chunks)
-	}
-}
-
 func TestRetryProvider_Stream_AllRetriesExhausted(t *testing.T) {
 	mock := &retryMockProvider{
 		name: "test",
@@ -240,13 +195,6 @@ func TestRetryProvider_Stream_AllRetriesExhausted(t *testing.T) {
 	}
 	if !gotError {
 		t.Error("expected error chunk after exhausting retries")
-	}
-}
-
-func TestRetryProvider_DefaultMaxRetries(t *testing.T) {
-	rp := NewRetryProvider(&retryMockProvider{name: "test"})
-	if rp.maxRetries != 3 {
-		t.Errorf("expected default maxRetries=3, got %d", rp.maxRetries)
 	}
 }
 

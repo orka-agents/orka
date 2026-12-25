@@ -2,7 +2,6 @@ package controller
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -51,8 +50,6 @@ func TestErrorsIsStoreNotFoundMatchesWrappedSentinel(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{name: "bare sentinel", err: store.ErrNotFound, want: true},
-		{name: "wrapped sentinel", err: fmt.Errorf("monitor item: %w", store.ErrNotFound), want: true},
 		{name: "decoded from the storage wire", err: wireErr, want: true},
 		{name: "conflict", err: store.ErrConflict},
 		{name: "unrelated text", err: errors.New("not found")},

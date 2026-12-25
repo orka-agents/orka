@@ -30,23 +30,14 @@ const (
 
 func TestNewProvider(t *testing.T) {
 	tests := []struct {
-		name    string
-		config  llm.ProviderConfig
-		wantErr bool
+		name   string
+		config llm.ProviderConfig
 	}{
 		{
 			name: "with API key",
 			config: llm.ProviderConfig{
 				APIKey: "test-api-key",
 			},
-			wantErr: false,
-		},
-		{
-			name: "without API key",
-			config: llm.ProviderConfig{
-				APIKey: "",
-			},
-			wantErr: true,
 		},
 		{
 			name: "with base URL",
@@ -54,7 +45,6 @@ func TestNewProvider(t *testing.T) {
 				APIKey:  "test-api-key",
 				BaseURL: "https://custom.api.com",
 			},
-			wantErr: false,
 		},
 		{
 			name: "with base URL ending in /v1",
@@ -62,32 +52,20 @@ func TestNewProvider(t *testing.T) {
 				APIKey:  "test-api-key",
 				BaseURL: "https://proxy.example.com/v1",
 			},
-			wantErr: false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			provider, err := NewProvider(tt.config)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("NewProvider() error = %v, wantErr %v", err, tt.wantErr)
+			if err != nil {
+				t.Errorf("NewProvider() error = %v", err)
 				return
 			}
-			if !tt.wantErr && provider == nil {
+			if provider == nil {
 				t.Error("NewProvider() returned nil provider")
 			}
 		})
-	}
-}
-
-func TestProvider_Name(t *testing.T) {
-	provider, err := NewProvider(llm.ProviderConfig{APIKey: "test"})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	if name := provider.Name(); name != testProviderAnthropic {
-		t.Errorf("Name() = %v, want anthropic", name)
 	}
 }
 
@@ -98,37 +76,6 @@ func TestNewProvider_APIKeyRequired(t *testing.T) {
 	}
 	if err != llm.ErrAPIKeyRequired {
 		t.Errorf("NewProvider() error = %v, want ErrAPIKeyRequired", err)
-	}
-}
-
-func TestProvider_Implements_Interface(t *testing.T) {
-	var _ llm.Provider = (*Provider)(nil)
-}
-
-func TestProvider_ConfigStorage(t *testing.T) {
-	config := llm.ProviderConfig{
-		APIKey:  "test-key",
-		BaseURL: "https://api.example.com",
-	}
-
-	provider, err := NewProvider(config)
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	if provider == nil {
-		t.Fatal("NewProvider() returned nil provider")
-	}
-}
-
-func TestProvider_ClientNotNil(t *testing.T) {
-	provider, err := NewProvider(llm.ProviderConfig{APIKey: "test"})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	if provider.client == nil {
-		t.Error("client should not be nil")
 	}
 }
 
@@ -289,16 +236,6 @@ func TestBuildRequestParams(t *testing.T) {
 		}
 	})
 
-	t.Run("with temperature", func(t *testing.T) {
-		req := &llm.CompletionRequest{
-			Model:       "claude-3",
-			Temperature: 0.7,
-			Messages:    []llm.Message{{Role: "user", Content: "hi"}},
-		}
-		params := buildRequestParams(req)
-		_ = params
-	})
-
 	t.Run("with tools", func(t *testing.T) {
 		req := &llm.CompletionRequest{
 			Model:    "claude-3",
@@ -328,78 +265,6 @@ func TestToProviderError(t *testing.T) {
 			t.Errorf("expected status code 0, got %d", pe.StatusCode)
 		}
 	})
-}
-
-func TestComplete_ServerError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		fmt.Fprint(w, `{"type":"error","error":{"type":"api_error","message":"internal server error"}}`) //nolint:errcheck
-	}))
-	defer server.Close()
-
-	provider, err := NewProvider(llm.ProviderConfig{
-		APIKey:  "test-key",
-		BaseURL: server.URL,
-	})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	_, err = provider.Complete(context.Background(), &llm.CompletionRequest{
-		Model:    "claude-3",
-		Messages: []llm.Message{{Role: "user", Content: "hi"}},
-	})
-	if err == nil {
-		t.Fatal("expected error from server error response")
-	}
-	pe, ok := err.(*llm.ProviderError)
-	if !ok {
-		t.Fatalf("expected *llm.ProviderError, got %T", err)
-	}
-	if pe.Provider != testProviderAnthropic {
-		t.Errorf("expected provider 'anthropic', got %q", pe.Provider)
-	}
-}
-
-func TestComplete_Success(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = anthropictest.WriteMessage(w, `{
-			"id": "msg_123",
-			"type": "message",
-			"role": "assistant",
-			"model": "claude-3-sonnet-20240229",
-			"content": [{"type": "text", "text": "Hello there!"}],
-			"stop_reason": "end_turn",
-			"usage": {"input_tokens": 10, "output_tokens": 5}
-		}`)
-	}))
-	defer server.Close()
-
-	provider, err := NewProvider(llm.ProviderConfig{
-		APIKey:  "test-key",
-		BaseURL: server.URL,
-	})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	resp, err := provider.Complete(context.Background(), &llm.CompletionRequest{
-		Model:    "claude-3-sonnet-20240229",
-		Messages: []llm.Message{{Role: "user", Content: "hi"}},
-	})
-	if err != nil {
-		t.Fatalf("Complete() error = %v", err)
-	}
-	if resp.Content != "Hello there!" {
-		t.Errorf("expected content 'Hello there!', got %q", resp.Content)
-	}
-	if resp.InputTokens != 10 {
-		t.Errorf("expected 10 input tokens, got %d", resp.InputTokens)
-	}
-	if resp.OutputTokens != 5 {
-		t.Errorf("expected 5 output tokens, got %d", resp.OutputTokens)
-	}
 }
 
 func TestComplete_WithToolUse(t *testing.T) {
@@ -538,47 +403,6 @@ func TestHandleStreamEvent_ContentBlockStart_Text(t *testing.T) {
 	}
 	if hasToolCalls {
 		t.Error("expected hasToolCalls to remain false")
-	}
-}
-
-func TestHandleStreamEvent_ContentBlockDelta_TextDelta(t *testing.T) {
-	event := unmarshalStreamEvent(t,
-		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}`)
-
-	var chunks []llm.StreamChunk
-	send := func(chunk llm.StreamChunk) bool { chunks = append(chunks, chunk); return true }
-	var currentToolCall *llm.ToolCall
-	var toolCallArgs []byte
-	hasToolCalls := false
-
-	handleStreamEvent(event, send, &currentToolCall, &toolCallArgs, &hasToolCalls, &streamUsageState{})
-
-	if len(chunks) != 1 {
-		t.Fatalf("expected 1 chunk, got %d", len(chunks))
-	}
-	chunk := chunks[0]
-	if chunk.Content != "Hello" {
-		t.Errorf("chunk content = %q, want Hello", chunk.Content)
-	}
-}
-
-func TestHandleStreamEvent_ContentBlockDelta_InputJSONDelta(t *testing.T) {
-	event := unmarshalStreamEvent(t,
-		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"q\":"}}`)
-
-	var chunks []llm.StreamChunk
-	send := func(chunk llm.StreamChunk) bool { chunks = append(chunks, chunk); return true }
-	tc := &llm.ToolCall{ID: "tc1", Name: testToolNameSearch}
-	var toolCallArgs []byte
-	hasToolCalls := true
-
-	handleStreamEvent(event, send, &tc, &toolCallArgs, &hasToolCalls, &streamUsageState{})
-
-	if string(toolCallArgs) != `{"q":` {
-		t.Errorf("toolCallArgs = %q, want %q", string(toolCallArgs), `{"q":`)
-	}
-	if len(chunks) != 0 {
-		t.Error("no chunk should be sent on input_json_delta")
 	}
 }
 

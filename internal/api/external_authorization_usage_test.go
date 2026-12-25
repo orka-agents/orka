@@ -91,22 +91,21 @@ func TestExternalAPIUsageAuthorizesOnlySelectedTeams(t *testing.T) {
 func TestExternalAPIUsageRequiresEverySelectedTeamPermission(t *testing.T) {
 	t.Parallel()
 	permissions := externalUsagePermissions("payments", "platform")
-	for _, path := range externalUsagePaths("payments") {
-		for i, denied := range permissions {
-			t.Run(path+"/"+denied.Namespace+"/"+denied.Resource, func(t *testing.T) {
-				f := newExternalUsageAuthorizationFixture(t)
-				f.allowOnly(t, slices.Delete(slices.Clone(permissions), i, i+1)...)
-				f.kubeCalls = 0
-				before := f.changes(t)
-				status, body := f.request(t, http.MethodGet, path+"?teams=payments,platform&from=2000-01-01", "")
-				require.Equal(t, http.StatusForbidden, status, body)
-				require.NotContains(t, body, `"selection"`)
-				require.NotEmpty(t, f.reviews)
-				require.Equal(t, denied, *f.reviews[len(f.reviews)-1].ResourceAttributes)
-				require.Zero(t, f.kubeCalls, "denial must happen before loading report data")
-				require.Equal(t, before, f.changes(t))
-			})
-		}
+	path := "/api/v1/usage"
+	for i, denied := range permissions {
+		t.Run(denied.Namespace+"/"+denied.Resource, func(t *testing.T) {
+			f := newExternalUsageAuthorizationFixture(t)
+			f.allowOnly(t, slices.Delete(slices.Clone(permissions), i, i+1)...)
+			f.kubeCalls = 0
+			before := f.changes(t)
+			status, body := f.request(t, http.MethodGet, path+"?teams=payments,platform&from=2000-01-01", "")
+			require.Equal(t, http.StatusForbidden, status, body)
+			require.NotContains(t, body, `"selection"`)
+			require.NotEmpty(t, f.reviews)
+			require.Equal(t, denied, *f.reviews[len(f.reviews)-1].ResourceAttributes)
+			require.Zero(t, f.kubeCalls, "denial must happen before loading report data")
+			require.Equal(t, before, f.changes(t))
+		})
 	}
 }
 

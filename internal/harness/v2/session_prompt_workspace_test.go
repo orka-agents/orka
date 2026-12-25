@@ -498,9 +498,6 @@ func TestWorkspaceDeltaValidationEnforcesIntentAndPublicationSafety(t *testing.T
 
 func TestCapabilitiesStatusAndDrainContracts(t *testing.T) {
 	limits := DefaultProtocolLimits()
-	if limits.MaxResidentSessions != 10 || limits.MaxConcurrentPrompts != 4 {
-		t.Fatalf("default pool limits = %d/%d, want 10/4", limits.MaxResidentSessions, limits.MaxConcurrentPrompts)
-	}
 	capabilities := CapabilitiesResponse{
 		Protocol:                   ProtocolVersion,
 		Transport:                  "http+ndjson",

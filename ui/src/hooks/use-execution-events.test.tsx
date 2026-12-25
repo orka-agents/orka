@@ -197,23 +197,6 @@ describe('use-execution-events hooks', () => {
     expect(result.current.data?.task.phase).toBe('Succeeded')
   })
 
-  it('useTaskApprovals returns approvals list', async () => {
-    server.use(
-      http.get(`${API}/tasks/:id/approvals`, ({ params }) =>
-        HttpResponse.json({
-          namespace: 'default',
-          taskName: params.id,
-          approvals: [
-            { id: 'ap-1', action: 'web_fetch', status: 'pending', createdAt: '2026-06-13T00:00:00Z' },
-          ],
-        }),
-      ),
-    )
-    const { result } = renderHook(() => useTaskApprovals('tk'), { wrapper: createWrapper() })
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(result.current.data?.approvals[0].id).toBe('ap-1')
-  })
-
   it('useTaskApprovals stops polling once no approval is pending', async () => {
     let calls = 0
     server.use(

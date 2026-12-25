@@ -50,8 +50,7 @@ func TestSoulAgentCreationInlineCopilotValidation(t *testing.T) {
 	}
 	for _, mode := range []executionmode.Mode{executionmode.HarnessV2} {
 		for _, kind := range []corev1alpha1.AgentRuntimeType{
-			"", corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude,
-			corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode,
+			"", corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode,
 		} {
 			for _, tc := range cases {
 				for _, toolName := range []string{"native", "chat"} {

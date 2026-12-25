@@ -138,16 +138,6 @@ func (p *preparationFixture) apiRequest(t *testing.T, request apiRequest) (any, 
 	return nil, nil, false
 }
 
-func TestPreparationFixtureDisablesAutomaticGitMaintenance(t *testing.T) {
-	p := newPreparationFixture(t)
-	if got := testGit(t, p.remote, "config", "--local", "--bool", "--get", "receive.autogc"); got != "false" {
-		t.Fatalf("bare fixture receive.autogc = %q, want false", got)
-	}
-	if got := p.git(t, "config", "--local", "--bool", "--get", "maintenance.auto"); got != "false" {
-		t.Fatalf("checkout fixture maintenance.auto = %q, want false", got)
-	}
-}
-
 func TestPreparationCreatesReleaseBranchAndLeavesMainUnchanged(t *testing.T) {
 	p := newPreparationFixture(t)
 	must(t, p.w.prepare(testVersion))

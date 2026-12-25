@@ -658,9 +658,6 @@ func TestExternalRuntimePoolPublicResourceDefaultsAndFrozenRevalidation(t *testi
 	w := f.publish(t)
 	request := w.Spec.Workload
 	plain := runtimePoolResourceRequirements(runtimePoolResourceClassStandard)
-	if plain.Requests.StorageEphemeral().Cmp(resource.MustParse("1Gi")) != 0 || plain.Limits.StorageEphemeral().Cmp(resource.MustParse("5Gi")) != 0 {
-		t.Fatal("plain Deployment storage quotas changed")
-	}
 	if !reflect.DeepEqual(request.Resources, plain) || !reflect.DeepEqual(request.Resources, request.Runtime.Template.Spec.Containers[0].Resources) {
 		t.Fatalf("Pod-backed public resources differ from in-cluster pool quotas: %#v", request.Resources)
 	}

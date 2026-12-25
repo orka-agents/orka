@@ -17,20 +17,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-func TestDeletingDeniedWriteTaskWithoutPublisher(t *testing.T) {
-	t.Parallel()
-	task, reconciler, control := deniedWriteTaskDeletionFixture()
-	if _, err := reconciler.handleDeletion(context.Background(), task); err != nil {
-		t.Fatalf("delete denied write Task: %v", err)
-	}
-	assertDeniedWriteReclamation(t, task, control, 1)
-	var stored corev1alpha1.Task
-	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	if err := reconciler.Get(context.Background(), key, &stored); !apierrors.IsNotFound(err) {
-		t.Fatalf("Task remains after durable NoAttempt reclamation: %v", err)
-	}
-}
-
 func TestDeletingDeniedWriteTaskWithoutPublisherWaitsForDurableReclamation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

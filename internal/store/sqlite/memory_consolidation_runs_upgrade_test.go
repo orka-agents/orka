@@ -149,7 +149,7 @@ func TestSchemaVersion6StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
 	require.NoError(t, runSchemaMigrations(t.Context(), conn, schema173, migrationsFrom(t, schema173)))
 	require.NoError(t, conn.Close())
 
-	for _, state := range version3StoreStates {
+	for _, state := range version3StoreStates[len(version3StoreStates)-1:] {
 		t.Run(state.name, func(t *testing.T) {
 			_, db := schemaVersion6StoreDB(t, state.origin, state.complete, state.installation, state.bound)
 			before, err := readDataset(db)

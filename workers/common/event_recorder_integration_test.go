@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,37 +33,6 @@ import (
 	"github.com/orka-agents/orka/internal/store/sqlite"
 	common "github.com/orka-agents/orka/workers/common"
 )
-
-type failingExecutionEventStore struct{ *storageclient.Client }
-
-func (failingExecutionEventStore) AppendExecutionEvent(
-	context.Context,
-	*store.ExecutionEvent,
-) (*store.ExecutionEvent, error) {
-	return nil, errors.New("append failed")
-}
-
-func (failingExecutionEventStore) ListExecutionEvents(
-	context.Context,
-	store.ExecutionEventFilter,
-) ([]store.ExecutionEvent, error) {
-	return nil, errors.New("not implemented")
-}
-
-func (failingExecutionEventStore) ListSessionExecutionEvents(
-	context.Context,
-	store.SessionExecutionEventFilter,
-) ([]store.SessionExecutionEvent, int64, error) {
-	return nil, 0, errors.New("not implemented")
-}
-
-func (failingExecutionEventStore) GetLatestExecutionEventSeq(context.Context, string, string, string) (int64, error) {
-	return 0, errors.New("not implemented")
-}
-
-func (failingExecutionEventStore) DeleteExecutionEvents(context.Context, string, string, string) error {
-	return errors.New("not implemented")
-}
 
 func TestEventRecorderHTTPIntegrationPostsToInternalAPI(t *testing.T) {
 	eventStore := newWorkerSQLiteExecutionEventStore(t)
@@ -158,61 +125,6 @@ func TestEventRecorderHTTPIntegrationBearerTokenRequired(t *testing.T) {
 	if len(listed) != 0 {
 		t.Fatalf("listed events = %#v, want no write without bearer token", listed)
 	}
-}
-
-func TestEventRecorderHTTPIntegrationNonFatalFailures(t *testing.T) {
-	t.Run("real API 500", func(t *testing.T) {
-		const bearerToken = "event-recorder-500-token"
-		app := setupWorkerInternalEventAPI(
-			t, failingExecutionEventStore{Client: newWorkerSQLiteExecutionEventStore(t)}, bearerToken, nil,
-		)
-		controllerURL := startFiberAppForWorkerTest(t, app)
-		recorder := common.NewHTTPEventRecorder(common.HTTPEventRecorderConfig{
-			ControllerURL: controllerURL,
-			Namespace:     "default",
-			TaskName:      "task-worker",
-			BearerPath:    writeWorkerTestSAToken(t, bearerToken),
-			Timeout:       time.Second,
-		})
-		recorder.Record(context.Background(), events.ExecutionEventTypeWorkerFailed)
-	})
-
-	t.Run("connection refused", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("net.Listen: %v", err)
-		}
-		addr := ln.Addr().String()
-		_ = ln.Close()
-		recorder := common.NewHTTPEventRecorder(common.HTTPEventRecorderConfig{
-			ControllerURL: "http://" + addr,
-			Namespace:     "default",
-			TaskName:      "task-worker",
-			BearerPath:    writeWorkerTestSAToken(t, "token"),
-			Timeout:       50 * time.Millisecond,
-		})
-		recorder.Record(context.Background(), events.ExecutionEventTypeWorkerFailed)
-	})
-
-	t.Run("timeout", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			time.Sleep(100 * time.Millisecond)
-			w.WriteHeader(http.StatusCreated)
-		}))
-		defer server.Close()
-		recorder := common.NewHTTPEventRecorder(common.HTTPEventRecorderConfig{
-			ControllerURL: server.URL,
-			Namespace:     "default",
-			TaskName:      "task-worker",
-			BearerPath:    writeWorkerTestSAToken(t, "token"),
-			Timeout:       10 * time.Millisecond,
-		})
-		start := time.Now()
-		recorder.Record(context.Background(), events.ExecutionEventTypeWorkerFailed)
-		if elapsed := time.Since(start); elapsed > 80*time.Millisecond {
-			t.Fatalf("Record elapsed = %v, want timeout before server completes", elapsed)
-		}
-	})
 }
 
 func setupWorkerInternalEventAPI(

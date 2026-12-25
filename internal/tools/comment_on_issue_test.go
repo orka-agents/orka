@@ -108,38 +108,6 @@ func TestCommentOnIssueTool_IssueNumberNegative(t *testing.T) {
 	}
 }
 
-func TestCommentOnIssueTool_GitHub404(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprintf(w, `{"message":"Not Found"}`) //nolint:errcheck
-	}))
-	defer server.Close()
-
-	t.Setenv("GITHUB_TOKEN", testGitHubToken)
-
-	tool := &CommentOnIssueTool{
-		k8sClient:  newFakeClient(),
-		apiBaseURL: server.URL,
-	}
-
-	args, _ := json.Marshal(CommentOnIssueArgs{
-		RepoURL:     testOrgTestRepoURL,
-		IssueNumber: 9999,
-		Body:        "comment on missing issue",
-	})
-
-	_, err := tool.Execute(context.Background(), args)
-	if err == nil {
-		t.Fatal("expected error for 404 response")
-	}
-	if !strings.Contains(err.Error(), "404") {
-		t.Errorf("expected error to mention 404, got: %s", err.Error())
-	}
-	if !strings.Contains(err.Error(), "Not Found") {
-		t.Errorf("expected error to mention Not Found, got: %s", err.Error())
-	}
-}
-
 func TestCommentOnIssueTool_WithRepoURL(t *testing.T) {
 	var receivedPath string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

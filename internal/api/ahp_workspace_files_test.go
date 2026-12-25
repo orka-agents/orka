@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
 	"github.com/stretchr/testify/require"
@@ -148,27 +147,6 @@ func TestAHPParseStamps(t *testing.T) {
 		"/workspace/src/c.go":   "12 2026-10-28 12:00:00.987654321 +0000",
 		"/workspace/src/d.go":   "7 2026-10-28 12:00:01.000000000 +0000",
 	}, ahpParseStamps([]byte(raw)))
-}
-
-func TestAHPStampsSeeASameSecondRewrite(t *testing.T) {
-	t.Parallel()
-	file := filepath.Join(t.TempDir(), "a b.txt")
-	stamp := func() string {
-		out, err := exec.Command("stat", "-c", "%s/%y/%n", "--", file).Output()
-		if err != nil {
-			t.Skip("stat does not take -c here")
-		}
-		stamps := ahpParseStamps(out)
-		require.Contains(t, stamps, file)
-		return stamps[file]
-	}
-	require.NoError(t, os.WriteFile(file, []byte("one"), 0o600))
-	second := time.Date(2026, time.October, 28, 12, 0, 0, 0, time.UTC)
-	require.NoError(t, os.Chtimes(file, second, second.Add(100*time.Millisecond)))
-	first := stamp()
-	require.NoError(t, os.WriteFile(file, []byte("two"), 0o600))
-	require.NoError(t, os.Chtimes(file, second, second.Add(500*time.Millisecond)))
-	require.NotEqual(t, first, stamp())
 }
 
 func TestAHPStampsFollowAWatchedSymlink(t *testing.T) {

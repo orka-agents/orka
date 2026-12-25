@@ -106,7 +106,7 @@ func (h *agentHostAPI) rebuild() {
 
 func (h *agentHostAPI) do(method, path string) (int, AgentHostResponse) {
 	h.t.Helper()
-	resp, err := h.app.Test(httptest.NewRequest(method, path, nil))
+	resp, err := h.app.Test(httptest.NewRequest(method, path, nil), testRequestConfig)
 	if err != nil {
 		h.t.Fatal(err)
 	}

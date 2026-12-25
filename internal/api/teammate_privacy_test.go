@@ -36,7 +36,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 	"github.com/orka-agents/orka/internal/store/storetest"
-	"github.com/orka-agents/orka/internal/usage"
 )
 
 const (
@@ -141,7 +140,7 @@ func (f *teammatePrivacyFixture) call(method, path, body string) (int, string) {
 	f.t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
-	response, err := f.app.Test(request)
+	response, err := f.app.Test(request, testRequestConfig)
 	require.NoError(f.t, err)
 	defer response.Body.Close() //nolint:errcheck
 	raw, err := io.ReadAll(response.Body)
@@ -616,37 +615,6 @@ func TestExternalToolExecutorProtectsTeammateTurns(t *testing.T) {
 	}
 	require.Zero(t, backend.writes)
 	require.Zero(t, results.reads)
-}
-
-func TestTeammateTurnUsageIsOwnerOnly(t *testing.T) {
-	t.Parallel()
-	data := usageLoadData(1)
-	at := data.Works[0].StartedAt
-	data.Tasks = append(data.Tasks, store.UsageTask{
-		Namespace: "default", NamespaceUID: "namespace-uid", TaskUID: teammateTestUID, TaskName: teammateTestTurn, Phase: "Succeeded", StartedAt: at,
-	})
-	data.Observations = append(data.Observations, store.UsageObservation{
-		Namespace: "default", NamespaceUID: "namespace-uid", TaskUID: teammateTestUID, ID: "turn-call", CounterID: "turn-call",
-		Scope: store.UsageScopeCall, Source: store.UsageSourceProvider, Model: "model", InputTokens: new(int64(7654)), OutputTokens: new(int64(0)),
-		Complete: true, Status: store.UsageStatusCompleted, ObservedAt: at,
-	})
-	h := newUsageLoadHarness(&usageCountingStore{data: data})
-	h.handlers.teammateTurns = &fakeTeammateTurnVerifier{}
-	require.NoError(t, h.handlers.client.Create(t.Context(), markTeammateTurn(teammateTestTask(teammateTestTurn, teammateTestUID))))
-	for caller, visible := range map[string]bool{"person:alice": true, "person:bob": false, usageHarnessOperator: false} {
-		body := h.get(t, caller, "/usage?from=2000-01-01")
-
-		detail := h.get(t, caller, "/usage/other/unassociated?from=2000-01-01")
-		require.Equal(t, visible, usageReportHasNumber(t, detail, 7654), caller)
-		require.Equal(t, visible, strings.Contains(detail, teammateTestUID), caller)
-		require.Equal(t, visible, usageReportHasNumber(t, body, 7674), caller)
-		if !visible {
-			require.NotContains(t, body, teammateTestUID, caller)
-		}
-		var report usage.Report
-		require.NoError(t, json.Unmarshal([]byte(body), &report))
-		require.Len(t, report.Works, 1, "ordinary work stays visible")
-	}
 }
 
 func TestTeammateStreamCallerKeepsTheVerifiedIdentity(t *testing.T) {

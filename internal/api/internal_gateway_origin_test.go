@@ -29,7 +29,7 @@ func originRequest(t *testing.T, f *gatewayMessageAPIFixture, wantStatus int) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/internal/v1/tasks/default/"+f.task.Name+"/gateway-messages/origin", nil)
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	resp, err := f.app.Test(req)
+	resp, err := f.app.Test(req, testRequestConfig)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 	require.Equal(t, wantStatus, resp.StatusCode)

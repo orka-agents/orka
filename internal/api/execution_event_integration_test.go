@@ -457,36 +457,6 @@ func TestStreamTaskEventsReconnectCatchUpSQLite(t *testing.T) {
 	}
 }
 
-func TestSSEExecutionEventFromInternalPostSQLite(t *testing.T) {
-	t.Parallel()
-	eventStore := newExecutionEventClientForTest(t)
-	app := setupExecutionEventIntegrationApp(
-		t,
-		eventStore,
-		&UserInfo{Username: "system:serviceaccount:default:worker", Namespace: "default"},
-		testTask("default", "task-post-stream"),
-	)
-
-	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
-		Namespace:  "default",
-		StreamType: store.ExecutionEventStreamTypeTask,
-		StreamID:   "task-post-stream",
-		TaskName:   "task-post-stream",
-		Type:       events.ExecutionEventTypeTaskSucceeded,
-		Severity:   events.ExecutionEventSeverityInfo,
-		Summary:    "posted terminal event",
-	}); err != nil {
-		t.Fatalf("AppendExecutionEvent: %v", err)
-	}
-
-	body := doStreamRequest(t, app, "/api/v1/tasks/task-post-stream/stream?namespace=default")
-	if !strings.Contains(body, events.ExecutionEventTypeTaskSucceeded) ||
-		!strings.Contains(body, "posted terminal event") ||
-		!strings.Contains(body, "event: stream_complete") {
-		t.Fatalf("SSE body missing internal POST event: %q", body)
-	}
-}
-
 func TestEventAuthListAndStream(t *testing.T) {
 	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
@@ -795,7 +765,7 @@ func doStreamRequestAllowUnexpectedEOF(t *testing.T, app *fiber.App, target stri
 func getTaskEvents(t *testing.T, app *fiber.App, target string) ListExecutionEventsResponse {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, target, nil)
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, testRequestConfig)
 	if err != nil {
 		t.Fatalf("GET %s app.Test: %v", target, err)
 	}

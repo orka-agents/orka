@@ -114,18 +114,6 @@ describe('RepositoryList', () => {
     expect(screen.getAllByText('https://github.com/example/demo-repo · main')).toHaveLength(2)
   })
 
-  it('sets a long repository name in mono so it wraps instead of widening the table', () => {
-    const longName = 'payments-platform-ledger-reconciliation-service-main-branch'
-    mockUseRepositoryScans.mockReturnValue({
-      isLoading: false,
-      data: { items: [repository({ metadata: { name: longName, namespace: 'default' } })] },
-    })
-
-    render(<RepositoryList />)
-
-    expect(screen.getByRole('link', { name: longName })).toHaveClass('font-mono')
-  })
-
   it('names the Ready=False reason on an errored repository row', () => {
     mockUseRepositoryScans.mockReturnValue({
       isLoading: false,

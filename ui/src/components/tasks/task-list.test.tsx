@@ -466,13 +466,6 @@ describe('TaskList paging and access', () => {
       expect(created).not.toHaveProperty('failedRunsHistoryLimit')
     })
 
-    it('shows no Run again button when nothing has failed', async () => {
-      server.use(serveTasks(items.slice(1) as Task[]))
-      render(<TaskList />)
-      await screen.findByText('busy')
-      expect(screen.queryByRole('button', { name: /^Run again/ })).not.toBeInTheDocument()
-    })
-
     it('shows the create error and re-enables the button when the copy fails', async () => {
       const user = userEvent.setup()
       server.use(

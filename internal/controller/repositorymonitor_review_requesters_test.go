@@ -612,18 +612,6 @@ func TestRepositoryMonitorReviewRequestersGateRepairLabels(t *testing.T) {
 	}
 }
 
-func TestParseRepositoryMonitorCodeOwners(t *testing.T) {
-	owners := parseRepositoryMonitorCodeOwners("# comment\n*   @Alice @org/Team-A owner@example.com\n/docs/ @bob # trailing\n/bad @org/\n/none\n")
-	for _, login := range []string{"alice", "bob"} {
-		if _, ok := owners.users[login]; !ok {
-			t.Fatalf("users = %v, want %s", owners.users, login)
-		}
-	}
-	if len(owners.users) != 2 || len(owners.teams) != 1 || owners.teams[0].key() != "org/team-a" {
-		t.Fatalf("owners = %+v, want two users and team org/team-a", owners)
-	}
-}
-
 func TestParseRepositoryMonitorCodeOwnersSyntax(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
