@@ -57,6 +57,7 @@ api_local_port="${ORKA_SECURITY_SCAN_API_LOCAL_PORT:-18086}"
 keep_cluster="${KEEP_CLUSTER:-0}"
 kind_cleanup_armed="0"
 registry_cleanup_armed="0"
+images_pid=""
 kind_lock_held="0"
 api_forward_pid=""
 
@@ -368,6 +369,7 @@ on_exit() {
     [[ "$(kubectl config current-context 2>/dev/null || true)" == "kind-${kind_cluster}" ]]; then
     collect_security_scan_diagnostics || warn "SecurityScan diagnostic collection was incomplete"
   fi
+  stop_parallel "${images_pid}"
   stop_api_forward
   if [[ "$(kubectl config current-context 2>/dev/null || true)" == "kind-${kind_cluster}" ]]; then
     kubectl -n "${test_namespace}" delete serviceaccount "${api_identity_name}" \
@@ -1284,7 +1286,6 @@ main() {
   cp "${manager_kustomization}" "${manager_kustomization_backup}"
 
   acquire_kind_cluster_lock
-  local images_pid
   run_parallel build_manager_image build_publisher_image build_general_worker_image build_fake_runtime &
   images_pid=$!
   setup_kind_cluster
@@ -1297,6 +1298,7 @@ main() {
   orka_kind_registry_start "${kind_cluster}" "${registry_owner}"
 
   wait "${images_pid}" || die "building the test images failed"
+  images_pid=""
 
   log "Loading images into Kind cluster ${kind_cluster}"
   run kind load docker-image "${manager_image}" --name "${kind_cluster}"

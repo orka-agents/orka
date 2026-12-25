@@ -66,7 +66,7 @@ orka_kind_registry_push() {
 		{
 			name: "security scan", script: "security-scan-e2e.sh",
 			functions:  [2]string{"build_manager_image() {", "\nbuild_fake_runtime() {"},
-			start:      "  local images_pid\n",
+			start:      "  run_parallel build_manager_image",
 			end:        `  log "Bootstrapping test-only admission TLS"`,
 			workerName: "general-worker", input: "GENERAL_WORKER_IMG", wrap: true,
 		},

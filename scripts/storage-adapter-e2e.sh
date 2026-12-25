@@ -42,6 +42,7 @@ in_tree_adapter=false
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/storage-adapter-e2e.XXXXXX")"
 cluster_created=false
+images_pid=""
 kubeconfig_scoped=false
 cluster_name=""
 declare -A port_forwards=()
@@ -65,6 +66,7 @@ diagnostics() {
 finish() {
   local status=$?
   trap - EXIT
+  stop_parallel "${images_pid}"
   [[ "${status}" -eq 0 ]] || [[ "${kubeconfig_scoped}" != true ]] || diagnostics
   local name
   for name in "${!port_forwards[@]}"; do stop_port_forward "${name}"; done
@@ -260,6 +262,7 @@ kubeconfig_scoped=true
 cluster_name="${scoped_context#kind-}"
 step "waiting for the images and the E2E helper"
 wait "${images_pid}" || die "building the images or the E2E helper failed"
+images_pid=""
 for image in "${orka_image}" "${adapter_image}" "${runtime_image}"; do
   if docker image inspect "${image}" >/dev/null 2>&1; then "${kindctl}" load --tag "${kind_tag}" "${image}"; fi
 done

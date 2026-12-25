@@ -59,12 +59,14 @@ kustomization="${repo_root}/config/manager/kustomization.yaml"
 backup="${workdir}/kustomization.yaml"
 api_pf_pid=""; fixture_pf_pid=""; fixture_tls_pf_pid=""
 created_kind_cluster="0"
+images_pid=""
 created_kind_registry="0"
 pf_log="${workdir}/port-forward.log"
 
 cleanup() {
   status=$?
   set +e
+  stop_parallel "${images_pid}"
   for pid in "${api_pf_pid}" "${fixture_pf_pid}" "${fixture_tls_pf_pid}"; do
     if [[ -n "${pid}" ]]; then kill "${pid}" >/dev/null 2>&1 || true; wait "${pid}" 2>/dev/null || true; fi
   done
@@ -175,6 +177,7 @@ orka_kind_registry_start "${cluster}"
 
 log "Loading images"
 wait "${images_pid}" || die "building the test images failed"
+images_pid=""
 kind load docker-image "${manager_image}" "${worker_image}" "${fixture_image}" --name "${cluster}"
 manager_ref="$(orka_kind_registry_push "${manager_image}" "orka/controller")"
 worker_ref="$(orka_kind_registry_push "${worker_image}" "orka/ai-worker")"
