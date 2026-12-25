@@ -27,6 +27,8 @@ repo_root="$(cd "${script_dir}/.." && pwd)"
 . "${script_dir}/lib/e2e-admission-tls.sh"
 # shellcheck source=scripts/lib/deployment-rollout.sh
 . "${script_dir}/lib/deployment-rollout.sh"
+# shellcheck source=scripts/lib/run-parallel.sh
+. "${script_dir}/lib/run-parallel.sh"
 
 e2e_run_id="$(sanitize_image_tag "${ORKA_SECURITY_SCAN_RUN_ID:-${GITHUB_RUN_ID:-manual}-$(date -u +%Y%m%d%H%M%S)}")"
 default_kind_suffix="${e2e_run_id:0:32}"
@@ -588,6 +590,21 @@ api_get() {
     cat "${output_file}" | redact >&2
     die "API GET ${path} failed with status ${status:-unavailable}"
   fi
+}
+
+build_manager_image() {
+  log "Building manager image ${manager_image}"
+  run make docker-build IMG="${manager_image}"
+}
+
+build_publisher_image() {
+  log "Building workspace publisher image ${publisher_image}"
+  run make docker-build-workspace-publisher WORKSPACE_PUBLISHER_IMG="${publisher_image}"
+}
+
+build_general_worker_image() {
+  log "Building general worker image ${general_worker_image}"
+  run docker build -t "${general_worker_image}" -f workers/general/Dockerfile .
 }
 
 build_fake_runtime() {
@@ -1267,6 +1284,9 @@ main() {
   cp "${manager_kustomization}" "${manager_kustomization_backup}"
 
   acquire_kind_cluster_lock
+  local images_pid
+  run_parallel build_manager_image build_publisher_image build_general_worker_image build_fake_runtime &
+  images_pid=$!
   setup_kind_cluster
   run kubectl config use-context "kind-${kind_cluster}"
   log "Installing current Orka CRDs into the test cluster"
@@ -1276,14 +1296,7 @@ main() {
   registry_cleanup_armed="1"
   orka_kind_registry_start "${kind_cluster}" "${registry_owner}"
 
-  log "Building manager image ${manager_image}"
-  run make docker-build IMG="${manager_image}"
-  log "Building workspace publisher image ${publisher_image}"
-  run make docker-build-workspace-publisher WORKSPACE_PUBLISHER_IMG="${publisher_image}"
-
-  log "Building general worker image ${general_worker_image}"
-  run docker build -t "${general_worker_image}" -f workers/general/Dockerfile .
-  build_fake_runtime
+  wait "${images_pid}" || die "building the test images failed"
 
   log "Loading images into Kind cluster ${kind_cluster}"
   run kind load docker-image "${manager_image}" --name "${kind_cluster}"

@@ -14,6 +14,8 @@ cd "${repo_root}"
 . scripts/lib/e2e-cleanup.sh
 # shellcheck source=scripts/lib/image-reference.sh
 . scripts/lib/image-reference.sh
+# shellcheck source=scripts/lib/run-parallel.sh
+. scripts/lib/run-parallel.sh
 
 log() { printf '==> [%4ds] %s\n' "${SECONDS}" "$*" >&2; }
 
@@ -237,13 +239,17 @@ for command in curl docker go helm jq kind kubectl make openssl; do require_cmd 
 [[ -x "${kindctl}" ]] || die "kindctl is not executable: ${kindctl}"
 [[ -f "${adapter_manifest}" ]] || die "adapter manifest not found: ${adapter_manifest}"
 
-step "building images and the E2E helper"
-go build -o "${work_dir}/e2ehelper" ./test/fixtures/storageadapter/e2ehelper
-[[ -n "${ORKA_IMAGE:-}" ]] || make docker-build IMG="${orka_image}"
-[[ -n "${ADAPTER_IMAGE:-}" ]] || docker build -q -t "${adapter_image}" -f test/fixtures/storageadapter/Dockerfile . >/dev/null
-docker build -q -t "${runtime_image}" -f cmd/orka-harness-v2-e2e-fixture/Dockerfile . >/dev/null
+build_helper() { go build -o "${work_dir}/e2ehelper" ./test/fixtures/storageadapter/e2ehelper; }
+build_orka_image() { [[ -n "${ORKA_IMAGE:-}" ]] || make docker-build IMG="${orka_image}"; }
+build_adapter_image() {
+  [[ -n "${ADAPTER_IMAGE:-}" ]] ||
+    docker build -q -t "${adapter_image}" -f test/fixtures/storageadapter/Dockerfile . >/dev/null
+}
+build_runtime_image() { docker build -q -t "${runtime_image}" -f cmd/orka-harness-v2-e2e-fixture/Dockerfile . >/dev/null; }
 
-step "creating kind cluster (kindctl tag ${kind_tag})"
+step "creating kind cluster (kindctl tag ${kind_tag}) while the images build"
+run_parallel build_helper build_orka_image build_adapter_image build_runtime_image &
+images_pid=$!
 "${kindctl}" create --tag "${kind_tag}"
 cluster_created=true
 KUBECONFIG="$("${kindctl}" path --tag "${kind_tag}")"
@@ -252,6 +258,8 @@ scoped_context="$(kubectl config current-context)"
 [[ "${scoped_context}" == kind-* ]] || die "scoped context is not a kind context: ${scoped_context}"
 kubeconfig_scoped=true
 cluster_name="${scoped_context#kind-}"
+step "waiting for the images and the E2E helper"
+wait "${images_pid}" || die "building the images or the E2E helper failed"
 for image in "${orka_image}" "${adapter_image}" "${runtime_image}"; do
   if docker image inspect "${image}" >/dev/null 2>&1; then "${kindctl}" load --tag "${kind_tag}" "${image}"; fi
 done
