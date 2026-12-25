@@ -37,6 +37,13 @@ func SensitiveText(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return s
 	}
+	if !NeedsFullScan(s) {
+		return scanSensitiveText(s)
+	}
+	return matchSensitiveText(s)
+}
+
+func matchSensitiveText(s string) string {
 	s = pemPrivateKeyRe.ReplaceAllString(s, redactedValue)
 	s = pemPrivateHeadRe.ReplaceAllString(s, redactedValue)
 	if strings.ContainsAny(s, ":=") {
