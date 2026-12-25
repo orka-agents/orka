@@ -273,7 +273,7 @@ these before upgrading:
   the Secret.
 - **Repository scans:** changing `schedule`, `timeZone` or `suspend` no longer cancels a
   running scan. A scan that was already running during the upgrade keeps the old rule.
-- **SQLite:** the first start upgrades the database to schema version 14 after an
+- **SQLite:** the first start upgrades the database to schema version 15 after an
   [automatic backup](#automatic-pre-upgrade-backup). Earlier releases refuse the upgraded
   database. Going back means restoring that backup and then resolving the
   [storage recovery hold](runbook.md#storage-recovery-holds) it raises.
@@ -311,11 +311,12 @@ Those upgrades then continue with the steps in the version 10 row, in the same t
 | 165 objects, schema version 7 | Memory consolidation run layout | Add the empty Agent Host Protocol tables and indexes, the empty sign-in session table and the write watermark columns starting at zero; keep the dataset identity, binding, records, write stamps, receipts and key bootstrap state. |
 | 174 objects, schema version 8 | Agent Host Protocol layout | Add the empty sign-in session table and index and the write watermark columns starting at zero; keep the dataset identity, binding, records, write stamps, receipts and key bootstrap state. |
 | 176 objects, schema version 9 | GitHub sign-in layout | Add the write watermark columns, starting at zero; keep the dataset identity, binding, records, write stamps, receipts, controller epoch and key bootstrap state. |
-| 176 objects, schema version 10 | Write watermark layout | Add the empty Teammate tables and their indexes, then the gateway event reply columns with explicit replies off, then the empty GitHub mutation decision column, then the empty scan run spec digest column; keep the dataset identity, binding, records, write stamps, write watermark, receipts and key bootstrap state. |
-| 193 objects, schema version 11 | Teammate layout | Add the gateway event reply columns with explicit replies off, then the empty GitHub mutation decision column, then the empty scan run spec digest column; keep everything listed for version 10. |
-| 193 objects, schema version 12 | Gateway reply layout | Add the empty GitHub mutation decision column, then the empty scan run spec digest column; keep everything listed for version 10. |
-| 193 objects, schema version 13 | GitHub mutation decision layout | Add the empty scan run spec digest column; keep everything listed for version 10. |
-| 193 objects (current), schema version 14 | Scan run spec digest layout | Validate schema, version, identity and binding; no migration or automatic backup. |
+| 176 objects, schema version 10 | Write watermark layout | Add the empty Teammate tables and their indexes, then the gateway event reply columns with explicit replies off, then the empty GitHub mutation decision column, then the empty scan run spec digest column, then the repository monitor history indexes; keep the dataset identity, binding, records, write stamps, write watermark, receipts and key bootstrap state. |
+| 193 objects, schema version 11 | Teammate layout | Add the gateway event reply columns with explicit replies off, then the empty GitHub mutation decision column, then the empty scan run spec digest column, then the repository monitor history indexes; keep everything listed for version 10. |
+| 193 objects, schema version 12 | Gateway reply layout | Add the empty GitHub mutation decision column, then the empty scan run spec digest column, then the repository monitor history indexes; keep everything listed for version 10. |
+| 193 objects, schema version 13 | GitHub mutation decision layout | Add the empty scan run spec digest column, then the repository monitor history indexes; keep everything listed for version 10. |
+| 193 objects, schema version 14 | Scan run spec digest layout | Add the repository monitor history indexes; keep everything listed for version 10. |
+| 196 objects (current), schema version 15 | Repository monitor history index layout | Validate schema, version, identity and binding; no migration or automatic backup. |
 
 A harness v2 store never writes the harness v1 tables or harness v1 Session
 lineages. If either table holds records, or a Session lineage uses
@@ -324,8 +325,8 @@ lineages. If either table holds records, or a Session lineage uses
 installation.
 
 The five historical source layouts have SQLite `user_version = 0` and upgrade
-to the current layout in one transaction, ending with the schema version 14
-objects. A schema version 1 through 13 store keeps its identity row and upgrades in
+to the current layout in one transaction, ending with the schema version 15
+objects. A schema version 1 through 14 store keeps its identity row and upgrades in
 place through each later version, after the same automatic backup. A nonzero marker on any other layout is
 refused rather than adopted.
 
@@ -333,7 +334,7 @@ refused rather than adopted.
 
 The current database records a stable dataset UUID, whether it was freshly
 created or adopted during upgrade, and whether key bootstrap completed.
-`PRAGMA user_version = 14` records this metadata layout; the controller also checks
+`PRAGMA user_version = 15` records this metadata layout; the controller also checks
 every actual schema definition. Unknown versions and missing or malformed
 established identity are refused without regenerating metadata or replacing data.
 

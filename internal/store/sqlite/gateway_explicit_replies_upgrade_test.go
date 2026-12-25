@@ -44,7 +44,7 @@ func TestGatewayExplicitRepliesUpgradeFromVersion11(t *testing.T) {
 		require.NoError(t, err)
 		state := readVersion1StoreState(t, s.db, path)
 		require.Equal(t, SchemaVersion, state.version)
-		require.Equal(t, schema181, state.fingerprint)
+		require.Equal(t, schema182, state.fingerprint)
 		upgraded, err := readDataset(s.db)
 		require.NoError(t, err)
 		require.Equal(t, identity, upgraded)
@@ -89,7 +89,7 @@ func TestGatewayExplicitRepliesUpgradeFailureRollsBack(t *testing.T) {
 func TestGatewayExplicitRepliesMigrationMatchesFreshLayout(t *testing.T) {
 	t.Parallel()
 	_, db := schemaVersion11StoreDB(t)
-	_, err := db.Exec(migration178To179 + migration179To180 + migration180To181)
+	_, err := db.Exec(migration178To179 + migration179To180 + migration180To181 + migration181To182)
 	require.NoError(t, err)
 	schema, err := readSchema(db)
 	require.NoError(t, err)
