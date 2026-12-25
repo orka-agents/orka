@@ -604,7 +604,7 @@ func TestInventoryKeepsOtherResultsWhenPythonIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+	if err := os.Symlink(git, filepath.Join(bin, filepath.Base(git))); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
