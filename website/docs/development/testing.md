@@ -40,7 +40,7 @@ make test-e2e
 # External workspace proof runs from the separate orka-workspace checkout.
 # See Development's external workspace local proof section.
 
-# Lint
+# Lint every package that differs from main, whole files as CI does
 make lint
 make lint-fix
 make ui-lint
