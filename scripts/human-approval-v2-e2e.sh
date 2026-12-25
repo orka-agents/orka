@@ -4,6 +4,7 @@ set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root"
 fixture="$root/scripts/fixtures/human-approval-v2"
+part="${HUMAN_APPROVAL_E2E_PART:-all}"
 kindctl="$root/.agents/skills/kindctl/bin/kindctl"
 run_id="approval-$(date +%s)-$$"
 work="$root/bin/human-approval-v2-e2e/$run_id"
@@ -223,13 +224,17 @@ for provider in agentkit foundry; do
     "$work/composed-images.json" >"$work/composed-images.next.json"
   mv "$work/composed-images.next.json" "$work/composed-images.json"
 done
+docker buildx rm --timeout 120s "$run_id" >/dev/null &
+builder_remove_pid=$!
 
 jq -n --arg head "$(git rev-parse HEAD)" --arg agentkit "$agentkit_revision" \
   --arg foundry "$foundry_revision" --arg controller "$controller" --arg publisher "$publisher" \
   --slurpfile images "$work/images.json" --slurpfile composed "$work/composed-images.json" \
   '{head:$head,agentkit:$agentkit,foundry:$foundry,controller:$controller,publisher:$publisher,
     images:$images[0],supervisors:$composed[0],transport:"local-fixture"}' >"$work/evidence/build.json"
-"$python" "$fixture/e2e.py" run --work "$work" --context "$context" --cluster "$cluster"
+"$python" "$fixture/e2e.py" run --work "$work" --context "$context" --cluster "$cluster" --part "$part"
+wait "$builder_remove_pid"
+builder_created=0
 jq -e '.passed == true and .taskCount == .normallyDeletedTasks and
   (.agentRuntimesDeleted | length) == 2 and .retainedBootAuthorityCount == 0' \
   "$work/evidence/cleanup.json" >/dev/null

@@ -24,6 +24,7 @@ import recovery_checks as recovery
 
 NAMESPACE = "orka-system"
 PROVIDERS = ("agentkit", "foundry")
+PARTS = ("all", "scenarios", "recovery")
 
 
 @contextmanager
@@ -590,11 +591,15 @@ def scenarios(work, run):
         expiry.result()
 
 
-def run_providers(cluster, work, runs, epoch):
-    provider_phase("approval scenarios", runs, lambda run: scenarios(work, run))
-    provider_phase("runtime recovery", runs, lambda run: runtime_recovery(cluster, run))
-    current_epoch = pending_controller_recovery(cluster, runs, epoch)
-    current_epoch = inflight_controller_recovery(cluster, runs, current_epoch)
+def run_providers(cluster, work, runs, epoch, part="all"):
+    require(part in PARTS, "unknown acceptance part " + part)
+    current_epoch = epoch
+    if part != "recovery":
+        provider_phase("approval scenarios", runs, lambda run: scenarios(work, run))
+    if part != "scenarios":
+        provider_phase("runtime recovery", runs, lambda run: runtime_recovery(cluster, run))
+        current_epoch = pending_controller_recovery(cluster, runs, epoch)
+        current_epoch = inflight_controller_recovery(cluster, runs, current_epoch)
     provider_phase("task cleanup", runs, lambda run: run.cleanup_tasks())
     provider_phase("authority cleanup", runs, lambda run: cleanup_authority(cluster, run))
     return current_epoch
@@ -644,9 +649,10 @@ def run_acceptance(cluster, args):
 
         provider_phase("runtime enrollment", PROVIDERS, enroll)
         runs = [enrolled[provider] for provider in PROVIDERS]
-        current_epoch = run_providers(cluster, work, runs, epoch)
+        current_epoch = run_providers(cluster, work, runs, epoch, args.part)
         cleanup = {"passed": True, "taskCount": sum(len(run.owned_tasks) for run in runs),
                    "normallyDeletedTasks": sum(len(run.report["cleanup"]) for run in runs),
+                   "part": args.part,
                    "agentRuntimesDeleted": [run.report["authorityCleanup"]["runtime"] for run in runs],
                    "retainedBootAuthorityCount": 0}
         require(cleanup["taskCount"] == cleanup["normallyDeletedTasks"], "some fixture Tasks lack normal cleanup evidence")
@@ -674,6 +680,7 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--context", required=True)
     parser.add_argument("--cluster", required=True)
+    parser.add_argument("--part", choices=PARTS, default="all")
     args = parser.parse_args()
     cluster = Cluster(args)
     if args.mode == "secrets":
