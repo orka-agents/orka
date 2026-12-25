@@ -13,6 +13,9 @@ import (
 func TestE2ERegistryPinnedWorkerImages(t *testing.T) {
 	fixture := `
 set -Eeuo pipefail
+. ../lib/run-parallel.sh
+repo_root=.
+registry_owner=test
 manager_image=controller:test
 worker_image=worker:test
 general_worker_image=worker:test
@@ -29,6 +32,11 @@ docker() {
 }
 run() { "$@"; }
 kind() { :; }
+kubectl() { :; }
+setup_kind_cluster() { :; }
+orka_kind_registry_start() { :; }
+orka_kind_registry_name() { :; }
+die() { return 1; }
 orka_e2e_bootstrap_admission_tls() { :; }
 build_fake_runtime() { :; }
 make() {
@@ -47,16 +55,18 @@ orka_kind_registry_push() {
 `
 	for _, e2e := range []struct {
 		name, script, start, end, workerName, input string
+		functions                                   [2]string
 		wrap                                        bool
 	}{
 		{
 			name: "connectors", script: "live-connectors-e2e.sh",
-			start: `log "Building and loading images"`, end: "\nkubectl wait --for=condition=Established",
+			start: "build_manager_image() {", end: "\nkubectl wait --for=condition=Established",
 			workerName: "ai-worker", input: "AI_WORKER_IMG",
 		},
 		{
 			name: "security scan", script: "security-scan-e2e.sh",
-			start:      `  log "Building general worker image ${general_worker_image}"`,
+			functions:  [2]string{"build_manager_image() {", "\nbuild_fake_runtime() {"},
+			start:      "  local images_pid\n",
 			end:        `  log "Bootstrapping test-only admission TLS"`,
 			workerName: "general-worker", input: "GENERAL_WORKER_IMG", wrap: true,
 		},
@@ -66,6 +76,9 @@ orka_kind_registry_push() {
 		if e2e.wrap {
 			setup = "setup_images() {\n" + setup + "\n}\nsetup_images\n" +
 				"printf 'GENERAL_WORKER_IMG=%s\\n' \"$general_worker_image\"\n"
+		}
+		if e2e.functions[0] != "" {
+			setup = sourceSection(t, source, e2e.functions[0], e2e.functions[1]) + "\n" + setup
 		}
 		for _, failPush := range []bool{false, true} {
 			name := e2e.name + "/published worker"
