@@ -127,7 +127,7 @@ remains evidence of a missing measurement.
 
 | Model path | Available measurements |
 | --- | --- |
-| Built-in AI worker | OpenAI Responses, OpenAI Chat Completions, Azure OpenAI, and Anthropic provider counts, including retries, API-detection probes, and fallback calls. |
+| Built-in AI worker | OpenAI Responses, OpenAI Chat Completions, Azure OpenAI, and Anthropic provider counts, including retries, rejected API-detection attempts, and fallback calls. |
 | Native chat and compatibility endpoints | The same provider counts, including streamed responses. They appear as unassociated usage unless a controller-owned Task relationship exists. |
 | ACP harness v2 agents | Agent-reported consumed input, output, and cache counts when supplied. Reports describe prompt attempts, not a verified number of model calls. |
 | Agents reporting only context-window usage | Consumed-token usage is unavailable. Conversation size is not total tokens consumed. |

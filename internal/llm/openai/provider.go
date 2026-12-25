@@ -22,6 +22,7 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/azure"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
 
@@ -1080,18 +1081,21 @@ func responseTerminalChunk(evt responses.ResponseStreamEventUnion, stopReason, p
 	}
 }
 
+func (p *Provider) openResponsesStream(ctx context.Context, req *llm.CompletionRequest, opts ...option.RequestOption) *ssestream.Stream[responses.ResponseStreamEventUnion] {
+	params := buildResponsesParams(req)
+	params.Model = p.requestModel(req.Model)
+	if key := p.promptCacheKey(req); key != "" {
+		params.PromptCacheKey = openai.String(key)
+	}
+	return p.client.Responses.NewStreaming(ctx, params, opts...)
+}
+
 func (p *Provider) streamResponses(ctx context.Context, req *llm.CompletionRequest) <-chan llm.StreamChunk {
 	ch := make(chan llm.StreamChunk)
 	go func() {
 		defer close(ch)
 
-		send := newStreamSender(ctx, ch)
-		params := buildResponsesParams(req)
-		params.Model = p.requestModel(req.Model)
-		if key := p.promptCacheKey(req); key != "" {
-			params.PromptCacheKey = openai.String(key)
-		}
-		streamResponsesEvents(p.client.Responses.NewStreaming(ctx, params), p.TelemetryProviderName(), send, req.ResponsesInput)
+		streamResponsesEvents(p.openResponsesStream(ctx, req), p.TelemetryProviderName(), newStreamSender(ctx, ch), req.ResponsesInput)
 	}()
 	return ch
 }
@@ -1661,29 +1665,30 @@ func (p *Provider) Stream(ctx context.Context, req *llm.CompletionRequest) (<-ch
 		return p.streamResponses(ctx, req), nil
 	}
 
-	probeReq := &llm.CompletionRequest{
-		Model:     req.Model,
-		Messages:  []llm.Message{{Role: messageRoleUser, Content: "hi"}},
-		MaxTokens: 1,
-		Store:     req.Store,
-	}
-	probe, err := p.completeResponses(ctx, probeReq)
-	if err == nil {
-		if err := llm.RecordIntermediateUsage(ctx, probe); err != nil {
-			return nil, err
+	var response *http.Response
+	stream := p.openResponsesStream(ctx, req, option.WithResponseInto(&response))
+	if err := stream.Err(); err != nil {
+		providerErr := toProviderError(err)
+		if ctx.Err() == nil && (p.shouldFallbackToChatCompletions(providerErr) || p.isCopilotResponsesForbiddenError(providerErr)) {
+			p.mode.Store(int32(apiModeChatCompletions))
+			return p.streamChatCompletions(ctx, req), nil
 		}
-		p.mode.Store(int32(apiModeResponses))
-		return p.streamResponses(ctx, req), nil
+		return nil, providerErr
 	}
-	if p.shouldFallbackToChatCompletions(err) {
-		p.mode.Store(int32(apiModeChatCompletions))
-		return p.streamChatCompletions(ctx, req), nil
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		_ = stream.Close()
+		return nil, &llm.ProviderError{Provider: providerTypeOpenAI, StatusCode: response.StatusCode, Message: "unexpected Responses API status " + response.Status}
 	}
-	if p.isCopilotResponsesForbiddenError(err) {
-		p.mode.Store(int32(apiModeChatCompletions))
-		return p.streamChatCompletions(ctx, req), nil
-	}
-	return nil, toProviderError(err)
+	p.mode.Store(int32(apiModeResponses))
+
+	ch := make(chan llm.StreamChunk)
+	go func() {
+		defer close(ch)
+		defer func() { _ = stream.Close() }()
+
+		streamResponsesEvents(stream, p.TelemetryProviderName(), newStreamSender(ctx, ch), req.ResponsesInput)
+	}()
+	return ch, nil
 }
 
 var _ llm.Provider = (*Provider)(nil)

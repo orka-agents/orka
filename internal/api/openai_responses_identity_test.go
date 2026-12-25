@@ -86,13 +86,13 @@ func TestResponsesProductionMetadataErrorDoesNotRetry(t *testing.T) {
 				upstreamSSE(w, events)
 			})
 			url := listenResponsesApp(t, server.app)
-			status, _, body := productionResponsesRequest(t, url, token, `{"model":"fixture/test-model","store":false,"max_output_tokens":37,"input":"probe"}`, true)
+			status, _, body := productionResponsesRequest(t, url, token, `{"model":"fixture/test-model","store":false,"max_output_tokens":37,"input":"warm up"}`, true)
 			require.Equal(t, http.StatusOK, status, string(body))
 			status, _, body = productionResponsesRequest(t, url, token, `{"model":"fixture/test-model","store":false,"max_output_tokens":37,"stream":true,"input":"hello"}`, true)
 			requireResponsesIntegrityFailure(t, status, body, true)
 			require.NotContains(t, string(body), "non-streaming answer")
 			require.EqualValues(t, 1, streams.Load())
-			require.EqualValues(t, 1, completions.Load(), fmt.Sprintf("%s: only the initial successful probe, no completion retry", mode))
+			require.EqualValues(t, 1, completions.Load(), fmt.Sprintf("%s: only the initial successful request, no completion retry", mode))
 		})
 	}
 }

@@ -269,19 +269,11 @@ func TestResponsesCoordinatorUsageHTTPAccounting(t *testing.T) {
 					require.NoError(t, os.WriteFile(path, []byte("local tool result"), 0600))
 					arguments, err := json.Marshal(map[string]string{"path": path})
 					require.NoError(t, err)
-					var rounds, probes, rejected atomic.Int32
+					var rounds, rejected atomic.Int32
 					handler, app := setupResponsesHTTP(t, func(w http.ResponseWriter, r *http.Request) {
 						var request map[string]any
 						require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 						require.Equal(t, false, request["store"])
-						if request["max_output_tokens"] == float64(1) {
-							probes.Add(1)
-							probe := responsesFixtureResponse("probe")
-							probe["usage"] = coordinatorUsageWire(101, 1, 3, 1)
-							w.Header().Set("Content-Type", "application/json")
-							require.NoError(t, json.NewEncoder(w).Encode(probe))
-							return
-						}
 						if request["stream"] != true && (mode == "stream required" || mode == "context retry" && rejected.Load() == 0) {
 							rejected.Add(1)
 							message := "streaming is required"
@@ -311,7 +303,7 @@ func TestResponsesCoordinatorUsageHTTPAccounting(t *testing.T) {
 							w.Header().Set("Content-Type", "application/json")
 							require.NoError(t, json.NewEncoder(w).Encode(response))
 						}
-					}, false)
+					})
 					handler.config.MaxIterations = limit
 					backend := newInternalExecutionEventStore(t)
 					handler.resultStore = backend
@@ -348,14 +340,7 @@ func TestResponsesCoordinatorUsageHTTPAccounting(t *testing.T) {
 							require.Equal(t, response.Output[index].ID, event["item"].(map[string]any)["id"])
 						}
 					}
-					wantProbes, wantRejected := 0, 0
-					switch mode {
-					case "stream required":
-						wantProbes, wantRejected = 1, 2
-					case "context retry":
-						wantRejected = 1
-					}
-					require.EqualValues(t, wantProbes, probes.Load())
+					wantRejected := map[string]int{"stream required": 2, "context retry": 1}[mode]
 					require.EqualValues(t, wantRejected, rejected.Load())
 					require.EqualValues(t, 2, rounds.Load())
 					data, err := backend.LoadUsage(t.Context(), store.UsageFilter{Namespaces: []string{defaultNamespace}})
@@ -371,13 +356,13 @@ func TestResponsesCoordinatorUsageHTTPAccounting(t *testing.T) {
 						completed[observation.CounterID] = true
 						require.Equal(t, store.UsageScopeCall, observation.Scope)
 						require.NotNil(t, observation.InputTokens)
-						want := map[int64][]int64{101: {1, 3, 1}, 17: {3, 4, 1}, 28: {5, 6, 2}}[*observation.InputTokens]
+						want := map[int64][]int64{17: {3, 4, 1}, 28: {5, 6, 2}}[*observation.InputTokens]
 						require.NotNil(t, want, "persisted usage must remain per-call, not request totals")
 						require.Equal(t, new(want[0]), observation.OutputTokens)
 						require.Equal(t, new(want[1]), observation.CachedInputTokens)
 						require.Equal(t, new(want[2]), observation.CacheWriteInputTokens)
 					}
-					require.Len(t, completed, 2+wantProbes, "any probe is persisted separately, not added to request-visible usage")
+					require.Len(t, completed, 2)
 					require.Len(t, failed, int(rejected.Load()), "rejected attempts stay in persisted accounting")
 				})
 			}

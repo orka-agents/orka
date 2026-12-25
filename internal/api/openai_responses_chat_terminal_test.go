@@ -74,7 +74,7 @@ func TestResponsesProductionChatTerminalToolCalls(t *testing.T) {
 					emit(map[string]any{}, finish)
 					_, err := fmt.Fprint(w, "data: {\"id\":\"chat-terminal\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10,\"prompt_tokens_details\":{\"cached_tokens\":2}}}\n\ndata: [DONE]\n\n")
 					require.NoError(t, err)
-				}, false)
+				})
 				issuer := newTestOIDCProvider(t)
 				server := NewServer(h.client, nil, ServerConfig{WatchNamespace: "default", Chat: h.config, OIDC: issuer.config()})
 				token := issuer.issueToken(t, testOIDCTokenOptions{Namespace: "default"})
