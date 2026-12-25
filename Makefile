@@ -287,9 +287,8 @@ test-e2e-setup-only: setup-test-e2e docker-build-all ## Set up Kind cluster and 
 	$(KIND) load docker-image $(WORKSPACE_PUBLISHER_IMG) --name $(KIND_CLUSTER)
 
 .PHONY: lint
-lint: ensure-ui-embed golangci-lint lint-comments ## Run golangci-lint linter
-	"$(GOLANGCI_LINT)" run --new
-	cd $(STORAGE_MODULE) && "$(GOLANGCI_LINT)" run --new
+lint: ensure-ui-embed golangci-lint lint-comments ## Lint every package that differs from main, whole files as in CI
+	bash scripts/lint-changed.sh "$(GOLANGCI_LINT)"
 
 .PHONY: lint-comments
 lint-comments: ## Fail when a Go, shell, or Python file's comment count differs from hack/commentlint/baseline.json
@@ -301,9 +300,8 @@ comment-baseline: ## Lower hack/commentlint/baseline.json and ui/eslint-suppress
 	cd ui && bun run lint:prune-comment-baseline
 
 .PHONY: lint-fix
-lint-fix: ensure-ui-embed golangci-lint ## Run golangci-lint linter and perform fixes
-	"$(GOLANGCI_LINT)" run --fix --new
-	cd $(STORAGE_MODULE) && "$(GOLANGCI_LINT)" run --fix --new
+lint-fix: ensure-ui-embed golangci-lint ## Lint every package that differs from main and perform fixes
+	bash scripts/lint-changed.sh "$(GOLANGCI_LINT)" --fix
 
 ##@ Demos
 

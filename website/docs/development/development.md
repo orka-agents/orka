@@ -99,7 +99,7 @@ applying the pruned RuntimePool schema; see [Upgrading](../operations/upgrading.
 # Run test pipeline (manifests, generate, fmt, vet, then Go tests)
 make test
 
-# Lint
+# Lint every package that differs from main, whole files as CI does
 make lint
 make lint-fix
 

@@ -14,7 +14,7 @@ Orka is a Kubernetes-native task execution platform.
 
 - `make ensure-ui-embed` before raw `go build`/`go vet`/`go test` in a fresh checkout.
 - `make manifests generate` after `*_types.go` or marker edits; `make verify-generated` before pushing.
-- `make lint-fix && make test` after Go edits (`go test ./internal/tools -run TestToolEvalSchemaLimitsEnforced` after tool schema edits); `cd ui && bun run lint && bun run test` after UI edits.
+- `make lint-fix && make lint && make test` after Go edits; lint covers every package that differs from `main`, as CI does (`go test ./internal/tools -run TestToolEvalSchemaLimitsEnforced` after tool schema edits); `cd ui && bun run lint && bun run test` after UI edits.
 - Use `orka.ai`/`ai.orka.*` domains; `go test -count=1 ./hack/repocheck` also enforces no binaries and skill symlinks.
 - Run `$autoreview` before landing non-trivial code changes and `$pr-closeout` after creating or updating an agent-authored PR unless the human opts out.
 
