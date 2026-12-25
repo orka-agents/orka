@@ -594,6 +594,10 @@ func TestStartSpinner_TTY(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	tr.stop()
+
+	if !tr.stopped {
+		t.Error("expected tracker to be stopped")
+	}
 }
 
 func TestStartSpinner_NoActiveAgents(t *testing.T) { //nolint:unparam

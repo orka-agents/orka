@@ -40,26 +40,6 @@ const (
 	testDefaultNamespace = "default"
 )
 
-func (e *ToolExecutor) checkTaskLimit() *ToolResult {
-	if e.tasksCreated >= e.maxTasks {
-		r := toolError(testLimitReached, fmt.Sprintf("task creation limit reached (max %d per turn)", e.maxTasks), "Wait for existing tasks to complete before creating new ones")
-		return &r
-	}
-	return nil
-}
-
-func (e *ToolExecutor) checkNamespaceScope(namespace string) *ToolResult {
-	if e.watchNamespace != "" && namespace != e.watchNamespace {
-		r := toolError("permission_denied", fmt.Sprintf("cannot create resources in namespace %q, restricted to %q", namespace, e.watchNamespace), "Use the allowed namespace")
-		return &r
-	}
-	if e.enforceNamespaceIsolation && namespace != e.namespace {
-		r := toolError("permission_denied", fmt.Sprintf("cannot create resources in namespace %q, restricted to %q", namespace, e.namespace), "Use your namespace")
-		return &r
-	}
-	return nil
-}
-
 func (e *ToolExecutor) executeTool(ctx context.Context, name string, args map[string]any) ToolResult {
 	tc := &tools.ToolContext{
 		Client:                    e.client,

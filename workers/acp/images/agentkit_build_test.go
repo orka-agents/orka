@@ -109,7 +109,8 @@ func TestAgentKitDockerBuildWithShelllessRuntime(t *testing.T) {
 	}
 	buildContext := agentKitStubBuildContext(t)
 	docker("build", "--progress=plain", "-f", filepath.Join(buildContext, "workers/acp/images/agentkit/Dockerfile"),
-		"--build-arg", "AGENTKIT_RUNTIME_IMAGE="+frozen, "--build-arg", "AGENTKIT_ADAPTER_DIGEST="+digest, "-t", result, buildContext)
+		"--build-arg", "AGENTKIT_RUNTIME_IMAGE="+frozen, "--build-arg", "AGENTKIT_ADAPTER_DIGEST="+digest,
+		"-t", result, buildContext)
 	metadata := docker("image", "inspect", "--format", "{{.Config.User}} {{json .Config.Entrypoint}}", result)
 	if metadata != `0:0 ["/usr/local/bin/orka-acp-runtime"]` {
 		t.Fatalf("unexpected final image user/entrypoint: %s", metadata)

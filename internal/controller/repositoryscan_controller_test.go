@@ -5012,6 +5012,19 @@ func TestIngestPatchTaskRejectsMismatchedChangedFiles(t *testing.T) {
 	assertPatchIngestState(t, fixture, scanRunPhaseFailed, findingStateOpen)
 }
 
+func TestIngestPatchTaskDoesNotRequireLegacyResultReference(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var seenToken string
+	fixture := patchFixtureWithForgeSecret(t, "pending-ref", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
+	savePatchArtifacts(t, fixture, testPatchFullDiff, []string{"app.py"})
+
+	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, patchTaskForFixture(fixture, false)); err != nil {
+		t.Fatalf("ingestPatchTask() error = %v", err)
+	}
+	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
+}
+
 func TestMergeExistingFindingCollapsesSemanticDuplicates(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
