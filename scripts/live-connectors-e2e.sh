@@ -25,6 +25,7 @@ controller_pod_names() {
 . "${script_dir}/lib/kind-local-registry.sh"
 . "${script_dir}/lib/e2e-admission-tls.sh"
 . "${script_dir}/lib/deployment-rollout.sh"
+. "${script_dir}/lib/run-parallel.sh"
 
 cluster="${KIND_CLUSTER:-orka-live-connectors-e2e}"
 namespace="${ORKA_NAMESPACE:-orka-system}"
@@ -58,12 +59,14 @@ kustomization="${repo_root}/config/manager/kustomization.yaml"
 backup="${workdir}/kustomization.yaml"
 api_pf_pid=""; fixture_pf_pid=""; fixture_tls_pf_pid=""
 created_kind_cluster="0"
+images_pid=""
 created_kind_registry="0"
 pf_log="${workdir}/port-forward.log"
 
 cleanup() {
   status=$?
   set +e
+  stop_parallel "${images_pid}"
   for pid in "${api_pf_pid}" "${fixture_pf_pid}" "${fixture_tls_pf_pid}"; do
     if [[ -n "${pid}" ]]; then kill "${pid}" >/dev/null 2>&1 || true; wait "${pid}" 2>/dev/null || true; fi
   done
@@ -152,6 +155,13 @@ cp "${kustomization}" "${backup}"
 if kind get clusters 2>/dev/null | grep -qx "${cluster}"; then
   die "kind cluster ${cluster} already exists; delete it or set KIND_CLUSTER to an unused name"
 fi
+build_manager_image() { make docker-build IMG="${manager_image}"; }
+build_worker_image() { make docker-build-ai-worker AI_WORKER_IMG="${worker_image}"; }
+build_fixture_image() { docker build -f test/fixtures/connectors/Dockerfile -t "${fixture_image}" .; }
+build_publisher_image() { make docker-build-workspace-publisher WORKSPACE_PUBLISHER_IMG="${publisher_image}"; }
+log "Building images"
+run_parallel build_manager_image build_worker_image build_fixture_image build_publisher_image &
+images_pid=$!
 log "Creating kind cluster ${cluster}"
 created_kind_cluster="1"
 kind create cluster --name "${cluster}" --config "${repo_root}/test/e2e/kind-config.yaml"
@@ -165,14 +175,12 @@ fi
 created_kind_registry="1"
 orka_kind_registry_start "${cluster}"
 
-log "Building and loading images"
-make docker-build IMG="${manager_image}"
-make docker-build-ai-worker AI_WORKER_IMG="${worker_image}"
-docker build -f test/fixtures/connectors/Dockerfile -t "${fixture_image}" .
+log "Loading images"
+wait "${images_pid}" || die "building the test images failed"
+images_pid=""
 kind load docker-image "${manager_image}" "${worker_image}" "${fixture_image}" --name "${cluster}"
 manager_ref="$(orka_kind_registry_push "${manager_image}" "orka/controller")"
 worker_ref="$(orka_kind_registry_push "${worker_image}" "orka/ai-worker")"
-make docker-build-workspace-publisher WORKSPACE_PUBLISHER_IMG="${publisher_image}"
 publisher_ref="$(orka_kind_registry_push "${publisher_image}" "orka/workspace-publisher")"
 placeholder_digest="sha256:$(printf '0%.0s' {1..64})"
 
