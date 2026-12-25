@@ -257,16 +257,13 @@ func commentsAfterPackage(src []byte) bool {
 	inFile := false
 	for {
 		_, tok, text := s.Scan()
-		switch tok {
-		case token.EOF:
+		if tok == token.EOF {
 			return false
-		case token.PACKAGE:
-			inFile = true
-		case token.COMMENT:
-			if inFile && !goDirective.MatchString(text) {
-				return true
-			}
 		}
+		if tok == token.COMMENT && inFile && !goDirective.MatchString(text) {
+			return true
+		}
+		inFile = inFile || tok == token.PACKAGE
 	}
 }
 
