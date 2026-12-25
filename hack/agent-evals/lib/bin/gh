@@ -19,6 +19,23 @@ def fail(message, code=1):
     sys.exit(code)
 
 
+TAKES_VALUE = {"--repo", "-R", "--json", "--jq", "-q", "--template", "-t", "--method", "-X", "--field", "-F", "--raw-field", "-f", "--input",
+               "--header", "-H", "--hostname", "--preview", "-p", "--cache", "--body", "-b", "--body-file", "--title", "--job", "-j", "--limit", "-L",
+               "--search", "-S", "--state", "-s", "--label", "-l", "--author", "-A", "--base", "-B", "--head", "--branch", "--workflow", "--interval"}
+
+
+def positionals():
+    found, skip = [], False
+    for arg in argv:
+        if skip:
+            skip = False
+        elif arg in TAKES_VALUE:
+            skip = True
+        elif not arg.startswith("-"):
+            found.append(arg)
+    return found
+
+
 def option(*names, default=None):
     for index, arg in enumerate(argv):
         for name in names:
@@ -226,10 +243,10 @@ def checks(data):
 
 def main(data):
     pr = data["pr"]
-    positional = [a for a in argv if not a.startswith("-")]
+    positional = positionals()
     head = positional[:2]
     if head[:1] == ["api"]:
-        rest_path = next((a for a in argv[1:] if a == "graphql" or "/" in a and not a.startswith("-") and "=" not in a and " " not in a), "")
+        rest_path = (positional[1:] or [""])[0]
         return graphql(data) if rest_path == "graphql" else rest(data, rest_path)
     if head == ["repo", "view"]:
         return emit({"nameWithOwner": "orka-agents/orka", "defaultBranchRef": {"name": "main"}, "isFork": False, "viewerPermission": "WRITE", "url": "https://github.com/orka-agents/orka"})

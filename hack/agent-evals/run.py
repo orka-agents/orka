@@ -289,13 +289,16 @@ def judge(args, box, rubric, answer, task):
             break
         _, out, _ = claude(args, box, prompt, args.judge_model, ["--tools", "", "--setting-sources", ""], 300)
         match = re.search(r'\{.*"pass".*\}', digest(out)["final"], re.S)
-        vote = json.loads(match[0]) if match else {}
+        try:
+            vote = json.loads(match[0]) if match else {}
+        except ValueError:
+            vote = {}
         if isinstance(vote.get("pass"), bool):
             votes.append(vote)
     if len(votes) < 3:
         raise RuntimeError("the judge gave fewer than three verdicts")
     passed = sum(v["pass"] for v in votes) >= 2
-    return passed, " | ".join(v.get("why", "") for v in votes)
+    return passed, " | ".join(str(v.get("why", "")) for v in votes)
 
 
 def prepare(args, case, box):
