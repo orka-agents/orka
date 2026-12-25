@@ -14,6 +14,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -706,21 +708,40 @@ func resolveBoundArtifactRuntimePoolAuthSecret(
 	return secret.DeepCopy(), nil
 }
 
+const taskUIDLookupPageSize = 500
+
 func (s *Server) findTaskByUID(ctx context.Context, namespace, uid string) (*corev1alpha1.Task, error) {
 	return findTaskByUIDWithReader(ctx, s.authorizationReader(), namespace, uid)
 }
 
 func findTaskByUIDWithReader(ctx context.Context, reader client.Reader, namespace, uid string) (*corev1alpha1.Task, error) {
-	var tasks corev1alpha1.TaskList
-	if err := reader.List(ctx, &tasks, client.InNamespace(namespace)); err != nil {
-		return nil, err
-	}
-	for i := range tasks.Items {
-		if string(tasks.Items[i].UID) == uid {
-			return tasks.Items[i].DeepCopy(), nil
+	missing := fmt.Errorf("%w: Task", errPublisherAuthorizationObjectNotFound)
+	for next := ""; ; {
+		page := &metav1.PartialObjectMetadataList{}
+		page.SetGroupVersionKind(corev1alpha1.GroupVersion.WithKind("TaskList"))
+		if err := reader.List(ctx, page, client.InNamespace(namespace), client.Limit(taskUIDLookupPageSize), client.Continue(next)); err != nil {
+			return nil, err
+		}
+		for i := range page.Items {
+			if string(page.Items[i].UID) != uid {
+				continue
+			}
+			task := &corev1alpha1.Task{}
+			if err := reader.Get(ctx, client.ObjectKeyFromObject(&page.Items[i]), task); err != nil {
+				if apierrors.IsNotFound(err) {
+					return nil, missing
+				}
+				return nil, err
+			}
+			if string(task.UID) != uid {
+				return nil, missing
+			}
+			return task, nil
+		}
+		if next = page.Continue; next == "" {
+			return nil, missing
 		}
 	}
-	return nil, fmt.Errorf("%w: Task", errPublisherAuthorizationObjectNotFound)
 }
 
 func readACPArtifactCapabilitySecret() ([]byte, error) {
