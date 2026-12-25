@@ -9,13 +9,16 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/openai/openai-go/v3/responses"
 
@@ -2413,76 +2416,254 @@ func TestStream_AutoDetect_FallbackToChatCompletionsOnForbiddenResponses(t *test
 	}
 }
 
-func TestStream_AutoDetect_ResponsesSuccess(t *testing.T) {
-	requestCount := 0
+type streamOpenRequest struct {
+	Path            string
+	Stream          bool             `json:"stream"`
+	MaxOutputTokens int              `json:"max_output_tokens"`
+	Store           *bool            `json:"store"`
+	Input           []map[string]any `json:"input"`
+}
+
+func newStreamOpenServer(t *testing.T, responsesHandler http.HandlerFunc) (*httptest.Server, func() []streamOpenRequest) {
+	t.Helper()
+	var mu sync.Mutex
+	var requests []streamOpenRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestCount++
-		if r.URL.Path == testResponsesPath {
-			if requestCount == 1 {
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, responsesJSON("probe", 1, 1)) //nolint:errcheck
-				return
-			}
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher, _ := w.(http.Flusher)
-			fmt.Fprint(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Streamed\",\"item_id\":\"i1\",\"output_index\":0,\"content_index\":0}\n\n") //nolint:errcheck
-			flusher.Flush()
-			fmt.Fprint(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"status\":\"completed\",\"model\":\"gpt-4\",\"output\":[{\"type\":\"message\"}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n") //nolint:errcheck
-			flusher.Flush()
-			fmt.Fprint(w, "data: [DONE]\n\n") //nolint:errcheck
-			flusher.Flush()
+		var request streamOpenRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		request.Path = r.URL.Path
+		mu.Lock()
+		requests = append(requests, request)
+		mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, testResponsesPath) {
+			responsesHandler(w, r)
 			return
 		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"cc-1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Fallback\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n") //nolint:errcheck
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
+	return server, func() []streamOpenRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]streamOpenRequest(nil), requests...)
+	}
+}
 
+func TestStream_AutoDetect_ResponsesSuccess(t *testing.T) {
+	firstRead := make(chan struct{})
+	server, requests := newStreamOpenServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Streamed\",\"item_id\":\"i1\",\"output_index\":0,\"content_index\":0}\n\n") //nolint:errcheck
+		w.(http.Flusher).Flush()
+		select {
+		case <-firstRead:
+		case <-time.After(5 * time.Second):
+			t.Error("the first chunk was not delivered before the upstream finished")
+		}
+		fmt.Fprint(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"status\":\"completed\",\"model\":\"gpt-4\",\"output\":[{\"type\":\"message\"}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n") //nolint:errcheck
+	})
 	provider, err := NewProvider(llm.ProviderConfig{APIKey: "test-key", BaseURL: server.URL})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
 	}
 
-	ch, err := provider.Stream(context.Background(), &llm.CompletionRequest{
-		Model:    "gpt-4",
-		Messages: []llm.Message{{Role: "user", Content: "hi"}},
+	store := false
+	ch, err := provider.Stream(t.Context(), &llm.CompletionRequest{
+		Model:     "gpt-4",
+		Messages:  []llm.Message{{Role: "user", Content: "real prompt"}},
+		MaxTokens: 256,
+		Store:     &store,
 	})
 	if err != nil {
 		t.Fatalf("Stream() error = %v", err)
 	}
-
-	var content strings.Builder
+	if first := <-ch; first.Content != "Streamed" || first.Error != nil {
+		t.Fatalf("first chunk = %+v, want Streamed", first)
+	}
+	close(firstRead)
+	terminal := false
 	for chunk := range ch {
 		if chunk.Error != nil {
 			t.Fatalf("unexpected error: %v", chunk.Error)
 		}
-		content.WriteString(chunk.Content) //nolint:errcheck
+		terminal = terminal || chunk.Done
 	}
-	if got := content.String(); got != "Streamed" {
-		t.Errorf("expected 'Streamed', got %q", got)
+	if !terminal {
+		t.Error("expected a terminal chunk")
 	}
 	if apiMode(provider.mode.Load()) != apiModeResponses {
-		t.Error("expected mode apiModeResponses after successful probe")
+		t.Error("expected mode apiModeResponses after the stream opened")
+	}
+	got := requests()
+	if len(got) != 1 {
+		t.Fatalf("upstream requests = %d, want 1: %+v", len(got), got)
+	}
+	if !got[0].Stream || got[0].MaxOutputTokens != 256 || got[0].Store == nil || *got[0].Store || !strings.Contains(fmt.Sprint(got[0].Input), "real prompt") {
+		t.Errorf("upstream request = %+v, want the caller's own stateless streaming request", got[0])
+	}
+}
+
+func TestStream_AutoDetect_FallbackOpensOneChatStream(t *testing.T) {
+	const forbidden = `{"error":{"message":"Forbidden","type":"forbidden"}}`
+	for _, tt := range []struct {
+		name    string
+		status  int
+		body    string
+		baseURL string
+	}{
+		{name: "not found", status: http.StatusNotFound},
+		{name: "method not allowed", status: http.StatusMethodNotAllowed},
+		{name: "unsupported api code", status: http.StatusBadRequest, body: `{"error":{"message":"no","code":"unsupported_api_for_model"}}`},
+		{name: "bare forbidden", status: http.StatusForbidden},
+		{name: "copilot forbidden", status: http.StatusForbidden, body: forbidden, baseURL: testCopilotBaseURL},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, requests := newStreamOpenServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				fmt.Fprint(w, tt.body) //nolint:errcheck
+			})
+			provider, err := NewProvider(llm.ProviderConfig{APIKey: "test-key", BaseURL: server.URL})
+			if err != nil {
+				t.Fatalf("NewProvider() error = %v", err)
+			}
+			if tt.baseURL != "" {
+				provider.baseURL = tt.baseURL
+			}
+			ch, err := provider.Stream(t.Context(), &llm.CompletionRequest{Model: "gpt-4", Messages: []llm.Message{{Role: "user", Content: "hi"}}})
+			if err != nil {
+				t.Fatalf("Stream() error = %v", err)
+			}
+			var content strings.Builder
+			for chunk := range ch {
+				if chunk.Error != nil {
+					t.Fatalf("unexpected error: %v", chunk.Error)
+				}
+				content.WriteString(chunk.Content)
+			}
+			if content.String() != testFallbackStream {
+				t.Errorf("content = %q, want %q", content.String(), testFallbackStream)
+			}
+			if apiMode(provider.mode.Load()) != apiModeChatCompletions {
+				t.Error("expected mode apiModeChatCompletions after fallback")
+			}
+			got := requests()
+			if len(got) != 2 || got[0].Path != testResponsesPath || got[1].Path == testResponsesPath || !got[0].Stream || !got[1].Stream {
+				t.Errorf("upstream requests = %+v, want one Responses stream then one chat stream", got)
+			}
+		})
 	}
 }
 
 func TestStream_AutoDetect_NonRecoverableError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusTooManyRequests)
-		fmt.Fprint(w, `{"error":{"message":"rate limited","type":"rate_limit_error"}}`) //nolint:errcheck
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "rate limited", status: http.StatusTooManyRequests, body: `{"error":{"message":"rate limited","type":"rate_limit_error"}}`},
+		{name: "bad request", status: http.StatusBadRequest, body: `{"error":{"message":"context length exceeded","type":"invalid_request_error"}}`},
+		{name: "forbidden with a reason", status: http.StatusForbidden, body: `{"error":{"message":"missing permission","type":"forbidden"}}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, requests := newStreamOpenServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Retry-After-Ms", "1")
+				w.WriteHeader(tt.status)
+				fmt.Fprint(w, tt.body) //nolint:errcheck
+			})
+			provider, err := NewProvider(llm.ProviderConfig{APIKey: "test-key", BaseURL: server.URL})
+			if err != nil {
+				t.Fatalf("NewProvider() error = %v", err)
+			}
+
+			ch, err := provider.Stream(t.Context(), &llm.CompletionRequest{
+				Model:    "gpt-4",
+				Messages: []llm.Message{{Role: "user", Content: "hi"}},
+			})
+			var providerErr *llm.ProviderError
+			if ch != nil || !errors.As(err, &providerErr) || providerErr.StatusCode != tt.status {
+				t.Fatalf("Stream() = %v, %v; want a returned provider error with status %d", ch, err, tt.status)
+			}
+			if apiMode(provider.mode.Load()) != apiModeUnknown {
+				t.Error("a failed open must leave the API mode unknown")
+			}
+			for _, request := range requests() {
+				if request.Path != testResponsesPath {
+					t.Errorf("unexpected fallback request to %s", request.Path)
+				}
+			}
+		})
+	}
+}
+
+func TestStream_AutoDetect_RedirectIsNotSuccess(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/login")
+		w.WriteHeader(http.StatusFound)
 	}))
 	defer server.Close()
-
-	provider, err := NewProvider(llm.ProviderConfig{APIKey: "test-key", BaseURL: server.URL})
+	provider, err := NewProvider(llm.ProviderConfig{
+		BearerToken:         func(context.Context) (string, error) { return "synthetic-entra-bearer", nil },
+		BaseURL:             server.URL,
+		ProviderType:        providerTypeAzureOpenAI,
+		AzureDeploymentName: "gpt-x",
+		HTTPTransport:       server.Client().Transport,
+	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
 	}
+	_, err = provider.Stream(t.Context(), &llm.CompletionRequest{Model: "gpt-x", Messages: []llm.Message{{Role: "user", Content: "hi"}}})
+	var providerErr *llm.ProviderError
+	if !errors.As(err, &providerErr) || providerErr.StatusCode != http.StatusFound {
+		t.Fatalf("Stream() error = %v, want a returned provider error with status 302", err)
+	}
+	if apiMode(provider.mode.Load()) != apiModeUnknown {
+		t.Error("a redirect must leave the API mode unknown")
+	}
+}
 
-	_, err = provider.Stream(context.Background(), &llm.CompletionRequest{
-		Model:    "gpt-4",
-		Messages: []llm.Message{{Role: "user", Content: "hi"}},
+func TestStream_AutoDetect_CancelWhileOpening(t *testing.T) {
+	opening, released := make(chan struct{}), make(chan struct{})
+	server, requests := newStreamOpenServer(t, func(_ http.ResponseWriter, r *http.Request) {
+		close(opening)
+		<-r.Context().Done()
+		close(released)
 	})
-	if err == nil {
-		t.Fatal("expected error for rate limited request")
+	provider, err := NewProvider(llm.ProviderConfig{APIKey: "test-key", BaseURL: server.URL + "/404"})
+	if err != nil {
+		t.Fatalf("NewProvider() error = %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := provider.Stream(ctx, &llm.CompletionRequest{Model: "gpt-4", Messages: []llm.Message{{Role: "user", Content: "hi"}}})
+		result <- err
+	}()
+	<-opening
+	cancel()
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Error("Stream() returned no error after cancellation")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stream() did not return after cancellation")
+	}
+	select {
+	case <-released:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upstream request was not cancelled")
+	}
+	if got := requests(); len(got) != 1 {
+		t.Errorf("upstream requests = %+v, want 1", got)
+	}
+	if apiMode(provider.mode.Load()) != apiModeUnknown {
+		t.Error("a cancelled open must leave the API mode unknown")
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
@@ -28,11 +29,15 @@ import (
 func TestCompatibilityStreamingDoesNotFallbackAfterUsagePersistenceFailure(t *testing.T) {
 	t.Parallel()
 	for _, endpoint := range []string{"openai", "anthropic", "anthropic tool loop"} {
-		for _, stage := range []string{"start", "probe", "first usage chunk"} {
+		for _, stage := range []string{"start", "unsupported Responses API", "first usage chunk"} {
 			t.Run(endpoint+"/"+stage, func(t *testing.T) {
 				var calls atomic.Int32
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					calls.Add(1)
+					if stage == "unsupported Responses API" {
+						http.NotFound(w, r)
+						return
+					}
 					serveUsagePersistenceFixture(w, r, stage == "first usage chunk")
 				}))
 				defer server.Close()
@@ -45,7 +50,7 @@ func TestCompatibilityStreamingDoesNotFallbackAfterUsagePersistenceFailure(t *te
 				var failed atomic.Bool
 				ctx := llm.WithUsageRecorder(context.Background(), func(_ context.Context, observation store.UsageObservation) error {
 					matches := stage == "start" && observation.Status == store.UsageStatusStarted ||
-						stage == "probe" && strings.HasSuffix(observation.ID, "/response") ||
+						stage == "unsupported Responses API" && strings.HasSuffix(observation.ID, "/http-finish") ||
 						stage == "first usage chunk" && observation.Status == "running"
 					if matches && failed.CompareAndSwap(false, true) {
 						return errors.New("fixture usage write failed")
@@ -158,7 +163,7 @@ func runUsagePersistenceStream(t *testing.T, endpoint string, ctx context.Contex
 		}
 		return handler.handleStreamingProxy(c, ctx, provider, req, req.Model)
 	})
-	response, err := app.Test(httptest.NewRequest(http.MethodPost, "/test", nil))
+	response, err := app.Test(httptest.NewRequest(http.MethodPost, "/test", nil), fiber.TestConfig{Timeout: 15 * time.Second, FailOnTimeout: true})
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)

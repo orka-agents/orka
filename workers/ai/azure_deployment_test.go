@@ -115,8 +115,12 @@ func TestAzureDeploymentWorkerRouting(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "hello", content)
 				assert.Equal(t, fixture.logical, req.Model)
-				require.Len(t, requests, 3)
-				for range 3 {
+				count := 2
+				if api == "chat" {
+					count = 3
+				}
+				require.Len(t, requests, count)
+				for range count {
 					got := <-requests
 					wantURI := "/openai/responses?api-version=" + fixture.version
 					wantBody := fmt.Sprintf(`{"model":%q,"input":[{"role":"user","content":"hello"}]}`, fixture.deployment)
@@ -125,12 +129,9 @@ func TestAzureDeploymentWorkerRouting(t *testing.T) {
 						wantURI = "/openai/deployments/" + fixture.deployment + "/chat/completions?api-version=" + fixture.version
 						wantBody = fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}]}`, fixture.deployment)
 					}
-					if got.body["max_output_tokens"] != nil {
-						wantBody = fmt.Sprintf(`{"model":%q,"input":[{"role":"user","content":"hi"}],"max_output_tokens":1}`,
-							fixture.deployment)
-					} else if got.body["stream"] == true {
+					if got.body["stream"] == true {
 						wantBody = strings.TrimSuffix(wantBody, "}") + `,"stream":true}`
-						if api == "chat" {
+						if strings.Contains(got.uri, "/chat/completions") {
 							wantBody = strings.TrimSuffix(wantBody, "}") + `,"stream_options":{"include_usage":true}}`
 						}
 					}

@@ -159,7 +159,7 @@ func TestResponsesProductionChatFallbackOutcome(t *testing.T) {
 				response := map[string]any{"id": "chat-fixture", "object": "chat.completion", "created": 1700000000, "model": "test-model", "choices": []any{map[string]any{"index": 0, "finish_reason": finish, "message": message}}}
 				require.NoError(t, json.NewEncoder(w).Encode(response))
 			}
-			h, _ := setupResponsesHTTP(t, handler, false)
+			h, _ := setupResponsesHTTP(t, handler)
 			issuer := newTestOIDCProvider(t)
 			server := NewServer(h.client, nil, ServerConfig{WatchNamespace: "default", Chat: h.config, OIDC: issuer.config()})
 			token := issuer.issueToken(t, testOIDCTokenOptions{Namespace: "default"})
