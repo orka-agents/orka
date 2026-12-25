@@ -48,7 +48,7 @@ def load_case(name):
 
 
 def resolve_variant(spec):
-    path = pathlib.Path(spec)
+    path = pathlib.Path(spec).resolve()
     if not path.is_dir():
         return REPO, git(REPO, "rev-parse", f"{spec}^{{commit}}")
     with tempfile.TemporaryDirectory() as tmp:
@@ -398,7 +398,7 @@ def main():
     parser.add_argument("--judge-model", default="claude-opus-5-6")
     parser.add_argument("--shell", default="zsh")
     parser.add_argument("--profile", type=pathlib.Path, default=HERE / "profile", help="directory with the user-level setup")
-    parser.add_argument("--out", type=pathlib.Path, required=True, help="directory for private results, outside the repository")
+    parser.add_argument("--out", type=pathlib.Path, help="directory for private results, outside the repository")
     parser.add_argument("--cache", type=pathlib.Path, default=pathlib.Path.home() / ".cache/orka-agent-evals")
     parser.add_argument("--build-wrapper", type=pathlib.Path, help="command under $HOME that go, make, golangci-lint and bun run through, for example a machine-wide build queue")
     parser.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="extra variable inside the sandbox")
@@ -412,6 +412,8 @@ def main():
             case = load_case(name)
             print(f"{name:32} {case['split']:8} {case['pattern']}")
         return
+    if not args.out:
+        parser.error("--out is required")
     args.out, args.cache, args.profile = args.out.resolve(), args.cache.resolve(), args.profile.resolve()
     if args.out.is_relative_to(REPO):
         parser.error("--out must be outside the repository")
