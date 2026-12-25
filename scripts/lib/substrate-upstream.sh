@@ -45,7 +45,9 @@ PY
     printf 'Existing kind-registry uses another port; refusing to replace shared infrastructure\n' >&2
     return 1
   fi
-  if grep -Fxq -- "${cluster}" <<<"$(kind get clusters 2>/dev/null)"; then
+  local kind_clusters
+  kind_clusters="$(kind get clusters)" || return 1
+  if grep -Fxq -- "${cluster}" <<<"${kind_clusters}"; then
     [[ "${SUBSTRATE_REUSE_CLUSTER:-0}" == 1 ]] || {
       printf 'Cluster %s already exists; set SUBSTRATE_REUSE_CLUSTER=1 to reuse it\n' "${cluster}" >&2; return 1;
     }

@@ -145,7 +145,8 @@ elif [[ -z "$context_kind_cluster" || "$context_kind_cluster" != "$cluster_name"
   exit 1
 fi
 
-if ! grep -Fxq -- "$cluster_name" <<<"$(kind get clusters)"; then
+kind_clusters="$(kind get clusters)"
+if ! grep -Fxq -- "$cluster_name" <<<"$kind_clusters"; then
   echo "kind cluster '$cluster_name' not found" >&2
   exit 1
 fi
@@ -180,6 +181,8 @@ echo "Controller image: $controller_image"
 
 # shellcheck source=scripts/lib/kind-local-registry.sh
 . "$repo_root/scripts/lib/kind-local-registry.sh"
+# shellcheck source=scripts/lib/deployment-rollout.sh
+. "$repo_root/scripts/lib/deployment-rollout.sh"
 # shellcheck source=scripts/lib/e2e-admission-tls.sh
 . "$repo_root/scripts/lib/e2e-admission-tls.sh"
 
@@ -237,6 +240,7 @@ general_worker_ref="$(set -e; orka_kind_registry_push "$general_worker_image" or
 )
 
 for deployment in orka-controller-manager orka-workspace-publisher orka-provider-auth-proxy orka-scm-egress-proxy orka-admission; do
-  "${kube_cmd[@]}" -n "$namespace" rollout status "deployment/$deployment" --timeout=420s
+  rollout_timeout="$(deployment_rollout_timeout "${kube_cmd[@]}" -n "$namespace" "$deployment")"
+  "${kube_cmd[@]}" -n "$namespace" rollout status "deployment/$deployment" --timeout="$rollout_timeout"
 done
 "${kube_cmd[@]}" -n "$namespace" get pods,svc,deploy

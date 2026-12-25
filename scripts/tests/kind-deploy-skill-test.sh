@@ -87,6 +87,7 @@ case "$*" in
         echo secret/orka-admission-tls
       fi
     fi ;;
+  *'terminationGracePeriodSeconds'*) if [[ "$*" == *orka-controller-manager* ]]; then echo 360; else echo 30; fi ;;
   *'rollout status '*) [[ "${TEST_FAIL_ROLLOUT:-0}" == 0 ]] ;;
   *'get pods,svc,deploy') ;;
   'get namespace vekil-system --ignore-not-found -o name')
@@ -183,14 +184,7 @@ grep -F 'KIND_CLUSTER=skill-test' "${TEST_LOG}" >/dev/null
 for deployment in orka-controller-manager orka-workspace-publisher orka-provider-auth-proxy orka-scm-egress-proxy orka-admission; do
   grep -F "rollout status deployment/${deployment}" "${TEST_LOG}" >/dev/null
 done
-[[ "$(<"${root}/config/manager/manager.yaml")" =~ --acp-upgrade-drain-trigger-timeout=([0-9]+)m([0-9]+)s ]]
-drain_seconds=$((BASH_REMATCH[1] * 60 + BASH_REMATCH[2]))
-[[ "$(<"${TEST_LOG}")" =~ rollout\ status\ deployment/orka-controller-manager\ --timeout=([0-9]+)s ]]
-wait_seconds="${BASH_REMATCH[1]}"
-if ((wait_seconds <= drain_seconds)); then
-  echo "the rollout wait of ${wait_seconds}s is not longer than the controller drain of ${drain_seconds}s" >&2
-  exit 1
-fi
+grep -F 'rollout status deployment/orka-controller-manager --timeout=540s' "${TEST_LOG}" >/dev/null
 [[ "$(<"${work}/repo/config/manager/kustomization.yaml")" == 'original kustomization' ]]
 
 if grep -F 'create secret generic orka-admission-tls' "${TEST_LOG}" >/dev/null; then

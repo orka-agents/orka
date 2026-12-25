@@ -381,7 +381,9 @@ on_exit() {
   fi
   if [[ "${kind_cleanup_armed}" == "1" ]]; then
     kind delete cluster --name "${kind_cluster}" >/dev/null 2>&1 || cleanup_status=1
-    if kind_cluster_exists; then
+    local listing=0
+    kind_cluster_exists || listing=$?
+    if [[ "${listing}" != 1 ]]; then
       cleanup_status=1
     fi
   fi
@@ -438,7 +440,9 @@ duration_to_seconds() {
 }
 
 kind_cluster_exists() {
-  grep -Fxq -- "${kind_cluster}" <<<"$(kind get clusters)"
+  local clusters
+  clusters="$(kind get clusters)" || return 2
+  grep -Fxq -- "${kind_cluster}" <<<"${clusters}"
 }
 
 write_default_kind_config() {
@@ -453,6 +457,8 @@ YAML
 setup_kind_cluster() {
   if kind_cluster_exists; then
     die "refusing to reuse existing Kind cluster ${kind_cluster}"
+  elif [[ $? -ne 1 ]]; then
+    die "cannot list Kind clusters"
   fi
 
   if [[ -z "${ORKA_SECURITY_SCAN_KIND_CONFIG:-}" ]]; then

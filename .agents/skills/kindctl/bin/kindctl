@@ -416,7 +416,7 @@ kindctl_require_owned_cluster() {
   local name kubeconfig siblings
   name="$1"; kubeconfig="$2"
   if ! kindctl_registry_is_owned "$name"; then
-    siblings="$(kindctl_registry_tsv | awk -F '\037' -v root="$KINDCTL_ROOT" '$2 == root { print "  " $1 (($5 == "") ? "" : " (--tag " $5 ")") }')"
+    siblings="$(kindctl_registry_tsv | awk -F '\037' -v root="$KINDCTL_ROOT" '$2 == root { print "  " $1 (($5 == "") ? "" : ($5 ~ /--/) ? " (KUBECONFIG=" $3 ")" : " (--tag " $5 ")") }')"
     if [ -n "$siblings" ]; then
       kindctl_die "cluster is missing or not registry-owned: $name; this worktree already has:
 $siblings"

@@ -27,7 +27,8 @@ command -v curl    >/dev/null 2>&1 || die "missing required command: curl"
 command -v jq      >/dev/null 2>&1 || die "missing required command: jq"
 [[ "${namespace}" == "orka-system" ]] || die "demo cluster currently requires ORKA_NAMESPACE=orka-system"
 
-if grep -Fxq -- "${cluster_name}" <<<"$(kind get clusters)"; then
+kind_clusters="$(kind get clusters)"
+if grep -Fxq -- "${cluster_name}" <<<"${kind_clusters}"; then
   log "kind cluster ${cluster_name} already exists; reusing"
 else
   log "Creating kind cluster ${cluster_name}"

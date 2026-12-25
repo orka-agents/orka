@@ -8,7 +8,8 @@ repo_root="$(cd "${script_dir}/../../.." && pwd)"
 # shellcheck source=scripts/lib/kind-local-registry.sh
 . "${repo_root}/scripts/lib/kind-local-registry.sh"
 
-if grep -Fxq -- "${cluster_name}" <<<"$(kind get clusters)"; then
+kind_clusters="$(kind get clusters)"
+if grep -Fxq -- "${cluster_name}" <<<"${kind_clusters}"; then
   printf '==> Deleting kind cluster %s\n' "${cluster_name}" >&2
   kind delete cluster --name "${cluster_name}"
 else
