@@ -131,7 +131,7 @@ def build_base(args):
 
 
 def build_checkout(args, target):
-    sh("git", "clone", "-q", "--no-checkout", args.cache / "base.git", target)
+    sh("git", "clone", "-q", "--no-hardlinks", "--no-checkout", args.cache / "base.git", target)
     git(target, "config", "user.name", "dev")
     git(target, "config", "user.email", "dev@example.com")
     git(target, "config", "commit.gpgsign", "false")
@@ -177,8 +177,7 @@ def sandbox(args, box, command, stdin="", env=None, network=False, timeout=1800,
             "--unshare-uts", "--unshare-net", *host_mounts(args),
             "--bind", box / "home", HOME, "--bind", box / "state", f"{RUNTIME}/state",
             "--ro-bind", box / "bin", f"{RUNTIME}/bin",
-            "--overlay-src", args.modules, "--tmp-overlay", f"{HOME}/go/pkg/mod",
-            "--bind", args.cache / "go-build", f"{HOME}/.cache/go-build"]
+            "--overlay-src", args.modules, "--tmp-overlay", f"{HOME}/go/pkg/mod"]
     argv += extra
     if network:
         argv += ["--ro-bind", args.gateway, f"{RUNTIME}/gateway.sock"]
@@ -415,15 +414,15 @@ def main():
         parser.error("--out must be outside the repository and the variant")
     args.shell = shutil.which(args.shell) or parser.error(f"shell not found: {args.shell}")
     args.out.mkdir(parents=True, exist_ok=True)
-    for name in ("go-build", "boxes"):
-        (args.cache / name).mkdir(parents=True, exist_ok=True)
+    (args.cache / "boxes").mkdir(parents=True, exist_ok=True)
     args.source, args.variant_sha = resolve_variant(args.variant)
     args.base = args.base or git(args.source, "merge-base", args.variant_sha, "origin/main")
     scope = [shutil.which("systemd-run") or "systemd-run", "--user", "--scope", "-q", "-p", "TasksMax=400", "-p", "MemoryMax=6G", "--"]
     if not shutil.which(scope[0]) or subprocess.run([*scope, "true"], capture_output=True).returncode:
         parser.error("systemd-run --user --scope is needed to cap the processes and memory of each sandbox")
     args.limits = scope
-    args.modules = sh("go", "env", "GOMODCACHE").stdout.strip()
+    args.modules = pathlib.Path(sh("go", "env", "GOMODCACHE").stdout.strip())
+    args.modules.mkdir(parents=True, exist_ok=True)
     build_base(args)
     access_token()
     with tempfile.TemporaryDirectory() as tmp:
