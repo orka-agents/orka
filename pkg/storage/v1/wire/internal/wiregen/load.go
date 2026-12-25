@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -19,7 +21,22 @@ const (
 	wirePackage  = "orka.storage.v1"
 )
 
+func ensureGoRoot() error {
+	if build.Default.GOROOT != "" {
+		return nil
+	}
+	output, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		return fmt.Errorf("locate the Go standard library: %w", err)
+	}
+	build.Default.GOROOT = strings.TrimSpace(string(output))
+	return nil
+}
+
 func loadContract(dir string) (*types.Package, error) {
+	if err := ensureGoRoot(); err != nil {
+		return nil, err
+	}
 	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
