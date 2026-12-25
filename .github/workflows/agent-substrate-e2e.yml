@@ -75,6 +75,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/seed-image-go-cache
+        if: matrix.group == 'substrate-controller'
       - uses: ./.github/actions/build-e2e-images
         with:
           group: ${{ matrix.group }}
