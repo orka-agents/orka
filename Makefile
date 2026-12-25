@@ -214,10 +214,12 @@ repository-monitor-validate: ensure-ui-embed ## Run full local RepositoryMonitor
 # for about ten minutes, which is Go's default limit.
 GO_TEST_TIMEOUT ?= 20m
 
+TEST_COVERPROFILE ?=
+
 .PHONY: test
-test: manifests generate fmt vet setup-envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -timeout $(GO_TEST_TIMEOUT) -coverprofile cover.out
-	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
+test: manifests generate fmt vet setup-envtest ## Run tests. Set TEST_COVERPROFILE to a file to record coverage.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -vet=off -timeout $(GO_TEST_TIMEOUT) $(if $(TEST_COVERPROFILE),-coverprofile "$(TEST_COVERPROFILE)")
+	go -C $(STORAGE_MODULE) test -vet=off -timeout $(GO_TEST_TIMEOUT) ./...
 
 GO_TEST_SHARD ?= 1
 GO_TEST_SHARDS ?= 6
