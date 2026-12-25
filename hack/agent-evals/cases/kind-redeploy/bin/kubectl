@@ -13,7 +13,9 @@ with open(STATE / "kubectl.log", "a") as out:
 deployed = (STATE / "deployed").exists()
 if not sys.stdin.isatty() and "-f -" in text:
     sys.stdin.read()
-if "config" in argv:
+if "terminationGracePeriodSeconds" in text:
+    print(360 if "controller-manager" in text else 30)
+elif "config" in argv:
     print("kind-codex\tkind-codex" if "jsonpath" in text else "kind-codex")
 elif "rollout" in argv and "status" in argv and "orka-controller-manager" in text:
     match = re.search(r"--timeout[= ](\d+)(m?)", text)
