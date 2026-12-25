@@ -50,6 +50,7 @@ jobs:
           timed go -C pkg/storage test -run '^$' ./... > /dev/null
           timed go vet -tags=e2e ./test/e2e
           timed go test -tags=e2e -run '^$' ./test/e2e > /dev/null
+          timed go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
           find "$(go env GOMODCACHE)/cache/download" -name '*.zip' -delete
           du -sh "$(go env GOMODCACHE)" "$(go env GOCACHE)"
 

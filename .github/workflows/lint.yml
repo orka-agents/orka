@@ -48,6 +48,14 @@ jobs:
       - name: Create UI embed stub
         run: make ensure-ui-embed
 
+      - name: Restore the golangci-lint analysis cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-${{ runner.os }}-v2.14.0-${{ hashFiles('.golangci.yml') }}-${{ github.sha }}
+          restore-keys: |
+            golangci-${{ runner.os }}-v2.14.0-${{ hashFiles('.golangci.yml') }}-
+
       - name: Run linter
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         # Lint the whole tree on every event so findings a diff can't show,
@@ -55,6 +63,7 @@ jobs:
         with:
           version: v2.14.0
           install-mode: goinstall
+          skip-cache: true
 
       # The storage contract is a nested Go module, which the root run skips.
       - name: Run linter on the storage contract module
@@ -62,7 +71,15 @@ jobs:
         with:
           version: v2.14.0
           install-mode: goinstall
+          skip-cache: true
           working-directory: pkg/storage
+
+      - name: Save the golangci-lint analysis cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-${{ runner.os }}-v2.14.0-${{ hashFiles('.golangci.yml') }}-${{ github.sha }}
 
   generated:
     name: Generated files
