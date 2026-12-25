@@ -244,8 +244,8 @@ stable when shards change.
 `Gateway Live E2E`, `Agent Substrate MCP E2E`, and `Human approval v2 E2E` use the same build jobs and fetch script. Each
 workflow sets `E2E_IMAGE_SUITE` (`gateway`, `substrate`, or `approval`) so `scripts/e2e-build-images.sh` plans only the
 images that lane uses, and its `Build images` jobs run beside the lane's own cluster setup instead of before it. The Human
-approval v2 lane starts the real 600-second approval expiry during the 125-second approval hold, and the recovery check still
-runs only after the expiry passes.
+approval v2 lane starts the real 600-second approval expiry during the 125-second approval hold. The
+recovery checks restart the runtime and the controller, so they run in a second job on their own cluster.
 
 `scripts/e2e-shard.sh` is the single place that assigns spec files to shards. Each shard except the two `remaining`
 ones lists its spec files; a `remaining` shard runs everything in its lane that no other shard lists, so a new spec file

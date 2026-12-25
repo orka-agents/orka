@@ -85,9 +85,13 @@ jobs:
     permissions:
       actions: read
       contents: read
-    name: AgentKit and Foundry approval lifecycle
+    name: Approval ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [scenarios, recovery]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/free-disk-space
@@ -108,18 +112,19 @@ jobs:
       - name: Run real adapters with deterministic model and transport fixtures
         env:
           GH_TOKEN: ${{ github.token }}
+          HUMAN_APPROVAL_E2E_PART: ${{ matrix.part }}
           E2E_BUILDX_CACHE_SRC: ${{ runner.temp }}/buildx-cache
-          E2E_BUILDX_CACHE_DEST: ${{ github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && format('{0}/buildx-cache-new', runner.temp) || '' }}
+          E2E_BUILDX_CACHE_DEST: ${{ github.ref == 'refs/heads/main' && matrix.part == 'scenarios' && steps.buildx-cache.outputs.cache-hit != 'true' && format('{0}/buildx-cache-new', runner.temp) || '' }}
         run: bash scripts/human-approval-v2-e2e.sh
       - name: Rotate Buildx layer cache
-        if: github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
+        if: github.ref == 'refs/heads/main' && matrix.part == 'scenarios' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
         run: |
           if [ -d "${{ runner.temp }}/buildx-cache-new" ]; then
             rm -rf "${{ runner.temp }}/buildx-cache"
             mv "${{ runner.temp }}/buildx-cache-new" "${{ runner.temp }}/buildx-cache"
           fi
       - name: Save Buildx layer cache
-        if: github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
+        if: github.ref == 'refs/heads/main' && matrix.part == 'scenarios' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
@@ -128,7 +133,21 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: human-approval-v2-evidence
+          name: human-approval-v2-evidence-${{ matrix.part }}
           path: bin/human-approval-v2-e2e/*/evidence/
           if-no-files-found: error
           retention-days: 7
+
+  result:
+    name: AgentKit and Foundry approval lifecycle
+    needs: [build-images, acceptance]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every approval job to pass
+        env:
+          RESULTS: ${{ needs.build-images.result }} ${{ needs.acceptance.result }}
+        run: |
+          echo "build-images / acceptance: ${RESULTS}"
+          [[ "${RESULTS}" == "success success" ]]

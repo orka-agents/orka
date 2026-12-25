@@ -83,6 +83,27 @@ class ScenarioSchedulingTest(unittest.TestCase):
         self.assertEqual(order, ["scenarios", "scenarios", "runtime", "runtime", "prepare", "prepare",
                                  "restart", "verify", "verify", "inflight", "tasks", "tasks", "authority", "authority"])
 
+    def test_parts_cover_every_phase_once_and_always_clean_up(self):
+        def phases(part):
+            order = []
+            runs = [Mock()]
+            runs[0].cleanup_tasks.side_effect = lambda: order.append("tasks")
+            with patch.object(e2e, "scenarios", lambda work, run: order.append("scenarios")), \
+                 patch.object(e2e, "runtime_recovery", lambda cluster, run: order.append("runtime")), \
+                 patch.object(e2e, "pending_controller_recovery", lambda *_: order.append("pending") or 2), \
+                 patch.object(e2e, "inflight_controller_recovery", lambda *_: order.append("inflight") or 3), \
+                 patch.object(e2e, "cleanup_authority", lambda cluster, run: order.append("authority")):
+                epoch = e2e.run_providers(None, None, runs, 1, part)
+            return order, epoch
+
+        cleanup = ["tasks", "authority"]
+        recovery = ["runtime", "pending", "inflight"]
+        self.assertEqual(phases("scenarios"), (["scenarios", *cleanup], 1))
+        self.assertEqual(phases("recovery"), ([*recovery, *cleanup], 3))
+        self.assertEqual(phases("all"), (["scenarios", *recovery, *cleanup], 3))
+        with self.assertRaisesRegex(CheckFailed, "unknown acceptance part"):
+            phases("scenario")
+
     def test_failed_runtime_recovery_joins_peer_and_prevents_controller_crash(self):
         runs = [Mock(), Mock()]
         started, finished = Event(), Event()
