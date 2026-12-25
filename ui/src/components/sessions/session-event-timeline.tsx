@@ -8,6 +8,16 @@ import { executionEventApi, mergeEventsBySeq, maxSeq } from '@/lib/execution-eve
 import { ApiError } from '@/lib/api-client'
 import type { ExecutionEvent } from '@/schemas/execution-event'
 
+const taskLink = (taskName: string) => (
+  <Link
+    to="/tasks/$taskId"
+    params={{ taskId: taskName }}
+    className="font-mono text-xs text-primary hover:underline"
+  >
+    {taskName}
+  </Link>
+)
+
 export interface SessionEventTimelineProps {
   sessionId: string
 }
@@ -80,15 +90,7 @@ export function SessionEventTimeline({ sessionId }: SessionEventTimelineProps) {
           following={following}
           onToggleFollow={() => setFollowing((v) => !v)}
           showTask
-          taskLink={(taskName) => (
-            <Link
-              to="/tasks/$taskId"
-              params={{ taskId: taskName }}
-              className="font-mono text-xs text-primary hover:underline"
-            >
-              {taskName}
-            </Link>
-          )}
+          taskLink={taskLink}
           emptyMessage="No execution events recorded for this session yet."
         />
     </div>

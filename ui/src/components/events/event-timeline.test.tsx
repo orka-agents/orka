@@ -7,6 +7,18 @@ import { makeEvent, resetEventSeq } from '@/test/fixtures/events'
 const toastSuccess = vi.fn()
 vi.mock('sonner', () => ({ toast: { success: (...a: unknown[]) => toastSuccess(...a), error: vi.fn() } }))
 
+const emptyStates = vi.fn()
+vi.mock('@/components/ui/empty-state', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/ui/empty-state')>()
+  return {
+    ...actual,
+    EmptyState: (props: React.ComponentProps<typeof actual.EmptyState>) => {
+      emptyStates(props.headline)
+      return <actual.EmptyState {...props} />
+    },
+  }
+})
+
 describe('EventTimeline', () => {
   beforeEach(() => {
     resetEventSeq()
@@ -16,6 +28,23 @@ describe('EventTimeline', () => {
   it('renders the empty state when there are no events', () => {
     render(<EventTimeline events={[]} emptyMessage="No execution events recorded." />)
     expect(screen.getByText('No execution events recorded.')).toBeInTheDocument()
+  })
+
+  it('never claims there are no events while loaded events are still rendering', () => {
+    const { rerender } = render(<EventTimeline events={[]} isLoading />)
+    emptyStates.mockClear()
+    rerender(<EventTimeline events={[makeEvent({ seq: 1 })]} />)
+    expect(screen.getAllByTestId('event-row')).toHaveLength(1)
+    expect(emptyStates).not.toHaveBeenCalled()
+  })
+
+  it('shows the same 24-hour time text as toLocaleTimeString, with milliseconds', () => {
+    const times = ['2026-06-13T00:00:00.007Z', '2026-06-13T12:34:56.789Z', '2026-12-31T23:59:59.999Z']
+    render(<EventTimeline events={times.map((createdAt, i) => makeEvent({ seq: i + 1, createdAt }))} />)
+    for (const createdAt of times) {
+      const expected = `${new Date(createdAt).toLocaleTimeString(undefined, { hour12: false })}.${createdAt.slice(20, 23)}`
+      expect(screen.getByTitle(createdAt)).toHaveTextContent(expected)
+    }
   })
 
   it('titles the timeline with an h2, the level below a detail page h1', () => {
