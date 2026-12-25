@@ -18,11 +18,13 @@ Use this skill whenever work involves a local `kind` cluster, local k8s/Kubernet
 
 Never run bare `kubectl` or `helm` against a kindctl-managed cluster.
 
-`kindctl` is normally not on `PATH`. Define this once per shell command and use it for every
-example below; do not name it `k`, which is often an alias:
+`kindctl` is normally not on `PATH`. Define this once per shell command, with the absolute path
+of the directory that holds this file, and use it for every example below. The path stays the
+same in every repository; the current directory only decides which cluster is meant. Do not name
+the function `k`, which is often an alias:
 
 ```sh
-kindctl() { "$(git rev-parse --show-toplevel)/.agents/skills/kindctl/bin/kindctl" "$@"; }
+kindctl() { /absolute/path/to/skills/kindctl/bin/kindctl "$@"; }
 kindctl list --workspace
 kindctl kubectl get nodes
 kindctl exec -- helm list
