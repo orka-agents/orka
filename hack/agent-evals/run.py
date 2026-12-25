@@ -157,6 +157,7 @@ def host_mounts(args):
     if brew.exists():
         mounts += ["--ro-bind", brew, brew]
     mounts += ["--ro-bind", claude, f"{RUNTIME}/claude/claude"]
+    mounts += ["--ro-bind", sh("go", "env", "GOROOT").stdout.strip(), f"{RUNTIME}/go"]
     trufflehog = real / ".local/bin/trufflehog"
     if trufflehog.exists():
         mounts += ["--ro-bind", trufflehog, f"{RUNTIME}/claude/trufflehog"]
@@ -164,12 +165,12 @@ def host_mounts(args):
 
 
 def sandbox(args, box, command, stdin="", env=None, network=False, timeout=1800, extra=()):
-    path = f"{RUNTIME}/bin:{RUNTIME}/claude:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin"
+    path = f"{RUNTIME}/bin:{RUNTIME}/claude:{RUNTIME}/go/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin"
     settings = {
         "HOME": HOME, "USER": "dev", "LANG": "C.UTF-8", "TERM": "dumb", "PATH": path,
         "SHELL": args.shell, "GOPROXY": "off", "GOSUMDB": "off",
         "GOTOOLCHAIN": "local", "GOMAXPROCS": "4", "GOFLAGS": "-p=4", "EVAL_STATE": f"{RUNTIME}/state",
-        "EVAL_REAL_GO": shutil.which("go"), "EVAL_REAL_MAKE": shutil.which("make"),
+        "EVAL_REAL_GO": f"{RUNTIME}/go/bin/go", "EVAL_REAL_MAKE": shutil.which("make"),
         **(env or {}),
     }
     argv = [*args.limits, shutil.which("bwrap"), "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc",
