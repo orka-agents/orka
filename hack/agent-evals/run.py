@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import pathlib
@@ -23,6 +24,7 @@ HOME = "/home/dev"
 CHECKOUT = f"{HOME}/orka"
 RUNTIME = "/run/eval"
 ALLOWED_HOSTS = {"api.anthropic.com"}
+TOKENS = set()
 SHELL_MISTAKES = re.compile(
     r"\(eval\):(?:[a-z_]+:)?\d+: |zsh:\d+: |defining function based on alias"
 )
@@ -113,7 +115,43 @@ class Gateway:
             pass
 
 
+def save(path, text):
+    for token in TOKENS:
+        text = text.replace(token, "[token]")
+    path.write_text(text)
+
+
+def digest_files(root):
+    total = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+        total.update(f"{path.relative_to(root)}\0".encode() + hashlib.sha256(path.read_bytes()).digest())
+    return total.hexdigest()
+
+
+def check_settings(args):
+    settings = {
+        "variant": git(args.source, "rev-parse", f"{args.variant_sha}^{{tree}}"), "base": args.base, "model": args.model,
+        "judge_model": args.judge_model, "shell": args.shell, "profile": digest_files(args.profile),
+        "cases": digest_files(CASES), "lib": digest_files(HERE / "lib"),
+    }
+    path = args.out / "settings.json"
+    if path.exists():
+        before = json.loads(path.read_text())
+        changed = [key for key in settings if before.get(key) != settings[key]]
+        if changed:
+            raise SystemExit(f"{args.out} holds results for other settings ({', '.join(changed)}). Use a new --out.")
+    elif any(args.out.glob("*/result.json")):
+        raise SystemExit(f"{args.out} holds results without recorded settings. Use a new --out.")
+    path.write_text(json.dumps(settings, indent=1))
+
+
 def access_token():
+    token = read_token()
+    TOKENS.add(token)
+    return token
+
+
+def read_token():
     if token := os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
         return token
     path = pathlib.Path.home() / ".claude/.credentials.json"
@@ -210,7 +248,7 @@ def claude(args, box, prompt, model, extra=(), timeout=1800):
     command = ["claude", "-p", "--model", model, "--dangerously-skip-permissions", "--strict-mcp-config",
                "--output-format", "stream-json", "--verbose", *extra]
     code, out, err = sandbox(args, box, command, prompt, env, True, timeout)
-    return code, out.replace(token, "[token]"), err.replace(token, "[token]")
+    return code, out, err
 
 
 def digest(stream):
@@ -326,8 +364,8 @@ def run_one(args, name, replicate):
         if system.exists():
             extra += ["--append-system-prompt", system.read_text()]
         code, stream, err = claude(args, box, case["prompt"], args.model, extra, case.get("timeout", 1200))
-        (out / "stream.jsonl").write_text(stream)
-        (out / "stderr.log").write_text(err)
+        save(out / "stream.jsonl", stream)
+        save(out / "stderr.log", err)
         record = digest(stream)
         if record["usage"].get("is_error") or not record["usage"] and code != 124:
             raise RuntimeError(f"claude failed ({code}): {record['final'] or err[-600:]}")
@@ -338,14 +376,15 @@ def run_one(args, name, replicate):
             timed_out=code == 124, shell_mistakes=len(record["shell_mistakes"]), usage=record["usage"],
             tool_calls=len(record["calls"]), seconds=round(time.time() - started), final=record["final"],
         )
-        (out / "result.json").write_text(json.dumps(result, indent=1))
-        (out / "diff.patch").write_text(record["diff"])
+        save(out / "result.json", json.dumps(result, indent=1))
+        save(out / "diff.patch", record["diff"])
         for log in (box / "state").glob("*.log"):
             if log.is_file() and not log.is_symlink():
-                shutil.copy(log, out / log.name)
+                save(out / log.name, log.read_text(errors="replace"))
     except Exception as error:
-        result.update(error=str(error)[:3000])
-        (out / "error.txt").write_text(result["error"])
+        result.update(error=str(error))
+        save(out / "error.txt", result["error"])
+        result["error"] = (out / "error.txt").read_text()[:3000]
     finally:
         if not args.keep:
             sh("chmod", "-R", "u+w", box, check=False)
@@ -423,6 +462,7 @@ def main():
     args.limits = scope
     args.modules = pathlib.Path(sh("go", "env", "GOMODCACHE").stdout.strip())
     args.modules.mkdir(parents=True, exist_ok=True)
+    check_settings(args)
     build_base(args)
     access_token()
     with tempfile.TemporaryDirectory() as tmp:

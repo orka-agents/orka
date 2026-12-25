@@ -18,7 +18,7 @@ hack/agent-evals/run.py --out ~/agent-evals/one closeout-late-thread --runs 1 --
 ```
 
 `--variant` is a git ref or a checkout directory; the default is your working tree, uncommitted edits included. Running again with
-the same `--out` only fills in missing runs. `--help` lists the other options.
+the same `--out` only fills in missing runs, and is refused once the variant, the cases or another setting changed. `--help` lists the other options.
 
 ## What the agent sees
 
