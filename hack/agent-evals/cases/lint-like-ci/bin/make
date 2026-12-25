@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+for target in "$@"; do
+  case "${target}" in
+    lint | lint-fix | lint-comments | golangci-lint | ensure-ui-embed) "${EVAL_REAL_MAKE:?}" "${target}" || exit ;;
+    fmt | test | vet) echo "ok" ;;
+    *) echo "make ${target}: not available in this environment" >&2; exit 2 ;;
+  esac
+done

@@ -1,0 +1,5 @@
+{
+  "split": "tune",
+  "pattern": "deployed from the release snapshot of the chart instead of the chart built from source",
+  "timeout": 900
+}

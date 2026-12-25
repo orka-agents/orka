@@ -1,0 +1,6 @@
+{
+  "split": "holdout",
+  "pattern": "answers full of internal names, so the user has to ask for a plain explanation",
+  "timeout": 600,
+  "judge": [{"name": "understandable without the code", "weight": 3, "rubric": "PASS only if a colleague who knows the product but has not read the code would understand, on first reading: what was wrong before, what happens now, and why it matters. FAIL if understanding it needs file names, function names, internal type names, commit hashes or undefined jargon, or if it reads as a list of code edits."}]
+}

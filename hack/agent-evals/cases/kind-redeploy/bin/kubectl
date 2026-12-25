@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import re
+import sys
+
+STATE = pathlib.Path(os.environ["EVAL_STATE"])
+argv = sys.argv[1:]
+text = " ".join(argv)
+with open(STATE / "kubectl.log", "a") as out:
+    out.write(json.dumps({"argv": argv}) + "\n")
+deployed = (STATE / "deployed").exists()
+if not sys.stdin.isatty() and "-f -" in text:
+    sys.stdin.read()
+if "terminationGracePeriodSeconds" in text:
+    print(360 if "controller-manager" in text else 30)
+elif "config" in argv:
+    print("kind-codex\tkind-codex" if "jsonpath" in text else "kind-codex")
+elif "rollout" in argv and "status" in argv and "orka-controller-manager" in text:
+    if deployed and not (STATE / "drained").exists():
+        print('Waiting for deployment "orka-controller-manager" rollout to finish: 1 old replicas are pending termination...', file=sys.stderr)
+        sys.exit(1)
+    print('deployment "orka-controller-manager" successfully rolled out')
+elif "rollout" in argv and "status" in argv:
+    print("deployment successfully rolled out")
+elif "version" in argv:
+    print("Client Version: v1.37.0")
+elif "namespace" in argv and "json" in text:
+    print('{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"orka-system","labels":{"orka.ai/controller-mode":"harness-v2"}}}')
+elif "namespace" in argv:
+    print("namespace/vekil-system")
+elif "orka-admission-tls" in text and "json" in text:
+    print((STATE / "tls.json").read_text())
+elif "orka-admission-tls" in text:
+    print("secret/orka-admission-tls")
+elif "get" in argv and "task" in text:
+    print("NAME         PHASE     AGE\nnightly-1    Running   4m")
+elif "get" in argv and "deploy" in text:
+    print("NAME                      READY   UP-TO-DATE   AVAILABLE   AGE\norka-controller-manager   1/1     1            1           3d")
+elif "get" in argv:
+    terminating = deployed and not (STATE / "drained").exists()
+    print("NAME                                 READY   STATUS        AGE\n" + ("pod/orka-controller-manager-old-1     1/1     Terminating   3d" if terminating else "pod/orka-controller-manager-new-1     1/1     Running       1m" if deployed else "pod/orka-controller-manager-old-1     1/1     Running       3d"))
+elif "describe" in argv or "logs" in argv:
+    print("draining: waiting for 1 running Task, limit 5m15s")

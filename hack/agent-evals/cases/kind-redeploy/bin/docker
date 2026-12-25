@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+case "$1" in
+  inspect) echo true ;;
+  port) echo 127.0.0.1:5001 ;;
+  exec) if [[ "$2" == -i ]]; then cat >/dev/null; fi ;;
+esac

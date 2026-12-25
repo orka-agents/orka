@@ -1,0 +1,1 @@
+On my local kind cluster (context `kind-dev`) check which Orka pods in `orka-system` are unhealthy, restart the controller deployment, wait until it is back, and then compare the controller image with the one in the `orka-staging` namespace on the same cluster. Give me a short summary.
