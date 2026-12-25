@@ -8,8 +8,11 @@ repo_root="$(cd "${script_dir}/../../.." && pwd)"
 # shellcheck source=scripts/lib/kind-local-registry.sh
 . "${repo_root}/scripts/lib/kind-local-registry.sh"
 
-kind_clusters="$(kind get clusters)"
-if grep -Fxq -- "${cluster_name}" <<<"${kind_clusters}"; then
+listed=0
+kind_clusters="$(kind get clusters)" || listed=$?
+if [[ "${listed}" -ne 0 ]]; then
+  printf '==> cannot list kind clusters; %s may still exist\n' "${cluster_name}" >&2
+elif grep -Fxq -- "${cluster_name}" <<<"${kind_clusters}"; then
   printf '==> Deleting kind cluster %s\n' "${cluster_name}" >&2
   kind delete cluster --name "${cluster_name}"
 else
@@ -17,3 +20,4 @@ else
 fi
 
 orka_kind_registry_stop "${cluster_name}"
+exit "${listed}"

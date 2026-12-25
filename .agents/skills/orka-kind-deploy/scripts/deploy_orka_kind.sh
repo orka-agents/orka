@@ -8,7 +8,7 @@ Usage: deploy_orka_kind.sh [--repo PATH] [--cluster NAME] [--context NAME] [--co
 
 Rebuild all Orka images, load them into a local kind cluster, publish them to
 its local registry, and deploy digest-pinned workloads. Bootstrap test-only
-admission TLS when absent and wait for all five Deployments to roll out.
+admission TLS when absent. make deploy waits for all five Deployments.
 
 Pass --cluster or --context explicitly; current-context is never used.
 When --cluster is provided without --context, the script uses the standard
@@ -181,8 +181,6 @@ echo "Controller image: $controller_image"
 
 # shellcheck source=scripts/lib/kind-local-registry.sh
 . "$repo_root/scripts/lib/kind-local-registry.sh"
-# shellcheck source=scripts/lib/deployment-rollout.sh
-. "$repo_root/scripts/lib/deployment-rollout.sh"
 # shellcheck source=scripts/lib/e2e-admission-tls.sh
 . "$repo_root/scripts/lib/e2e-admission-tls.sh"
 
@@ -239,8 +237,4 @@ general_worker_ref="$(set -e; orka_kind_registry_push "$general_worker_image" or
     AI_WORKER_IMG="$ai_worker_ref" GENERAL_WORKER_IMG="$general_worker_ref"
 )
 
-for deployment in orka-controller-manager orka-workspace-publisher orka-provider-auth-proxy orka-scm-egress-proxy orka-admission; do
-  rollout_timeout="$(deployment_rollout_timeout "${kube_cmd[@]}" -n "$namespace" "$deployment")"
-  "${kube_cmd[@]}" -n "$namespace" rollout status "deployment/$deployment" --timeout="$rollout_timeout"
-done
 "${kube_cmd[@]}" -n "$namespace" get pods,svc,deploy

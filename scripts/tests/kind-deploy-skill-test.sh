@@ -87,8 +87,6 @@ case "$*" in
         echo secret/orka-admission-tls
       fi
     fi ;;
-  *'terminationGracePeriodSeconds'*) if [[ "$*" == *orka-controller-manager* ]]; then echo 360; else echo 30; fi ;;
-  *'rollout status '*) [[ "${TEST_FAIL_ROLLOUT:-0}" == 0 ]] ;;
   *'get pods,svc,deploy') ;;
   'get namespace vekil-system --ignore-not-found -o name')
     if [[ "${TEST_VEKIL_NAMESPACE_PRESENT:-1}" == 1 ]]; then echo namespace/vekil-system; fi ;;
@@ -148,6 +146,7 @@ case " $* " in
   *' deploy '*)
     "${TEST_MAKE}" -s -f "${TEST_ROOT}/Makefile" verify-acp-runtime-images "$@" -o deploy -o install
     printf 'temporary deploy content\n' >config/manager/kustomization.yaml
+    [[ "${TEST_FAIL_DEPLOY:-0}" == 0 ]]
     ;;
   *' install '*) ;;
   *) exit 1 ;;
@@ -181,10 +180,6 @@ for entry in \
 done
 grep -F 'test-e2e-setup-only' "${TEST_LOG}" >/dev/null
 grep -F 'KIND_CLUSTER=skill-test' "${TEST_LOG}" >/dev/null
-for deployment in orka-controller-manager orka-workspace-publisher orka-provider-auth-proxy orka-scm-egress-proxy orka-admission; do
-  grep -F "rollout status deployment/${deployment}" "${TEST_LOG}" >/dev/null
-done
-grep -F 'rollout status deployment/orka-controller-manager --timeout=540s' "${TEST_LOG}" >/dev/null
 [[ "$(<"${work}/repo/config/manager/kustomization.yaml")" == 'original kustomization' ]]
 
 if grep -F 'create secret generic orka-admission-tls' "${TEST_LOG}" >/dev/null; then
@@ -231,8 +226,8 @@ if TEST_TLS_PRESENT=error run_script --cluster skill-test; then
   exit 1
 fi
 if grep -F 'make deploy' "${TEST_LOG}" >/dev/null; then exit 1; fi
-if TEST_FAIL_ROLLOUT=1 run_script --cluster skill-test; then
-  echo 'ignored a failed rollout' >&2
+if TEST_FAIL_DEPLOY=1 run_script --cluster skill-test; then
+  echo 'ignored a failed deploy' >&2
   exit 1
 fi
 [[ "$(<"${work}/repo/config/manager/kustomization.yaml")" == 'original kustomization' ]]
