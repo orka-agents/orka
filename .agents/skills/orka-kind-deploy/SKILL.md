@@ -20,7 +20,7 @@ Use the bundled script for the standard local deploy path instead of retyping th
    - load them into the target kind cluster with `make test-e2e-setup-only`
    - use `scripts/lib/kind-local-registry.sh` from the repository to start the cluster-local registry and push the controller, publisher, AI/general workers, and four ACP runtimes, resolving their immutable digests just like CI
    - install CRDs, bootstrap seven-day test-only admission TLS if absent, ensure the `vekil-system` namespace exists for the bundled ingress policy (without installing Vekil), and run `make deploy` with all six gated image variables digest-pinned (plus the AI/general worker references)
-   - wait for the controller, publisher, provider-auth proxy, SCM egress proxy, and admission Deployments in `orka-system`; current main does not deploy the legacy harness wrapper
+   - wait, through `make deploy`, for the controller, publisher, provider-auth proxy, SCM egress proxy, and admission Deployments in `orka-system`; the controller drains running Tasks for up to 5m15s before it stops, so a wait of several minutes is normal: do not force-delete Pods or roll back during it
    - restore `config/manager/kustomization.yaml` after the deploy so the worktree stays clean
 5. Summarize the resulting `pods`, `services`, and `deployments` in `orka-system`.
 

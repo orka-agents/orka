@@ -149,7 +149,8 @@ for cmd in make go docker kind kubectl curl jq openssl; do require_cmd "${cmd}";
 cd "${repo_root}"
 cp "${kustomization}" "${backup}"
 
-if kind get clusters 2>/dev/null | grep -qx "${cluster}"; then
+kind_clusters="$(kind get clusters)"
+if grep -Fxq -- "${cluster}" <<<"${kind_clusters}"; then
   die "kind cluster ${cluster} already exists; delete it or set KIND_CLUSTER to an unused name"
 fi
 log "Creating kind cluster ${cluster}"
