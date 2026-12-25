@@ -1,0 +1,62 @@
+name: Go Cache
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - ".github/actions/setup-go/**"
+      - ".github/workflows/go-cache.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  save:
+    name: Save Go caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        id: go
+        uses: ./.github/actions/setup-go
+        with:
+          cache: "false"
+
+      - name: Compile what the CI jobs compile
+        run: |
+          set -Eeuo pipefail
+          make ensure-ui-embed
+          timed() { local began="${SECONDS}"; "$@"; echo "$((SECONDS - began))s: $*" >&2; }
+          timed make manifests generate setup-envtest
+          git checkout -- .
+          timed go vet ./...
+          timed go -C pkg/storage vet ./...
+          timed go test -run '^$' -coverprofile "${RUNNER_TEMP}/cover.out" $(go list ./... | grep -v /e2e) > /dev/null
+          timed go test -run '^$' ./... > /dev/null
+          timed go -C pkg/storage test -run '^$' ./... > /dev/null
+          timed go vet -tags=e2e ./test/e2e
+          timed go test -tags=e2e -run '^$' ./test/e2e > /dev/null
+          find "$(go env GOMODCACHE)/cache/download" -name '*.zip' -delete
+          du -sh "$(go env GOMODCACHE)" "$(go env GOCACHE)"
+
+      - name: Save the Go module and build caches
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go.outputs.cache-key }}
