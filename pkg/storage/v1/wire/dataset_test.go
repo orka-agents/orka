@@ -137,6 +137,17 @@ func (p separateProvider) Describe(context.Context) (storagev1.ProviderInfo, err
 	return info, nil
 }
 
+func TestServerRefusesProvidersOfDifferentDatasets(t *testing.T) {
+	state := newRecordingProvider()
+	artifacts := newSeparateProvider("artifacts-dataset")
+	server, err := wire.NewServer(wire.ServerConfig{State: state, Artifacts: artifacts})
+	require.NoError(t, err)
+	require.Error(t, server.Refresh(t.Context()))
+	err = wire.NewClient(serveInsecure(t, server), boundConfig).SavePlan(t.Context(), "n", "t", &storagev1.PlanState{})
+	require.ErrorIs(t, err, storagev1.ErrUnavailable)
+	require.Empty(t, state.callsTo("SavePlan"))
+}
+
 func TestServerForgetsItsDatasetWhenTheProvidersDisagree(t *testing.T) {
 	state := newRecordingProvider()
 	artifacts := newSeparateProvider(testDataset)
