@@ -12,7 +12,8 @@ COPY api/ api/
 COPY internal/ internal/
 COPY pkg/ pkg/
 COPY workers/common/ workers/common/
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/orka-gateway-e2e-worker
 FROM gcr.io/distroless/static:nonroot
 COPY --from=builder /out/worker /worker

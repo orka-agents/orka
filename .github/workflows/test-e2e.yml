@@ -55,12 +55,15 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        group: [controller, ai-worker, general-worker, publisher, acp-a, acp-b]
+        group: [controller, ai-worker, general-worker, publisher, acp-codex, acp-claude, acp-copilot-opencode]
     env:
       E2E_IMAGE_ARCHIVE: ${{ github.workspace }}/bin/e2e-images/${{ matrix.group }}.tar.zst
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Seed the image Go build cache
+        uses: ./.github/actions/seed-image-go-cache
 
       - name: Build and archive the images
         env:
