@@ -36,6 +36,7 @@ type compatStreamUpstream struct {
 	responsesStatus int
 	requests        atomic.Int32
 	firstSeen       chan struct{}
+	buffered        atomic.Bool
 }
 
 func (u *compatStreamUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +80,9 @@ func (u *compatStreamUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	case <-u.firstSeen:
 	case <-r.Context().Done():
 		return
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
+		u.buffered.Store(true)
+		panic(http.ErrAbortHandler)
 	}
 	for _, event := range rest {
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
@@ -117,7 +120,7 @@ func runCompatStream(t *testing.T, route compatStreamRoute, upstream *compatStre
 	require.NoError(t, err)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Orka-Tools", "disabled")
-	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	start := time.Now()
 	response, err := client.Do(request)
 	require.NoError(t, err)
@@ -132,7 +135,6 @@ func runCompatStream(t *testing.T, route compatStreamRoute, upstream *compatStre
 		body.WriteString(line)
 		if result.firstContent == 0 && strings.Contains(line, "first") {
 			result.firstContent = time.Since(start)
-			result.incremental = !strings.Contains(line, "second")
 			close(upstream.firstSeen)
 		}
 		if readErr != nil {
@@ -141,6 +143,7 @@ func runCompatStream(t *testing.T, route compatStreamRoute, upstream *compatStre
 		}
 	}
 	result.body, result.requests = body.String(), upstream.requests.Load()
+	result.incremental = result.firstContent != 0 && !upstream.buffered.Load()
 	data, err := backend.LoadUsage(t.Context(), store.UsageFilter{Namespaces: []string{defaultNamespace}})
 	require.NoError(t, err)
 	for _, observation := range data.Observations {
