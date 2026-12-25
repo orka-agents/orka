@@ -296,6 +296,9 @@ func gatewayEventsHaveSameEnvelope(left, right *store.GatewayEvent) bool {
 	return store.GatewayEventEnvelopeDigest(left) == store.GatewayEventEnvelopeDigest(right)
 }
 
+const retainedGatewayMessageSQL = `SELECT session_name, sort_order, metadata_json FROM session_messages
+	WHERE namespace = ? AND message_id = ? AND message_id <> '' LIMIT 1`
+
 func retainedGatewayMessage(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -304,8 +307,7 @@ func retainedGatewayMessage(
 	var sessionName string
 	var order int64
 	var metadataJSON string
-	err := tx.QueryRowContext(ctx, `SELECT session_name, sort_order, metadata_json FROM session_messages
-		WHERE namespace = ? AND message_id = ? LIMIT 1`,
+	err := tx.QueryRowContext(ctx, retainedGatewayMessageSQL,
 		event.Namespace, gatewayUserMessageID(event.ID),
 	).Scan(&sessionName, &order, &metadataJSON)
 	if errors.Is(err, sql.ErrNoRows) {
