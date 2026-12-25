@@ -16,6 +16,7 @@ import (
 
 const (
 	ExecutionEventRedactedValue = "[REDACTED]"
+	executionEventURLTrailer    = ".,;:!?)]}"
 
 	MaxExecutionEventSummaryChars     = 4 * 1024
 	MaxExecutionEventContentTextChars = 32 * 1024
@@ -44,14 +45,15 @@ type SanitizedExecutionEventPayload struct {
 
 func RedactExecutionEventText(value string) string {
 	redacted := redact.SensitiveText(value)
-	redacted = executionEventAuthorizationHeaderRe.ReplaceAllString(redacted, `${1}`+ExecutionEventRedactedValue)
-	redacted = executionEventTransactionHeaderRe.ReplaceAllString(redacted, `${1}`+ExecutionEventRedactedValue)
-	redacted = executionEventCookieHeaderRe.ReplaceAllString(redacted, `${1}`+ExecutionEventRedactedValue)
+	redacted = redactExecutionEventHeaders(redacted)
 	redacted = stripExecutionEventURLQueries(redacted)
 	return redacted
 }
 
 func stripExecutionEventURLQueries(value string) string {
+	if windows, ok := executionEventURLWindows(value); ok && len(windows) == 0 {
+		return value
+	}
 	value = replaceExecutionEventURLs(executionEventAbsoluteURLRe, value, stripExecutionEventURLQuery)
 	value = replaceExecutionEventURLs(executionEventSchemeRelativeURLRe, value, stripPrefixedExecutionEventURLQuery)
 	value = replaceExecutionEventURLs(executionEventPathRelativeURLRe, value, stripExecutionEventURLQuery)
@@ -60,7 +62,10 @@ func stripExecutionEventURLQueries(value string) string {
 }
 
 func replaceExecutionEventURLs(re *regexp.Regexp, value string, strip func(candidate, before string) string) string {
-	matches := re.FindAllStringIndex(value, -1)
+	return rewriteExecutionEventURLs(value, findExecutionEventURLs(re, value), strip)
+}
+
+func rewriteExecutionEventURLs(value string, matches [][]int, strip func(candidate, before string) string) string {
 	if len(matches) == 0 {
 		return value
 	}
@@ -105,7 +110,7 @@ func trimExecutionEventEmphasisClose(candidate, before string, follow byte) stri
 	if strings.IndexByte(" \t\n\r\v\f", next) >= 0 {
 		return candidate
 	}
-	return strings.TrimRight(trimmed, ".,;:!?)]}")
+	return strings.TrimRight(trimmed, executionEventURLTrailer)
 }
 
 func stripExecutionEventURLQuery(candidate, before string) string {
@@ -113,7 +118,7 @@ func stripExecutionEventURLQuery(candidate, before string) string {
 }
 
 func stripExecutionEventURLQueryAfter(candidate, before string, follow byte) string {
-	trimmed := trimExecutionEventEmphasisClose(strings.TrimRight(candidate, ".,;:!?)]}"), before, follow)
+	trimmed := trimExecutionEventEmphasisClose(strings.TrimRight(candidate, executionEventURLTrailer), before, follow)
 	if idx := strings.LastIndex(candidate, ExecutionEventRedactedValue); idx >= 0 && len(trimmed) < idx+len(ExecutionEventRedactedValue) {
 		trimmed = candidate[:idx+len(ExecutionEventRedactedValue)]
 	}
