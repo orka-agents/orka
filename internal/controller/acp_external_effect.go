@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
@@ -355,7 +357,7 @@ func (d *ACPDispatcher) reconcileExpiredExternalEffects(ctx context.Context, tas
 		return err
 	}
 	var effects corev1alpha1.ExternalEffectList
-	if err := d.Client.List(ctx, &effects); err != nil {
+	if err := d.Client.List(ctx, &effects, client.UnsafeDisableDeepCopy); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
