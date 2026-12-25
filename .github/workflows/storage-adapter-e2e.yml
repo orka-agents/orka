@@ -86,6 +86,9 @@ jobs:
       - name: Install kind
         uses: ./.github/actions/setup-kind
 
+      - name: Seed the image Go build cache
+        uses: ./.github/actions/seed-image-go-cache
+
       - name: Verify toolchain
         run: |
           kind version

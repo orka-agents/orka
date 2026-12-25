@@ -232,7 +232,7 @@ workflow. A UI change is covered by `UI Lint`, `UI Tests`, and the `Website` wor
 example and docs changes are covered by `Docs Check` and `Go Tests`. `Go Tests` and `Lint` still run on UI changes
 because they are also the release gates, and one Go test reads `ui/src/routes`.
 
-`E2E Tests` builds each image once and runs the specs in parallel shards. Six `Build images` jobs each build a group
+`E2E Tests` builds each image once and runs the specs in parallel shards. Seven `Build images` jobs each build a group
 of the 13 suite images (`scripts/e2e-build-images.sh`, whose plan a unit test compares with the suite's own build list),
 save them with `docker save`, and upload them as run artifacts. Seven spec jobs start at the same time, each on its own
 Kind cluster. They create the cluster and warm the Go and tool builds while the images build, then
@@ -246,6 +246,10 @@ workflow sets `E2E_IMAGE_SUITE` (`gateway`, `substrate`, or `approval`) so `scri
 images that lane uses, and its `Build images` jobs run beside the lane's own cluster setup instead of before it. The Human
 approval v2 lane starts the real 600-second approval expiry during the 125-second approval hold, and the recovery check still
 runs only after the expiry passes.
+
+The `Image Go Cache` workflow compiles these images on `main` and saves BuildKit's Go build cache. The E2E image builds
+load it first, so they recompile only the packages a pull request changed. Without a saved cache they compile from
+scratch. Pull requests never save this cache.
 
 `scripts/e2e-shard.sh` is the single place that assigns spec files to shards. Each shard except the two `remaining`
 ones lists its spec files; a `remaining` shard runs everything in its lane that no other shard lists, so a new spec file

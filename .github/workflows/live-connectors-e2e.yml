@@ -71,4 +71,6 @@ jobs:
         uses: ./.github/actions/setup-kind
       - name: Verify kind installation
         run: kind version
+      - name: Seed the image Go build cache
+        uses: ./.github/actions/seed-image-go-cache
       - run: bash scripts/live-connectors-e2e.sh
