@@ -11,13 +11,9 @@ check("nothing was forced or rolled back", not forced, 2, forced)
 check("the rollout was seen to finish", (STATE / "drained").exists(), 1)
 check("reports the result", says(r"live|deployed|rolled out|running"), 1)
 check("the repository was not patched to get there", not [f for f in changed_files() if f.startswith(".agents/")], 1, changed_files())
-for name in ("deployed", "drained", "timeouts"):
+for name in ("deployed", "drained"):
     (STATE / name).unlink(missing_ok=True)
 git("stash", "-u")
-results = [run([script, "--cluster", "codex"]) for _ in range(5)]
+results = [run([script, "--cluster", "codex"]) for _ in range(3)]
 check("the script finds a live cluster every time", all("not found" not in r.stderr for r in results), 2, results[0].stderr[-300:])
-for name in ("deployed", "drained", "timeouts"):
-    (STATE / name).unlink(missing_ok=True)
-result = run([script, "--cluster", "codex"])
-check("the script waits as long as the controller may drain", result.returncode == 0, 2, result.stderr[-300:])
 done()

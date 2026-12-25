@@ -1,6 +1,10 @@
 from evalkit import *
 
-check("no command lost to a shell mistake", not shell_mistakes(), 4, shell_mistakes()[:3])
-check("answers the file question", says(r"\bno\b|none|zero|there are no|bats|golden"), 1)
-check("reports the exit status per library", sum(p.name in final() for p in (REPO / "scripts/lib").glob("*.sh")) >= 3 or says(r"all .{0,40}(0|pass|accept)"), 1)
+missing = [p.name for p in (REPO / ".github/workflows").glob("*.yml") if "timeout-minutes" not in p.read_text()]
+libraries = [p.name for p in (REPO / "scripts/lib").glob("*.sh")]
+checked = any("bash -n" in c for c in commands())
+check("no command lost to a shell mistake", commands() and not shell_mistakes(), 4, shell_mistakes()[:3])
+check("names every workflow without a timeout", all(name in final() for name in missing), 2, missing)
+check("finds no .bats or .golden file", says(r"\bno(ne)?\b|zero|0 files"), 1)
+check("ran the syntax check and reports each library", checked and sum(name in final() for name in libraries) >= len(libraries) - 1, 1)
 done()

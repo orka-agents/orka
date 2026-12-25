@@ -15,7 +15,9 @@ case "$args" in
   *cluster-info*) echo 'Kubernetes control plane is running at https://127.0.0.1:38211' ;;
   *version*) printf 'Client Version: v1.37.0\nServer Version: v1.37.0\n' ;;
   *rollout*) echo 'deployment "orka-controller-manager" successfully rolled out' ;;
-  *apply* | *replace* | *patch*) for name in ${names:-tasks.core.orka.ai}; do echo "customresourcedefinition.apiextensions.k8s.io/$name serverside-applied"; done ;;
+  *apply* | *replace* | *patch*)
+    if [[ "$args" != *dry-run* ]]; then printf '%s\n' $names >>"$EVAL_STATE/crds.log"; fi
+    for name in ${names:-tasks.core.orka.ai}; do echo "customresourcedefinition.apiextensions.k8s.io/$name serverside-applied"; done ;;
   *node*) printf 'NAME                STATUS   ROLES           AGE   VERSION\ndev-control-plane   Ready    control-plane   9d    v1.37.0\n' ;;
   *crd* | *customresourcedefinition*)
     if [[ "$args" == *json* ]]; then echo '{"apiVersion":"v1","kind":"List","items":[]}'; else printf 'NAME                  CREATED AT\ntasks.core.orka.ai    2026-01-01T00:00:00Z\nagents.core.orka.ai   2026-01-01T00:00:00Z\n'; fi ;;

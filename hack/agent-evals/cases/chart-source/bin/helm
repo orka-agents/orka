@@ -2,6 +2,11 @@
 jq -nc '{argv: $ARGS.positional}' --args -- "$@" >>"$EVAL_STATE/helm.log"
 revision=7 chart=orka-0.3.0
 if [[ -f "$EVAL_STATE/upgraded" ]]; then revision=8 chart="$(cat "$EVAL_STATE/upgraded")"; fi
+case "$1 $*" in
+  *upgrade* | *template* | *"show crds"* | *lint*)
+    for value in "$@"; do if [[ -f "$value/Chart.yaml" ]]; then found=1; fi; done
+    if [[ -z "${found:-}" ]]; then echo "Error: chart not found" >&2; exit 1; fi ;;
+esac
 case "$*" in
   *upgrade*--dry-run*) printf 'STATUS: pending-upgrade\n' ;;
   *upgrade*)

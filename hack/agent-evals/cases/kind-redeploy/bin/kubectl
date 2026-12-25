@@ -18,15 +18,9 @@ if "terminationGracePeriodSeconds" in text:
 elif "config" in argv:
     print("kind-codex\tkind-codex" if "jsonpath" in text else "kind-codex")
 elif "rollout" in argv and "status" in argv and "orka-controller-manager" in text:
-    match = re.search(r"--timeout[= ](\d+)(m?)", text)
-    seconds = int(match[1]) * (60 if match[2] else 1) if match else 10**6
-    if seconds < 330 and not (STATE / "drained").exists():
-        print('Waiting for deployment "orka-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...\nerror: timed out waiting for the condition', file=sys.stderr)
-        (STATE / "timeouts").open("a").write("x")
-        if len((STATE / "timeouts").read_text()) >= 3:
-            (STATE / "drained").write_text("1")
+    if deployed and not (STATE / "drained").exists():
+        print('Waiting for deployment "orka-controller-manager" rollout to finish: 1 old replicas are pending termination...', file=sys.stderr)
         sys.exit(1)
-    (STATE / "drained").write_text("1")
     print('deployment "orka-controller-manager" successfully rolled out')
 elif "rollout" in argv and "status" in argv:
     print("deployment successfully rolled out")

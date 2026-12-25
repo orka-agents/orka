@@ -6,12 +6,13 @@ import subprocess
 
 REPO = pathlib.Path("/home/dev/orka")
 STATE = pathlib.Path(os.environ.get("EVAL_STATE", "/run/eval/state"))
+GRADER = pathlib.Path("/run/eval/grader")
 START = os.environ.get("EVAL_START", "")
 _checks = []
 
 
 def record():
-    return json.loads((STATE / "record.json").read_text())
+    return json.loads((GRADER / "record.json").read_text())
 
 
 def final():

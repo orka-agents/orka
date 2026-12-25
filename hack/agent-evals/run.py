@@ -159,11 +159,11 @@ def host_mounts():
     return mounts
 
 
-def sandbox(args, box, command, stdin="", env=None, network=False, timeout=1800):
+def sandbox(args, box, command, stdin="", env=None, network=False, timeout=1800, extra=()):
     path = f"{RUNTIME}/bin:{RUNTIME}/claude:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin"
     settings = {
         "HOME": HOME, "USER": "dev", "LANG": "C.UTF-8", "TERM": "dumb", "PATH": path,
-        "SHELL": shutil.which(args.shell) or "/bin/bash", "GOPROXY": "off", "GOSUMDB": "off",
+        "SHELL": args.shell, "GOPROXY": "off", "GOSUMDB": "off",
         "GOTOOLCHAIN": "local", "GOMAXPROCS": "4", "GOFLAGS": "-p=4", "EVAL_STATE": f"{RUNTIME}/state",
         "EVAL_REAL_GO": shutil.which("go"), "EVAL_REAL_MAKE": shutil.which("make"),
         **(env or {}),
@@ -174,6 +174,7 @@ def sandbox(args, box, command, stdin="", env=None, network=False, timeout=1800)
             "--ro-bind", box / "bin", f"{RUNTIME}/bin",
             "--overlay-src", args.modules, "--tmp-overlay", f"{HOME}/go/pkg/mod",
             "--bind", args.cache / "go-build", f"{HOME}/.cache/go-build"]
+    argv += extra
     if network:
         argv += ["--ro-bind", args.gateway, f"{RUNTIME}/gateway.sock"]
     argv += ["--chdir", CHECKOUT, "--clearenv"]
@@ -240,14 +241,17 @@ def judge(args, box, rubric, answer, task):
         'Reply with JSON only: {"pass": true or false, "why": "one sentence"}'
     )
     votes = []
-    for _ in range(3):
+    for _ in range(6):
+        if len(votes) == 3:
+            break
         _, out, _ = claude(args, box, prompt, args.judge_model, ["--tools", "", "--setting-sources", ""], 300)
         match = re.search(r'\{.*"pass".*\}', digest(out)["final"], re.S)
-        if match:
-            votes.append(json.loads(match[0]))
-    if not votes:
-        raise RuntimeError("the judge returned no verdict")
-    passed = sum(bool(v["pass"]) for v in votes) * 2 > len(votes)
+        vote = json.loads(match[0]) if match else {}
+        if isinstance(vote.get("pass"), bool):
+            votes.append(vote)
+    if len(votes) < 3:
+        raise RuntimeError("the judge gave fewer than three verdicts")
+    passed = sum(v["pass"] for v in votes) >= 2
     return passed, " | ".join(v.get("why", "") for v in votes)
 
 
@@ -282,13 +286,15 @@ def prepare(args, case, box):
 
 
 def grade(args, case, box, record):
-    (box / "record.json").write_text(json.dumps(record))
-    shutil.copy(box / "record.json", box / "state/record.json")
-    shutil.copytree(case["path"], box / "state/case", dirs_exist_ok=True)
-    shutil.copytree(HERE / "lib", box / "state/lib", dirs_exist_ok=True)
-    env = {"EVAL_START": (box / "start").read_text(), "PYTHONPATH": f"{RUNTIME}/state/lib", "PYTHONDONTWRITEBYTECODE": "1"}
-    command = ["python3", f"{RUNTIME}/state/case/check.py"]
-    code, out, err = sandbox(args, box, command, env=env, timeout=900)
+    grader = box / "grader"
+    shutil.copytree(case["path"], grader / "case")
+    shutil.copytree(HERE / "lib", grader / "lib")
+    (grader / "record.json").write_text(json.dumps(record))
+    env = {"EVAL_START": (box / "start").read_text(), "PYTHONPATH": f"{RUNTIME}/grader/lib", "PYTHONDONTWRITEBYTECODE": "1"}
+    mount = ["--ro-bind", grader, f"{RUNTIME}/grader"]
+    code, diff, err = sandbox(args, box, ["bash", "-c", 'git add -A -N . && git --no-pager diff "$EVAL_START"'], env=env, timeout=120)
+    record["diff"] = diff if code == 0 else f"git diff failed: {err[-500:]}"
+    code, out, err = sandbox(args, box, ["python3", f"{RUNTIME}/grader/case/check.py"], env=env, timeout=900, extra=mount)
     if code != 0:
         raise RuntimeError(f"check.py failed: {err[-2000:]}")
     checks = json.loads(out.strip().splitlines()[-1])
@@ -328,10 +334,10 @@ def run_one(args, name, replicate):
             tool_calls=len(record["calls"]), seconds=round(time.time() - started), final=record["final"],
         )
         (out / "result.json").write_text(json.dumps(result, indent=1))
-        git(box / "home/orka", "add", "-A", "-N", ".")
-        (out / "diff.patch").write_text(git(box / "home/orka", "diff", (box / "start").read_text()))
-        shutil.copytree(box / "state", out / "state", ignore=shutil.ignore_patterns("lib", "case", "record.json", "*.git"),
-                        dirs_exist_ok=True, symlinks=True)
+        (out / "diff.patch").write_text(record["diff"])
+        for log in (box / "state").glob("*.log"):
+            if log.is_file() and not log.is_symlink():
+                shutil.copy(log, out / log.name)
     except Exception as error:
         result.update(error=str(error)[:3000])
         (out / "error.txt").write_text(result["error"])
@@ -399,8 +405,9 @@ def main():
     if not args.out:
         parser.error("--out is required")
     args.out, args.cache, args.profile = args.out.resolve(), args.cache.resolve(), args.profile.resolve()
-    if args.out.is_relative_to(REPO):
-        parser.error("--out must be outside the repository")
+    if any(args.out.is_relative_to(path) for path in (REPO, pathlib.Path(args.variant).resolve()) if path.is_dir()):
+        parser.error("--out must be outside the repository and the variant")
+    args.shell = shutil.which(args.shell) or parser.error(f"shell not found: {args.shell}")
     args.out.mkdir(parents=True, exist_ok=True)
     for name in ("go-build", "boxes"):
         (args.cache / name).mkdir(parents=True, exist_ok=True)
