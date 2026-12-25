@@ -65,7 +65,11 @@ def resolve_variant(spec):
 
 
 class Gateway:
+    limit = 256
+    header_seconds = 10
+
     def __init__(self, path):
+        self.slots = threading.BoundedSemaphore(self.limit)
         self.path = str(path)
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(self.path)
@@ -75,10 +79,14 @@ class Gateway:
     def serve(self):
         while True:
             client, _ = self.server.accept()
+            if not self.slots.acquire(blocking=False):
+                client.close()
+                continue
             threading.Thread(target=self.handle, args=(client,), daemon=True).start()
 
     def handle(self, client):
         try:
+            client.settimeout(self.header_seconds)
             head = b""
             while b"\r\n\r\n" not in head and len(head) < 65536:
                 chunk = client.recv(4096)
@@ -92,6 +100,7 @@ class Gateway:
             upstream = socket.create_connection((match[1].decode(), 443), 30)
             upstream.settimeout(None)
             client.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+            client.settimeout(None)
             back = threading.Thread(target=self.pump, args=(upstream, client), daemon=True)
             back.start()
             self.pump(client, upstream)
@@ -101,6 +110,7 @@ class Gateway:
             pass
         finally:
             client.close()
+            self.slots.release()
 
     @staticmethod
     def pump(source, target):
