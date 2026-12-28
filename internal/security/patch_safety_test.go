@@ -1,6 +1,7 @@
 package security
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -358,6 +359,144 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			}
 			if msg := FormatPatchSafetyFailure(got); !strings.Contains(msg, tc.wantRule) {
 				t.Fatalf("FormatPatchSafetyFailure() = %q, want rule %q", msg, tc.wantRule)
+			}
+		})
+	}
+}
+
+func TestCheckSecurityPatchDiffSafetyPythonDocstringBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		post string
+		want bool
+	}{
+		{
+			name: "code between the end of one docstring and the start of the next",
+			post: ` """
++os.system(user_input)
+
+ def f():
+     """Doc start
+`,
+			want: true,
+		},
+		{
+			name: "next docstring opens on its own line",
+			post: `     Returns the value.
+     """
++    subprocess.run(cmd, shell=True)
+
+ def f():
+     """
+     Doc start
+`,
+			want: true,
+		},
+		{
+			name: "single-quoted docstrings",
+			post: ` '''
++os.system(user_input)
+ class Runner:
+     '''Runs things.
+`,
+			want: true,
+		},
+		{
+			name: "docstring text that starts with a non-ASCII word",
+			post: ` """
++os.system(user_input)
+ def f():
+     """État
+`,
+			want: true,
+		},
+		{
+			name: "mention inside a docstring",
+			post: ` def run(cmd):
+     """Run a command.
++
++    Never use os.system(cmd) here.
+     """
+     return safe_run(cmd)
+`,
+		},
+		{
+			name: "mention inside a docstring that opens on its own line",
+			post: ` def run(cmd):
+     """
++    Never use os.system(cmd) here.
+     """
+     return safe_run(cmd)
+
+ def stop():
+     """Stop."""
+`,
+		},
+		{
+			name: "mention between bare delimiters",
+			post: `     """
++    Never use os.system(cmd) here.
+     """
+     return safe_run(cmd)
+`,
+		},
+		{
+			name: "example ending with a function header",
+			post: `     """Example:
+
++    os.system(cmd)
+     def f():
+     """
+`,
+		},
+		{
+			name: "text template ending with a function header",
+			post: ` HEADER = """
++# os.system(cmd) is not allowed
+ def main():
+ """
+ print(HEADER)
+`,
+		},
+		{
+			name: "string followed by an operator word",
+			post: ` text = """
++never call os.system(cmd)
+ """if strict else ""
+`,
+		},
+		{
+			name: "string followed by another string",
+			post: ` text = ("""
++never call os.system(cmd)
+ """f"{name}")
+`,
+		},
+		{
+			name: "comment after a docstring",
+			post: ` """Module."""
++# os.system(cmd) was removed
+ def f():
+     """Doc."""
+`,
+		},
+		{
+			name: "comment after the end of a docstring",
+			post: ` """
++# os.system(cmd) was removed
+ def f():
+     """Doc start
+`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lines := strings.Count(tc.post, "\n")
+			diff := fmt.Sprintf("diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -20,%d +20,%d @@\n%s", lines, lines, strings.ReplaceAll(tc.post, "\n\n", "\n \n"))
+			got := CheckSecurityPatchDiffSafety(diff)
+			if tc.want != (len(got) == 1 && got[0].Rule == patchSafetyRuleShellExec) || len(got) > 1 {
+				t.Fatalf("CheckSecurityPatchDiffSafety() = %#v, want a violation: %v", got, tc.want)
 			}
 		})
 	}
