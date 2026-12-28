@@ -46,10 +46,9 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/setup-go
         with:
-          go-version: '1.27'
-          check-latest: true
+          cache: "false"
 
       - name: Test candidate provenance, approval evidence, and publication retries
         run: |
@@ -68,10 +67,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          check-latest: true
+        uses: ./.github/actions/setup-go
 
       - name: Check Teammate wiki approvals, rollback and reader access
         run: make test-teammate-wiki
@@ -110,10 +106,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          check-latest: true
+        uses: ./.github/actions/setup-go
 
       - name: Running Tests
         env:
@@ -148,10 +141,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/setup-go
         with:
-          go-version: '1.27'
-          check-latest: true
+          cache: "false"
 
       - name: Download shard coverage profiles
         continue-on-error: true
@@ -218,9 +210,9 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          cache: "false"
 
       - name: Compile the native supervisor test
         run: |
