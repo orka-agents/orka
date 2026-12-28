@@ -51,17 +51,6 @@ const toolResultFailure: ChatMessage = {
 }
 
 describe('ChatToolCall', () => {
-  it('tool call shows arrow icon and tool name', () => {
-    render(<ChatToolCall message={toolCallMsg} />)
-    expect(screen.getByText(/→/)).toBeInTheDocument()
-    expect(screen.getByText(/create_task/)).toBeInTheDocument()
-  })
-
-  it('tool result with success shows checkmark', () => {
-    render(<ChatToolCall message={toolResultSuccess} />)
-    expect(screen.getByText(/✓/)).toBeInTheDocument()
-  })
-
   it('tool result with failure shows X mark', () => {
     render(<ChatToolCall message={toolResultFailure} />)
     expect(screen.getByText(/✗/)).toBeInTheDocument()

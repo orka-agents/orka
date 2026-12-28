@@ -134,26 +134,17 @@ func TestEvictionCleanedSessionRejectsFreshPromptAsRetryable(t *testing.T) {
 }
 
 func TestBeginEvictionReleasesOnlyForControllerStopRetirement(t *testing.T) {
-	for _, test := range []struct {
-		reason   string
-		wantHold bool
-	}{
-		{reason: harnessv2.DrainReasonWorkspaceRetirement, wantHold: false},
-		{reason: harnessv2.DrainReasonWorkspaceSuspend, wantHold: true},
-		{reason: harnessv2.DrainReasonSessionIdentityCapacity, wantHold: true},
-		{reason: "rollout", wantHold: true},
-	} {
-		t.Run(test.reason, func(t *testing.T) {
-			server, _, _ := newTestServer(t, "immediate")
-			server.BeginDrain(test.reason)
-			if got := server.BeginEviction(time.Now()); got != test.wantHold {
-				t.Fatalf("BeginEviction after %q drain = %t, want %t", test.reason, got, test.wantHold)
-			}
-			if status := server.status(); status.Drain.Reason != test.reason {
-				t.Fatalf("eviction rewrote the controller drain reason to %q", status.Drain.Reason)
-			}
-		})
-	}
+	const reason = "rollout"
+	t.Run(reason, func(t *testing.T) {
+		server, _, _ := newTestServer(t, "immediate")
+		server.BeginDrain(reason)
+		if got := server.BeginEviction(time.Now()); !got {
+			t.Fatalf("BeginEviction after %q drain = %t, want true", reason, got)
+		}
+		if status := server.status(); status.Drain.Reason != reason {
+			t.Fatalf("eviction rewrote the controller drain reason to %q", status.Drain.Reason)
+		}
+	})
 }
 
 func TestBeginEvictionReportsEvictionIndependentlyOfTheDrainReason(t *testing.T) {

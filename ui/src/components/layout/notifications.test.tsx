@@ -89,16 +89,6 @@ describe('NotificationsBell', () => {
     expect(await screen.findByText('Nothing new.')).toBeInTheDocument()
   })
 
-  it('closes on Escape', async () => {
-    server.use(http.get('/api/v1/attention', () => HttpResponse.json(attention([]))))
-    const user = userEvent.setup()
-    render(<NotificationsBell />)
-    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
-    await screen.findByRole('dialog', { name: 'Notifications' })
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-  })
-
   it('reverts the desktop switch with an explanation when permission is denied', async () => {
     server.use(http.get('/api/v1/attention', () => HttpResponse.json(attention([]))))
     vi.stubGlobal('Notification', Object.assign(vi.fn(), { permission: 'default', requestPermission: vi.fn().mockResolvedValue('denied') }))

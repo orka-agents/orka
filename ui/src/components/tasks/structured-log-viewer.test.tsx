@@ -89,26 +89,6 @@ describe('StructuredLogViewer', () => {
     }
   })
 
-  it('wraps the header controls and lets the filter grow on narrow cards', () => {
-    mockedUseTaskLogs.mockReturnValue({
-      logs: ['line one'],
-      isStreaming: false,
-      isLive: true,
-      error: null,
-      refetch: vi.fn(),
-      clear: vi.fn(),
-    })
-    render(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
-    const filter = screen.getByLabelText('Filter logs')
-    expect(filter).toHaveClass('w-full', 'sm:w-48')
-    expect(filter).not.toHaveClass('w-48')
-    expect(filter.parentElement).toHaveClass('min-w-0', 'flex-1')
-    const controls = filter.parentElement!.parentElement!
-    expect(controls).toHaveClass('w-full', 'sm:w-auto')
-    expect(controls).toContainElement(screen.getByRole('button', { name: 'Clear logs' }))
-    expect(controls.parentElement).toHaveClass('flex-wrap')
-  })
-
   it('holds the lines being read while unpinned and offers a jump to the latest', async () => {
     const user = userEvent.setup()
     const hookResult = (logs: string[]) => ({

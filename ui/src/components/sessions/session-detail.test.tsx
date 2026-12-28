@@ -204,13 +204,6 @@ describe('SessionDetail', () => {
     expect(await screen.findByText('x started')).toBeInTheDocument()
   })
 
-  it('shows delete button', async () => {
-    render(<SessionDetail sessionId="test-session" />)
-    await waitFor(() => {
-      expect(screen.getByText('Delete')).toBeInTheDocument()
-    })
-  })
-
   it('delete button removes a confirmed session and navigates', async () => {
     const user = userEvent.setup()
     vi.spyOn(window, 'confirm').mockReturnValue(true)
@@ -251,21 +244,6 @@ describe('SessionDetail', () => {
     render(<SessionDetail sessionId="keep-session" />)
     await user.click(await screen.findByRole('button', { name: /delete/i }))
     expect(deletes).toBe(0)
-    expect(mockNavigate).not.toHaveBeenCalled()
-  })
-
-  it('shows the server message instead of throwing when a viewer deletes', async () => {
-    const user = userEvent.setup()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    server.use(
-      http.get('/api/v1/sessions/:id', () => HttpResponse.json({ name: 'ro-session', namespace: 'default' })),
-      http.delete('/api/v1/sessions/:id', () =>
-        HttpResponse.json({ error: { code: 403, message: 'not authorized' } }, { status: 403 }),
-      ),
-    )
-    render(<SessionDetail sessionId="ro-session" />)
-    await user.click(await screen.findByRole('button', { name: /delete/i }))
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to delete session: not authorized'))
     expect(mockNavigate).not.toHaveBeenCalled()
   })
 

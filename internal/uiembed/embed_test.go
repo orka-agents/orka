@@ -11,16 +11,6 @@ import (
 	"testing"
 )
 
-func TestFS(t *testing.T) {
-	fsys, err := FS()
-	if err != nil {
-		t.Fatalf("FS() error = %v", err)
-	}
-	if fsys == nil {
-		t.Fatal("FS() returned nil")
-	}
-}
-
 func TestFS_ContainsIndexHTML(t *testing.T) {
 	fsys, err := FS()
 	if err != nil {

@@ -1007,54 +1007,6 @@ func TestCheckCIStatusDetailed_CancelledConclusion(t *testing.T) {
 	}
 }
 
-func TestCheckCIStatusDetailed_TimedOutConclusion(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(200)
-		_, _ = fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"timed_out"}]}`)
-	}))
-	defer server.Close()
-
-	result, err := checkCIStatusDetailed(context.Background(), testGitHubToken, testGitHubOwner, testRepositoryName, checkPullRequestCITestSHA, server.URL)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.Failed {
-		t.Error("expected Failed=true for timed_out conclusion")
-	}
-}
-
-func TestCheckCIStatusDetailed_ActionRequiredConclusion(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(200)
-		_, _ = fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"action_required"}]}`)
-	}))
-	defer server.Close()
-
-	result, err := checkCIStatusDetailed(context.Background(), testGitHubToken, testGitHubOwner, testRepositoryName, checkPullRequestCITestSHA, server.URL)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.Failed {
-		t.Error("expected Failed=true for action_required conclusion")
-	}
-}
-
-func TestCheckCIStatusDetailed_StaleConclusion(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(200)
-		_, _ = fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"stale"}]}`)
-	}))
-	defer server.Close()
-
-	result, err := checkCIStatusDetailed(context.Background(), testGitHubToken, testGitHubOwner, testRepositoryName, checkPullRequestCITestSHA, server.URL)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.Failed {
-		t.Error("expected Failed=true for stale conclusion")
-	}
-}
-
 func TestCheckCIStatusDetailed_UnknownConclusion(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(200)

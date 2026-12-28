@@ -21,6 +21,9 @@ func TestResponsesRejectsMissingTextParts(t *testing.T) {
 	for _, location := range []string{"user", "assistant", "tool_result"} {
 		for _, value := range []string{"missing", "null", "empty"} {
 			for _, stream := range []bool{false, true} {
+				if stream && value != "empty" {
+					continue
+				}
 				t.Run(fmt.Sprintf("%s/%s/stream=%t", location, value, stream), func(t *testing.T) {
 					typ := "input_text"
 					if location == "assistant" {

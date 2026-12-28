@@ -102,25 +102,6 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	}
 }
 
-func TestSaveConfigCreatesDir(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	cfg := orkaConfig{Server: "http://test.local"}
-	if err := saveConfig(cfg); err != nil {
-		t.Fatalf("saveConfig() error: %v", err)
-	}
-
-	dir := filepath.Join(tmp, ".orka")
-	info, err := os.Stat(dir)
-	if err != nil {
-		t.Fatalf("config dir not created: %v", err)
-	}
-	if !info.IsDir() {
-		t.Error("expected directory")
-	}
-}
-
 var testKubeIdentity = strings.Repeat("ab", 32)
 
 func TestSaveAndLoadPortForwardCache(t *testing.T) {

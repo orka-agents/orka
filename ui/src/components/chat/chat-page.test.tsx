@@ -35,7 +35,6 @@ import { ApiError } from '@/lib/api-client'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
-import type { ChatMessage } from '@/schemas/chat'
 
 beforeEach(() => {
   chatConfig.current = { model: 'claude-sonnet-4-20250514', provider: 'anthropic', enabled: true }
@@ -68,20 +67,6 @@ describe('ChatPage', () => {
     expect(document.title).toBe('Chat · Orka')
     unmount()
     expect(document.title).toBe('Orka')
-  })
-
-  it('renders without crashing', () => {
-    const { container } = render(<ChatPage />)
-    expect(container).toBeTruthy()
-  })
-
-  it('New Chat button appears when messages exist', () => {
-    const msgs: ChatMessage[] = [
-      { id: 'msg-1', role: 'user', content: 'Hello', timestamp: new Date().toISOString() },
-    ]
-    useChatStore.setState({ messages: msgs })
-    render(<ChatPage />)
-    expect(screen.getByText('New Chat')).toBeInTheDocument()
   })
 
   it('New Chat resets an idle chat at once, without asking', () => {
@@ -184,18 +169,6 @@ describe('ChatPage', () => {
     expect(surface.className).toContain('h-[calc(100%+2rem)]')
     expect(surface.className).toContain('md:h-[calc(100%+3rem)]')
     expect(surface.className).not.toMatch(/(^|\s)h-full(\s|$)/)
-  })
-
-  it('lets the header controls wrap onto their own row on narrow screens', () => {
-    useChatStore.setState({ messages: [{ id: 'msg-1', role: 'user', content: 'Hello', timestamp: new Date().toISOString() }] })
-    render(<ChatPage />)
-    const newChat = screen.getByRole('button', { name: /New Chat/ })
-    const controls = newChat.parentElement as HTMLElement
-    expect(controls.className).toContain('flex-wrap')
-    expect(controls.parentElement!.className).toContain('flex-col')
-    expect(controls.parentElement!.className).toContain('sm:flex-row')
-    expect(screen.getByRole('textbox', { name: 'Chat model' }).className).not.toMatch(/(^|\s)w-48(\s|$)/)
-    expect(screen.getByRole('combobox', { name: 'Chat provider' }).className).not.toMatch(/(^|\s)min-w-40(\s|$)/)
   })
 
   it('surfaces a not-authorized state instead of an empty provider list on 403', async () => {

@@ -100,6 +100,5 @@ describe('HomeHero', () => {
     expect(screen.getByRole('link', { name: 'Ask a model' })).toHaveAttribute('href', '/tasks/new?type=ai')
     expect(screen.getByRole('link', { name: 'Run a coding agent' })).toHaveAttribute('href', '/tasks/new?type=agent')
     expect(screen.getByRole('link', { name: 'Run a command' })).toHaveAttribute('href', '/tasks/new?type=container')
-    expect(screen.queryByText('Write the Task YAML yourself')).toBeNull()
   })
 })

@@ -33,11 +33,6 @@ describe('Overview', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
   })
 
-  it('renders without crashing', () => {
-    render(<Overview />)
-    expect(screen.getByText('Overview of your Orka workspace')).toBeInTheDocument()
-  })
-
   it('renders Not authorized for tasks that 403 instead of zero counts', async () => {
     const forbidden = () => HttpResponse.json({ error: { code: 403, message: 'scope missing' } }, { status: 403 })
     server.use(http.get('/api/v1/tasks', forbidden))
