@@ -60,7 +60,7 @@ render_summary() {
     printf "\nThis run didn't pass, so any coverage shown may be incomplete. Use it to debug the issue, **not as a coverage baseline**.\n"
   fi
   printf '\n<details>\n<summary>How is coverage calculated?</summary>\n\n'
-  printf '`make test` runs the non-E2E Go packages with `go test -coverprofile cover.out`. '
+  printf '`make test TEST_COVERPROFILE=cover.out` runs the non-E2E Go packages with `go test -coverprofile cover.out`. '
   printf 'The percentage is the number of statements marked as executed divided by the total statements in that profile.\n\n'
   if [[ -n "${total}" && -n "${artifact_url}" ]]; then
     printf '[Download the coverage evidence](%s) for the raw profile and function-by-function breakdown.\n\n' "${artifact_url}"
