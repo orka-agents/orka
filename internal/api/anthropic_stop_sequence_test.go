@@ -25,11 +25,11 @@ func TestMessagesNamesTheMatchedStopSequence(t *testing.T) {
 		{"matched", `"stop_reason":"stop_sequence","stop_sequence":"END"`, []string{`"stop_reason":"stop_sequence"`, `"stop_sequence":"END"`}, `"stop_sequence":null`},
 		{"finished", `"stop_reason":"end_turn","stop_sequence":null`, []string{`"stop_reason":"end_turn"`}, `"stop_sequence":"`},
 	} {
-		for _, stream := range []string{"false", "true"} {
-			t.Run(tc.name+"/stream="+stream, func(t *testing.T) {
+		for _, mode := range []struct{ stream, orkaTools string }{{"false", "disabled"}, {"true", "disabled"}, {"false", "enabled"}, {"true", "enabled"}} {
+			t.Run(tc.name+"/stream="+mode.stream+"/tools="+mode.orkaTools, func(t *testing.T) {
 				t.Parallel()
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					_ = anthropictest.WriteMessage(w, `{"id":"fixture","type":"message","role":"assistant","model":"fixture","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":10,"output_tokens":2},`+tc.stop+`}`)
+					_ = anthropictest.WriteMessage(w, `{"id":"fixture","type":"message","role":"assistant","model":"fixture","content":[{"type":"text","text":"`+goalStateSentinel+`\nhello"}],"usage":{"input_tokens":10,"output_tokens":2},`+tc.stop+`}`)
 				}))
 				defer upstream.Close()
 				handler, app := setupTestAnthropicHandler(
@@ -44,9 +44,9 @@ func TestMessagesNamesTheMatchedStopSequence(t *testing.T) {
 				)
 				app.Post("/anthropic/v1/messages", handler.HandleMessages)
 				request := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(
-					`{"model":"test-model","max_tokens":64,"stop_sequences":["END"],"messages":[{"role":"user","content":"hello"}],"stream":`+stream+`}`))
+					`{"model":"test-model","max_tokens":64,"stop_sequences":["END"],"messages":[{"role":"user","content":"hello"}],"stream":`+mode.stream+`}`))
 				request.Header.Set("Content-Type", "application/json")
-				request.Header.Set("X-Orka-Tools", "disabled")
+				request.Header.Set("X-Orka-Tools", mode.orkaTools)
 				response, err := app.Test(request)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, response.Body.Close()) }()

@@ -100,11 +100,11 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 
 			if len(toolCalls) == 0 {
 				if isTokenBudgetTruncatedText(resp) {
-					finishAnthropicTextStream(w, &blockIndex, textContent, oaiParamMaxTokens, totalUsage)
+					finishAnthropicTextStream(w, &blockIndex, textContent, oaiParamMaxTokens, "", totalUsage)
 					return
 				}
 				if hasGoalStateSentinelPrefix(textContent) {
-					finishAnthropicTextStream(w, &blockIndex, textContent, oaiStopReasonEndTurn, totalUsage)
+					finishAnthropicTextStream(w, &blockIndex, textContent, coordinatorTextStopReason(resp), resp.StopSequence, totalUsage)
 					return
 				}
 				if prematureEndRetries >= h.config.MaxPrematureEndRetries {
@@ -112,7 +112,7 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 						"iteration", iteration,
 						"retries", prematureEndRetries,
 					)
-					finishAnthropicTextStream(w, &blockIndex, textContent, oaiStopReasonEndTurn, totalUsage)
+					finishAnthropicTextStream(w, &blockIndex, textContent, coordinatorTextStopReason(resp), resp.StopSequence, totalUsage)
 					return
 				}
 				prematureEndRetries++
@@ -265,9 +265,16 @@ func completeAnthropicTurnOrWriteError(
 	return resp, usedStream, true
 }
 
-func finishAnthropicTextStream(w *bufio.Writer, blockIndex *int, textContent, stopReason string, totalUsage anthropicStreamingUsage) {
+func coordinatorTextStopReason(resp *llm.CompletionResponse) string {
+	if stopReason, ok := mapAnthropicCompletionStopReason(resp); ok && stopReason == finishReasonStopSequence {
+		return stopReason
+	}
+	return oaiStopReasonEndTurn
+}
+
+func finishAnthropicTextStream(w *bufio.Writer, blockIndex *int, textContent, stopReason, stopSequence string, totalUsage anthropicStreamingUsage) {
 	writeAnthropicTextProgress(w, blockIndex, stripGoalStateSentinel(textContent))
-	_ = writeMessageDelta(w, stopReason, "", totalUsage)
+	_ = writeMessageDelta(w, stopReason, stopSequence, totalUsage)
 	_ = writeMessageStop(w)
 }
 
