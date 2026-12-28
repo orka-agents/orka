@@ -9,6 +9,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,6 +42,8 @@ type MergePullRequestResult struct {
 	Message      string `json:"message"`
 	ChecksPassed bool   `json:"checks_passed"`
 }
+
+var errPullRequestHeadChanged = errors.New("the pull request head changed after its checks were read")
 
 func NewMergePullRequestTool(k8sClient client.Client) *MergePullRequestTool {
 	return &MergePullRequestTool{
@@ -129,22 +132,30 @@ func (t *MergePullRequestTool) Execute(ctx context.Context, argsJSON json.RawMes
 		return "", fmt.Errorf("failed to get PR head SHA: %w", err)
 	}
 
-	passed, checkDetails, err := checkGitHubCIStatus(ctx, token, owner, repo, headSHA, baseURL)
-	if err != nil {
+	ciResult, err := checkCIStatusDetailed(ctx, token, owner, repo, headSHA, baseURL)
+	if errors.Is(err, errNoCIChecksConfigured) {
+		ciResult = CICheckResult{Details: "no CI checks configured"}
+	} else if err != nil {
 		return "", fmt.Errorf("failed to check CI status: %w", err)
 	}
 
-	if !passed {
+	if !ciResult.Passed {
 		result := MergePullRequestResult{
 			Merged:       false,
 			ChecksPassed: false,
-			Message:      fmt.Sprintf("CI checks have not all passed: %s", checkDetails),
+			Message:      fmt.Sprintf("CI checks have not all passed: %s", ciResult.Details),
 		}
 		resultJSON, _ := json.Marshal(result)
 		return string(resultJSON), nil
 	}
 
-	sha, err := mergeGitHubPR(ctx, token, owner, repo, args.PRNumber, args.MergeMethod, args.CommitTitle, args.CommitMessage, baseURL)
+	sha, err := mergeGitHubPR(ctx, token, owner, repo, args.PRNumber, headSHA, args.MergeMethod, args.CommitTitle, args.CommitMessage, baseURL)
+	if errors.Is(err, errPullRequestHeadChanged) {
+		resultJSON, _ := json.Marshal(MergePullRequestResult{
+			Message: fmt.Sprintf("not merged: %v; call again to check the new head", err),
+		})
+		return string(resultJSON), nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("failed to merge pull request: %w", err)
 	}
@@ -199,44 +210,6 @@ func resolveForgeCredentialToken(
 	return token, nil
 }
 
-func checkGitHubCIStatus(ctx context.Context, token, owner, repo, sha, baseURL string) (bool, string, error) {
-	url := fmt.Sprintf("%s/repos/%s/%s/commits/%s/check-runs", baseURL, owner, repo, sha)
-
-	respBody, err := githubGet(ctx, token, url)
-	if err != nil {
-		return false, "", err
-	}
-
-	var checkResp struct {
-		TotalCount int `json:"total_count"`
-		CheckRuns  []struct {
-			Name       string `json:"name"`
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-		} `json:"check_runs"`
-	}
-	if err := json.Unmarshal(respBody, &checkResp); err != nil {
-		return false, "", fmt.Errorf("failed to parse check runs response: %w", err)
-	}
-
-	if checkResp.TotalCount == 0 {
-		return false, "no CI checks configured", nil
-	}
-
-	var failures []string
-	for _, check := range checkResp.CheckRuns {
-		if check.Status != "completed" || check.Conclusion != successStatusString {
-			failures = append(failures, fmt.Sprintf("%s (status=%s, conclusion=%s)", check.Name, check.Status, check.Conclusion))
-		}
-	}
-
-	if len(failures) > 0 {
-		return false, strings.Join(failures, "; "), nil
-	}
-
-	return true, "", nil
-}
-
 func validateMergeMethod(method string) error {
 	switch method {
 	case mergeMethodMerge, defaultMergeMethod, mergeMethodRebase:
@@ -245,10 +218,13 @@ func validateMergeMethod(method string) error {
 	return fmt.Errorf("invalid merge_method %q: must be %s, %s, or %s", method, mergeMethodMerge, defaultMergeMethod, mergeMethodRebase)
 }
 
-func mergeGitHubPR(ctx context.Context, token, owner, repo string, prNumber int, mergeMethod, commitTitle, commitMessage, baseURL string) (string, error) {
+func mergeGitHubPR(ctx context.Context, token, owner, repo string, prNumber int, headSHA, mergeMethod, commitTitle, commitMessage, baseURL string) (string, error) {
+	if headSHA == "" {
+		return "", errors.New("the pull request head SHA is unknown")
+	}
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/merge", baseURL, owner, repo, prNumber)
 
-	payload := map[string]any{mergeMethodField: mergeMethod}
+	payload := map[string]any{mergeMethodField: mergeMethod, "sha": headSHA}
 	if commitTitle != "" {
 		payload[githubCommitTitleField] = commitTitle
 	}
@@ -265,6 +241,9 @@ func mergeGitHubPR(ctx context.Context, token, owner, repo string, prNumber int,
 
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 
+	if resp.StatusCode == http.StatusConflict {
+		return "", fmt.Errorf("%w: GitHub API returned %d: %s", errPullRequestHeadChanged, resp.StatusCode, string(respBody))
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, string(respBody))
 	}
