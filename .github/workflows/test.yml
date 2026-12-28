@@ -73,6 +73,12 @@ jobs:
           go-version: '1.27'
           check-latest: true
 
+      - name: Test AgentKit overlay ownership and symlinks
+        shell: bash
+        run: |
+          sudo -n /usr/bin/python3 -IB workers/acp/images/agentkit/test_prepare_overlay.py -v 2>&1 | tee "$RUNNER_TEMP/overlay.log"
+          grep -qx 'OK' "$RUNNER_TEMP/overlay.log"
+
       - name: Check Teammate wiki approvals, rollback and reader access
         run: make test-teammate-wiki
 

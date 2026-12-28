@@ -64,7 +64,7 @@ class OverlayTests(unittest.TestCase):
             ["sh", str(helper), str(self.root), str(self.overlay)],
             env={**os.environ, "AGENTKIT_RUNTIME_IMAGE": image or f"example.invalid/runtime@sha256:{DIGEST}",
                  "AGENTKIT_ADAPTER_DIGEST": adapter or f"sha256:{DIGEST}"},
-            capture_output=True, text=True,
+            capture_output=True, text=True, umask=0o022,
         )
 
     def test_overlay_preserves_contents_and_inherited_parent_metadata(self):
