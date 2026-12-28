@@ -75,6 +75,11 @@ deployments accept it.
 
 ### Local environment notes
 
+- **Checkouts share developer tools.** `make` installs `controller-gen`, `kustomize`,
+  `golangci-lint`, `setup-envtest`, the envtest binaries, and the protobuf tools once into
+  `~/.cache/orka-tools` and links them into each checkout's `bin/`. Set
+  `ORKA_TOOLS_CACHE` to use another directory. It is safe to delete; the next `make`
+  installs what it needs.
 - **Share compiled packages between worktrees.** Without `-trimpath`, Go keys every
   package of this module by its absolute directory, so each worktree compiles all of
   them again and adds its own copy to the build cache. The Makefile sets
