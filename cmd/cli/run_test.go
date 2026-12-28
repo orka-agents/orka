@@ -209,82 +209,25 @@ func TestHandleToolCallEvent_DelegateVV(t *testing.T) {
 	}
 }
 
-func TestHandleToolResultEvent_CheckTaskProgress(t *testing.T) {
-	result, _ := json.Marshal(map[string]any{
-		"phase":    "Running",
-		"name":     "my-task",
-		"duration": "10s",
-	})
-	data := client.SSEEventData{
-		Name:   "check_task_progress",
-		Result: result,
-	}
-
-	old := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-
-	handleToolResultEvent(data, VerbosityDefault)
-
-	w.Close() //nolint:errcheck
-	os.Stderr = old
-
-	var buf bytes.Buffer
-	buf.ReadFrom(r) //nolint:errcheck
-	out := buf.String()
-	if !strings.Contains(out, "my-task") {
-		t.Errorf("expected task name, got %q", out)
-	}
-	if !strings.Contains(out, "Running") {
-		t.Errorf("expected phase, got %q", out)
-	}
-}
-
-func TestHandleToolResultEvent_CheckTaskProgressNoName(t *testing.T) {
-	result, _ := json.Marshal(map[string]any{
-		"phase": "Pending",
-	})
-	data := client.SSEEventData{
-		Name:   "wait_for_task",
-		Result: result,
-	}
-
-	old := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-
-	handleToolResultEvent(data, VerbosityDefault)
-
-	w.Close() //nolint:errcheck
-	os.Stderr = old
-
-	var buf bytes.Buffer
-	buf.ReadFrom(r) //nolint:errcheck
-	if !strings.Contains(buf.String(), "task") {
-		t.Errorf("expected default 'task' name, got %q", buf.String())
-	}
-}
-
-func TestHandleToolResultEvent_CheckTaskProgressVV(t *testing.T) {
-	result, _ := json.Marshal(map[string]any{"phase": "Running", "name": "t1"})
-	data := client.SSEEventData{
-		Name:   "check_task_progress",
-		Result: result,
-	}
-
-	old := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-
-	handleToolResultEvent(data, VerbosityVV)
-
-	w.Close() //nolint:errcheck
-	os.Stderr = old
-
-	var buf bytes.Buffer
-	buf.ReadFrom(r) //nolint:errcheck
-	if strings.Contains(buf.String(), "↻") {
-		t.Error("should not show ↻ at VV verbosity")
+func TestHandleToolResultEvent_TaskProgress(t *testing.T) {
+	for _, tc := range []struct {
+		tool, result string
+		verbosity    int
+		want         string
+	}{
+		{"check_task_progress", `{"success":true,"data":{"name":"my-task","phase":"Running","duration":"10s"}}`, VerbosityDefault, "↻ my-task: Running 10s"},
+		{"wait_for_task", `{"success":true,"data":{"name":"job","phase":"Succeeded","elapsed":"12s"}}`, VerbosityV, "↻ job: Succeeded 12s"},
+		{"wait_for_task", `{"phase":"Pending"}`, VerbosityDefault, "↻ task: Pending"},
+		{"check_task_progress", `{"success":true,"data":{"name":"job","phase":"Running"}}`, VerbosityVV, ""},
+	} {
+		data := client.SSEEventData{Name: tc.tool, Result: json.RawMessage(tc.result)}
+		out, err := captureStderr(t, func() error {
+			handleToolResultEvent(data, tc.verbosity)
+			return nil
+		})
+		if err != nil || strings.TrimSpace(out) != tc.want {
+			t.Errorf("%s at verbosity %d: got %q, %v; want %q", tc.tool, tc.verbosity, out, err, tc.want)
+		}
 	}
 }
 
@@ -452,7 +395,7 @@ func TestStreamChat_StatusEvent(t *testing.T) {
 func TestStreamChat_ToolCallAndResult(t *testing.T) {
 	tcArgs, _ := json.Marshal(map[string]any{"agent": "worker"})
 	tcData, _ := json.Marshal(client.SSEEventData{Name: "delegate_task", Args: tcArgs})
-	trResult, _ := json.Marshal(map[string]any{"phase": "Succeeded"})
+	trResult := json.RawMessage(`{"success":true,"data":{"name":"job","phase":"Succeeded"}}`)
 	trData, _ := json.Marshal(client.SSEEventData{Name: "check_task_progress", Result: trResult})
 	doneData, _ := json.Marshal(client.SSEEventData{})
 

@@ -129,6 +129,28 @@ func TestTaskListSinceFiltersByCreationTime(t *testing.T) {
 	}
 }
 
+func TestTaskListContinuationWithFilters(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("continue") != "next" || r.URL.Query().Get("labelSelector") != "app=worker" {
+			t.Errorf("unexpected task query: %s", r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer srv.Close()
+
+	for _, flag := range []string{"--continue", "--cursor"} {
+		for _, filter := range []string{"--status=Failed", "--transaction=tx", "--since=10m"} {
+			_, err := runCLI(t, srv.URL, "task", "list", flag, "next", filter)
+			if err == nil || !strings.Contains(err.Error(), flag) {
+				t.Errorf("%s with %s: expected a flag error, got %v", flag, filter, err)
+			}
+		}
+		if _, err := runCLI(t, srv.URL, "task", "list", flag, "next", "-l", "app=worker"); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestTaskListRejectsInvalidSelectorFromServer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
