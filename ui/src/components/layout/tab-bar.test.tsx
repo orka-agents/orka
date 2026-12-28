@@ -44,6 +44,18 @@ describe('TabBar', () => {
     expect(screen.queryByText(/pending/)).not.toBeInTheDocument()
   })
 
+  it('hides the cached approval count after a failed refresh', () => {
+    const cached = pages(5, ['a'])
+    approvals.mockReturnValue(cached)
+    const { rerender } = render(<TabBar />)
+    expect(screen.getByText('5 pending')).toBeInTheDocument()
+
+    approvals.mockReturnValue({ ...cached, isError: true })
+    rerender(<TabBar />)
+    expect(screen.queryByText('5 pending')).not.toBeInTheDocument()
+    expect(screen.queryByText('5')).not.toBeInTheDocument()
+  })
+
   it('shows the pending count on Approvals, preferring the server total', () => {
     approvals.mockReturnValue(pages(120, ['a', 'b']))
     render(<TabBar />)
