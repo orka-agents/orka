@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -227,8 +228,8 @@ func commandKubeTarget(cmd *cobra.Command, cfg orkaConfig) kubeTarget {
 func configuredServer(cmd *cobra.Command, cfg orkaConfig) string {
 	flag, _ := cmd.Flags().GetString("server")
 	for _, server := range []string{flag, os.Getenv(envServer), cfg.Server} {
-		if server = strings.TrimRight(strings.TrimSpace(server), "/"); server != "" {
-			return server
+		if server = strings.TrimSpace(server); server != "" {
+			return cmp.Or(strings.TrimRight(server, "/"), server)
 		}
 	}
 	return ""

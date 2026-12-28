@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -298,6 +299,27 @@ func TestConfiguredServerDropsTrailingSlashes(t *testing.T) {
 			cmd := newRootCmd()
 			require.NoError(t, cmd.ParseFlags([]string{"--server", tc.flag}))
 			require.Equal(t, "https://orka.example", configuredServer(cmd, orkaConfig{Server: tc.config}))
+		})
+	}
+}
+
+func TestSlashOnlyServerIsRefused(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	defer server.Close()
+	for name, tc := range map[string]struct{ flag, env string }{
+		"flag": {flag: "/", env: server.URL},
+		"env":  {env: "//"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			require.NoError(t, saveConfig(orkaConfig{Server: server.URL}))
+			t.Setenv(envServer, tc.env)
+			cmd := newRootCmd()
+			cmd.SetArgs([]string{"agent", "list", "--token", "example", "--server", tc.flag})
+			_, err := captureOutput(t, cmd.Execute)
+			require.Error(t, err)
+			require.Zero(t, requests.Load())
 		})
 	}
 }
