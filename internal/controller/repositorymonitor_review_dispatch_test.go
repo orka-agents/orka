@@ -496,6 +496,64 @@ func TestRepositoryMonitorReviewDispatchRetriesWithoutCreationReceipt(t *testing
 	}
 }
 
+func TestRepositoryMonitorReviewDispatchRecoversTrimmedPathsWithoutReceipt(t *testing.T) {
+	t.Parallel()
+	f := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch req.URL.Path {
+		case reviewContextTestFilesPath:
+			_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"ancestor"},"files":[{"filename":" main.go","previous_filename":"old.go ","status":"renamed","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
+		case reviewContextTestPullPath:
+			_, _ = w.Write([]byte(repositoryMonitorReviewContextTestPullRequestJSON(f.pr.HeadSHA)))
+		case "/graphql":
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"thread","path":" main.go","line":1,"comments":{"nodes":[{"id":"c1","body":"original comment","author":{"__typename":"User","login":"maintainer"}}]}}],"pageInfo":{"hasNextPage":false}}}}}}`))
+		case "/repos/orka-agents/orka/collaborators/maintainer/permission":
+			_, _ = w.Write([]byte(`{"permission":"write"}`))
+		default:
+			t.Errorf("unexpected request %s", req.URL.Path)
+			http.NotFound(w, req)
+		}
+	}))
+	defer server.Close()
+	f.reconciler.GitHubAPIBaseURL = server.URL
+	dispatch := func(id string) (string, bool, error) {
+		name, created, _, err := f.reconciler.dispatchRepositoryMonitorReview(t.Context(), f.monitor, &store.MonitorRun{ID: id}, "orka-agents", "orka", "tok", f.pr, nil, "", 0, true)
+		return name, created, err
+	}
+	db := f.reconciler.Store
+	lost := errors.New("lost creation receipt")
+	f.reconciler.Store = &repositoryMonitorSelectionFailingStore{RepositoryMonitorStore: db, err: lost, eventType: repositoryMonitorReviewCreatedEvent}
+	_, created, err := dispatch("first")
+	require.ErrorIs(t, err, lost)
+	require.True(t, created)
+	f.reconciler.Store = db
+	name := repositoryMonitorReviewTaskName(f.monitor, &store.MonitorRun{ID: "first"}, f.pr)
+	var legacy string
+	f.rewritePrompt(t, name, func(prompt string) string {
+		current, ok := repositoryMonitorReviewPromptContext(prompt)
+		require.True(t, ok)
+		require.Len(t, current.Files, 1)
+		require.Len(t, current.ExistingThreads, 1)
+		require.Equal(t, " main.go", current.Files[0].Path)
+		require.Equal(t, "old.go ", current.Files[0].PreviousPath)
+		require.Equal(t, " main.go", current.ExistingThreads[0].Path)
+		original := renderRepositoryMonitorReviewContext(current)
+		current.Files[0].Path, current.Files[0].PreviousPath = "main.go", "old.go"
+		current.ExistingThreads[0].Path = "main.go"
+		current.Truncated.Files = true
+		legacy = strings.Replace(prompt, original, renderRepositoryMonitorReviewContext(current), 1)
+		return strings.Replace(legacy, "original comment", "edited comment", 1)
+	})
+	_, _, err = dispatch("edited")
+	require.ErrorContains(t, err, "controller-rendered")
+	f.rewritePrompt(t, name, func(string) string { return legacy })
+	got, created, err := dispatch("retry")
+	require.NoError(t, err)
+	require.False(t, created)
+	require.Equal(t, name, got)
+}
+
 func TestRepositoryMonitorDispatchRecoversAcrossCarryForward(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

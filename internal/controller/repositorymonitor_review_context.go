@@ -303,6 +303,22 @@ func repositoryMonitorReviewContextLastPatchIndex(files []repositoryMonitorRevie
 	return -1
 }
 
+func (c repositoryMonitorReviewContext) withLegacyTrimmedPaths() repositoryMonitorReviewContext {
+	c.Files = slices.Clone(c.Files)
+	for i, file := range c.Files {
+		c.Files[i].Path = strings.TrimSpace(file.Path)
+		c.Files[i].PreviousPath = strings.TrimSpace(file.PreviousPath)
+		if c.Files[i].Path != file.Path || c.Files[i].PreviousPath != file.PreviousPath {
+			c.Truncated.Files = true
+		}
+	}
+	c.ExistingThreads = slices.Clone(c.ExistingThreads)
+	for i := range c.ExistingThreads {
+		c.ExistingThreads[i].Path = strings.TrimSpace(c.ExistingThreads[i].Path)
+	}
+	return c
+}
+
 func repositoryMonitorReviewContextFileIdentity(file repositoryMonitorPullRequestFileResponse) repositoryMonitorReviewContextFile {
 	return repositoryMonitorReviewContextFile{
 		Path:         repositoryMonitorReviewContextBoundedField(file.Filename, repositoryMonitorReviewContextMaxPathBytes),

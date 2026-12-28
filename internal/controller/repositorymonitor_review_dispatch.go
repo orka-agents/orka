@@ -26,9 +26,10 @@ const (
 var errRepositoryMonitorReviewPolicyChanged = errors.New("review no longer matches the monitor authorization")
 
 type repositoryMonitorReviewLaunch struct {
-	task        *corev1alpha1.Task
-	createdAt   time.Time
-	recoverFull bool
+	task                *corev1alpha1.Task
+	createdAt           time.Time
+	recoverFull         bool
+	retryWithoutReceipt bool
 }
 
 func (l *repositoryMonitorReviewLaunch) record(task *corev1alpha1.Task, created bool) {
@@ -65,6 +66,7 @@ func (r *RepositoryMonitorReconciler) dispatchRepositoryMonitorReview(ctx contex
 		if err != nil || name != "" {
 			return name, false, nil, err
 		}
+		launch.retryWithoutReceipt = true
 		if allowCarry {
 			key := types.NamespacedName{Namespace: monitor.Namespace, Name: repositoryMonitorReviewTaskName(monitor, selected, pr)}
 			var task corev1alpha1.Task

@@ -739,6 +739,12 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		if requestKey != "" {
 			return taskName, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing, authorized)
 		}
+		if launch != nil && launch.retryWithoutReceipt && existing.Spec.Prompt != prompt && plan.Mode != repositoryMonitorReviewModeCarriedForward {
+			legacy, recovered := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan, true)
+			if existing.Spec.Prompt == legacy && recovered.Mode == plan.Mode && recovered.Rescan == plan.Rescan {
+				task.Spec.Prompt = legacy
+			}
+		}
 		if err := validateRepositoryMonitorReviewTaskMatchesExpected(existing, task, monitor, run, owner, repository, pr, plan, reviewContext); err != nil {
 			return "", err
 		}
@@ -781,7 +787,7 @@ func repositoryMonitorReviewTaskPrompt(monitor *corev1alpha1.RepositoryMonitor, 
 	if plan.Mode == repositoryMonitorReviewModeCarriedForward {
 		return buildRepositoryMonitorCarriedReviewPrompt(monitor, owner, repository, pr, reviewContext, plan), plan
 	}
-	return renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan)
+	return renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan, false)
 }
 
 func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repository string, pr repositoryMonitorPullRequest, requestKey string, task *corev1alpha1.Task, authorized corev1alpha1.TaskSpec) error {
@@ -1092,11 +1098,18 @@ func repositoryMonitorDeltaRescan(base *store.ReviewRecord, ledger []repositoryM
 }
 
 func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) string {
-	prompt, _ := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan)
+	prompt, _ := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan, false)
 	return prompt
 }
 
-func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) (string, repositoryMonitorReviewPlan) {
+func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan, legacyTrimPaths bool) (string, repositoryMonitorReviewPlan) {
+	if legacyTrimPaths {
+		reviewContext = reviewContext.withLegacyTrimmedPaths()
+		plan.Ledger = slices.Clone(plan.Ledger)
+		for i := range plan.Ledger {
+			plan.Ledger[i].File = strings.TrimSpace(plan.Ledger[i].File)
+		}
+	}
 	payload := map[string]any{
 		schemaVersionField:                  "orka.prReview.input.v1",
 		"repoURL":                           monitor.Spec.RepoURL,
@@ -1133,6 +1146,9 @@ func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonito
 		since := pr
 		since.BaseSHA = plan.Base.HeadSHA
 		delta := repositoryMonitorReviewContextBindChangedFileCount(repositoryMonitorReviewContextFromFilesWithin(owner, repository, since, plan.Delta, repositoryMonitorReviewDeltaMaxBytes), len(plan.Delta), 0)
+		if legacyTrimPaths {
+			delta = delta.withLegacyTrimmedPaths()
+		}
 		candidate := reviewContext
 		candidate.Files = slices.Clone(reviewContext.Files)
 		candidate, instructions := repositoryMonitorIncrementalReviewPromptContext(monitor, plan, candidate, delta)
