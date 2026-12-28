@@ -16,8 +16,8 @@ it.
 # Run test pipeline (manifests, generate, fmt, vet, then Go tests)
 make test
 
-# Run Go tests with coverage report
-make test
+# Run Go tests with coverage report (compiles every package a second time)
+make test TEST_COVERPROFILE=cover.out
 go tool cover -func=cover.out | grep total
 
 # Run release automation and workspace cleanup tests without a cluster
