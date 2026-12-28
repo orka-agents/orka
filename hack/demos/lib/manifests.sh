@@ -319,7 +319,7 @@ on github.com/sozercan/vekil and emit a paste-ready markdown report. The
 report drops into Slack, your standup, or any maintainer dashboard.
 
 What to watch:
-- One Agent CR — a codex/claude/copilot persona with a read-only system
+- One Agent CR — a codex/claude persona with a read-only system
   prompt. The same Agent shape as demos 10 and 20; nothing scheduled-specific.
 - One Task CR carrying the triage prompt AND a 'schedule:' field. The parent
   Task stays in phase=Scheduled forever; each tick instantiates a fresh
@@ -327,11 +327,10 @@ What to watch:
 - Children are labeled 'orka.ai/parent-task=<parent>' and
   'orka.ai/scheduled-run=true' so dashboards can list runs per schedule.
   OwnerReferences ensure deleting the parent cleans up children.
-- Each child fetches open PRs from the GitHub API using GH_TOKEN (sourced
-  from a Kubernetes Secret via task spec.env), classifies each PR into a
-  blocker bucket (awaiting-review / ci-broken / merge-conflict /
-  author-needs-respond / discussion-stalled / dependabot), and writes a
-  markdown report into the Task result API.
+- Each child reads the repository's public pull request pages with Orka's
+  brokered web_fetch tool, classifies each stale PR into a blocker bucket
+  (awaiting-review / author-needs-respond / discussion-stalled / dependabot),
+  and returns a markdown report through the Task result API.
 - The result API is the SAME one your interactive demos write to — so any
   dashboard, Slack bot, or CLI that already reads task results gets the
   triage queue for free.
@@ -343,8 +342,8 @@ Why not a plain Kubernetes CronJob?
 - 'concurrencyPolicy: Forbid' prevents two LLM workflows from stacking when
   a tick fires before the previous one finishes — same flag, but here it
   guards against running 10 minutes of expensive reasoning twice in parallel.
-- Result API instead of just pod logs: each tick writes structured JSON
-  (the markdown shown in chapter 4 is one field) consumable by other systems.
+- Result API instead of just pod logs: each tick's report (the markdown shown
+  in chapter 4) is one API call away for other systems.
 
 Schedule:        ${DEMO_CRON_SCHEDULE}  (demo speed; production: */30 * * * * or 0 */4 * * *)
 Target repo:     ${DEMO_GIT_REPO}
@@ -370,28 +369,20 @@ spec:
   runtime:
     type: ${DEMO_RUNTIME_TYPE}
     defaultMaxTurns: 40
-    defaultAllowBash: true
+    defaultAllowBash: false
     defaultAllowedTools:
       - Read
-      - Bash
       - Glob
       - Grep
-      - Write
+      - web_fetch
   model:
     name: ${DEMO_RUNTIME_MODEL}
   systemPrompt:
     inline: |
       You are a scheduled repository operations agent for a live Orka demo.
 
-      Tools available in this container: bash, git, curl, ripgrep, jq. You do
-      NOT have the gh CLI; use curl against the GitHub REST API
-      (https://api.github.com).
-
-      GitHub authentication: a GitHub token is provided in the GH_TOKEN env
-      variable. Reference it inside your curl commands as the value of an
-      'Authorization: Bearer ...' header. Also send 'Accept:
-      application/vnd.github+json' on every api.github.com call. Never echo,
-      print, or include the token value in your output.
+      Use the web_fetch tool to read public web pages. Shell commands in this
+      container have no internet access, and there is no GitHub credential.
 
       Your role is read-only reporting. Read the request, produce the requested
       report in the task result, and stop. Do not modify files, commit, push,
@@ -403,14 +394,10 @@ spec:
     limits:
       cpu: ${DEMO_AGENT_CPU_LIMIT}
       memory: ${DEMO_AGENT_MEMORY_LIMIT}
-  secretRef:
-    name: ${DEMO_RUNTIME_SECRET_REF}
 EOF
 }
 
 render_cron_task_manifest() {
-  local gh_token_secret="${DEMO_CRON_GH_TOKEN_SECRET_REF:-${DEMO_GIT_SECRET_REF:-github-credentials}}"
-  local gh_token_secret_key="${DEMO_CRON_GH_TOKEN_SECRET_KEY:-password}"
   cat <<EOF
 apiVersion: core.orka.ai/v1alpha1
 kind: Task
@@ -429,12 +416,6 @@ spec:
   successfulRunsHistoryLimit: 2
   failedRunsHistoryLimit: 1
   timeout: 20m
-  env:
-    - name: GH_TOKEN
-      valueFrom:
-        secretKeyRef:
-          name: ${gh_token_secret}
-          key: ${gh_token_secret_key}
   prompt: |
 EOF
   emit_block "    " "${DEMO_CRON_REQUEST}"

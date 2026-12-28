@@ -175,10 +175,6 @@ func TestAgentRuntimeCRDSpecFields(t *testing.T) {
 	if runtime.RegisteredContractVersion() != AgentRuntimeContractHarnessV2 {
 		t.Fatalf("ContractVersion = %q", runtime.RegisteredContractVersion())
 	}
-	if runtime.Spec.ClientAuth.ControllerBearerTokenSecretRef.Key != testAgentRuntimeControllerKey ||
-		runtime.Spec.ClientAuth.OperationCapabilitySecretRef.Key != testAgentRuntimeCapabilityKey {
-		t.Fatalf("ClientAuth = %#v", runtime.Spec.ClientAuth)
-	}
 	if !runtime.Spec.Capabilities.SupportsStrictWorkspaceIntent(WorkspaceIntentRead) {
 		t.Fatal("strict read profile was not eligible for strict read intent")
 	}

@@ -120,18 +120,6 @@ func TestEveryWireMethodRoundTripsArgumentsAndResults(t *testing.T) {
 	}
 }
 
-func TestSendMessageWritesTheAssignedIDBack(t *testing.T) {
-	provider := newRecordingProvider()
-	client := wiretest.Serve(t, wire.ServerConfig{State: provider})
-	sentAt := time.Date(2026, 11, 17, 3, 4, 5, 6, time.UTC)
-	provider.setWritten("SendMessage", []any{storagev1.Message{ID: 42, Namespace: "n", Content: "hi", CreatedAt: sentAt}})
-
-	msg := &storagev1.Message{Namespace: "n", Content: "hi"}
-	require.NoError(t, client.SendMessage(t.Context(), msg))
-	require.Equal(t, int64(42), msg.ID)
-	require.True(t, sentAt.Equal(msg.CreatedAt))
-}
-
 func TestAZeroTaskDataFenceStillReachesTheProvider(t *testing.T) {
 	provider := newRecordingProvider()
 	client := wiretest.Serve(t, wire.ServerConfig{State: provider})

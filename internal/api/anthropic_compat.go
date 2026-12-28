@@ -138,18 +138,18 @@ type AnthropicUsage struct {
 }
 
 type AnthropicStreamEvent struct {
-	Type         string                 `json:"type"`
-	Message      *AnthropicResponse     `json:"message,omitempty"`
-	Index        int                    `json:"index,omitempty"`
-	ContentBlock *AnthropicContentBlock `json:"content_block,omitempty"`
-	Delta        *AnthropicDelta        `json:"delta,omitempty"`
-	Usage        *AnthropicUsage        `json:"usage,omitempty"`
+	Type         string             `json:"type"`
+	Message      *AnthropicResponse `json:"message,omitempty"`
+	Index        *int               `json:"index,omitempty"`
+	ContentBlock any                `json:"content_block,omitempty"`
+	Delta        *AnthropicDelta    `json:"delta,omitempty"`
+	Usage        *AnthropicUsage    `json:"usage,omitempty"`
 }
 
 type AnthropicDelta struct {
 	Type         string  `json:"type,omitempty"`
 	Text         string  `json:"text,omitempty"`
-	PartialJSON  string  `json:"partial_json,omitempty"`
+	PartialJSON  *string `json:"partial_json,omitempty"`
 	Thinking     string  `json:"thinking,omitempty"`
 	StopReason   *string `json:"stop_reason,omitempty"`
 	StopSequence *string `json:"stop_sequence,omitempty"`
@@ -286,9 +286,7 @@ func (h *AnthropicCompatHandler) HandleMessages(c fiber.Ctx) error {
 		Tools:         convertedTools,
 		StopSequences: req.StopSequences,
 	}
-	if req.Temperature != nil {
-		compReq.Temperature = *req.Temperature
-	}
+	compReq.SetTemperature(req.Temperature)
 
 	orkaToolsEnabled, err := prepareCompatCoordinatorTools(c, compReq, compatCoordinatorSetup{
 		Namespace:           namespace,
@@ -562,14 +560,22 @@ func convertToAnthropicResponse(resp *llm.CompletionResponse, model, stopReason 
 	}
 
 	return AnthropicResponse{
-		ID:         id,
-		Type:       apiFieldMessage,
-		Role:       chatRoleAssistant,
-		Content:    content,
-		Model:      model,
-		StopReason: &stopReason,
-		Usage:      anthropicUsage(resp),
+		ID:           id,
+		Type:         apiFieldMessage,
+		Role:         chatRoleAssistant,
+		Content:      content,
+		Model:        model,
+		StopReason:   &stopReason,
+		StopSequence: anthropicMatchedStopSequence(stopReason, resp.StopSequence),
+		Usage:        anthropicUsage(resp),
 	}
+}
+
+func anthropicMatchedStopSequence(stopReason, stopSequence string) *string {
+	if stopReason != finishReasonStopSequence || stopSequence == "" {
+		return nil
+	}
+	return &stopSequence
 }
 
 func anthropicUsage(resp *llm.CompletionResponse) AnthropicUsage {

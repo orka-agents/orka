@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +53,23 @@ func TestPinnedBackendDialTransportFailsClosedWithoutPins(t *testing.T) {
 	}
 }
 
+func TestPublicAddressAllowed(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"8.8.8.8": true, "2606:4700:4700::1111": true, "2001:4860:4860::8888": true,
+		"192.88.99.1": false, "64:ff9b::a00:1": false, "100:0:0:1::1": false,
+		"2001:2::1": false, "2001:5::1": false, "2001:20::1": false, "3fff::1": false,
+		"5f00::1": false, "fd00::1": false, "fec0::1": false,
+		"fd00::1%eth0": false, "64:ff9b::a00:1%eth0": false, "2606:4700:4700::1111%eth0": false,
+	} {
+		if got := conformance.PublicAddressAllowed(netip.MustParseAddr(raw)); got != want {
+			t.Errorf("PublicAddressAllowed(%s) = %v, want %v", raw, got, want)
+		}
+	}
+}
+
 func TestPublicAddressDialTransportRejectsNonPublicAddress(t *testing.T) {
 	transport := conformance.PublicAddressDialTransport()
-	for _, address := range []string{"10.0.0.5:443", "127.0.0.1:443", "169.254.0.1:443", "100.64.0.1:443"} {
+	for _, address := range []string{"10.0.0.5:443", "127.0.0.1:443", "169.254.0.1:443", "100.64.0.1:443", "[fd00::1%lo]:443", "[fec0::1]:443"} {
 		if _, err := transport.DialContext(context.Background(), "tcp", address); err == nil ||
 			!strings.Contains(err.Error(), "not a public address") {
 			t.Fatalf("dial %s err = %v", address, err)

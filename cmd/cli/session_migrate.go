@@ -37,7 +37,11 @@ type migrationState struct {
 }
 
 func newMigrationClient(cmd *cobra.Command) (*client.Client, string, func(), error) {
-	server := configuredServer(cmd, loadConfig())
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, "", nil, err
+	}
+	server := configuredServer(cmd, cfg)
 	if server == "" {
 		return nil, "", nil, errors.New("native migration requires an explicit --server, " + envServer + " or configured API endpoint; automatic Service discovery cannot establish Orka identity")
 	}

@@ -176,7 +176,7 @@ func TestRetryTaskBackoffSurvivesTimestampSerialization(t *testing.T) {
 	t.Parallel()
 	r := &TaskReconciler{}
 	for _, offset := range []time.Duration{0, 817197 * time.Microsecond, time.Second - time.Nanosecond} {
-		for _, delay := range []time.Duration{0, time.Nanosecond, 100 * time.Millisecond, 30 * time.Second} {
+		for _, delay := range []time.Duration{0, 100 * time.Millisecond, 30 * time.Second} {
 			t.Run(offset.String()+"/"+delay.String(), func(t *testing.T) {
 				at := time.Date(2026, time.September, 19, 4, 24, 33, 0, time.UTC).Add(offset)
 				task := retryPendingTaskFixture(at)

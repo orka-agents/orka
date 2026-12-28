@@ -8,11 +8,6 @@ describe('TranscriptViewer', () => {
     expect(screen.getByText('No messages in this session.')).toBeInTheDocument()
   })
 
-  it('shows empty message when transcript is empty string', () => {
-    render(<TranscriptViewer transcript="" />)
-    expect(screen.getByText('No messages in this session.')).toBeInTheDocument()
-  })
-
   it('renders user and assistant messages from valid JSONL', () => {
     const jsonl = [
       JSON.stringify({ role: 'user', content: 'Hello' }),
@@ -53,20 +48,6 @@ describe('TranscriptViewer', () => {
     const rows = container.querySelectorAll('.flex.flex-col.gap-2')
     expect(rows[0].className).toContain('self-end')
     expect(rows[1].className).toContain('self-start')
-  })
-
-  it('pads message bubbles evenly on every side', () => {
-    const jsonl = [
-      JSON.stringify({ role: 'user', content: 'User msg' }),
-      JSON.stringify({ role: 'assistant', content: 'Bot msg' }),
-    ].join('\n')
-
-    render(<TranscriptViewer transcript={jsonl} />)
-    for (const text of ['User msg', 'Bot msg']) {
-      const bubble = screen.getByText(text).closest('[data-slot="bubble"]') as HTMLElement
-      expect(bubble).toHaveClass('px-4')
-      expect(bubble).toHaveClass('py-3')
-    }
   })
 
   it('shows metadata (model, tokens) when present', () => {

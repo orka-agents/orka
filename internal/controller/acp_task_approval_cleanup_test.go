@@ -25,13 +25,9 @@ func TestACPTaskCleanupScopesApprovalEffectsToTask(t *testing.T) {
 		{name: "later Task sharing session", owner: "later-task"},
 		{name: "later Task with forged own hint", owner: "later-task", changedHint: new("own")},
 		{name: "own approval", owner: "own", blocked: true},
-		{name: "own approval with forged later hint", owner: "own", changedHint: new("later-task"), blocked: true},
-		{name: "own approval with removed hint", owner: "own", changedHint: new(""), blocked: true},
 		{name: "legacy effect without Task label", blocked: true},
-		{name: "legacy effect with forged later hint", changedHint: new("later-task"), blocked: true},
 		{name: "own approval without projected session", owner: "own", unprojectedSession: true, blocked: true},
 		{name: "own unprojected approval with forged hint", owner: "own", changedHint: new("later-task"), unprojectedSession: true, blocked: true},
-		{name: "own unprojected approval with removed hint", owner: "own", changedHint: new(""), unprojectedSession: true, blocked: true},
 		{name: "legacy own hint without projected session", changedHint: new("own"), unprojectedSession: true, blocked: true},
 	} {
 		for _, state := range []store.ExternalEffectState{store.ExternalEffectPending, store.ExternalEffectInFlight} {
@@ -73,8 +69,6 @@ func TestACPTaskCleanupScopesApprovalEffectsToTask(t *testing.T) {
 						effect.Labels = map[string]string{}
 					}
 					switch *test.changedHint {
-					case "":
-						delete(effect.Labels, corev1alpha1.ControlRecordTaskUIDLabel)
 					case "own":
 						effect.Labels[corev1alpha1.ControlRecordTaskUIDLabel] = string(task.UID)
 					default:

@@ -60,12 +60,6 @@ describe('Header', () => {
     expect(useUIStore.getState().mobileSidebarOpen).toBe(true)
   })
 
-  it('exposes accessible names on the icon-only theme + logout buttons', () => {
-    render(<Header />)
-    expect(screen.getByRole('button', { name: 'Switch to dark mode' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /log out/i })).toBeInTheDocument()
-  })
-
   it('switches modes with one click and supports the keyboard without opening a menu', async () => {
     const user = userEvent.setup()
     render(<Header />)

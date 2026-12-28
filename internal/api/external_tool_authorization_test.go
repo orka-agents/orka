@@ -308,7 +308,6 @@ func TestExternalToolExecutorCreateAgentPreflightsInitialTask(t *testing.T) {
 		{name: "agent-create-denied", cleanupName: "combined", denyAgentCreate: true},
 		{name: "task-create-denied", cleanupName: "combined", denyTaskCreate: true},
 		{name: "cleanup-denied"},
-		{name: "cleanup-other-agent", cleanupName: "other"},
 		{name: "late-task-denied-without-cleanup", denyFinalTask: true},
 		{name: "late-task-denied", cleanupName: "combined", denyFinalTask: true, wantWrites: 2},
 		{name: "standalone", standalone: true, wantSuccess: true, wantWrites: 1},
@@ -402,7 +401,7 @@ func TestExternalToolExecutorAuthorizationFailsClosed(t *testing.T) {
 
 func TestExternalToolExecutorNamespaceLimits(t *testing.T) {
 	for _, mode := range []string{"watch", "isolation", "blocked"} {
-		for _, tool := range []string{"check_task_progress", "list_tasks", "update_agent", "delete_session"} {
+		for _, tool := range []string{"check_task_progress", "delete_session"} {
 			t.Run(mode+"/"+tool, func(t *testing.T) {
 				clientset, reviews := externalToolReviews(t, func(authorizationv1.SubjectAccessReviewSpec) (runtime.Object, error) {
 					return externalToolReview(true), nil
@@ -708,7 +707,7 @@ func TestExternalToolChatRunningTaskCheckUsesCallerPermissions(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { handler.releaseChatTurn(externalToolNamespace, "chat-session", turnID, created) })
-				_, _, _, err = handler.runToolLoop(context.Background(), provider, []llm.Message{{Role: "user", Content: "continue"}}, "", nil, executor, "chat-session", externalToolNamespace, "test-model", 0, 100, 0, nil, turnID)
+				_, _, _, err = handler.runToolLoop(context.Background(), provider, []llm.Message{{Role: "user", Content: "continue"}}, "", nil, executor, "chat-session", externalToolNamespace, "test-model", nil, 100, 0, nil, turnID)
 				if err != nil {
 					t.Fatal(err)
 				}

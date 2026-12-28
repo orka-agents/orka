@@ -116,6 +116,11 @@ docker buildx create --name "$run_id" --driver docker-container \
   --driver-opt network=kind --driver-opt default-load=true \
   --buildkitd-config "$work/buildkitd.toml" >/dev/null
 export BUILDX_BUILDER="$run_id"
+seed_pid=""
+if [[ -n "${E2E_IMAGE_GO_CACHE:-}" ]]; then
+  bash scripts/image-go-cache.sh seed "$E2E_IMAGE_GO_CACHE" &
+  seed_pid=$!
+fi
 
 build_with_cache() {
   local scope="$1"
@@ -170,6 +175,9 @@ for image in agentkit-base agentkit-hosted foundry-base fixture; do
   mv "$work/images.next.json" "$work/images.json"
 done
 
+if [[ -n "$seed_pid" ]]; then
+  wait "$seed_pid" || echo "could not seed the image Go build cache; the supervisors compile from scratch" >&2
+fi
 printf '{}\n' >"$work/composed-images.json"
 composed_pids=()
 for provider in agentkit foundry; do

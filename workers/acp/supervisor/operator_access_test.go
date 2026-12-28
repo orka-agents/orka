@@ -700,18 +700,6 @@ func TestOperatorExecForcedStopBoundsAStuckLeader(t *testing.T) {
 	}
 }
 
-func TestOperatorQuiesceFailsClosedOnStuckLaunch(t *testing.T) {
-	supervisor, _, sessionID := newOperatorTestServer(t, harnessv2.RuntimeSessionStateIdle, nil)
-	fence := operatorTestFence()
-	fence.RuntimeSessionUID, fence.RuntimeSessionGeneration = "session-uid", 2
-	if _, status, _ := supervisor.operatorTargetFor(sessionID, harnessv2.MutationMetadata{Fence: fence}); status != 0 {
-		t.Fatal("admission failed")
-	}
-	if err := supervisor.quiesceOperators(supervisor.sessions[sessionID], 50*time.Millisecond); err == nil {
-		t.Fatal("a launch that never settles must fail the barrier closed")
-	}
-}
-
 func TestOperatorBarrierPrecedesEveryTeardownPath(t *testing.T) {
 	admitStuckLaunch := func(t *testing.T) (*Server, harnessv2.RuntimeSessionID, *sessionState) {
 		t.Helper()

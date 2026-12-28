@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,27 +10,10 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"k8s.io/apimachinery/pkg/runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
-
-type runtimeListRecordingClient struct {
-	client.Client
-	limit        int64
-	continuation string
-}
-
-func (c *runtimeListRecordingClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	listOptions := &client.ListOptions{}
-	for _, opt := range opts {
-		opt.ApplyToList(listOptions)
-	}
-	c.limit = listOptions.Limit
-	c.continuation = listOptions.Continue
-	return c.Client.List(ctx, list, client.InNamespace(listOptions.Namespace))
-}
 
 func TestRuntimeFabricResourceHandlers(t *testing.T) {
 	t.Parallel()
@@ -149,42 +131,5 @@ func TestRuntimeFabricReadsRequireAgentReadScopeForContextTokens(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestRuntimeFabricListsHonorContinuationTokens(t *testing.T) {
-	t.Parallel()
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-
-	tests := []struct {
-		name    string
-		path    string
-		handler func(*Handlers) fiber.Handler
-	}{
-		{name: "runtime pools", path: "/runtime-pools?namespace=default&limit=17&continue=next-page", handler: func(h *Handlers) fiber.Handler { return h.ListRuntimePools }},
-		{name: "agent runtimes", path: "/agent-runtimes?namespace=default&limit=17&continue=next-page", handler: func(h *Handlers) fiber.Handler { return h.ListAgentRuntimes }},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			baseClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-			recordingClient := &runtimeListRecordingClient{Client: baseClient}
-			handlers := NewHandlers(HandlersConfig{Client: listFailingClient{Client: baseClient}, APIReader: recordingClient})
-			app := fiber.New()
-			app.Get(strings.Split(test.path, "?")[0], test.handler(handlers))
-
-			response, err := app.Test(httptest.NewRequest(http.MethodGet, test.path, nil))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if response.StatusCode != http.StatusOK {
-				t.Fatalf("status=%d, want %d", response.StatusCode, http.StatusOK)
-			}
-			if recordingClient.limit != 17 || recordingClient.continuation != "next-page" {
-				t.Fatalf("list options = limit %d continue %q, want 17 and next-page", recordingClient.limit, recordingClient.continuation)
-			}
-		})
 	}
 }

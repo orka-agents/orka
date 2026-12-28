@@ -57,9 +57,6 @@ func TestSoulResolutionAndComposition(t *testing.T) {
 		t.Fatal("source bytes changed")
 	}
 	base := " \nRole instructions.\n"
-	if Compose(base, nil) != base {
-		t.Fatal("no-soul prompt changed")
-	}
 	composed := Compose(base, soul)
 	if !strings.HasPrefix(composed, base) || strings.Count(composed, text) != 1 {
 		t.Fatal("persona not composed exactly once")

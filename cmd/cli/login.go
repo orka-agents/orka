@@ -93,7 +93,11 @@ func newLoginCmd() *cobra.Command {
 			if options.GitHub.AgentHost && !noHost {
 				fmt.Fprintln(out, "Signing in starts your Copilot environment on Orka. Code running there can read your GitHub token.") //nolint:errcheck
 			}
-			if saved := loadConfig(); saved.Token != "" && saved.TokenKind != tokenKindGitHubSession {
+			saved, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			if saved.Token != "" && saved.TokenKind != tokenKindGitHubSession {
 				fmt.Fprintln(cmd.ErrOrStderr(), "Signing in replaces the token and namespace saved in your Orka config. "+ //nolint:errcheck
 					"Press Ctrl-C now to keep them; after signing in, pass them with --token and --namespace.")
 			}
@@ -167,7 +171,10 @@ func newLogoutCmd() *cobra.Command {
 				return fmt.Errorf("wait for a session renewal: %w", err)
 			}
 			defer unlock()
-			cfg := loadConfig()
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
 			if cfg.TokenKind == tokenKindOIDC && cfg.Token != "" {
 				cfg.Token, cfg.TokenKind, cfg.TokenExpiresAt, cfg.SessionServer, cfg.SessionLogin, cfg.SessionSubject = "", "", nil, "", "", ""
 				cfg.OIDCIssuer, cfg.OIDCAudience, cfg.OIDCClientID, cfg.OIDCTokenEndpoint, cfg.OIDCRefreshToken, cfg.OIDCScope = "", "", "", "", "", ""
@@ -198,7 +205,11 @@ func newLogoutCmd() *cobra.Command {
 }
 
 func loginServer(cmd *cobra.Command) (string, error) {
-	server := strings.TrimRight(strings.TrimSpace(configuredServer(cmd, loadConfig())), "/")
+	cfg, err := loadConfig()
+	if err != nil {
+		return "", err
+	}
+	server := configuredServer(cmd, cfg)
 	if server == "" {
 		return "", errors.New("pass --server, or set " + envServer + ", with your Orka address, such as https://orka.<tailnet>.ts.net")
 	}
@@ -249,7 +260,11 @@ func configuredSession(cmd *cobra.Command, server string, cfg orkaConfig) string
 		return cfg.Token
 	}
 	defer unlock()
-	saved := loadConfig()
+	saved, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Could not renew your Orka session (%v).\n", err) //nolint:errcheck
+		return cfg.Token
+	}
 	if !holdsSession(saved, cfg) {
 		return cfg.Token
 	}

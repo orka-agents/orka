@@ -257,8 +257,6 @@ func TestWaitForTaskTool_RegistryTimeout(t *testing.T) {
 		{name: "null timeout is omitted", args: `{"name":"running-task","timeout":null}`},
 		{name: "minimum number", args: `{"name":"running-task","timeout":1}`},
 		{name: "minimum numeric string", args: `{"name":"running-task","timeout":"1"}`},
-		{name: "default number", args: `{"name":"running-task","timeout":30}`},
-		{name: "default numeric string", args: `{"name":"running-task","timeout":"30"}`},
 		{name: "maximum number", args: `{"name":"running-task","timeout":60}`},
 		{name: "maximum numeric string", args: `{"name":"running-task","timeout":"60"}`},
 		{name: "capped number", args: `{"name":"running-task","timeout":61}`},

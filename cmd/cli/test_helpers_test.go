@@ -36,3 +36,12 @@ func captureOutput(t *testing.T, fn func() error) (string, error) {
 	}
 	return string(stdout), runErr
 }
+
+func mustLoadConfig(t *testing.T) orkaConfig {
+	t.Helper()
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig() error: %v", err)
+	}
+	return cfg
+}

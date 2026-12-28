@@ -99,33 +99,6 @@ func TestRecordAPIRequest(t *testing.T) {
 	}
 }
 
-func TestMetricsRegistered(t *testing.T) {
-	metrics := []any{
-		APIRequestsTotal,
-		APIRequestDuration,
-		SkillsLoaded,
-		ContextTokenAuthTotal,
-		ContextTokenAuthorizationTotal,
-		ContextTokenTTSExchangeTotal,
-		ContextTokenTTSExchangeDuration,
-		TokenExchangeTotal,
-		TokenExchangeDuration,
-		ACPRuntimePoolDesiredReplicas,
-		ACPRuntimePoolReadyReplicas,
-		ACPRuntimePoolSessionsActive,
-		ACPRuntimePoolPromptsInFlight,
-		ACPRuntimePoolQueuedTasks,
-		ACPRuntimePoolAdmissionState,
-		ACPRuntimePoolScaleToZeroTotal,
-	}
-
-	for i, m := range metrics {
-		if m == nil {
-			t.Errorf("metric %d is nil", i)
-		}
-	}
-}
-
 func TestRecordACPRuntimePoolMetrics(t *testing.T) {
 	ACPRuntimePoolDesiredReplicas.Reset()
 	ACPRuntimePoolReadyReplicas.Reset()

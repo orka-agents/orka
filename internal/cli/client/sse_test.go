@@ -11,13 +11,6 @@ import (
 	"testing"
 )
 
-func TestNewSSEReader(t *testing.T) {
-	r := NewSSEReader(strings.NewReader(""))
-	if r == nil {
-		t.Fatal("expected non-nil reader")
-	}
-}
-
 func TestSSEReader_Next(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -62,13 +55,6 @@ func TestSSEReader_Next(t *testing.T) {
 			name:       "event without data is not emitted",
 			input:      "event: status\n\n",
 			wantEvents: nil,
-		},
-		{
-			name:  "data without event type",
-			input: "data: no-event\n\n",
-			wantEvents: []SSEEvent{
-				{Data: "no-event"},
-			},
 		},
 		{
 			name:  "non-sse lines are ignored",

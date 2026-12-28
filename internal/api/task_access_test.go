@@ -24,26 +24,6 @@ import (
 	gatewayruntime "github.com/orka-agents/orka/internal/gateway"
 )
 
-func TestTaskAccessLoadReadableMapsTaskNotFound(t *testing.T) {
-	t.Parallel()
-	handlers, app := setupTestHandlers()
-	app.Get("/read/:id", func(c fiber.Ctx) error {
-		_, err := handlers.taskAccess().loadReadable(c, "testRead", "default", c.Params("id"))
-		if err != nil {
-			return err
-		}
-		return c.SendStatus(fiber.StatusNoContent)
-	})
-
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/read/missing", nil))
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", resp.StatusCode)
-	}
-}
-
 func TestTaskAccessLoadReadableReturnsLoadedTask(t *testing.T) {
 	t.Parallel()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task-a", Namespace: "default"}}

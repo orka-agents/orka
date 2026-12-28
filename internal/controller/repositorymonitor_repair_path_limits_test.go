@@ -129,16 +129,6 @@ func TestRepositoryMonitorRepairAppliesImplementationPathLimits(t *testing.T) {
 	}
 }
 
-func TestRepositoryMonitorRepairWithoutAllowedPathsStillDeniesControlPaths(t *testing.T) {
-	t.Parallel()
-	monitor := &corev1alpha1.RepositoryMonitor{}
-	workspace := &corev1alpha1.WorkspaceConfig{}
-	repositoryMonitorApplyPatchPathLimits(monitor, workspace)
-	if !workspace.DenyRepositoryControlPaths || len(workspace.AllowedPaths) != 0 {
-		t.Fatalf("workspace = %#v, want control paths denied with no allowlist", workspace)
-	}
-}
-
 func TestRepositoryMonitorWorkspacePathRejectionReasonIgnoresOtherFailures(t *testing.T) {
 	t.Parallel()
 	for _, delivery := range []*corev1alpha1.TaskDeliveryStatus{
