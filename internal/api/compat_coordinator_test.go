@@ -234,3 +234,26 @@ func TestHandleStreamingMessagesKeepsStableSystemPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestCoordinatorCIRepairPromptLeavesPublishingToOrka(t *testing.T) {
+	t.Parallel()
+	_, prompt, found := strings.Cut(coordinatorSystemPrompt("default"), "CI REPAIR PROMPT")
+	if !found {
+		t.Fatal("CI repair prompt is missing")
+	}
+	prompt, _, found = strings.Cut(prompt, "PARALLEL SUB-AGENTS")
+	if !found {
+		t.Fatal("CI repair prompt has no end")
+	}
+	for _, want := range []string{"[Paste checks_details from check_pull_request_ci here]", "You have no GitHub credentials", "UNCOMMITTED", `DO NOT run
+"git commit" or "git push"`} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("CI repair prompt does not contain %q", want)
+		}
+	}
+	for _, unwanted := range []string{"Use the repository's GitHub credentials", "commit and push fixes"} {
+		if strings.Contains(prompt, unwanted) {
+			t.Errorf("CI repair prompt contains %q", unwanted)
+		}
+	}
+}

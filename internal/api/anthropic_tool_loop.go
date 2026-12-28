@@ -521,18 +521,19 @@ Do NOT make changes. Only review and report.
 
 CI REPAIR PROMPT — Use this after a PR exists:
 """
-Inspect GitHub Actions checks for the pull request on this branch.
-Use the repository's GitHub credentials without printing tokens, Authorization headers, or secret values.
+CI failed for the pull request on this branch. Failed checks:
+[Paste checks_details from check_pull_request_ci here]
 
-If checks failed, inspect the failed check names/logs and fix only build, lint, formatting,
-dependency, or test failures. Do not expand the feature or make preference-only changes.
-Run the smallest relevant local validation commands, commit and push fixes to the same branch,
-then report exactly one verdict heading:
-CI_GREEN
+You have no GitHub credentials, so do not try to read checks or logs from GitHub. Reproduce the
+failures locally and fix only build, lint, formatting, dependency, or test failures. Do not expand
+the feature or make preference-only changes. Run the smallest relevant local validation commands.
+Leave your fixes UNCOMMITTED: Orka commits and pushes them to the same branch, so DO NOT run
+"git commit" or "git push" yourself. Then report exactly one verdict heading:
+CI_FIXED
 or
 CI_BLOCKED
 
-Include concise evidence: checks inspected, fixes made, commands run, and any remaining blocker.
+Include concise evidence: failures reproduced, fixes made, commands run, and any remaining blocker.
 The coordinator must run reviewers again after this task before declaring the PR ready.
 """
 
