@@ -20,6 +20,7 @@ on:
       - go.mod
       - go.sum
       - internal/**
+      - "!internal/**/*_test.go"
       - pkg/**
       - workers/**
       - examples/human-approval-v2/**
@@ -77,6 +78,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/seed-image-go-cache
       - uses: ./.github/actions/build-e2e-images
         with:
           group: ${{ matrix.group }}
@@ -97,10 +99,11 @@ jobs:
       - uses: ./.github/actions/free-disk-space
         with:
           background: "true"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       - uses: ./.github/actions/setup-kind
+      - uses: ./.github/actions/seed-image-go-cache
+        with:
+          load: "false"
       - name: Restore Buildx layer cache
         id: buildx-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -113,6 +116,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HUMAN_APPROVAL_E2E_PART: ${{ matrix.part }}
+          E2E_IMAGE_GO_CACHE: ${{ runner.temp }}/image-go-cache
           E2E_BUILDX_CACHE_SRC: ${{ runner.temp }}/buildx-cache
           E2E_BUILDX_CACHE_DEST: ${{ github.ref == 'refs/heads/main' && matrix.part == 'scenarios' && steps.buildx-cache.outputs.cache-hit != 'true' && format('{0}/buildx-cache-new', runner.temp) || '' }}
         run: bash scripts/human-approval-v2-e2e.sh

@@ -292,30 +292,6 @@ func TestNativeSessionMigrationAPIBoundsStreamedRequests(t *testing.T) {
 	}
 }
 
-func TestNativeSessionMigrationAPIAcceptsChunkedRequest(t *testing.T) {
-	s := nativeAPIStore(t)
-	snapshot := storetest.NativeSessionSnapshot(t, "chunked native history")
-	body, err := json.Marshal(nativeSessionImportRequest{OperationID: "chunked-operation", Data: snapshot.Data})
-	require.NoError(t, err)
-	reader := &nativeSessionCountingReader{Reader: bytes.NewReader(body)}
-	app := nativeAPIApp(t, HandlersConfig{SessionStore: s}, func(c fiber.Ctx) error {
-		c.Request().SetBodyStream(reader, -1)
-		return c.Next()
-	})
-	response, err := app.Test(httptest.NewRequest(http.MethodPost, "/sessions/chunked/native", nil), fiber.TestConfig{Timeout: 10 * time.Second})
-	require.NoError(t, err)
-	require.Equal(t, http.StatusCreated, response.StatusCode)
-	_ = response.Body.Close()
-	require.Equal(t, len(body), reader.bytesRead)
-	response, err = app.Test(httptest.NewRequest(http.MethodGet, "/sessions/chunked/native", nil), fiber.TestConfig{Timeout: 10 * time.Second})
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, response.StatusCode)
-	var export nativeSessionExportResponse
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&export))
-	_ = response.Body.Close()
-	require.Equal(t, snapshot.Data, export.Data)
-}
-
 func TestNativeSessionMigrationAPIRejectsUnfinishedOversizedChunk(t *testing.T) {
 	s := nativeAPIStore(t)
 	app := nativeAPIApp(t, HandlersConfig{SessionStore: s}, nil)

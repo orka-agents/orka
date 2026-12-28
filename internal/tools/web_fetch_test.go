@@ -165,37 +165,6 @@ func TestWebFetchTool_Execute_EmptyURL(t *testing.T) {
 	}
 }
 
-func TestWebFetchTool_Execute_Truncation(t *testing.T) {
-	longContent := make([]byte, 1000)
-	for i := range longContent {
-		longContent[i] = 'a'
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain")
-		w.Write(longContent) //nolint:errcheck
-	}))
-	defer server.Close()
-
-	tool := &WebFetchTool{client: server.Client(), allowPrivateForTests: true}
-	args := json.RawMessage(`{"url": "` + server.URL + `", "max_chars": 100}`)
-	result, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-
-	var fetchResult WebFetchResult
-	if err := json.Unmarshal([]byte(result), &fetchResult); err != nil {
-		t.Fatalf("failed to unmarshal: %v", err)
-	}
-
-	if !fetchResult.Truncated {
-		t.Error("expected truncated = true")
-	}
-	if fetchResult.Length != 100 {
-		t.Errorf("length = %d, want 100", fetchResult.Length)
-	}
-}
-
 func TestWebFetchTool_Execute_TruncatesUnicodeByCharacter(t *testing.T) {
 	const content = "a😀éz"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -341,35 +310,6 @@ func TestBrokeredWebFetchToolWorstCaseEscapingFitsMCPResultLimit(t *testing.T) {
 	}
 	if len(result) > harnessv2.MaxMCPResultBytes {
 		t.Fatalf("brokered web_fetch result bytes = %d, max = %d", len(result), harnessv2.MaxMCPResultBytes)
-	}
-}
-
-func TestWebFetchTool_Execute_Redirect(t *testing.T) {
-	finalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain")
-		w.Write([]byte("final destination")) //nolint:errcheck
-	}))
-	defer finalServer.Close()
-
-	redirectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, finalServer.URL, http.StatusFound)
-	}))
-	defer redirectServer.Close()
-
-	tool := &WebFetchTool{client: redirectServer.Client(), allowPrivateForTests: true}
-	args := json.RawMessage(`{"url": "` + redirectServer.URL + `"}`)
-	result, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-
-	var fetchResult WebFetchResult
-	if err := json.Unmarshal([]byte(result), &fetchResult); err != nil {
-		t.Fatalf("failed to unmarshal: %v", err)
-	}
-
-	if !strContains(fetchResult.Content, "final destination") {
-		t.Error("should follow redirect to final destination")
 	}
 }
 

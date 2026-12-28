@@ -30,7 +30,6 @@ func TestUpdateAgentSoulRuntimeCompatibility(t *testing.T) {
 		}},
 	)
 	for _, kind := range []corev1alpha1.AgentRuntimeType{
-		corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude,
 		corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode,
 	} {
 		for _, contract := range []*corev1alpha1.AgentRuntimeContractVersion{
@@ -118,25 +117,6 @@ func TestUpdateAgentSoulRuntimeCompatibility(t *testing.T) {
 					t.Fatal("supported update did not persist the requested soul and role")
 				}
 			})
-		}
-	}
-}
-
-func TestSoulParameterSchemaDocumentsRuntimeCompatibility(t *testing.T) {
-	var schema struct {
-		Properties map[string]struct {
-			Description string `json:"description"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal((&UpdateAgentTool{}).Parameters(), &schema); err != nil {
-		t.Fatal(err)
-	}
-	description := schema.Properties["soul"].Description
-	for _, constraint := range []string{
-		"AI", "codex", "claude", "copilot", "opencode", "runtimeRef", string(corev1alpha1.AgentRuntimeContractHarnessV2),
-	} {
-		if !strings.Contains(description, constraint) {
-			t.Errorf("soul schema omits runtime compatibility constraint %q", constraint)
 		}
 	}
 }

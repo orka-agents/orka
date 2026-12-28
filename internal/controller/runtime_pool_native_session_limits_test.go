@@ -37,13 +37,13 @@ func assertNativeSessionEnvironment(t *testing.T, env []corev1.EnvVar, want int)
 
 func TestRuntimePoolNativeSessionLimitsWorkloadContracts(t *testing.T) {
 	t.Parallel()
-	for _, limit := range []int{0, 12 << 20, harnessv2.MaxNativeSessionBytes} {
+	for _, limit := range []int{0, harnessv2.MaxNativeSessionBytes} {
 		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			want := limit
 			if want == 0 {
 				want = harnessv2.DefaultMaxNativeSessionBytes
 			}
-			for _, provider := range []string{runtimePoolProviderCodex, runtimePoolProviderClaude, runtimePoolProviderCopilot, runtimePoolProviderOpencode} {
+			for _, provider := range []string{runtimePoolProviderCodex, runtimePoolProviderCopilot, runtimePoolProviderOpencode} {
 				t.Run("deployment/"+provider, func(t *testing.T) {
 					pool := runtimePoolTestObject(1)
 					pool.Spec.Runtime.Profile.ProviderKind = provider

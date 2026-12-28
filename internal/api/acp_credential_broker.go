@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -49,13 +50,16 @@ func (s *Server) issuePublisherCredential(c fiber.Ctx) error {
 	}
 	task, reference, frozenResourceVersion, credentialRole, err := s.authorizePublisherCredentialRequest(c.Context(), request)
 	if err != nil {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
+		return brokerAuthorizationFailure(c, err)
 	}
 	if err := s.authorizePublisherParentEffect(c.Context(), request.ParentOperation, request.Metadata); err != nil {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
+		return brokerAuthorizationFailure(c, err)
 	}
 	binding, err := s.frozenPromptCredentialBinding(c.Context(), task, credentialRole, request.ParentOperation)
-	if err != nil || binding.SecretName != reference.Name ||
+	if err != nil {
+		return brokerAuthorizationFailure(c, err)
+	}
+	if binding.SecretName != reference.Name ||
 		!workspacecredential.KeyMatchesReference(binding.SecretKey, reference.Key, credentialRole != string(publisherservice.CredentialRoleCommitSign)) ||
 		binding.ResourceVersion != frozenResourceVersion {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
@@ -94,7 +98,7 @@ func (s *Server) issuePublisherCredential(c fiber.Ctx) error {
 
 func (s *Server) issueBranchRebaseCredential(c fiber.Ctx, request publisherservice.CredentialMaterialRequest) error {
 	if err := s.authorizePublisherParentEffect(c.Context(), request.ParentOperation, request.Metadata); err != nil {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
+		return brokerAuthorizationFailure(c, err)
 	}
 	monitorName := strings.TrimPrefix(request.Metadata.PublicationID, "rm-rebase-")
 	if monitorName == "" || monitorName == request.Metadata.PublicationID {
@@ -103,7 +107,7 @@ func (s *Server) issueBranchRebaseCredential(c fiber.Ctx, request publisherservi
 	reader := s.authorizationReader()
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	if err := reader.Get(c.Context(), client.ObjectKey{Namespace: request.Metadata.Namespace, Name: monitorName}, monitor); err != nil {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
+		return brokerAuthorizationFailure(c, brokerLookupFailure(err, "branch rebase monitor was not found"))
 	}
 	if !monitor.Spec.Repair.Enabled || !strings.EqualFold(strings.TrimSpace(monitor.Spec.Repair.UpdateBranchStrategy), "rebase") {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
@@ -157,6 +161,20 @@ func (s *Server) issueBranchRebaseCredential(c fiber.Ctx, request publisherservi
 	return c.JSON(publisherservice.CredentialMaterialResponse{Material: material, ResourceVersion: secret.ResourceVersion})
 }
 
+func brokerAuthorizationFailure(c fiber.Ctx, err error) error {
+	if errors.Is(err, errPublisherArtifactAuthorizationUnavailable) {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{apiFieldError: workspacecredential.CodeBrokerUnavailable})
+	}
+	return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
+}
+
+func brokerLookupFailure(err error, refusal string) error {
+	if apierrors.IsNotFound(err) || errors.Is(err, errPublisherAuthorizationObjectNotFound) || errors.Is(err, controller.ErrACPTaskIdentityChanged) {
+		return errors.New(refusal)
+	}
+	return fmt.Errorf("%w: %s: %w", errPublisherArtifactAuthorizationUnavailable, refusal, err)
+}
+
 func brokerCredentialReadFailure(c fiber.Ctx, err error) error {
 	if apierrors.IsNotFound(err) {
 		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: workspacecredential.CodeSecretMissing})
@@ -188,7 +206,10 @@ func (s *Server) authorizeWorkspaceReadCredential(
 	request publisherservice.CredentialMaterialRequest,
 ) (*corev1alpha1.Task, *corev1alpha1.WorkspaceCredentialReference, string, string, error) {
 	task, err := s.findTaskByUID(ctx, request.Metadata.Namespace, request.Metadata.TaskID)
-	if err != nil || task.Status.Execution == nil || task.Spec.Workspace == nil {
+	if err != nil {
+		return nil, nil, "", "", brokerLookupFailure(err, "workspace read credential is unavailable")
+	}
+	if task.Status.Execution == nil || task.Spec.Workspace == nil {
 		return nil, nil, "", "", fmt.Errorf("workspace read credential is unavailable")
 	}
 	execution := task.Status.Execution
@@ -232,7 +253,10 @@ func (s *Server) authorizePublicationCredential(
 	request publisherservice.CredentialMaterialRequest,
 ) (*corev1alpha1.Task, *corev1alpha1.WorkspaceCredentialReference, string, string, error) {
 	task, publication, err := s.taskAndPublicationForCredential(ctx, request)
-	if err != nil || task.Status.Execution == nil || task.Spec.Workspace == nil {
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	if task.Status.Execution == nil || task.Spec.Workspace == nil {
 		return nil, nil, "", "", fmt.Errorf("publication credential is unavailable")
 	}
 	execution := task.Status.Execution
@@ -243,7 +267,7 @@ func (s *Server) authorizePublicationCredential(
 		tainted := operatoraccess.Tainted(task.Annotations)
 		if !tainted {
 			if tainted, err = controller.ACPTaskOperatorTainted(ctx, s.authorizationReader(), task); err != nil {
-				return nil, nil, "", "", fmt.Errorf("publication credential is unavailable")
+				return nil, nil, "", "", brokerLookupFailure(err, "publication credential is unavailable")
 			}
 		}
 		if tainted {
@@ -318,7 +342,10 @@ func (s *Server) taskAndPublicationForCredential(
 ) (*corev1alpha1.Task, *corev1alpha1.Publication, error) {
 	if request.ParentOperation == publisherservice.OperationPullRequestComment {
 		task, err := s.findTaskByUID(ctx, request.Metadata.Namespace, request.Metadata.TaskID)
-		if err != nil || !commentCredentialAllowed(task, request.Reference.Role) {
+		if err != nil {
+			return nil, nil, brokerLookupFailure(err, "comment credential is unavailable")
+		}
+		if !commentCredentialAllowed(task, request.Reference.Role) {
 			return nil, nil, fmt.Errorf("comment credential is unavailable")
 		}
 		return task, nil, nil
@@ -326,7 +353,7 @@ func (s *Server) taskAndPublicationForCredential(
 	if request.ParentOperation == publisherservice.OperationPublicationPreflight {
 		var tasks corev1alpha1.TaskList
 		if err := s.authorizationReader().List(ctx, &tasks, client.InNamespace(request.Metadata.Namespace)); err != nil {
-			return nil, nil, err
+			return nil, nil, brokerLookupFailure(err, "publication Task not found")
 		}
 		for i := range tasks.Items {
 			candidate := &tasks.Items[i]
@@ -338,10 +365,13 @@ func (s *Server) taskAndPublicationForCredential(
 	}
 	publication, err := s.findPublicationByID(ctx, request.Metadata.Namespace, request.Metadata.PublicationID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, brokerLookupFailure(err, "publication not found")
 	}
 	task, err := s.findTaskByUID(ctx, request.Metadata.Namespace, publication.Spec.TaskUID)
-	return task, publication, err
+	if err != nil {
+		return nil, nil, brokerLookupFailure(err, "publication Task not found")
+	}
+	return task, publication, nil
 }
 
 func commentCredentialAllowed(task *corev1alpha1.Task, role publisherservice.CredentialRole) bool {
@@ -415,7 +445,7 @@ func (s *Server) frozenPromptCredentialBinding(
 	}
 	var attempts corev1alpha1.PromptAttemptList
 	if err := s.authorizationReader().List(ctx, &attempts, client.InNamespace(task.Namespace)); err != nil {
-		return nil, err
+		return nil, brokerLookupFailure(err, "prompt credential binding was not found")
 	}
 	var match *corev1alpha1.PromptCredentialBinding
 	for i := range attempts.Items {

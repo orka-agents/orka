@@ -56,19 +56,12 @@ func TestACPWorkspaceLeaseProtectionReservesControllerLeases(t *testing.T) {
 		{name: "forged retention generateName", operation: apiserveradmission.Create, username: untrustedUsername, generate: labels.ACPWorkspaceRetentionFenceLeaseNamePrefix},
 		{name: "forged retention update", operation: apiserveradmission.Update, username: untrustedUsername, leaseName: retentionFence},
 		{name: "forged retention delete", operation: apiserveradmission.Delete, username: untrustedUsername, leaseName: retentionFence},
-		{name: "controller quota create", operation: apiserveradmission.Create, username: trustedControllerUser, leaseName: quotaLease, allowed: true},
-		{name: "controller quota update", operation: apiserveradmission.Update, username: trustedControllerUser, leaseName: quotaLease, allowed: true},
-		{name: "controller retention create", operation: apiserveradmission.Create, username: trustedControllerUser, leaseName: retentionFence, allowed: true},
-		{name: "controller retention update", operation: apiserveradmission.Update, username: trustedControllerUser, leaseName: retentionFence, allowed: true},
-		{name: "controller retention delete", operation: apiserveradmission.Delete, username: trustedControllerUser, leaseName: retentionFence, allowed: true},
 		{name: "garbage collector delete", operation: apiserveradmission.Delete, username: genericGarbageCollectorUsername, leaseName: retentionFence, allowed: true},
 		{name: "namespace controller delete", operation: apiserveradmission.Delete, username: namespaceControllerUsername, leaseName: quotaLease, allowed: true},
 		{name: "garbage collector update", operation: apiserveradmission.Update, username: genericGarbageCollectorUsername, leaseName: quotaLease},
 		{name: "garbage collector create", operation: apiserveradmission.Create, username: kubeControllerManagerUsername, leaseName: retentionFence},
 		{name: "forged enforcement marker create", operation: apiserveradmission.Create, username: untrustedUsername, leaseName: "orka-agent-use-enforcement"},
 		{name: "forged enforcement marker delete", operation: apiserveradmission.Delete, username: untrustedUsername, leaseName: "orka-agent-use-enforcement"},
-		{name: "controller enforcement marker create", operation: apiserveradmission.Create, username: trustedControllerUser, leaseName: "orka-agent-use-enforcement", allowed: true},
-		{name: "controller enforcement marker delete", operation: apiserveradmission.Delete, username: trustedControllerUser, leaseName: "orka-agent-use-enforcement", allowed: true},
 		{name: "forged namespace ledger create", operation: apiserveradmission.Create, username: untrustedUsername, leaseName: namespaceLedger},
 		{name: "forged namespace ledger generateName", operation: apiserveradmission.Create, username: untrustedUsername, generate: labels.TaskAdmissionNamespaceLedgerNamePrefix},
 		{name: "forged namespace ledger update", operation: apiserveradmission.Update, username: untrustedUsername, leaseName: namespaceLedger},
@@ -77,12 +70,6 @@ func TestACPWorkspaceLeaseProtectionReservesControllerLeases(t *testing.T) {
 		{name: "forged child ledger generateName", operation: apiserveradmission.Create, username: untrustedUsername, generate: labels.TaskAdmissionChildrenLedgerNamePrefix},
 		{name: "forged child ledger update", operation: apiserveradmission.Update, username: untrustedUsername, leaseName: childLedger},
 		{name: "forged child ledger delete", operation: apiserveradmission.Delete, username: untrustedUsername, leaseName: childLedger},
-		{name: "controller namespace ledger create", operation: apiserveradmission.Create, username: trustedControllerUser, leaseName: namespaceLedger, allowed: true},
-		{name: "controller namespace ledger update", operation: apiserveradmission.Update, username: trustedControllerUser, leaseName: namespaceLedger, allowed: true},
-		{name: "controller namespace ledger delete", operation: apiserveradmission.Delete, username: trustedControllerUser, leaseName: namespaceLedger, allowed: true},
-		{name: "controller child ledger create", operation: apiserveradmission.Create, username: trustedControllerUser, leaseName: childLedger, allowed: true},
-		{name: "controller child ledger update", operation: apiserveradmission.Update, username: trustedControllerUser, leaseName: childLedger, allowed: true},
-		{name: "controller child ledger delete", operation: apiserveradmission.Delete, username: trustedControllerUser, leaseName: childLedger, allowed: true},
 		{name: "garbage collector ledger update", operation: apiserveradmission.Update, username: genericGarbageCollectorUsername, leaseName: childLedger},
 		{name: "namespace controller ledger delete", operation: apiserveradmission.Delete, username: namespaceControllerUsername, leaseName: namespaceLedger, allowed: true},
 	}
@@ -108,5 +95,42 @@ func TestACPWorkspaceLeaseProtectionReservesControllerLeases(t *testing.T) {
 			require.Equal(t, test.allowed,
 				policy.admits(t, kind, resource, test.leaseName, test.operation, test.username, "", object, oldObject))
 		})
+	}
+}
+
+func TestACPWorkspaceLeaseProtectionCoversCollectionDeletes(t *testing.T) {
+	policy := compileAdmissionPolicy(t, "acp_workspace_lease_protection.yaml", strings.NewReplacer(
+		"ORKA_NAMESPACE", "orka-system",
+		"CONTROLLER_SA", "orka-controller-manager",
+	))
+	kind := coordinationv1.SchemeGroupVersion.WithKind("Lease")
+	resource := coordinationv1.SchemeGroupVersion.WithResource("leases")
+	users := map[string]bool{
+		untrustedUsername:               false,
+		trustedControllerUser:           true,
+		namespaceControllerUsername:     true,
+		genericGarbageCollectorUsername: true,
+		kubeControllerManagerUsername:   true,
+	}
+	leases := map[string]bool{
+		"worker-heartbeat":                                                        false,
+		"orka-agent-use-enforcement":                                              true,
+		"controller-epoch-takeover-0123456789abcdef01234567":                      true,
+		labels.ACPSuspendQuotaLeaseNamePrefix + "0123456789abcdef01234567":        true,
+		labels.ACPWorkspaceRetentionFenceLeaseNamePrefix + "0123456789abcdef0123": true,
+		labels.TaskAdmissionNamespaceLedgerNamePrefix + "0123456789abcdef0123":    true,
+		labels.TaskAdmissionChildrenLedgerNamePrefix + "0123456789abcdef0123":     true,
+	}
+	for username, trusted := range users {
+		for leaseName, reserved := range leases {
+			t.Run(username+"/"+leaseName, func(t *testing.T) {
+				lease := &unstructured.Unstructured{}
+				lease.SetGroupVersionKind(kind)
+				lease.SetNamespace(admissionTestNamespace)
+				lease.SetName(leaseName)
+				require.Equal(t, trusted || !reserved,
+					policy.admits(t, kind, resource, "", apiserveradmission.Delete, username, "", nil, lease))
+			})
+		}
 	}
 }

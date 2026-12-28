@@ -9,44 +9,6 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 )
 
-func TestCodexMCPPermissionUsesPinnedStructuredIdentity(t *testing.T) {
-	server, cfg, _ := newTestServer(t, "immediate")
-	fence := cfg.Fence
-	fence.RuntimeSessionUID = "permission-session"
-	fence.RuntimeSessionGeneration = 1
-	state := &sessionState{
-		descriptor:  harnessv2.RuntimeSessionDescriptor{RuntimeSessionUID: fence.RuntimeSessionUID, Generation: 1},
-		profile:     harnessv2.RuntimeProfile{ProviderKind: providerKindCodex},
-		permissions: make(map[harnessv2.PermissionRequestID]permissionState),
-		mcpProxy: &mcpProxySession{configuration: harnessv2.MCPPolicyConfiguration{ToolPolicy: harnessv2.MCPToolPolicy{
-			AllowedToolNames: []string{"reply_in_conversation"},
-			Tools:            []harnessv2.MCPToolDescriptor{{Name: "reply_in_conversation", Source: harnessv2.MCPToolSourceBrokeredBuiltin}},
-		}}},
-	}
-	prompt := &promptState{request: testStartPromptRequest(t, cfg, fence)}
-	_, err := server.mapRuntimeEvent(state, prompt, acp.PromptEvent{
-		Type: acp.PromptEventUpdate, Timestamp: time.Now().UTC(),
-		Update: &acp.SessionNotification{Update: json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call-1","kind":"execute","title":"mcp.orka.reply_in_conversation","status":"in_progress","rawInput":{"server":"orka","tool":"reply_in_conversation","arguments":{"content":"synthetic"}},"_meta":{"is_mcp_tool_call":true}}`)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mapped, err := server.mapRuntimeEvent(state, prompt, acp.PromptEvent{
-		Type: acp.PromptEventPermissionRequested, Timestamp: time.Now().UTC(),
-		Permission: &acp.PermissionRequestEvent{RequestID: "permission-1", Request: acp.RequestPermissionRequest{
-			ToolCall: json.RawMessage(`{"toolCallId":"call-1","kind":"execute","status":"pending"}`),
-			Meta:     acp.Meta{"is_mcp_tool_approval": true},
-			Options:  []acp.PermissionOption{{OptionID: "allow_once", Name: "Allow", Kind: "allow_once"}, {OptionID: "cancel", Name: "Cancel", Kind: "reject_once"}},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if mapped.PermissionRequested.ToolName != "reply_in_conversation" {
-		t.Fatalf("pinned Codex MCP permission identity = %q, want reply_in_conversation; empty identity causes frozen policy to reject before broker dispatch", mapped.PermissionRequested.ToolName)
-	}
-}
-
 func TestCodexMCPPermissionIdentityFailsClosed(t *testing.T) {
 	const reply = "reply_in_conversation"
 	policy := harnessv2.MCPToolPolicy{

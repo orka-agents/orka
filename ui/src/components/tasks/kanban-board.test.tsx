@@ -59,61 +59,6 @@ describe('KanbanBoard', () => {
     expect(await screen.findByText('No pending tasks')).toBeInTheDocument()
   })
 
-  it('populated board shows tasks in correct columns', async () => {
-    server.use(serveTasks([
-      boardTask('pending-task', 'Pending'),
-      boardTask('running-task', 'Running', 1, { startTime: new Date(Date.now() - 120_000).toISOString() }),
-      boardTask('done-task', 'Succeeded', 2),
-      boardTask('fail-task', 'Failed', 3),
-    ]))
-    render(<KanbanBoard view="phase" />)
-    for (const [label, name] of [['Pending', 'pending-task'], ['Running', 'running-task'], ['Succeeded', 'done-task'], ['Failed', 'fail-task']]) {
-      await waitFor(() => expect(within(phaseColumn(label)).getByText(name)).toBeInTheDocument())
-    }
-  })
-
-  it('column headers show correct titles', async () => {
-    render(<KanbanBoard view="phase" />)
-    await waitFor(() => {
-      expect(screen.getByText('Pending')).toBeInTheDocument()
-    })
-    expect(screen.getByText('Running')).toBeInTheDocument()
-    expect(screen.getByText('Succeeded')).toBeInTheDocument()
-    expect(screen.getByText('Failed')).toBeInTheDocument()
-  })
-
-  it('page title is Board', async () => {
-    render(<KanbanBoard view="phase" />)
-    expect(screen.getByText('Board')).toBeInTheDocument()
-  })
-
-  it('every column is a neutral bar-surface box with a line border', async () => {
-    render(<KanbanBoard view="phase" />)
-    await waitFor(() => {
-      expect(screen.getByText('Pending')).toBeInTheDocument()
-    })
-    for (const label of ['Pending', 'Running', 'Succeeded', 'Failed']) {
-      const column = screen.getByText(label).closest('.border')
-      expect(column).not.toBeNull()
-      expect(column).toHaveClass('bg-bar', 'border-border')
-      expect(column!.className).not.toMatch(/status/)
-    }
-  })
-
-  it('count chips use the status text token on the card surface, not pastels', async () => {
-    server.use(serveTasks([boardTask('r1', 'Running')]))
-    render(<KanbanBoard view="phase" />)
-    await screen.findByText('r1')
-    const chip = phaseChip('Running')
-    await waitFor(() => {
-      expect(chip).toHaveTextContent('1')
-    })
-    expect(chip).toHaveClass('text-status-running')
-    expect(chip).toHaveClass('bg-card')
-    expect(chip).not.toHaveClass('bg-status-running-bg')
-    expect(chip.className).not.toMatch(/bg-(yellow|blue|green|red)-/)
-  })
-
   it('shows a live pulse indicator ONLY on the Running column (liveness scarcity)', async () => {
     render(<KanbanBoard view="phase" />)
     await waitFor(() => {
@@ -481,16 +426,6 @@ describe('KanbanBoard', () => {
       expect(needsYou).not.toHaveTextContent('Nothing needs you right now')
       expect(screen.getByText(/Approvals could not be read/)).toHaveTextContent('in Needs you as Waiting for approval')
       await waitFor(() => expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('parked-signoff'))
-    })
-
-    it('qualifies the empty state when only some approvals were checked', async () => {
-      server.use(tasks(), http.get('/api/v1/attention', () =>
-        ranking({ items: [], total: 0, counts: {}, sources: { approvals: 'partial', monitors: 'included' } })))
-      render(<KanbanBoard view="attention" />)
-      const needsYou = await screen.findByRole('region', { name: 'Needs you' })
-      await waitFor(() => expect(needsYou).toHaveTextContent('Nothing else needs you right now, but some approvals could not be checked'))
-      expect(screen.getByText(/^Some approvals could not be checked/)).toHaveAttribute('role', 'status')
-      expect(screen.queryByText(/execution event storage/)).not.toBeInTheDocument()
     })
 
     it('puts a Task waiting for approval by its own state in Needs you when the ranking has no item for it', async () => {

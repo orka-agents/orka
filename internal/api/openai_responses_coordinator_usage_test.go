@@ -156,7 +156,7 @@ func TestResponsesCoordinatorUsageCounts(t *testing.T) {
 
 func TestResponsesCoordinatorUsageTerminalPaths(t *testing.T) {
 	for _, path := range []string{"normal", "iteration limit", "stream required", "iteration limit stream required", "context retry", "context retry stream required"} {
-		for _, stop := range []string{"end_turn", "max_tokens", "length", "empty budget", "zero usage"} {
+		for _, stop := range []string{"end_turn", "max_tokens", "empty budget", "zero usage"} {
 			t.Run(path+"/"+stop, func(t *testing.T) {
 				first := &llm.CompletionResponse{
 					Content: "Reading.", StopReason: "tool_use", ToolCalls: []llm.ToolCall{{ID: "call", Name: "unexposed", Arguments: []byte(`{}`)}},

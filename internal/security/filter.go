@@ -504,19 +504,24 @@ func isShellPath(value string) bool {
 }
 
 func sanitizedFindingFilterSample(finding *store.Finding) map[string]string {
-	sample := map[string]string{}
-	add := func(key, value string) {
-		value = sanitizeDroppedSampleValue(value)
-		if value != "" {
-			sample[key] = value
-		}
-	}
-	add("title", finding.Title)
-	add("category", finding.Category)
-	add("filePath", finding.FilePath)
-	add("severity", finding.Severity)
-	add("confidence", finding.Confidence)
+	sample := DroppedFindingSample(finding.Title, finding.Category, finding.Severity)
+	addDroppedSampleValue(sample, "filePath", finding.FilePath)
+	addDroppedSampleValue(sample, "confidence", finding.Confidence)
 	return sample
+}
+
+func DroppedFindingSample(title, category, severity string) map[string]string {
+	sample := map[string]string{}
+	addDroppedSampleValue(sample, "title", title)
+	addDroppedSampleValue(sample, "category", category)
+	addDroppedSampleValue(sample, "severity", severity)
+	return sample
+}
+
+func addDroppedSampleValue(sample map[string]string, key, value string) {
+	if value = sanitizeDroppedSampleValue(value); value != "" {
+		sample[key] = value
+	}
 }
 
 func sanitizeDroppedSampleValue(value string) string {

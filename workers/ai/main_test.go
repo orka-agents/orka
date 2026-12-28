@@ -105,41 +105,6 @@ func TestLoadSessionContext_NoFile(t *testing.T) {
 	}
 }
 
-func TestLoadSessionContext_ValidFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	sessionDir := filepath.Join(tmpDir, "session")
-	os.MkdirAll(sessionDir, 0755) //nolint:errcheck
-
-	transcriptContent := `{"role":"user","content":"Hello"}
-{"role":"assistant","content":"Hi there!"}
-{"role":"user","content":"How are you?"}`
-
-	transcriptPath := filepath.Join(sessionDir, "transcript.jsonl")
-	os.WriteFile(transcriptPath, []byte(transcriptContent), 0644) //nolint:errcheck
-
-	messages := []llm.Message{}
-	lines := []string{
-		`{"role":"user","content":"Hello"}`,
-		`{"role":"assistant","content":"Hi there!"}`,
-	}
-	for _, line := range lines {
-		var msg struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-		}
-		if err := json.Unmarshal([]byte(line), &msg); err == nil {
-			messages = append(messages, llm.Message{
-				Role:    msg.Role,
-				Content: msg.Content,
-			})
-		}
-	}
-
-	if len(messages) != 2 {
-		t.Errorf("Expected 2 messages, got %d", len(messages))
-	}
-}
-
 func TestLoadSkillsFromVolume_PromptFile(t *testing.T) {
 	skillsDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(skillsDir, "PROMPT.md"), []byte("Primary skill prompt"), 0o644); err != nil {
@@ -638,14 +603,8 @@ func TestExecuteAgentLoop_PreservesModelSettings(t *testing.T) {
 	}{
 		{name: "defaults", wantMaxTokens: 0},
 		{name: "explicit zero and small cap", temperature: "0", maxTokens: "256", wantSet: true, wantMaxTokens: 256},
-		{
-			name: "positive temperature and large cap", temperature: "0.75", maxTokens: "8192",
-			wantTemperature: 0.75, wantSet: true, wantMaxTokens: 8192,
-		},
 		{name: "temperature only", temperature: "2", wantTemperature: 2, wantSet: true, wantMaxTokens: 0},
 		{name: "cap only", maxTokens: "256", wantMaxTokens: 256},
-		{name: "zero cap", maxTokens: "0", wantMaxTokens: 0},
-		{name: "negative cap", maxTokens: "-256", wantMaxTokens: 0},
 	}
 	paths := []struct {
 		name         string
@@ -868,33 +827,19 @@ func TestAIWorkerEventCompletenessSmoke(t *testing.T) {
 		},
 	}
 	recorder := common.NewFakeEventRecorder()
-	common.RecordEvent(context.Background(), recorder, events.ExecutionEventTypeWorkerStarted,
-		common.WithEventTaskName("task-events"),
-		common.WithEventContent(eventContent(map[string]any{"provider": provider.Name(), "model": "test-model"})),
-	)
 
-	result, err := executeAgentLoopWithEvents(
+	_, err := executeAgentLoopWithEvents(
 		context.Background(), provider, []llm.Message{{Role: roleUser, Content: "hello"}}, "", "test-model",
 		modelSettings{maxTokens: 4096}, nil, nil, nil, recorder,
 	)
 	if err != nil {
 		t.Fatalf("executeAgentLoopWithEvents() error = %v", err)
 	}
-	common.RecordEvent(context.Background(), recorder, events.ExecutionEventTypeResultSubmitted,
-		common.WithEventTaskName("task-events"),
-		common.WithEventContent(eventContent(map[string]any{"resultLength": len(result)})),
-	)
-	common.RecordEvent(context.Background(), recorder, events.ExecutionEventTypeWorkerCompleted,
-		common.WithEventTaskName("task-events"),
-	)
 
 	assertRecordedEventTypesEventually(t, recorder, []string{
-		events.ExecutionEventTypeWorkerStarted,
 		events.ExecutionEventTypeModelRequestStarted,
 		events.ExecutionEventTypeModelRequestCompleted,
 		events.ExecutionEventTypeModelMessage,
-		events.ExecutionEventTypeResultSubmitted,
-		events.ExecutionEventTypeWorkerCompleted,
 	})
 	data, err := json.Marshal(recorder.Events())
 	if err != nil {

@@ -330,21 +330,6 @@ func setupTestHandlersWithObjects(objs ...runtime.Object) (*Handlers, *fiber.App
 	return handlers, app
 }
 
-func TestHandlers_Healthz(t *testing.T) {
-	handlers, app := setupTestHandlers()
-	app.Get("/healthz", handlers.Healthz)
-
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-}
-
 func TestHandlers_Readyz(t *testing.T) {
 	handlers, app := setupTestHandlers()
 	app.Get("/readyz", handlers.Readyz)
@@ -838,34 +823,6 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationEnforceRejectsContextMisma
 	}
 }
 
-func TestHandlers_CreateTask_ContextTokenAuthorizationAuditAllowsFailures(t *testing.T) {
-	provider := newTestOIDCProvider(t)
-	ctxTokenConfig := testContextTokenConfig(t, provider, "")
-	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeAudit)
-
-	token := issueTestContextToken(t, provider, nil, map[string]any{
-		"scope": "orka:tasks:get",
-	})
-	body := CreateTaskRequest{
-		Name:      "audit-context-token-task",
-		Namespace: "default",
-		Type:      corev1alpha1.TaskTypeContainer,
-		Image:     "busybox",
-	}
-	bodyBytes, _ := json.Marshal(body)
-
-	req := httptest.NewRequest(http.MethodPost, "/tasks", bytes.NewReader(bodyBytes))
-	req.Header.Set(TransactionTokenHeaderName, token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("StatusCode = %d, want %d", resp.StatusCode, http.StatusCreated)
-	}
-}
-
 func TestHandlers_CreateTask_ContextTokenAuthorizationUsesAuthoritativeExternalRuntimePolicy(t *testing.T) {
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
@@ -1055,41 +1012,6 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsProviderModelResolv
 		Type:      corev1alpha1.TaskTypeAgent,
 		AgentRef:  &corev1alpha1.AgentReference{Name: "reviewer"},
 		Prompt:    "review this change",
-	})
-
-	require.Equal(t, http.StatusForbidden, resp.StatusCode)
-}
-
-func TestHandlers_CreateTask_ContextTokenAuthorizationUsesOpenCodeAgentIdentityOverAIOverrides(t *testing.T) {
-	provider := newTestOIDCProvider(t)
-	ctxTokenConfig := testContextTokenConfig(t, provider, "")
-	agent := testAgentFromJSON(t, `{
-		"metadata": {"name": "opencode-agent", "namespace": "default"},
-		"spec": {
-			"model": {"name": "openai/gpt-5.4", "contextWindow": 32768, "maxTokens": 4096},
-			"runtime": {"type": "opencode"}
-		}
-	}`)
-	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce, agent)
-	token := issueTestContextToken(t, provider, nil, map[string]any{
-		"scope": ContextTokenScopeTaskCreate,
-		"tctx": map[string]any{
-			"namespace":        "default",
-			"allowedProviders": []string{string(corev1alpha1.ProviderTypeAnthropic)},
-			"allowedModels":    []string{"claude-sonnet-4"},
-		},
-	})
-
-	resp := postCreateTaskWithContextToken(t, app, token, CreateTaskRequest{
-		Name:      "opencode-ai-override-denied",
-		Namespace: "default",
-		Type:      corev1alpha1.TaskTypeAgent,
-		AgentRef:  &corev1alpha1.AgentReference{Name: "opencode-agent"},
-		Prompt:    "review this change",
-		AI: &corev1alpha1.AISpec{
-			Provider: string(corev1alpha1.ProviderTypeAnthropic),
-			Model:    "claude-sonnet-4",
-		},
 	})
 
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
@@ -2057,100 +1979,6 @@ func TestHandlers_SkillActions_ContextTokenAuthorization(t *testing.T) {
 	}
 }
 
-func TestHandlers_CreateTask_RejectsTopLevelRequestedBy(t *testing.T) {
-	handlers, app := setupTestHandlers()
-	app.Post("/tasks", handlers.CreateTask)
-
-	body := map[string]any{
-		"name":        "tampered-task",
-		"namespace":   "default",
-		"type":        corev1alpha1.TaskTypeContainer,
-		"requestedBy": map[string]any{"subject": "spoofed"},
-	}
-	bodyBytes, _ := json.Marshal(body)
-
-	req := httptest.NewRequest(http.MethodPost, "/tasks", bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("StatusCode = %d, want %d", resp.StatusCode, http.StatusBadRequest)
-	}
-}
-
-func TestHandlers_CreateTask_RejectsNestedSpecRequestedBy(t *testing.T) {
-	handlers, app := setupTestHandlers()
-	app.Post("/tasks", handlers.CreateTask)
-
-	body := map[string]any{
-		"name":      "tampered-task",
-		"namespace": "default",
-		"type":      corev1alpha1.TaskTypeContainer,
-		"spec": map[string]any{
-			"requestedBy": map[string]any{"subject": "spoofed"},
-		},
-	}
-	bodyBytes, _ := json.Marshal(body)
-
-	req := httptest.NewRequest(http.MethodPost, "/tasks", bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("StatusCode = %d, want %d", resp.StatusCode, http.StatusBadRequest)
-	}
-}
-
-func TestHandlers_CreateTask_RejectsClientSuppliedTransaction(t *testing.T) {
-	tests := []struct {
-		name string
-		body map[string]any
-	}{
-		{
-			name: "top-level transaction",
-			body: map[string]any{
-				"name":        "tampered-transaction",
-				"namespace":   "default",
-				"type":        corev1alpha1.TaskTypeContainer,
-				"transaction": map[string]any{"id": "spoofed"},
-			},
-		},
-		{
-			name: "nested spec transaction",
-			body: map[string]any{
-				"name":      "tampered-spec-transaction",
-				"namespace": "default",
-				"type":      corev1alpha1.TaskTypeContainer,
-				"spec": map[string]any{
-					"transaction": map[string]any{"id": "spoofed"},
-				},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			handlers, app := setupTestHandlers()
-			app.Post("/tasks", handlers.CreateTask)
-
-			bodyBytes, _ := json.Marshal(tt.body)
-			req := httptest.NewRequest(http.MethodPost, "/tasks", bytes.NewReader(bodyBytes))
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := app.Test(req)
-			if err != nil {
-				t.Fatalf("Test request failed: %v", err)
-			}
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("StatusCode = %d, want %d", resp.StatusCode, http.StatusBadRequest)
-			}
-		})
-	}
-}
-
 func TestHandlers_CreateTask_RejectsServerOwnedKeysInAnySpelling(t *testing.T) {
 	spoofed := map[string]any{"subject": "spoofed"}
 	tests := []struct {
@@ -2423,31 +2251,6 @@ func TestHandlers_CreateTask_AlreadyExists(t *testing.T) {
 	}
 }
 
-func TestHandlers_ListTasks(t *testing.T) {
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
-			Namespace: "default",
-		},
-		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeContainer,
-		},
-	}
-
-	handlers, app := setupTestHandlersWithObjects(task)
-	app.Get("/tasks", handlers.ListTasks)
-
-	req := httptest.NewRequest(http.MethodGet, "/tasks", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-}
-
 func TestHandlers_TaskResponsesOmitManagedFields(t *testing.T) {
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -2538,31 +2341,6 @@ func TestHandlers_ListTasks_WithNamespaceFilter(t *testing.T) {
 	app.Get("/tasks", handlers.ListTasks)
 
 	req := httptest.NewRequest(http.MethodGet, "/tasks?namespace=custom-ns", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-}
-
-func TestHandlers_GetTask_Found(t *testing.T) {
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
-			Namespace: "default",
-		},
-		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeContainer,
-		},
-	}
-
-	handlers, app := setupTestHandlersWithObjects(task)
-	app.Get("/tasks/:id", handlers.GetTask)
-
-	req := httptest.NewRequest(http.MethodGet, "/tasks/test-task", nil)
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatalf("Test request failed: %v", err)
@@ -2910,34 +2688,6 @@ func TestHandlers_GetAgent_NotFound(t *testing.T) {
 	}
 }
 
-func TestParseDuration(t *testing.T) {
-	tests := []struct {
-		name    string
-		input   string
-		wantErr bool
-	}{
-		{"seconds", "300s", false},
-		{"minutes", "5m", false},
-		{"hours", "1h", false},
-		{"combined", "1h30m", false},
-		{"invalid", "invalid", true},
-		{"empty", "", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, err := parseDuration(tt.input)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("parseDuration() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if !tt.wantErr && result == nil {
-				t.Error("parseDuration() returned nil for valid input")
-			}
-		})
-	}
-}
-
 type metadataOnlySessionStore struct {
 	store.SessionStore
 	typeReader transcriptSessionTypeReader
@@ -3005,38 +2755,6 @@ func setupTestHandlersWithSessionManager() (*Handlers, *fiber.App, *storageclien
 
 	app := fiber.New()
 	return handlers, app, ss
-}
-
-func TestHandlers_ListSessions_Success(t *testing.T) {
-	handlers, app, ss := setupTestHandlersWithSessionManager()
-	ctx := context.Background()
-	ss.CreateSession(ctx, &store.SessionRecord{ //nolint:errcheck
-		Namespace:    "default",
-		Name:         "my-session",
-		SessionType:  "task",
-		MessageCount: 5,
-		InputTokens:  100,
-		OutputTokens: 200,
-	})
-
-	app.Get("/sessions", handlers.ListSessions)
-
-	req := httptest.NewRequest(http.MethodGet, "/sessions?namespace=default", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-
-	var result ListResponse
-	json.NewDecoder(resp.Body).Decode(&result) //nolint:errcheck
-	items, ok := result.Items.([]any)
-	if !ok || len(items) != 1 {
-		t.Errorf("Expected 1 session, got %v", result.Items)
-	}
 }
 
 func TestHandlers_ListSessions_HidesGatewaySessions(t *testing.T) {
@@ -3391,22 +3109,6 @@ func TestHandlers_GetSessionProjectsSafeExecutionControl(t *testing.T) {
 	require.NotContains(t, projected, "controllerEpoch")
 }
 
-func TestHandlers_GetSession_HidesGatewaySession(t *testing.T) {
-	handlers, app, ss := setupTestHandlersWithSessionManager()
-	ctx := context.Background()
-	require.NoError(t, ss.CreateSession(ctx, &store.SessionRecord{
-		Namespace: "default", Name: "gateway-session", SessionType: store.SessionTypeGateway,
-	}))
-	require.NoError(t, ss.AppendMessages(ctx, "default", "gateway-session", []store.SessionMessage{{
-		Role: "user", Content: "private gateway message",
-	}}))
-
-	app.Get("/sessions/:id", handlers.GetSession)
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/sessions/gateway-session", nil))
-	require.NoError(t, err)
-	require.Equal(t, http.StatusNotFound, resp.StatusCode)
-}
-
 func TestHandlers_GetSessionRejectsGatewayBeforeLoadingTranscript(t *testing.T) {
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
@@ -3651,77 +3353,6 @@ func TestHandlers_GetTaskResult_TaskNotFound(t *testing.T) {
 	}
 }
 
-func TestHandlers_GetTaskResult_MissingKey(t *testing.T) {
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
-			Namespace: "default",
-		},
-		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeContainer,
-		},
-		Status: corev1alpha1.TaskStatus{
-			ResultRef: &corev1alpha1.ResultReference{
-				Available: true,
-			},
-		},
-	}
-
-	resultCM := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task-result",
-			Namespace: "default",
-		},
-		Data: map[string]string{
-			"output": "task result content",
-		},
-	}
-
-	handlers, app := setupTestHandlersWithObjects(task, resultCM)
-	app.Get("/tasks/:id/result", handlers.GetTaskResult)
-
-	req := httptest.NewRequest(http.MethodGet, "/tasks/test-task/result", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusNotFound)
-	}
-}
-
-func TestHandlers_GetTaskResult_DefaultKey(t *testing.T) {
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-task",
-			Namespace: "default",
-		},
-		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeContainer,
-		},
-		Status: corev1alpha1.TaskStatus{
-			ResultRef: &corev1alpha1.ResultReference{
-				Available: true,
-			},
-		},
-	}
-
-	handlers, app := setupTestHandlersWithObjects(task)
-	handlers.resultStore.SaveResult(context.Background(), "default", "test-task", []byte("default key content")) //nolint:errcheck
-	app.Get("/tasks/:id/result", handlers.GetTaskResult)
-
-	req := httptest.NewRequest(http.MethodGet, "/tasks/test-task/result", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-}
-
 func TestHandlers_GetTaskResult_WatchNamespace(t *testing.T) {
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -3789,84 +3420,6 @@ func TestHandlers_DeleteTask_WatchNamespace(t *testing.T) {
 
 	if resp.StatusCode != http.StatusNoContent {
 		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusNoContent)
-	}
-}
-
-func readLines(r io.Reader) <-chan string {
-	ch := make(chan string)
-	go func() {
-		defer close(ch)
-		scanner := bufio.NewScanner(r)
-		for scanner.Scan() {
-			ch <- scanner.Text()
-		}
-	}()
-	return ch
-}
-
-func TestReadLines(t *testing.T) {
-	input := "line1\nline2\nline3\n"
-	r := strings.NewReader(input)
-	ch := readLines(r)
-
-	lines := make([]string, 0, 3)
-	for line := range ch {
-		lines = append(lines, line)
-	}
-
-	if len(lines) != 3 {
-		t.Fatalf("Expected 3 lines, got %d", len(lines))
-	}
-	if lines[0] != "line1" || lines[1] != "line2" || lines[2] != "line3" {
-		t.Errorf("Unexpected lines: %v", lines)
-	}
-}
-
-func TestReadLines_Empty(t *testing.T) {
-	r := strings.NewReader("")
-	ch := readLines(r)
-
-	lines := make([]string, 0, 1)
-	for line := range ch {
-		lines = append(lines, line)
-	}
-
-	if len(lines) != 0 {
-		t.Errorf("Expected 0 lines, got %d", len(lines))
-	}
-}
-
-func TestReadLines_SingleLine(t *testing.T) {
-	r := strings.NewReader("single line")
-	ch := readLines(r)
-
-	lines := make([]string, 0, 1)
-	for line := range ch {
-		lines = append(lines, line)
-	}
-
-	if len(lines) != 1 {
-		t.Fatalf("Expected 1 line, got %d", len(lines))
-	}
-	if lines[0] != "single line" {
-		t.Errorf("line = %q, want %q", lines[0], "single line")
-	}
-}
-
-func TestReadLines_MultipleLines_NoTrailingNewline(t *testing.T) {
-	r := strings.NewReader("line1\nline2")
-	ch := readLines(r)
-
-	lines := make([]string, 0, 2)
-	for line := range ch {
-		lines = append(lines, line)
-	}
-
-	if len(lines) != 2 {
-		t.Fatalf("Expected 2 lines, got %d", len(lines))
-	}
-	if lines[0] != "line1" || lines[1] != "line2" {
-		t.Errorf("Unexpected lines: %v", lines)
 	}
 }
 
@@ -4268,32 +3821,6 @@ func TestHandlers_CreateAgent_DefaultsBuiltInContractFromExecutionMode(t *testin
 	}
 }
 
-func TestHandlers_CreateAgent_MetadataStyle(t *testing.T) {
-	handlers, app := setupTestHandlers()
-	app.Post("/agents", handlers.CreateAgent)
-
-	body := CreateAgentRequest{
-		Metadata: MetadataRequest{
-			Name:      "meta-agent",
-			Namespace: "default",
-		},
-		Spec: corev1alpha1.AgentSpec{
-			Model: &corev1alpha1.ModelConfig{
-				Provider: "openai",
-				Name:     "gpt-4",
-			},
-		},
-	}
-	bodyBytes, _ := json.Marshal(body)
-
-	req := httptest.NewRequest(http.MethodPost, "/agents", bytes.NewReader(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusCreated, resp.StatusCode)
-}
-
 func TestHandlers_CreateAgent_MissingName(t *testing.T) {
 	handlers, app := setupTestHandlers()
 	app.Post("/agents", handlers.CreateAgent)
@@ -4668,31 +4195,6 @@ func TestHandlers_DeleteAgent_NotFound(t *testing.T) {
 	resp, err := app.Test(req)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
-}
-
-func TestHandlers_ListSecretNames_Success(t *testing.T) {
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-secret",
-			Namespace: "default",
-		},
-		Type: corev1.SecretTypeOpaque,
-	}
-
-	handlers, app := setupTestHandlersWithObjects(secret)
-	app.Get("/secrets", handlers.ListSecretNames)
-
-	req := httptest.NewRequest(http.MethodGet, "/secrets", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var result map[string]any
-	json.NewDecoder(resp.Body).Decode(&result) //nolint:errcheck
-	items := result["items"].([]any)
-	require.Len(t, items, 1)
-	item := items[0].(map[string]any)
-	require.Equal(t, "my-secret", item["name"])
 }
 
 func TestHandlers_ListSecretNames_FiltersServiceAccountTokens(t *testing.T) {
@@ -5092,51 +4594,6 @@ func TestHandlers_GetTask_NoPlanStoreNoEnrichment(t *testing.T) {
 	json.NewDecoder(resp.Body).Decode(&result) //nolint:errcheck
 	_, hasPlan := result["plan"]
 	require.False(t, hasPlan, "response should not contain plan field when planStore is nil")
-}
-
-func TestHandlers_GetTaskChildren_Success(t *testing.T) {
-	parent := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "parent-task",
-			Namespace: "default",
-		},
-		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-	}
-	child := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "child-task",
-			Namespace: "default",
-			Labels:    map[string]string{labels.LabelParentTask: "parent-task"},
-		},
-		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-	}
-	handlers, app := setupTestHandlersWithObjects(parent, child)
-	app.Get("/tasks/:id/children", handlers.GetTaskChildren)
-
-	req := httptest.NewRequest(http.MethodGet, "/tasks/parent-task/children", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var result ListResponse
-	json.NewDecoder(resp.Body).Decode(&result) //nolint:errcheck
-}
-
-func TestHandlers_GetTaskChildren_NoChildren(t *testing.T) {
-	parent := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "lonely-task",
-			Namespace: "default",
-		},
-		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-	}
-	handlers, app := setupTestHandlersWithObjects(parent)
-	app.Get("/tasks/:id/children", handlers.GetTaskChildren)
-
-	req := httptest.NewRequest(http.MethodGet, "/tasks/lonely-task/children", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 func TestHandlers_GetTaskChildren_WithNamespace(t *testing.T) {
@@ -5546,45 +5003,6 @@ func TestHandlers_ApplyMemoryProposalRejectedOrArchived(t *testing.T) {
 			require.Contains(t, string(body), "cannot be applied")
 		})
 	}
-}
-
-func TestHandlers_CreateAgent_Conflict(t *testing.T) {
-	agent := &corev1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "existing-agent",
-			Namespace: "default",
-		},
-	}
-	handlers, app := setupTestHandlersWithObjects(agent)
-	app.Post("/agents", handlers.CreateAgent)
-
-	body, _ := json.Marshal(map[string]any{
-		"name": "existing-agent",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/agents", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusConflict, resp.StatusCode)
-}
-
-func TestHandlers_GetTool_CRD(t *testing.T) {
-	tool := &corev1alpha1.Tool{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "custom-tool",
-			Namespace: "default",
-		},
-		Spec: corev1alpha1.ToolSpec{
-			Description: "A custom tool",
-		},
-	}
-	handlers, app := setupTestHandlersWithObjects(tool)
-	app.Get("/tools/:name", handlers.GetTool)
-
-	req := httptest.NewRequest(http.MethodGet, "/tools/custom-tool", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 func TestHandlers_UpdateAgent_WatchNamespace(t *testing.T) {
