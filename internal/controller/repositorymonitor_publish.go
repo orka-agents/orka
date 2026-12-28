@@ -1153,7 +1153,7 @@ func repositoryMonitorFilePermalink(blob, path string, line int64) string {
 	if blob == "" || line <= 0 || path == "" || strings.ContainsAny(path, "\r\n\\") {
 		return ""
 	}
-	segments := strings.Split(strings.TrimPrefix(path, "./"), "/")
+	segments := strings.Split(repositoryMonitorDiffPath(path), "/")
 	for index, segment := range segments {
 		if segment == "" || segment == "." || segment == ".." {
 			return ""
@@ -1165,7 +1165,7 @@ func repositoryMonitorFilePermalink(blob, path string, line int64) string {
 
 func repositoryMonitorReviewFindingLocation(finding repositoryMonitorReviewFinding, blob string) string {
 	label := repositoryMonitorFindingLocation(finding)
-	path := strings.TrimSpace(finding.File)
+	path := finding.File
 	if path == redactRepositoryMonitorReviewText(path) {
 		if href := repositoryMonitorFilePermalink(blob, path, finding.Line); href != "" {
 			return repositoryMonitorMarkdownLink(label, href)

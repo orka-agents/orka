@@ -1129,3 +1129,25 @@ func TestRepositoryMonitorDeduplicateInlineFindingsTitleWithAsterisk(t *testing.
 		}
 	}
 }
+
+func TestRepositoryMonitorInlinePathsPreserveSpaces(t *testing.T) {
+	t.Parallel()
+	record := &store.ReviewRecord{ID: "review"}
+	publish := corev1alpha1.RepositoryMonitorReviewPublishSpec{}
+	for _, path := range []string{" main.go", "main.go "} {
+		finding := repositoryMonitorReviewFinding{ID: "f-123abc", File: "./" + path, Line: 10, Priority: "P1", Title: "Missing check"}
+		other := finding
+		other.File, other.ID = "main.go", "f-456def"
+		lines := map[string]map[int64]struct{}{path: {10: {}}, other.File: {10: {}}}
+		eligible := repositoryMonitorEligibleInlineFindings([]repositoryMonitorReviewFinding{finding, other}, lines, publish)
+		comments := repositoryMonitorInlineCommentsForFindings(repositoryMonitorCommentArt{}, record, eligible, lines, publish)
+		if len(comments) != 2 || comments[0].Path != path || comments[1].Path != other.File {
+			t.Fatalf("comments for %q = %+v", path, comments)
+		}
+		thread := repositoryMonitorRawExternalThread{ID: "thread", Path: path, Line: 10, Comments: []repositoryMonitorRawExternalComment{{Body: comments[0].Body}}}
+		kept, duplicates := repositoryMonitorDeduplicateInlineFindings(eligible, []repositoryMonitorRawExternalThread{thread})
+		if len(kept) != 1 || kept[0].ID != other.ID || len(duplicates) != 1 || duplicates[0].FindingID != finding.ID {
+			t.Fatalf("thread on %q: kept %+v, duplicates %+v", path, kept, duplicates)
+		}
+	}
+}

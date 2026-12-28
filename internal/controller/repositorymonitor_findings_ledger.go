@@ -565,7 +565,7 @@ func repositoryMonitorDerivedReviewVerdict(spec corev1alpha1.RepositoryMonitorSp
 type repositoryMonitorChangedLines map[string][][2]int64
 
 func repositoryMonitorDiffPath(path string) string {
-	return strings.TrimPrefix(strings.TrimSpace(path), "./")
+	return strings.TrimPrefix(path, "./")
 }
 
 func (c repositoryMonitorChangedLines) covers(path string, line int64) bool {
