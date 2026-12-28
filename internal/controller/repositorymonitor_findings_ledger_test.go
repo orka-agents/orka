@@ -310,6 +310,23 @@ func assertRepositoryMonitorUnfinishedReviewPlan(t *testing.T, monitor *corev1al
 	}
 }
 
+func TestRepositoryMonitorFindingPathsInLinksAndFollowUps(t *testing.T) {
+	t.Parallel()
+	const blob = "https://github.com/orka-agents/orka/blob/abc"
+	for _, path := range []string{"./main.go", "./main.go ", " main.go", "./two  spaces.go"} {
+		finding := ledgerFinding("f-open", "P1", path, 10, "Missing check")
+		want := "[`" + path + ":10`](" + blob + "/" + url.PathEscape(strings.TrimPrefix(path, "./")) + "#L10)"
+		if got := repositoryMonitorReviewFindingLocation(finding, blob); got != want {
+			t.Errorf("location = %q, want %q", got, want)
+		}
+		prompt, omitted := renderRepositoryMonitorOpenFindings([]repositoryMonitorReviewFinding{finding})
+		var listed []repositoryMonitorListedFinding
+		if err := json.Unmarshal([]byte(prompt), &listed); err != nil || omitted != 0 || len(listed) != 1 || listed[0].File != path {
+			t.Errorf("follow-up for %q = %s, omitted %d, error %v", path, prompt, omitted, err)
+		}
+	}
+}
+
 func TestRepositoryMonitorFollowUpPreservesFilenameSpaces(t *testing.T) {
 	t.Parallel()
 	plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{HeadSHA: "reviewed"}}

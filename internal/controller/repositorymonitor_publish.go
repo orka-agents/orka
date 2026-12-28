@@ -1134,7 +1134,11 @@ func repositoryMonitorPriorityRank(priority string) (int, bool) {
 }
 
 func sanitizeRepositoryMonitorReviewText(value string, maxRunes int) string {
-	value = redactRepositoryMonitorReviewText(strings.TrimSpace(value))
+	return sanitizeRepositoryMonitorReviewField(strings.TrimSpace(value), maxRunes)
+}
+
+func sanitizeRepositoryMonitorReviewField(value string, maxRunes int) string {
+	value = redactRepositoryMonitorReviewText(value)
 	return neutralizeRepositoryMonitorActiveText(neutralizeRepositoryMonitorMentions(boundedString(value, maxRunes)))
 }
 

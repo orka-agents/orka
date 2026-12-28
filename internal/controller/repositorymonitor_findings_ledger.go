@@ -640,7 +640,7 @@ func repositoryMonitorListOpenFindings(ledger []repositoryMonitorReviewFinding) 
 	for i, finding := range open {
 		next := append(listed, repositoryMonitorListedFinding{
 			ID: finding.ID, Priority: sanitizeRepositoryMonitorReviewText(finding.Priority, 8),
-			File: sanitizeRepositoryMonitorReviewText(finding.File, 512), Line: finding.Line,
+			File: sanitizeRepositoryMonitorReviewField(finding.File, 512), Line: finding.Line,
 			Title: sanitizeRepositoryMonitorReviewText(finding.Title, 200), Body: sanitizeRepositoryMonitorReviewText(finding.Body, 2000),
 		})
 		if encoded, _ := json.MarshalIndent(next, "", "  "); len(encoded) > repositoryMonitorOpenFindingsMaxBytes {
