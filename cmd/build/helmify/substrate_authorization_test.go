@@ -63,6 +63,7 @@ func TestWorkspaceUsePoliciesMatchSharedAdmission(t *testing.T) {
 		"task-workspace-class-use",
 		"tool-workspace-class-use",
 		"repositoryscan-workspace-class-use",
+		"repositoryscan-dependency-bundle-use",
 		"checkpoint-source-use",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -140,6 +141,7 @@ func TestStaticChartGrantsGenericWorkspaceCheckpointAndObservationRBAC(t *testin
 		verbs           []string
 	}{
 		{"workspace.orka.ai", "executionworkspacecheckpoints", []string{"get", "list", "watch", "update", "patch", "use"}},
+		{"", "persistentvolumeclaims", []string{"get", "list", "watch", "use"}},
 		{"workspace.orka.ai", "executionworkspacecheckpoints/status", []string{"get", "update", "patch"}},
 		{"workspace.orka.ai", "executionworkspacecheckpoints/finalizers", []string{"update"}},
 	} {

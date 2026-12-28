@@ -611,25 +611,37 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	if err := b.applyRepositoryValidationJobHardening(job, task, validationTask, patchVerifyTask); err != nil {
 		return nil, err
 	}
-
-	if err := b.addSkillVolumes(ctx, job, task, agent); err != nil {
-		return nil, fmt.Errorf("failed to add skill volumes: %w", err)
-	}
-
-	if err := b.addSecretVolumesIfNeeded(ctx, job, task, agent, provider, secretUseGranted); err != nil {
+	if err := b.applyDependencyResolutionVolumes(job, task); err != nil {
 		return nil, err
 	}
+	if err := b.applyTaskAuxVolumesAndDeadline(ctx, job, task, agent, provider, secretUseGranted); err != nil {
+		return nil, err
+	}
+	return job, nil
+}
 
+func (b *JobBuilder) applyTaskAuxVolumesAndDeadline(
+	ctx context.Context,
+	job *batchv1.Job,
+	task *corev1alpha1.Task,
+	agent *corev1alpha1.Agent,
+	provider *corev1alpha1.Provider,
+	secretUseGranted bool,
+) error {
+	if err := b.addSkillVolumes(ctx, job, task, agent); err != nil {
+		return fmt.Errorf("failed to add skill volumes: %w", err)
+	}
+	if err := b.addSecretVolumesIfNeeded(ctx, job, task, agent, provider, secretUseGranted); err != nil {
+		return err
+	}
 	if task.Spec.SessionRef != nil {
 		b.addSessionVolume(job, task)
 	}
-
 	if task.Spec.Timeout != nil {
 		seconds := int64(task.Spec.Timeout.Seconds())
 		job.Spec.ActiveDeadlineSeconds = &seconds
 	}
-
-	return job, nil
+	return nil
 }
 
 func applyJobAgentLabels(job *batchv1.Job, agent *corev1alpha1.Agent) {

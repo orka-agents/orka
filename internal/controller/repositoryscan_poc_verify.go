@@ -542,13 +542,61 @@ func pocWorkerWorkspaceOrGitEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.
 	case workerenv.GitConfigValue0:
 		return envVar.Value == workspaceRootPath
 	default:
-		return false
+		return pocWorkerDependencyEnvAllowed(envVar, task)
 	}
 }
 
-func pocWorkerMountsAllowed(mounts []corev1.VolumeMount) bool {
+func pocWorkerDependencyEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
+	if task == nil || task.Annotations == nil || envVar.ValueFrom != nil {
+		return false
+	}
+	ecosystem := security.NormalizeDependencyEcosystem(task.Annotations[labels.AnnotationDependencyBundleEcosystem])
+	if ecosystem == "" ||
+		strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim]) == "" ||
+		strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleDigest]) == "" {
+		return false
+	}
+	for _, allowed := range security.OfflineDependencyBundleEnv(ecosystem) {
+		if envVar.Name == allowed.Name && envVar.Value == allowed.Value {
+			return true
+		}
+	}
+	return false
+}
+
+func pocWorkerRequiredDependencyEnvPresent(env []corev1.EnvVar, task *corev1alpha1.Task) bool {
+	if task == nil || task.Annotations == nil {
+		return true
+	}
+	claim := strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim])
+	digest := strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleDigest])
+	if claim == "" && digest == "" {
+		return true
+	}
+	ecosystem := security.NormalizeDependencyEcosystem(task.Annotations[labels.AnnotationDependencyBundleEcosystem])
+	required := security.OfflineDependencyBundleEnv(ecosystem)
+	if len(required) == 0 {
+		return false
+	}
+	for _, want := range required {
+		val, ok := containerEnvValue(env, want.Name)
+		if !ok || val != want.Value {
+			return false
+		}
+	}
+	return true
+}
+
+func pocWorkerMountsAllowed(mounts []corev1.VolumeMount, task *corev1alpha1.Task) bool {
 	hasReadOnlyWorkspace := false
 	hasReadOnlySandbox := false
+	hasReadOnlyDepBundle := false
+	expectedDepSubPath := ""
+	if task != nil && task.Annotations != nil &&
+		strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim]) != "" &&
+		strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleDigest]) != "" {
+		expectedDepSubPath = security.DependencyBundleSubDir(task.Annotations[labels.AnnotationDependencyBundleDigest])
+	}
 	for _, m := range mounts {
 		cleaned := path.Clean(m.MountPath)
 		switch cleaned {
@@ -562,13 +610,44 @@ func pocWorkerMountsAllowed(mounts []corev1.VolumeMount) bool {
 				return false
 			}
 			hasReadOnlySandbox = true
+		case security.DependencyBundleMountPath:
+			if expectedDepSubPath == "" || !m.ReadOnly || m.Name != dependencyBundleVolumeName || m.SubPath != expectedDepSubPath {
+				return false
+			}
+			hasReadOnlyDepBundle = true
 		case workerTempPath, workerHomePath:
 			continue
 		default:
 			return false
 		}
 	}
+	if expectedDepSubPath != "" && !hasReadOnlyDepBundle {
+		return false
+	}
 	return hasReadOnlyWorkspace && hasReadOnlySandbox
+}
+
+func pocDependencyBundleVolumeAllowed(volumes []corev1.Volume, task *corev1alpha1.Task) bool {
+	if task == nil || task.Annotations == nil {
+		return true
+	}
+	claimName := strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim])
+	digest := strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleDigest])
+	if claimName == "" && digest == "" {
+		return true
+	}
+	if claimName == "" || digest == "" {
+		return false
+	}
+	for _, v := range volumes {
+		if v.Name != dependencyBundleVolumeName {
+			continue
+		}
+		return v.PersistentVolumeClaim != nil &&
+			v.PersistentVolumeClaim.ClaimName == claimName &&
+			v.PersistentVolumeClaim.ReadOnly
+	}
+	return false
 }
 
 func pocPodSpecConfinementInitPresent(spec corev1.PodSpec) bool {
@@ -607,7 +686,7 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 			!slices.Equal(c.Args, wantArgs) ||
 			c.WorkingDir != wantWorkingDir ||
 			len(c.EnvFrom) > 0 ||
-			!pocWorkerMountsAllowed(c.VolumeMounts) {
+			!pocWorkerMountsAllowed(c.VolumeMounts, task) {
 			return false
 		}
 		for _, envVar := range c.Env {
@@ -615,18 +694,24 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 				return false
 			}
 		}
+		if !pocWorkerRequiredDependencyEnvPresent(c.Env, task) {
+			return false
+		}
 		workerMatched = true
 		break
 	}
-	if !workerMatched || !pocPodSpecConfinementInitPresent(spec) {
+	if !workerMatched || !pocPodSpecConfinementInitPresent(spec) || !pocDependencyBundleVolumeAllowed(spec.Volumes, task) {
 		return false
 	}
-	ws := effectiveWorkspace(task)
+	return pocPodSpecWorkspaceInitMatchesTask(spec.InitContainers, effectiveWorkspace(task))
+}
+
+func pocPodSpecWorkspaceInitMatchesTask(initContainers []corev1.Container, ws *corev1alpha1.WorkspaceConfig) bool {
 	if ws == nil {
 		return false
 	}
-	for i := range spec.InitContainers {
-		ic := &spec.InitContainers[i]
+	for i := range initContainers {
+		ic := &initContainers[i]
 		if ic.Name != workspacePreparationInitContainerName {
 			continue
 		}
@@ -637,13 +722,9 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 			return false
 		}
 		if ws.SubPath != "" {
-			if !hasSubPath || subPath != ws.SubPath {
-				return false
-			}
-		} else if hasSubPath && subPath != "" {
-			return false
+			return hasSubPath && subPath == ws.SubPath
 		}
-		return true
+		return !hasSubPath || subPath == ""
 	}
 	return false
 }

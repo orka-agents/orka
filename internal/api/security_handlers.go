@@ -118,6 +118,19 @@ func validateRepositoryScanSpecValues(spec corev1alpha1.RepositoryScanSpec) erro
 				return fiber.NewError(fiber.StatusBadRequest, "spec.patchVerification.command is required")
 			}
 		}
+		if dep := spec.PatchVerification.DependencyResolution; dep != nil {
+			if err := security.ValidateDependencyResolutionPolicy(security.DependencyResolutionPolicy{
+				Ecosystem:       dep.Ecosystem,
+				MirrorURL:       dep.MirrorURL,
+				ResolverImage:   dep.ResolverImage,
+				BundleClaimName: dep.BundleClaimName,
+			}); err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.patchVerification.dependencyResolution is invalid: %v", err))
+			}
+			if dep.Timeout != nil && (dep.Timeout.Duration < time.Second || dep.Timeout.Duration > 30*time.Minute) {
+				return fiber.NewError(fiber.StatusBadRequest, "spec.patchVerification.dependencyResolution.timeout must be between 1s and 30m")
+			}
+		}
 	}
 	if spec.PoCExecution != nil {
 		image := strings.TrimSpace(spec.PoCExecution.Image)
@@ -919,6 +932,9 @@ func (h *Handlers) CreateRepositoryScan(c fiber.Ctx) error {
 	if err := authorizeRepositoryScanSandboxWorkspaceClassUse(c.Context(), h.clientset, GetUserInfo(c), scan); err != nil {
 		return err
 	}
+	if err := authorizeRepositoryScanDependencyBundleUse(c.Context(), h.clientset, GetUserInfo(c), scan, nil); err != nil {
+		return err
+	}
 	if err := h.client.Create(c.Context(), scan); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			return fiber.NewError(fiber.StatusConflict, "repository scan already exists")
@@ -1012,6 +1028,9 @@ func (h *Handlers) UpdateRepositoryScan(c fiber.Ctx) error {
 		return err
 	}
 	if err := authorizeRepositoryScanSandboxWorkspaceClassUse(c.Context(), h.clientset, GetUserInfo(c), updated); err != nil {
+		return err
+	}
+	if err := authorizeRepositoryScanDependencyBundleUse(c.Context(), h.clientset, GetUserInfo(c), updated, &scan.Spec); err != nil {
 		return err
 	}
 	if err := h.client.Update(c.Context(), updated); err != nil {

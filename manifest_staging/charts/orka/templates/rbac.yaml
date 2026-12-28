@@ -104,6 +104,11 @@ rules:
   - apiGroups: [""]
     resources: ["pods/status", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch"]
+  # The API authorizes the caller, then writes the RepositoryScan as the
+  # controller, so admission checks "use" on the bundle PVC for it as well.
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["use"]
   - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["get", "list", "watch", "create", "update"]

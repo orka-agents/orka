@@ -1071,6 +1071,7 @@ rules:
   - delete
   - get
   - list
+  - use
   - watch
 - apiGroups:
   - ""
@@ -3969,6 +3970,34 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
+  name: orka-repositoryscan-dependency-bundle-use.orka.ai
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - core.orka.ai
+      apiVersions:
+      - v1alpha1
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - repositoryscans
+  validations:
+  - expression: |-
+      !has(object.spec.patchVerification) || !has(object.spec.patchVerification.dependencyResolution) || (oldObject != null && has(oldObject.spec.patchVerification) && has(oldObject.spec.patchVerification.dependencyResolution) && oldObject.spec.patchVerification.dependencyResolution == object.spec.patchVerification.dependencyResolution) || authorizer.group('')
+
+        .resource('persistentvolumeclaims')
+        .namespace(request.namespace)
+        .name(object.spec.patchVerification.dependencyResolution.bundleClaimName)
+        .check('use').allowed()
+    message: caller is not authorized to use the dependency bundle PersistentVolumeClaim
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
   name: orka-repositoryscan-workspace-class-use.orka.ai
 spec:
   failurePolicy: Fail
@@ -4190,6 +4219,15 @@ metadata:
   name: orka-namespace-mode-protection
 spec:
   policyName: orka-namespace-mode-protection
+  validationActions:
+  - Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: orka-repositoryscan-dependency-bundle-use.orka.ai
+spec:
+  policyName: orka-repositoryscan-dependency-bundle-use.orka.ai
   validationActions:
   - Deny
 ---

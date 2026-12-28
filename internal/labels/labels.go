@@ -115,6 +115,10 @@ const (
 	AnnotationValidationDeltaRelativeRoot     = "orka.ai/validation-delta-relative-root"
 	AnnotationValidationDeltaRequestDigest    = "orka.ai/validation-delta-request-digest"
 	AnnotationValidationDeltaCapabilitySecret = "orka.ai/validation-delta-capability-secret"
+	AnnotationDependencyBundleClaim           = "orka.ai/dependency-bundle-claim"
+	AnnotationDependencyBundleDigest          = "orka.ai/dependency-bundle-digest"
+	AnnotationDependencyBundleEcosystem       = "orka.ai/dependency-bundle-ecosystem"
+	AnnotationDependencyResolverMirrorURL     = "orka.ai/dependency-resolver-mirror-url"
 	AnnotationAgentReadOnly                   = "orka.ai/agent-read-only"
 	AnnotationAgentRuntimeAuthOnly            = "orka.ai/agent-runtime-auth-only"
 	AnnotationSecurityReviewAttempt           = "orka.ai/security-review-attempt"
@@ -141,6 +145,8 @@ const (
 	ContinuationLinkFinalizer           = "orka.ai/continuation-link"
 	AnnotationCancelWait                = "orka.ai/cancel-wait"
 )
+
+const LabelDependencyBundles = "orka.ai/dependency-bundles"
 
 const LabelWorkspaceAttachment = "workspace.orka.ai/attachment-for"
 
