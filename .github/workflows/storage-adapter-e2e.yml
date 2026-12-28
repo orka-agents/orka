@@ -24,6 +24,7 @@ on:
       - "scripts/lib/e2e-cleanup.sh"
       - "scripts/lib/e2e-common.sh"
       - "scripts/lib/image-reference.sh"
+      - "scripts/lib/run-parallel.sh"
       - "scripts/lib/ensure-static-mode-namespace.sh"
       - "scripts/storage-adapter-e2e.sh"
       - "scripts/tests/storage-adapter-e2e-test.sh"
@@ -49,6 +50,7 @@ on:
       - "scripts/lib/e2e-cleanup.sh"
       - "scripts/lib/e2e-common.sh"
       - "scripts/lib/image-reference.sh"
+      - "scripts/lib/run-parallel.sh"
       - "scripts/lib/ensure-static-mode-namespace.sh"
       - "scripts/storage-adapter-e2e.sh"
       - "scripts/tests/storage-adapter-e2e-test.sh"
@@ -77,6 +79,8 @@ jobs:
 
       - name: Free disk space for Docker-heavy E2E
         uses: ./.github/actions/free-disk-space
+        with:
+          background: "true"
 
       - name: Setup Go
         uses: ./.github/actions/setup-go
