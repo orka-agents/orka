@@ -663,13 +663,6 @@ grouped by package and ordered by source position as of round 2.
 - **Disconnect probe consumes bytes instead of peeking** (`scripts/fixtures/human-approval-v2/runtime_fixture.py`): The disconnect probe reads one byte instead of MSG_PEEK because TLS sockets do not support MSG_PEEK; this is safe since the response closes the connection, so no later request bytes need preserving, and the read also consumes close-notify.
 - **Fixture proxy forwards with read1** (`scripts/fixtures/human-approval-v2/runtime_fixture.py`): The fixture proxy forwards upstream bytes with read1, which performs at most one buffered read; read(size) would wait for more bytes and could hide the early response.created event.
 
-### `scripts/fixtures/remote-mcp-gateway`
-
-- **remote-mcp-gateway is a local proof fixture** (`scripts/fixtures/remote-mcp-gateway/main.go`): remote-mcp-gateway is a local proof fixture, not a production gateway: it authenticates a narrowly issued transaction and resource credential, relays MCP unchanged to one fixed upstream, and never implements an MCP tool.
-- **Proof gateway logs only bounded protocol categories** (`scripts/fixtures/remote-mcp-gateway/main.go`): The proof gateway logs only bounded protocol categories and outcomes; application bodies and arbitrary caller claims are unsafe to log even in a fixture.
-- **Proof gateway aborts truncated streams** (`scripts/fixtures/remote-mcp-gateway/main.go`): Once the status and some event bytes may be on the wire, the proof gateway panics with http.ErrAbortHandler rather than append an HTTP error or let a truncated stream look like a clean EOF.
-- **Proof gateway detects oversize responses without forwarding** (`scripts/fixtures/remote-mcp-gateway/main.go`): The relay reads at most one byte past the remaining response bound to detect an oversized upstream response, but never forwards that extra byte.
-
 ### `scripts/fixtures/security-scan-fake-acp`
 
 - **Fake ACP agent ignores cancellation** (`scripts/fixtures/security-scan-fake-acp/main.go`): The security-scan fake ACP agent completes each prompt synchronously, so session cancellation is always a no-op there.
