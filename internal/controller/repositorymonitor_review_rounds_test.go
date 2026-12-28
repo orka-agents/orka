@@ -252,7 +252,6 @@ func TestRecordRepositoryMonitorReviewMetrics(t *testing.T) {
 }
 
 func TestRepositoryMonitorRoundsToPassRecordsEachPullRequestOnce(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
