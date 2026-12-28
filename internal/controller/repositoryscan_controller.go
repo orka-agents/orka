@@ -5373,15 +5373,7 @@ func capAcceptedFindingsForRun(scan *corev1alpha1.RepositoryScan, run *store.Sca
 func cappedFindingDiagnostic(index int, finding *store.Finding, limit int) security.DroppedFindingDiagnostic {
 	sample := map[string]string{}
 	if finding != nil {
-		if strings.TrimSpace(finding.Title) != "" {
-			sample["title"] = finding.Title
-		}
-		if strings.TrimSpace(finding.Category) != "" {
-			sample["category"] = finding.Category
-		}
-		if strings.TrimSpace(finding.Severity) != "" {
-			sample["severity"] = finding.Severity
-		}
+		sample = security.DroppedFindingSample(finding.Title, finding.Category, finding.Severity)
 	}
 	return security.DroppedFindingDiagnostic{
 		Index:  index,

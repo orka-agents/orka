@@ -132,11 +132,11 @@ func validateFindingRequiredFields(finding FindingsV2Finding) string {
 func normalizeFindingEnums(finding FindingsV2Finding) (FindingsV2Finding, string) {
 	severity, ok := canonicalFindingSeverity(finding.Severity)
 	if !ok {
-		return finding, fmt.Sprintf("unsupported severity %q", finding.Severity)
+		return finding, fmt.Sprintf("unsupported severity %q", sanitizeDroppedSampleValue(finding.Severity))
 	}
 	confidence, ok := canonicalFindingConfidence(finding.Confidence)
 	if !ok {
-		return finding, fmt.Sprintf("unsupported confidence %q", finding.Confidence)
+		return finding, fmt.Sprintf("unsupported confidence %q", sanitizeDroppedSampleValue(finding.Confidence))
 	}
 	finding.Severity = severity
 	finding.Confidence = confidence
@@ -204,7 +204,7 @@ func validateFindingEvidence(
 ) string {
 	for _, ref := range finding.Evidence {
 		if !SafeRepoPath(ref.Path) {
-			return fmt.Sprintf("evidence path %q is not repo-relative and safe", ref.Path)
+			return fmt.Sprintf("evidence path %q is not repo-relative and safe", sanitizeDroppedSampleValue(ref.Path))
 		}
 		file, isIncluded := included[ref.Path]
 		reference, isReference := references[ref.Path]
@@ -317,21 +317,17 @@ func droppedDiagnostic(index int, reason string, finding FindingsV2Finding) Drop
 	return DroppedFindingDiagnostic{
 		Index:  index,
 		Reason: reason,
-		Sample: droppedFindingSample(finding),
+		Sample: DroppedFindingSample(finding.Title, finding.Category, finding.Severity),
 		Layer:  "validation",
 	}
 }
 
-func droppedFindingSample(finding FindingsV2Finding) map[string]string {
+func DroppedFindingSample(title, category, severity string) map[string]string {
 	sample := map[string]string{}
-	if strings.TrimSpace(finding.Title) != "" {
-		sample["title"] = finding.Title
-	}
-	if strings.TrimSpace(finding.Category) != "" {
-		sample["category"] = finding.Category
-	}
-	if strings.TrimSpace(finding.Severity) != "" {
-		sample["severity"] = finding.Severity
+	for key, value := range map[string]string{"title": title, "category": category, "severity": severity} {
+		if value = sanitizeDroppedSampleValue(value); value != "" {
+			sample[key] = value
+		}
 	}
 	return sample
 }
