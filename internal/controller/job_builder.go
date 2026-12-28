@@ -2225,11 +2225,15 @@ func agentWithResolvedSystemPrompt(ctx context.Context, reader client.Reader, ta
 		agent == nil || agent.Spec.SystemPrompt == nil || agent.Spec.SystemPrompt.Inline != "" || agent.Spec.SystemPrompt.ConfigMapRef == nil {
 		return agent, nil
 	}
+	resolved := agent.DeepCopy()
+	if task.Spec.AI != nil && task.Spec.AI.MemoryConsolidation != nil {
+		resolved.Spec.SystemPrompt = nil
+		return resolved, nil
+	}
 	prompt, err := resolveAIAgentSystemPrompt(ctx, reader, agent)
 	if err != nil {
 		return nil, err
 	}
-	resolved := agent.DeepCopy()
 	resolved.Spec.SystemPrompt = &corev1alpha1.PromptSource{Inline: prompt}
 	return resolved, nil
 }

@@ -2103,6 +2103,9 @@ func (r *TaskReconciler) handleTaskJobBuildError(ctx context.Context, task *core
 	message := fmt.Sprintf("failed to build job: %v", err)
 	if isPermanentACPAgentConfigurationError(err) {
 		retired, retirementErr := r.retireAISoulTaskJob(ctx, task, message)
+		if errors.Is(retirementErr, errTaskJobIdentity) {
+			return r.failTask(ctx, task, fmt.Sprintf("%s; %v", message, retirementErr))
+		}
 		if retirementErr != nil {
 			return ctrl.Result{}, retirementErr
 		}

@@ -522,7 +522,7 @@ func customACPMCPToolDescriptor(tool *corev1alpha1.Tool) (harnessv2.MCPToolDescr
 		descriptor.Forward = &forward
 	}
 	if err := descriptor.Validate(); err != nil {
-		return harnessv2.MCPToolDescriptor{}, err
+		return harnessv2.MCPToolDescriptor{}, fmt.Errorf("tool %q: %w", tool.Name, err)
 	}
 	return descriptor, nil
 }

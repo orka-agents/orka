@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ func TestUnusableCustomToolFailsTheAgentTaskWithItsReason(t *testing.T) {
 		"remote MCP": {func(spec *corev1alpha1.ToolSpec) {
 			spec.HTTP, spec.MCP = nil, &corev1alpha1.MCPToolServer{Remote: &corev1alpha1.RemoteMCPServer{URL: "https://mcp.example"}}
 		}, `tool "custom_tool": remote MCP tools are supported only by native AI Tasks`},
+		"description too long": {func(spec *corev1alpha1.ToolSpec) { spec.Description = strings.Repeat("d", 5000) }, `tool "custom_tool": `},
 		"timeout too long": {func(spec *corev1alpha1.ToolSpec) {
 			spec.HTTP.Timeout = &metav1.Duration{Duration: maxACPExternalEffectCallDuration + time.Second}
 		}, "exceeds the maximum brokered consequential call duration"},
@@ -88,18 +90,20 @@ func TestAITaskNeedsItsAgentSystemPromptConfigMap(t *testing.T) {
 		return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "role", Namespace: "default"}, Data: map[string]string{key: prompt}}
 	}
 	for name, test := range map[string]struct {
-		configMap  *corev1.ConfigMap
-		outage     error
-		taskPrompt string
-		wantPhase  corev1alpha1.TaskPhase
-		wantText   string
-		wantPrompt string
+		configMap   *corev1.ConfigMap
+		outage      error
+		taskPrompt  string
+		consolidate bool
+		wantPhase   corev1alpha1.TaskPhase
+		wantText    string
+		wantPrompt  string
 	}{
-		"available":            {configMap: roleMap("prompt"), wantPhase: corev1alpha1.TaskPhaseRunning, wantPrompt: prompt},
-		"missing ConfigMap":    {wantPhase: corev1alpha1.TaskPhaseFailed, wantText: `ConfigMap "role"`},
-		"missing key":          {configMap: roleMap("other"), wantPhase: corev1alpha1.TaskPhaseFailed, wantText: `does not contain key "prompt"`},
-		"temporary read error": {configMap: roleMap("prompt"), outage: outage, wantPhase: corev1alpha1.TaskPhasePending},
-		"Task prompt wins":     {taskPrompt: "task role", wantPhase: corev1alpha1.TaskPhaseRunning, wantPrompt: "task role"},
+		"available":                       {configMap: roleMap("prompt"), wantPhase: corev1alpha1.TaskPhaseRunning, wantPrompt: prompt},
+		"missing ConfigMap":               {wantPhase: corev1alpha1.TaskPhaseFailed, wantText: `ConfigMap "role"`},
+		"missing key":                     {configMap: roleMap("other"), wantPhase: corev1alpha1.TaskPhaseFailed, wantText: `does not contain key "prompt"`},
+		"temporary read error":            {configMap: roleMap("prompt"), outage: outage, wantPhase: corev1alpha1.TaskPhasePending},
+		"memory consolidation ignores it": {consolidate: true, wantPhase: corev1alpha1.TaskPhaseRunning},
+		"Task prompt wins":                {taskPrompt: "task role", wantPhase: corev1alpha1.TaskPhaseRunning, wantPrompt: "task role"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -116,6 +120,9 @@ func TestAITaskNeedsItsAgentSystemPromptConfigMap(t *testing.T) {
 				Spec: corev1alpha1.AgentSpec{SystemPrompt: &corev1alpha1.PromptSource{
 					ConfigMapRef: &corev1alpha1.ConfigMapKeySelector{Name: "role", Key: "prompt"},
 				}},
+			}
+			if test.consolidate {
+				task.Spec.AI.MemoryConsolidation = &corev1alpha1.MemoryConsolidationSpec{}
 			}
 			objects := []client.Object{task, agent}
 			if test.configMap != nil {
@@ -220,6 +227,13 @@ func TestExistingScheduleWithAnInvalidTimeZoneKeepsRunningAndWarns(t *testing.T)
 
 func TestMissingSystemPromptRetiresAnUnrecordedJob(t *testing.T) {
 	t.Parallel()
+	for _, owned := range []bool{true, false} {
+		t.Run(fmt.Sprintf("owned=%t", owned), func(t *testing.T) { checkMissingSystemPromptWithJob(t, owned) })
+	}
+}
+
+func checkMissingSystemPromptWithJob(t *testing.T, owned bool) {
+	t.Helper()
 	ctx := context.Background()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default", UID: "task-uid", Generation: 1},
@@ -233,16 +247,25 @@ func TestMissingSystemPromptRetiresAnUnrecordedJob(t *testing.T) {
 		}},
 	}
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: buildTaskJobName(task), Namespace: task.Namespace, UID: "job-uid"}}
-	if err := controllerutil.SetControllerReference(task, job, newTestScheme()); err != nil {
-		t.Fatal(err)
+	if owned {
+		if err := controllerutil.SetControllerReference(task, job, newTestScheme()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := newUnitReconciler(newTestScheme(), task, agent, job)
 	r.APIReader = r.Client
 	if _, err := r.createTaskJob(ctx, task, agent, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Get(ctx, client.ObjectKeyFromObject(job), &batchv1.Job{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("the unrecorded Job is still there: %v", err)
+	if err := r.Get(ctx, client.ObjectKeyFromObject(job), &batchv1.Job{}); apierrors.IsNotFound(err) != owned {
+		t.Fatalf("Job lookup = %v, want it removed only when the Task owns it", err)
+	}
+	stored := &corev1alpha1.Task{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(task), stored); err != nil {
+		t.Fatal(err)
+	}
+	if !owned && (stored.Status.Phase != corev1alpha1.TaskPhaseFailed || !strings.Contains(stored.Status.Message, `ConfigMap "role"`)) {
+		t.Fatalf("Task status = %s %q, want Failed with the missing ConfigMap", stored.Status.Phase, stored.Status.Message)
 	}
 }
 
