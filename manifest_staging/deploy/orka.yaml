@@ -3385,6 +3385,12 @@ spec:
       || object.metadata.?generateName.orValue('').startsWith('controller-epoch-takeover-')
       || object.metadata.?generateName.orValue('').startsWith('orka-task-admission-')
       || object.metadata.?generateName.orValue('').startsWith('orka-child-admission-')))
+      || (request.operation == 'DELETE' && (oldObject.metadata.?name.orValue('') ==
+      'orka-agent-use-enforcement' || oldObject.metadata.?name.orValue('').startsWith('acp-suspend-quota-')
+      || oldObject.metadata.?name.orValue('').startsWith('acp-retention-fence-') ||
+      oldObject.metadata.?name.orValue('').startsWith('controller-epoch-takeover-')
+      || oldObject.metadata.?name.orValue('').startsWith('orka-task-admission-') ||
+      oldObject.metadata.?name.orValue('').startsWith('orka-child-admission-')))
     name: reserved-acp-workspace-lease-name
   matchConstraints:
     namespaceSelector:
