@@ -1183,6 +1183,8 @@ func rawMigrationDB(t *testing.T, path string) *sql.DB {
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`PRAGMA synchronous=OFF`)
+	require.NoError(t, err)
 	return db
 }
 

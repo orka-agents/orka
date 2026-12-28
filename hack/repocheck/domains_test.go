@@ -236,6 +236,9 @@ func checkFileDomainConventions(t *testing.T, path string, data []byte) {
 	for scanner.Scan() {
 		lineNo++
 		line := scanner.Text()
+		if !isGroupVersion && !strings.Contains(line, "orka.") {
+			continue
+		}
 		trimmed := strings.TrimSpace(line)
 		if isYAML {
 			if m := yamlOrkaKeyPattern.FindStringSubmatch(line); m != nil {
