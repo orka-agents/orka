@@ -4067,6 +4067,39 @@ func TestHandlers_UpdateAgent_PatchesSpecWithoutFullObjectUpdate(t *testing.T) {
 	require.Equal(t, "gpt-4.1", updated.Spec.Model.Name)
 }
 
+func TestHandlers_UpdateConflictReturnsHTTPConflict(t *testing.T) {
+	t.Parallel()
+	monitor := githubWebhookRepositoryMonitor("monitor", false)
+	monitor.Namespace = "demo"
+	scan := securityAuthzTestRepositoryScan("scan", securityTestRepoURL)
+	skill := &corev1alpha1.Skill{ObjectMeta: metav1.ObjectMeta{Name: "skill", Namespace: "demo"}}
+	handlers, app := setupTestHandlersWithObjects(monitor, scan, skill,
+		repositoryMonitorHandlerTestAgent("reviewer", corev1alpha1.AgentRuntimeClaude), securityRuntimeTestAgent("analysis"))
+	handlers.client = interceptor.NewClient(handlers.client.(client.WithWatch), interceptor.Funcs{
+		Update: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.UpdateOption) error {
+			return apierrors.NewConflict(schema.GroupResource{}, obj.GetName(), errors.New("stale resource version"))
+		},
+	})
+	app.Put("/monitors/repositories/:name", handlers.UpdateRepositoryMonitor)
+	app.Put("/security/repositories/:name", handlers.UpdateRepositoryScan)
+	app.Put("/skills/:name", handlers.UpdateSkill)
+	for _, tc := range []struct {
+		path    string
+		body    any
+		message string
+	}{
+		{"/monitors/repositories/monitor", UpdateRepositoryMonitorRequest{Spec: monitor.Spec}, "repository monitor was modified concurrently"},
+		{"/security/repositories/scan", UpdateRepositoryScanRequest{Spec: scan.Spec}, "repository scan was modified concurrently"},
+		{"/skills/skill", UpdateSkillRequest{Spec: skill.Spec}, "skill was modified concurrently"},
+	} {
+		t.Run(strings.TrimPrefix(tc.path, "/"), func(t *testing.T) {
+			resp := testJSONRequest(t, app, http.MethodPut, tc.path+"?namespace=demo", tc.body)
+			require.Equal(t, http.StatusConflict, resp.StatusCode)
+			require.Equal(t, tc.message, readRespBody(t, resp))
+		})
+	}
+}
+
 func TestHandlers_UpdateAgent_RetriesConflict(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
