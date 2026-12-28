@@ -97,3 +97,40 @@ func TestACPWorkspaceLeaseProtectionReservesControllerLeases(t *testing.T) {
 		})
 	}
 }
+
+func TestACPWorkspaceLeaseProtectionCoversCollectionDeletes(t *testing.T) {
+	policy := compileAdmissionPolicy(t, "acp_workspace_lease_protection.yaml", strings.NewReplacer(
+		"ORKA_NAMESPACE", "orka-system",
+		"CONTROLLER_SA", "orka-controller-manager",
+	))
+	kind := coordinationv1.SchemeGroupVersion.WithKind("Lease")
+	resource := coordinationv1.SchemeGroupVersion.WithResource("leases")
+	users := map[string]bool{
+		untrustedUsername:               false,
+		trustedControllerUser:           true,
+		namespaceControllerUsername:     true,
+		genericGarbageCollectorUsername: true,
+		kubeControllerManagerUsername:   true,
+	}
+	leases := map[string]bool{
+		"worker-heartbeat":                                                        false,
+		"orka-agent-use-enforcement":                                              true,
+		"controller-epoch-takeover-0123456789abcdef01234567":                      true,
+		labels.ACPSuspendQuotaLeaseNamePrefix + "0123456789abcdef01234567":        true,
+		labels.ACPWorkspaceRetentionFenceLeaseNamePrefix + "0123456789abcdef0123": true,
+		labels.TaskAdmissionNamespaceLedgerNamePrefix + "0123456789abcdef0123":    true,
+		labels.TaskAdmissionChildrenLedgerNamePrefix + "0123456789abcdef0123":     true,
+	}
+	for username, trusted := range users {
+		for leaseName, reserved := range leases {
+			t.Run(username+"/"+leaseName, func(t *testing.T) {
+				lease := &unstructured.Unstructured{}
+				lease.SetGroupVersionKind(kind)
+				lease.SetNamespace(admissionTestNamespace)
+				lease.SetName(leaseName)
+				require.Equal(t, trusted || !reserved,
+					policy.admits(t, kind, resource, "", apiserveradmission.Delete, username, "", nil, lease))
+			})
+		}
+	}
+}
