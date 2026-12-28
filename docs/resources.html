@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Resource reference | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/resources"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Resource reference | Orka"><meta data-rh="true" name="description" content="Every Orka custom resource you write, field by field: Tasks, Agents, Providers, Tools, and the rest."><meta data-rh="true" property="og:description" content="Every Orka custom resource you write, field by field: Tasks, Agents, Providers, Tools, and the rest."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/resources"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/resources" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/resources" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Resource reference","item":"https://orka-agents.github.io/orka/docs/resources"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.823ff57d.css">
-<script src="/orka/assets/js/runtime~main.e3080faa.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.51f0826d.js" defer="defer"></script>
 <script src="/orka/assets/js/main.6abe14f3.js" defer="defer"></script>
 </head>
 <body>
@@ -100,8 +100,9 @@ reported as delivered, and otherwise the outcome is the one verification establi
 <code>DeliveryConflict</code> or <code>PublicationOutcomeUnknown</code>, with the refusal code in the delivery
 message. The message names the cause:</p>
 <table><thead><tr><th>Code</th><th>Cause</th></tr></thead><tbody><tr><td><code>credential_secret_missing</code></td><td>The Secret or its key was deleted or emptied.</td></tr><tr><td><code>credential_secret_replaced</code></td><td>The Secret was deleted and re-created.</td></tr><tr><td><code>credential_authority_changed</code></td><td>The <code>orka.ai/credential-authority</code> annotation changed or was removed.</td></tr><tr><td><code>credential_authority_unverified</code></td><td>The value changed without a valid binding to the frozen authority.</td></tr></tbody></table>
-<p>A failed Secret read returns the retryable <code>credential_broker_unavailable</code>. Attempts queued
-before this check keep requiring the exact <code>resourceVersion</code>.</p>
+<p>A failed read of the Secret, or of a record Orka needs to authorize the request, returns the
+retryable <code>credential_broker_unavailable</code>. No credential is released. Attempts queued before
+this check keep requiring the exact <code>resourceVersion</code>.</p>
 <p><code>prTitle</code> and <code>prBody</code> apply only when <code>createPR: true</code>; supplying them alone does not
 request a pull request. Orka rejects secret-like titles and bodies before publication,
 including prompt-derived titles. Explicit overrides wait for a publisher with pull-request
