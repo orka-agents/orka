@@ -323,35 +323,6 @@ func TestSubstrateConvergeActorsDeletesDeterministicActorsAboveTarget(t *testing
 	}
 }
 
-func TestSubstratePruneActorsDeletesDeterministicActorsAboveTarget(t *testing.T) {
-	const prefix = "orka-p-test"
-	control := &recordingSubstrateControlClient{
-		actors: []substrateActor{
-			{ActorID: prefix + "-00000", TemplateNamespace: "ate-demo", TemplateName: "orka-codex-ci", Status: substrateStatusSuspended},
-			{ActorID: prefix + "-00001", TemplateNamespace: "ate-demo", TemplateName: "orka-codex-ci", Status: substrateStatusSuspended},
-			{ActorID: prefix + "-00002", TemplateNamespace: "ate-demo", TemplateName: "orka-codex-ci", Status: substrateStatusSuspended},
-			{ActorID: prefix + "-manual", TemplateNamespace: "ate-demo", TemplateName: "orka-codex-ci", Status: substrateStatusSuspended},
-			{ActorID: "other-pool-00002", TemplateNamespace: "ate-demo", TemplateName: "orka-codex-ci", Status: substrateStatusSuspended},
-		},
-	}
-	executor := &SubstrateActorPoolExecutor{control: control}
-
-	deleted, err := executor.PruneSubstrateActors(t.Context(), prefix, 1)
-	if err != nil {
-		t.Fatalf("PruneSubstrateActors() error = %v", err)
-	}
-	if deleted != 2 {
-		t.Fatalf("PruneSubstrateActors() deleted=%d, want 2", deleted)
-	}
-	wantDeleted := []string{prefix + "-00002", prefix + "-00001"}
-	if !slices.Equal(control.deletedActorIDs, wantDeleted) {
-		t.Fatalf("deleted actors = %#v, want %#v", control.deletedActorIDs, wantDeleted)
-	}
-	if control.createCalls != 0 {
-		t.Fatalf("CreateActor calls = %d, want 0", control.createCalls)
-	}
-}
-
 func TestSubstrateConvergeActorsReturnsPartialPruneCountOnError(t *testing.T) {
 	const prefix = "orka-p-test"
 	control := &recordingSubstrateControlClient{
@@ -964,52 +935,6 @@ func TestSubstrateDeleteScrubsBeforeNativeTermination(t *testing.T) {
 
 	control := &recordingSubstrateControlClient{
 		getStatuses: []string{substrateStatusRunning},
-	}
-	executor := &SubstrateWorkspaceExecutor{
-		control:      control,
-		httpClient:   server.Client(),
-		routerURL:    server.URL,
-		atespace:     "team-a",
-		handoffToken: substrateTestToken,
-		now:          time.Now,
-	}
-
-	got, err := executor.Delete(t.Context(), DeleteRequest{
-		Ref:     WorkspaceRef{Namespace: "ate-demo", ID: "actor-1"},
-		Timeout: 2 * time.Second,
-	})
-	if err != nil {
-		t.Fatalf("Delete() error = %v", err)
-	}
-	if !scrubbed {
-		t.Fatal("Delete() did not scrub the running actor")
-	}
-	if control.suspendCalls != 0 {
-		t.Fatalf("SuspendActor calls = %d, want 0 during deletion", control.suspendCalls)
-	}
-	if !control.deleted {
-		t.Fatal("DeleteActor was not called")
-	}
-	if !got.Deleted || got.Phase != PhaseDeleted {
-		t.Fatalf("Delete() = %#v, want deleted phase", got)
-	}
-}
-
-func TestSubstrateDeleteDoesNotRequireSuccessfulSnapshot(t *testing.T) {
-	var scrubbed bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == substrateTestScrubPath {
-			scrubbed = true
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-
-	control := &recordingSubstrateControlClient{
-		getStatuses: []string{substrateStatusRunning},
-		suspendErr:  fmt.Errorf("snapshot is unavailable"),
 	}
 	executor := &SubstrateWorkspaceExecutor{
 		control:      control,

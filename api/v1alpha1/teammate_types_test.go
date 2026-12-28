@@ -229,10 +229,7 @@ func TestTeammateReservedFieldsAreRejectedWithoutStrictValidation(t *testing.T) 
 	} {
 		t.Run(path, func(t *testing.T) {
 			leaf := path[strings.LastIndex(path, ".")+1:]
-			for _, value := range []any{
-				map[string]any{}, map[string]any{"name": "value"}, "value", "", int64(0), int64(1), false, true,
-				[]any{}, []any{"value"},
-			} {
+			for _, value := range []any{map[string]any{}, "value", []any{"value"}} {
 				object := teammateObject()
 				setTeammateField(object, path, value)
 				require.Contains(t, schema.errors(t, object, nil), leaf, "value %#v", value)

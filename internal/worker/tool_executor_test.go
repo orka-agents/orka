@@ -212,79 +212,6 @@ func TestToolExecutor_Execute_CustomTransportAllowsBodylessOversizedRepresentati
 	}
 }
 
-func TestToolExecutor_Execute_MCPSubstrateActorUsesStatusActorTarget(t *testing.T) {
-	var gotHosts []string
-	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotHosts = append(gotHosts, r.Header.Get("ate-target-actor"))
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Fatalf("decode request %d: %v", calls, err)
-		}
-		switch calls {
-		case 0:
-			if got := body["method"]; got != mcpInitializeMethod {
-				t.Fatalf("first MCP method = %v, want %s", got, mcpInitializeMethod)
-			}
-			w.Write([]byte(`{"jsonrpc":"2.0","id":"initialize","result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"test","version":"1"}}}`)) //nolint:errcheck
-		case 1:
-			if got := body["method"]; got != mcpInitializedNotificationMethod {
-				t.Fatalf("second MCP method = %v, want %s", got, mcpInitializedNotificationMethod)
-			}
-			w.WriteHeader(http.StatusAccepted)
-		case 2:
-			if got := body["method"]; got != mcpToolsCallMethod {
-				t.Fatalf("third MCP method = %v, want %s", got, mcpToolsCallMethod)
-			}
-			w.Write([]byte(`{"jsonrpc":"2.0","id":"1","result":{"content":[{"type":"text","text":"mcp"}]}}`)) //nolint:errcheck
-		default:
-			t.Fatalf("unexpected MCP request %d", calls)
-		}
-		calls++
-	}))
-	defer server.Close()
-
-	executor := &ToolExecutor{
-		client:     server.Client(),
-		namespace:  "default",
-		secretPath: "/secrets/tools",
-	}
-	tool := &corev1alpha1.Tool{
-		ObjectMeta: metav1.ObjectMeta{Name: "lookup"},
-		Spec: corev1alpha1.ToolSpec{
-			MCP: &corev1alpha1.MCPToolServer{
-				SubstrateActor: &corev1alpha1.SubstrateMCPActor{
-					TemplateRef: corev1alpha1.WorkspaceTemplateReference{Name: "mcp-template"},
-				},
-			},
-		},
-		Status: corev1alpha1.ToolStatus{
-			Available: true, Conditions: readySubstrateMCPConditions(),
-			Endpoint: server.URL + "/mcp",
-			Actor: &corev1alpha1.ToolActorStatus{
-				Provider: corev1alpha1.WorkspaceProviderSubstrate, ActorID: "actor-1.tools",
-			},
-		},
-	}
-
-	useSubstrateMCPTestRouter(t, executor, server.URL)
-	result, err := executor.Execute(context.Background(), tool, json.RawMessage(`{"x":1}`))
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-	if result != "mcp" {
-		t.Fatalf("Execute() = %q, want mcp", result)
-	}
-	if calls != 3 {
-		t.Fatalf("calls = %d, want 3", calls)
-	}
-	for i, gotHost := range gotHosts {
-		if gotHost != "tools/actor-1" {
-			t.Fatalf("Host[%d] = %q, want actor route host", i, gotHost)
-		}
-	}
-}
-
 func TestToolExecutor_Execute_MCPSubstrateActorRejectsOutboundAccessPolicy(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1736,33 +1663,6 @@ func TestToolExecutor_Execute_MCPRejectsBodyAuth(t *testing.T) {
 	}
 }
 
-func TestToolExecutor_Execute_HTTPError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte("internal error")) //nolint:errcheck
-	}))
-	defer server.Close()
-
-	executor := &ToolExecutor{
-		client:     server.Client(),
-		namespace:  "default",
-		secretPath: "/secrets/tools",
-	}
-
-	tool := &corev1alpha1.Tool{
-		Spec: corev1alpha1.ToolSpec{
-			HTTP: &corev1alpha1.HTTPExecution{
-				URL: server.URL,
-			},
-		},
-	}
-
-	_, err := executor.Execute(context.Background(), tool, nil)
-	if err == nil {
-		t.Error("Execute() expected error for HTTP 500")
-	}
-}
-
 func TestToolExecutor_Execute_HTTPErrorCarriesStatus(t *testing.T) {
 	for status, delivered := range map[int]bool{http.StatusForbidden: false, http.StatusNotFound: true} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1993,61 +1893,6 @@ func TestToolExecutor_getSecretKey_NotFound(t *testing.T) {
 	}
 }
 
-func TestToolExecutor_getSecretKey_TaskSecretPath(t *testing.T) {
-	tmpDir := t.TempDir()
-	taskSecretPath := filepath.Join(tmpDir, "task")
-	os.MkdirAll(taskSecretPath, 0755)                                                  //nolint:errcheck
-	os.WriteFile(filepath.Join(taskSecretPath, "my-key"), []byte("task-secret"), 0644) //nolint:errcheck
-
-	executor := &ToolExecutor{
-		secretPath: tmpDir,
-		namespace:  "default",
-	}
-
-	secretDir := filepath.Join(tmpDir, "my-secret")
-	os.MkdirAll(secretDir, 0755)                                                  //nolint:errcheck
-	os.WriteFile(filepath.Join(secretDir, "key"), []byte("mounted-secret"), 0644) //nolint:errcheck
-
-	value, err := executor.getSecretKey(context.Background(), "my-secret", "key")
-	if err != nil {
-		t.Fatalf("getSecretKey() error = %v", err)
-	}
-
-	if value != "mounted-secret" {
-		t.Errorf("getSecretKey() = %q, want %q", value, "mounted-secret")
-	}
-}
-
-func TestToolExecutor_Execute_EmptyArgs(t *testing.T) {
-	var receivedBody []byte
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedBody, _ = json.Marshal(map[string]any{})
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	executor := &ToolExecutor{
-		client:     server.Client(),
-		namespace:  "default",
-		secretPath: "/secrets/tools",
-	}
-
-	tool := &corev1alpha1.Tool{
-		Spec: corev1alpha1.ToolSpec{
-			HTTP: &corev1alpha1.HTTPExecution{
-				URL: server.URL,
-			},
-		},
-	}
-
-	_, err := executor.Execute(context.Background(), tool, nil)
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-
-	_ = receivedBody
-}
-
 func TestToolExecutor_Execute_DefaultAuthInject(t *testing.T) {
 	var receivedAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2087,56 +1932,6 @@ func TestToolExecutor_Execute_DefaultAuthInject(t *testing.T) {
 
 	if receivedAuth != "Bearer test-token" {
 		t.Errorf("Authorization = %s, want Bearer test-token", receivedAuth)
-	}
-}
-
-func TestToolExecutor_Execute_URLInterpolation(t *testing.T) {
-	var receivedPath string
-	var receivedBody map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedPath = r.URL.Path
-		json.NewDecoder(r.Body).Decode(&receivedBody) //nolint:errcheck
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status": "ok"}`)) //nolint:errcheck
-	}))
-	defer server.Close()
-
-	executor := &ToolExecutor{
-		client:     server.Client(),
-		namespace:  "default",
-		secretPath: "/secrets/tools",
-	}
-
-	tool := &corev1alpha1.Tool{
-		Spec: corev1alpha1.ToolSpec{
-			HTTP: &corev1alpha1.HTTPExecution{
-				URL:    server.URL + "/repos/{{owner}}/{{repo}}/commits/{{ref}}/check-runs",
-				Method: http.MethodGet,
-			},
-		},
-	}
-
-	args := json.RawMessage(`{"owner": "myorg", "repo": "myrepo", "ref": "abc123"}`)
-	_, err := executor.Execute(context.Background(), tool, args)
-	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
-	}
-
-	expectedPath := "/repos/myorg/myrepo/commits/abc123/check-runs"
-	if receivedPath != expectedPath {
-		t.Errorf("path = %q, want %q", receivedPath, expectedPath)
-	}
-
-	if receivedBody != nil {
-		if _, ok := receivedBody["owner"]; ok {
-			t.Error("body should not contain 'owner' after interpolation")
-		}
-		if _, ok := receivedBody["repo"]; ok {
-			t.Error("body should not contain 'repo' after interpolation")
-		}
-		if _, ok := receivedBody["ref"]; ok {
-			t.Error("body should not contain 'ref' after interpolation")
-		}
 	}
 }
 

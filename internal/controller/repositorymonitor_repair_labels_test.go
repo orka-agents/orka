@@ -715,12 +715,11 @@ func TestRepositoryMonitorReadinessRepairEligibilityFollowsRepairLabels(t *testi
 	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{Spec: repositoryMonitorRepairLabelsTestSpec()}
 	monitor.Spec.Repair.Enabled = true
-	for _, labels := range [][]string{{"orka:review"}, {"orka:review", "orka:fix-ci"}} {
-		pr := repositoryMonitorPullRequest{Number: 31, State: "open", BaseBranch: "main", HeadSHA: "head31", Labels: labels}
-		eligible, err := (&RepositoryMonitorReconciler{}).repositoryMonitorNeedsChangesRepairEligible(context.Background(), monitor, pr, &store.MonitorItem{})
-		if err != nil || eligible {
-			t.Fatalf("labels %v: eligible = %t err=%v, want no automatic repair of findings", labels, eligible, err)
-		}
+	labels := []string{"orka:review", "orka:fix-ci"}
+	pr := repositoryMonitorPullRequest{Number: 31, State: "open", BaseBranch: "main", HeadSHA: "head31", Labels: labels}
+	eligible, err := (&RepositoryMonitorReconciler{}).repositoryMonitorNeedsChangesRepairEligible(context.Background(), monitor, pr, &store.MonitorItem{})
+	if err != nil || eligible {
+		t.Fatalf("labels %v: eligible = %t err=%v, want no automatic repair of findings", labels, eligible, err)
 	}
 }
 

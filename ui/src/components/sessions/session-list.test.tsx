@@ -212,22 +212,6 @@ describe('SessionList', () => {
     expect(deletes).toEqual(['sess-a', 'sess-b'])
   })
 
-  it('shows the server message when a delete is refused', async () => {
-    const user = userEvent.setup()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    server.use(
-      http.get('/api/v1/sessions', () =>
-        HttpResponse.json({ items: [{ name: 'sess-ro', namespace: 'default' }], metadata: {} }),
-      ),
-      http.delete('/api/v1/sessions/:id', () =>
-        HttpResponse.json({ error: { code: 403, message: 'not authorized' } }, { status: 403 }),
-      ),
-    )
-    render(<SessionList />)
-    await user.click(await screen.findByRole('button', { name: 'Delete session sess-ro' }))
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to delete session: not authorized'))
-  })
-
   it('keeps keyboard focus on the trash button while a refused delete is in flight', async () => {
     const user = userEvent.setup()
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)

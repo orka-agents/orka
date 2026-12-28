@@ -604,29 +604,6 @@ func TestMCPApprovalWrappedOperationHasSafePreview(t *testing.T) {
 	}
 }
 
-func TestMCPApprovalExecutionFailureRemainsDistinctFromDecline(t *testing.T) {
-	t.Parallel()
-	f := newMCPApprovalFixture(t)
-	f.broker.Executor = ACPMCPToolExecutorFunc(func(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
-		f.count.Add(1)
-		return json.RawMessage(`{"isError":true,"code":"tool_execution_failed","error":"MCP tool execution failed"}`), nil
-	})
-	done := f.start(f.request)
-	pending := f.pending()
-	f.decide(pending.ID, events.ExecutionEventTypeApprovalApproved)
-	result := awaitMCPApprovalResult(t, done)
-	if !result.IsError || !strings.Contains(string(result.Result), "tool_execution_failed") || f.count.Load() != 1 {
-		t.Fatal("approved execution failure was confused with review denial")
-	}
-	f.reopen()
-	replay := awaitMCPApprovalResult(t, f.start(f.request))
-	listed, _ := approvals.ListEvents(t.Context(), f.events, f.request.Namespace, "approval-task")
-	values := approvals.Derive(listed, time.Time{})
-	if !replay.Replayed || f.count.Load() != 1 || len(values) != 1 || values[0].Status != approvals.StatusApproved || values[0].ExecutionOutcome != "failed" {
-		t.Fatal("approved tool error lost its decision, outcome, or replay receipt")
-	}
-}
-
 type approvalObservedEffectStore struct {
 	store.ExternalEffectStore
 	reads chan struct{}

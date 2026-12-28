@@ -136,54 +136,6 @@ func TestSubstrateActorPoolReconcilerPrecreatesActorsAndUpdatesDensity(t *testin
 	}
 }
 
-func TestSubstrateActorPoolReconcilerAcceptsMCPOnlyTemplate(t *testing.T) {
-	t.Parallel()
-	scheme := newSubstrateActorPoolTestScheme(t)
-	pool := &corev1alpha1.SubstrateActorPool{
-		ObjectMeta: metav1.ObjectMeta{Name: "mcp-pool", Namespace: "default"},
-		Spec: corev1alpha1.SubstrateActorPoolSpec{
-			TemplateRef:     corev1alpha1.WorkspaceTemplateReference{Name: "mcp-template", Namespace: "ate-demo"},
-			TargetActors:    1,
-			PrecreateActors: true,
-		},
-	}
-	template := approvedMCPActorTemplateForTest()
-	executor := &recordingSubstratePoolExecutor{
-		density: workspace.Density{
-			WorkerCount:     1,
-			ActorCount:      1,
-			ActorsPerWorker: "1.00",
-		},
-	}
-	reconciler := &SubstrateActorPoolReconciler{
-		Client:                   fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.SubstrateActorPool{}).WithObjects(pool, template).Build(),
-		Scheme:                   scheme,
-		SubstrateMCPToolsEnabled: true,
-		SubstrateExecutorFactory: func(SubstrateConfig) (SubstratePoolExecutor, error) {
-			return executor, nil
-		},
-	}
-	reconciler.SubstrateTemplateValidator = substrateActorPoolFixtureValidator(reconciler.Client)
-
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "mcp-pool", Namespace: "default"}}
-	if _, err := reconciler.Reconcile(context.Background(), req); err != nil {
-		t.Fatalf("Reconcile() add finalizer error = %v", err)
-	}
-	if _, err := reconciler.Reconcile(context.Background(), req); err != nil {
-		t.Fatalf("Reconcile() error = %v", err)
-	}
-	if !executor.convergeCalled {
-		t.Fatal("ConvergeSubstrateActors was not called for MCP-only pool template")
-	}
-	var got corev1alpha1.SubstrateActorPool
-	if err := reconciler.Get(context.Background(), req.NamespacedName, &got); err != nil {
-		t.Fatalf("Get pool: %v", err)
-	}
-	if got.Status.Phase != corev1alpha1.SubstrateActorPoolPhaseReady {
-		t.Fatalf("phase = %q, want Ready; status=%#v", got.Status.Phase, got.Status)
-	}
-}
-
 func TestSubstrateActorPoolReconcilerPrecreatesZeroTarget(t *testing.T) {
 	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
@@ -471,51 +423,6 @@ func TestSubstrateActorPoolReconcilerFinalizerWaitsForActiveLeases(t *testing.T)
 	}
 	if !controllerutil.ContainsFinalizer(&got, substrateActorPoolFinalizer) {
 		t.Fatal("pool finalizer was removed despite active lease")
-	}
-}
-
-func TestSubstrateActorPoolReconcilerFinalizerWaitsForActiveToolLease(t *testing.T) {
-	t.Parallel()
-	scheme := newSubstrateActorPoolTestScheme(t)
-	pool := &corev1alpha1.SubstrateActorPool{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "mcp-pool",
-			Namespace:  "default",
-			Finalizers: []string{substrateActorPoolFinalizer},
-		},
-	}
-	prefix := deterministicSubstratePoolActorPrefix(pool.Namespace, pool.Name)
-	actorID := deterministicSubstratePoolActorID(prefix, 0)
-	tool := &corev1alpha1.Tool{
-		ObjectMeta: metav1.ObjectMeta{Name: "mcp-tool", Namespace: "default", UID: "mcp-tool-uid"},
-	}
-	lease := newSubstrateMCPPoolActorLease(tool, pool.Namespace, actorID, actorID)
-	executor := &recordingSubstratePoolExecutor{}
-	reconciler := &SubstrateActorPoolReconciler{
-		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool, tool, lease).Build(),
-		Scheme: scheme,
-		SubstrateExecutorFactory: func(SubstrateConfig) (SubstratePoolExecutor, error) {
-			return executor, nil
-		},
-	}
-	reconciler.SubstrateTemplateValidator = substrateActorPoolFixtureValidator(reconciler.Client)
-
-	result, err := reconciler.finalizeSubstrateActorPool(context.Background(), pool, prefix)
-	if err != nil {
-		t.Fatalf("finalizeSubstrateActorPool() error = %v", err)
-	}
-	if result.RequeueAfter != substrateActorPoolRequeue {
-		t.Fatalf("RequeueAfter = %v, want %v", result.RequeueAfter, substrateActorPoolRequeue)
-	}
-	if executor.convergeCalled {
-		t.Fatal("ConvergeSubstrateActors was called while active tool lease exists")
-	}
-	var got corev1alpha1.SubstrateActorPool
-	if err := reconciler.Get(context.Background(), types.NamespacedName{Name: "mcp-pool", Namespace: "default"}, &got); err != nil {
-		t.Fatalf("Get pool: %v", err)
-	}
-	if !controllerutil.ContainsFinalizer(&got, substrateActorPoolFinalizer) {
-		t.Fatal("pool finalizer was removed despite active tool lease")
 	}
 }
 

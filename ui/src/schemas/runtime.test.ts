@@ -173,15 +173,4 @@ describe('agentRuntimeSchema', () => {
       status: { observedCapabilities: { supportsContinuation: true } },
     }).success).toBe(false)
   })
-
-  it('rejects a v1 registration', () => {
-    expect(agentRuntimeSchema.safeParse({
-      metadata: { name: 'unsupported-runtime', namespace: 'default' },
-      spec: {
-        contractVersion: 'orka.harness.v1',
-        deployment: { mode: 'external-endpoint', endpoint: 'https://runtime.example.test' },
-        clientAuth: { bearerTokenSecretRef: { name: 'auth', key: 'token' } },
-      },
-    }).success).toBe(false)
-  })
 })

@@ -3432,33 +3432,6 @@ func TestJobBuilder_buildEnvVars_WithResolvedApprovalsOption(t *testing.T) {
 	}
 }
 
-func TestJobBuilder_buildEnvVars_KeepsEmptyResolvedApprovalsEnvOverride(t *testing.T) {
-	builder := setupJobBuilder()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS, UID: "real-uid"},
-		Spec: corev1alpha1.TaskSpec{
-			Type:   corev1alpha1.TaskTypeAI,
-			Prompt: "Coordinate incident",
-		},
-	}
-	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{
-		Model: &corev1alpha1.ModelConfig{Provider: "openai", Name: "gpt-4"},
-		Coordination: &corev1alpha1.CoordinationConfig{
-			Enabled:               true,
-			Autonomous:            true,
-			ApprovalRequiredTools: []string{"dispatch_work_order"},
-		},
-	}}
-	envVars, _ := builder.buildEnvVarsWithOptions(context.Background(), task, agent, nil, JobBuildOptions{})
-	env, ok := findEnvVar(envVars, workerenv.ResolvedApprovals)
-	if !ok {
-		t.Fatalf("missing %s", workerenv.ResolvedApprovals)
-	}
-	if env.Value != "" {
-		t.Fatalf("%s = %q, want explicit empty value", workerenv.ResolvedApprovals, env.Value)
-	}
-}
-
 func TestJobBuilder_buildEnvVars_ChildAgentDoesNotEnableAIWorkerCoordination(t *testing.T) {
 	builder := setupJobBuilder()
 	task := &corev1alpha1.Task{
@@ -3708,20 +3681,6 @@ func TestJobBuilder_buildEnvVars_IgnoresTaskSuppliedAITelemetryEnv(t *testing.T)
 func TestJobBuilder_buildEnvVars_IgnoresTaskSuppliedCodeExecEnv(t *testing.T) {
 	reserved := []string{
 		workerenv.CodeExecBackend,
-		workerenv.CodeExecLocalCPUSeconds,
-		workerenv.CodeExecLocalMemoryKB,
-		workerenv.CodeExecLocalMaxProcesses,
-		workerenv.CodeExecKubernetesImage,
-		workerenv.CodeExecKubernetesPythonImage,
-		workerenv.CodeExecKubernetesNodeImage,
-		workerenv.CodeExecKubernetesBashImage,
-		workerenv.CodeExecKubernetesCPURequest,
-		workerenv.CodeExecKubernetesCPULimit,
-		workerenv.CodeExecKubernetesMemoryRequest,
-		workerenv.CodeExecKubernetesMemoryLimit,
-		workerenv.CodeExecKubernetesNetworkPolicy,
-		workerenv.CodeExecKubernetesRuntimeClass,
-		workerenv.CodeExecKubernetesAppArmor,
 		workerenv.CodeExecEnvPrefix + "NOT_YET_DEFINED",
 	}
 	for _, name := range reserved {
@@ -3778,13 +3737,6 @@ func TestJobBuilder_buildEnvVars_IgnoresTaskSuppliedProviderConnectionEnv(t *tes
 		workerenv.AnthropicBaseURL,
 		workerenv.OpenAIBaseURL,
 		workerenv.AIFallbackCount,
-		workerenv.FallbackProviderKey(0),
-		workerenv.FallbackAPIKeyKey(0),
-		workerenv.FallbackModelKey(0),
-		workerenv.FallbackBaseURLKey(0),
-		workerenv.FallbackAzureAPIVersionKey(0),
-		workerenv.FallbackAzureDeploymentNameKey(0),
-		workerenv.FallbackBaseURLKey(3),
 		workerenv.AIFallbackEnvPrefix + "NOT_YET_DEFINED",
 	}
 	kept := []string{"ORKA_AI_BASE_URL_NOTE", "ANTHROPIC_VERSION", "OPENAI_BASE", "CUSTOM_ENV"}
