@@ -48,12 +48,22 @@ func TestExecutionEventRedactionMatchesFullPatterns(t *testing.T) {
 		if got := RedactExecutionEventText(input); got != want {
 			t.Fatalf("RedactExecutionEventText(%q) = %q, want %q", input, got, want)
 		}
+		if got, want := redactExecutionEventHeaders(input), matchExecutionEventHeaders(input); got != want {
+			t.Fatalf("redactExecutionEventHeaders(%q) = %q, want %q", input, got, want)
+		}
 		if want != input {
 			redacted++
 		}
 	}
 	if redacted < 10_000 {
 		t.Fatalf("only %d inputs were redacted", redacted)
+	}
+}
+
+func TestExecutionEventHeaderRedactionKeepsMixedTransactionHeaders(t *testing.T) {
+	input := "transaction-token: txn-token: transaction-token: synthetic-value"
+	if got, want := redactExecutionEventHeaders(input), matchExecutionEventHeaders(input); got != want {
+		t.Fatalf("redactExecutionEventHeaders(%q) = %q, want %q", input, got, want)
 	}
 }
 

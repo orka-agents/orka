@@ -42,8 +42,8 @@ func NeedsFullScan(text string) bool {
 	return strings.Contains(text, "\u017f") || strings.Contains(text, "\u212a")
 }
 
-func HeaderRule(pattern *regexp.Regexp, replace, needle string, left int) *Rule {
-	return &Rule{pattern: pattern, replace: replace, needles: []string{needle}, left: left, span: headerSpan(":", false, 3, true)}
+func HeaderRule(pattern *regexp.Regexp, replace string, left int, needles ...string) *Rule {
+	return &Rule{pattern: pattern, replace: replace, needles: needles, left: left, span: headerSpan(":", false, 3, true)}
 }
 
 func (d *Document) Apply(rule *Rule) {
@@ -246,8 +246,8 @@ const replaceAfterPrefix = `${1}` + redactedValue
 var (
 	authorizationQuotedRule = &Rule{pattern: authorizationQuotedHeaderRe, replace: replaceAfterPrefix, needles: []string{"authorization"}, left: 7, span: headerSpan(":=", true, 6, true)}
 	authorizationRule       = &Rule{pattern: authorizationHeaderRe, replace: replaceAfterPrefix, needles: []string{"authorization"}, left: 7, span: headerSpan(":=", true, 6, true)}
-	txnTokenRule            = HeaderRule(txnTokenHeaderRe, replaceAfterPrefix, "txn-token", 1)
-	cookieRule              = HeaderRule(cookieHeaderRe, replaceAfterPrefix, "cookie", 5)
+	txnTokenRule            = HeaderRule(txnTokenHeaderRe, replaceAfterPrefix, 1, "txn-token")
+	cookieRule              = HeaderRule(cookieHeaderRe, replaceAfterPrefix, 5, "cookie")
 	naturalLanguageRule     = &Rule{pattern: naturalLanguageSecretRe, replace: replaceAfterPrefix, needles: []string{"api", "token", "secret", "password", "credential"}, left: 1, span: naturalLanguageSpan}
 	signedURLRule           = &Rule{pattern: signedURLQueryRe, replace: replaceAfterPrefix, needles: []string{
 		"sig=", "signature=", "sas=", "x-amz-security-token=", "x-amz-credential=", "x-goog-credential=",

@@ -10,10 +10,9 @@ import (
 const redactAfterHeaderName = `${1}` + ExecutionEventRedactedValue
 
 var executionEventHeaderRules = []*redact.Rule{
-	redact.HeaderRule(executionEventAuthorizationHeaderRe, redactAfterHeaderName, "authorization", 1),
-	redact.HeaderRule(executionEventTransactionHeaderRe, redactAfterHeaderName, "txn-token", 1),
-	redact.HeaderRule(executionEventTransactionHeaderRe, redactAfterHeaderName, "transaction-token", 1),
-	redact.HeaderRule(executionEventCookieHeaderRe, redactAfterHeaderName, "cookie", 5),
+	redact.HeaderRule(executionEventAuthorizationHeaderRe, redactAfterHeaderName, 1, "authorization"),
+	redact.HeaderRule(executionEventTransactionHeaderRe, redactAfterHeaderName, 1, "txn-token", "transaction-token"),
+	redact.HeaderRule(executionEventCookieHeaderRe, redactAfterHeaderName, 5, "cookie"),
 }
 
 func redactExecutionEventHeaders(value string) string {
