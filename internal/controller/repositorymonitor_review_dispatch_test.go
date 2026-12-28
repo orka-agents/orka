@@ -518,41 +518,46 @@ func TestRepositoryMonitorReviewDispatchRecoversTrimmedPathsWithoutReceipt(t *te
 	t.Parallel()
 	filePath := strings.Repeat("f", repositoryMonitorReviewContextMaxPathBytes)
 	threadPath := strings.Repeat("t", 256)
-	for _, variant := range []string{"current envelope", "no merge base", "diff unavailable"} {
+	for _, variant := range []string{"current envelope", "no merge base", "diff unavailable", "diff unavailable with exact paths"} {
 		t.Run(variant, func(t *testing.T) {
 			f := newReviewAdoptionFixtureWithEvidence(t,
 				`[{"filename":" `+filePath+`","previous_filename":"old.go ","status":"renamed","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]`,
 				`[{"id":"thread","path":" `+threadPath+`","line":1,"comments":{"nodes":[{"id":"c1","body":"original comment","author":{"__typename":"User","login":"maintainer"}}]}}]`)
+			unavailable := strings.HasPrefix(variant, "diff unavailable")
+			if unavailable {
+				f.filesStatus.Store(http.StatusBadGateway)
+			}
 			name := f.loseCreationReceipt(t)
-			var legacy string
+			f.filesStatus.Store(http.StatusOK)
+			var originalPrompt string
 			f.rewritePrompt(t, name, func(prompt string) string {
 				current, ok := repositoryMonitorReviewPromptContext(prompt)
 				require.True(t, ok)
-				require.Len(t, current.Files, 1)
 				require.Len(t, current.ExistingThreads, 1)
-				require.Equal(t, (" " + filePath)[:len(filePath)], current.Files[0].Path)
-				require.Equal(t, "old.go ", current.Files[0].PreviousPath)
 				require.Equal(t, " "+threadPath[:255]+"…", current.ExistingThreads[0].Path)
 				original := renderRepositoryMonitorReviewContext(current)
-				if variant == "diff unavailable" {
-					threads := current.ExistingThreads
-					current = newRepositoryMonitorReviewContext("orka-agents", "orka", f.pr)
-					current.ContextUnavailable = "github_api_status_502"
-					current.ExistingThreads = threads
+				if unavailable {
+					require.Equal(t, "github_api_status_502", current.ContextUnavailable)
 				} else {
+					require.Len(t, current.Files, 1)
+					require.Equal(t, (" " + filePath)[:len(filePath)], current.Files[0].Path)
+					require.Equal(t, "old.go ", current.Files[0].PreviousPath)
 					if variant == "no merge base" {
 						current.MergeBaseSHA = ""
 					}
 					current.Files[0].Path, current.Files[0].PreviousPath = filePath, "old.go"
 					current.Truncated.Files = true
 				}
-				current.ExistingThreads[0].Path = threadPath
-				legacy = strings.Replace(prompt, original, renderRepositoryMonitorReviewContext(current), 1)
-				return strings.Replace(legacy, "original comment", "edited comment", 1)
+				if variant != "diff unavailable with exact paths" {
+					current.ExistingThreads[0].Path = threadPath
+					prompt = strings.Replace(prompt, original, renderRepositoryMonitorReviewContext(current), 1)
+				}
+				originalPrompt = prompt
+				return strings.Replace(originalPrompt, "original comment", "edited comment", 1)
 			})
 			_, _, err := f.dispatch(t, "edited")
 			require.ErrorContains(t, err, "controller-rendered")
-			f.rewritePrompt(t, name, func(string) string { return legacy })
+			f.rewritePrompt(t, name, func(string) string { return originalPrompt })
 			got, created, err := f.dispatch(t, "retry")
 			require.NoError(t, err)
 			require.False(t, created)

@@ -738,11 +738,8 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 			return taskName, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing, authorized)
 		}
 		if launch != nil && launch.retryWithoutReceipt && existing.Spec.Prompt != prompt && plan.Mode != repositoryMonitorReviewModeCarriedForward {
-			legacyContext := source.legacyRetryContext(existing.Spec.Prompt, owner, repository, pr, unfiltered)
-			legacyPlan := unfiltered.forPaths(monitor, repositoryMonitorReviewContextPaths(legacyContext))
-			legacy, recovered := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, legacyContext, legacyPlan, true)
-			if existing.Spec.Prompt == legacy {
-				task.Spec.Prompt = legacy
+			if recovered, ok := source.matchRetryPrompt(existing.Spec.Prompt, monitor, owner, repository, pr, unfiltered); ok {
+				task.Spec.Prompt = existing.Spec.Prompt
 				recovered.setReviewAnnotations(task.Annotations)
 			}
 		}
@@ -893,18 +890,32 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 	return nil
 }
 
-func (s repositoryMonitorReviewSource) legacyRetryContext(prompt string, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) repositoryMonitorReviewContext {
-	if stored, ok := repositoryMonitorReviewPromptContext(prompt); ok {
-		if repositoryMonitorReviewContextIsUnavailableEnvelope(stored, newRepositoryMonitorReviewContext(owner, repository, pr)) {
-			s.unavailable = stored.ContextUnavailable
-			if len(stored.ExistingThreads) == 0 {
-				s.threads = nil
-			}
-		} else if stored.MergeBaseSHA == "" && plan.Mode == repositoryMonitorReviewModeFull && !plan.Rescan {
-			s.mergeBaseSHA = ""
+func (s repositoryMonitorReviewSource) matchRetryPrompt(prompt string, monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) (repositoryMonitorReviewPlan, bool) {
+	stored, ok := repositoryMonitorReviewPromptContext(prompt)
+	if !ok {
+		return repositoryMonitorReviewPlan{}, false
+	}
+	unavailable := repositoryMonitorReviewContextIsUnavailableEnvelope(stored, newRepositoryMonitorReviewContext(owner, repository, pr))
+	if unavailable {
+		s.unavailable = stored.ContextUnavailable
+		if len(stored.ExistingThreads) == 0 {
+			s.threads = nil
+		}
+	} else if stored.MergeBaseSHA == "" && plan.Mode == repositoryMonitorReviewModeFull && !plan.Rescan {
+		s.mergeBaseSHA = ""
+	}
+	for _, trim := range []bool{false, true} {
+		if !trim && !unavailable {
+			continue
+		}
+		current := s.render(owner, repository, pr, trim)
+		candidate := plan.forPaths(monitor, repositoryMonitorReviewContextPaths(current))
+		rebuilt, recovered := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, current, candidate, trim)
+		if prompt == rebuilt {
+			return recovered, true
 		}
 	}
-	return s.render(owner, repository, pr, true)
+	return repositoryMonitorReviewPlan{}, false
 }
 
 func repositoryMonitorLegacyFullReviewMatches(prompt string, monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) bool {
