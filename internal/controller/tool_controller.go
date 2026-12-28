@@ -2389,6 +2389,8 @@ func (r *ToolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1alpha1.Tool{}, builder.WithPredicates(toolStatusOnlyUpdatePredicate())).
 		Watches(&corev1alpha1.OutboundAccessPolicy{}, handler.EnqueueRequestsFromMapFunc(r.requestsForOutboundAccessPolicy)).
+		Watches(&corev1alpha1.SubstrateActorPool{}, handler.EnqueueRequestsFromMapFunc(r.requestsForSubstrateActorPool),
+			builder.WithPredicates(substrateActorPoolToolWakePredicate())).
 		Named("tool").
 		Complete(r)
 }
