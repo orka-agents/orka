@@ -322,16 +322,6 @@ func droppedDiagnostic(index int, reason string, finding FindingsV2Finding) Drop
 	}
 }
 
-func DroppedFindingSample(title, category, severity string) map[string]string {
-	sample := map[string]string{}
-	for key, value := range map[string]string{"title": title, "category": category, "severity": severity} {
-		if value = sanitizeDroppedSampleValue(value); value != "" {
-			sample[key] = value
-		}
-	}
-	return sample
-}
-
 func ToFindingV2(
 	namespace string,
 	repositoryScan string,

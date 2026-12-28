@@ -19,7 +19,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -697,8 +696,8 @@ func safeChangedFileNames(out []byte) []string {
 			files = append(files, name)
 		}
 	}
-	slices.Sort(files)
-	return slices.Compact(files)
+	sort.Strings(files)
+	return files
 }
 
 func ensureCommitAvailableForDiff(ctx context.Context, workDir, commit string) error {
