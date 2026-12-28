@@ -168,8 +168,14 @@ func (e *ahpTestEnv) connect(subject string) *ahp.Client {
 
 func (e *ahpTestEnv) connectWith(subject, clientID string) *ahp.Client {
 	e.t.Helper()
+	c, _ := e.connectFor(subject, clientID, 0)
+	return c
+}
+
+func (e *ahpTestEnv) connectFor(subject, clientID string, ttl time.Duration) (*ahp.Client, ahphost.MintedToken) {
+	e.t.Helper()
 	minted, err := e.tokens.Mint(context.Background(), ahphost.MintRequest{
-		Issuer: "https://issuer.example", Subject: subject, Username: subject, Namespace: ahpTestNamespace,
+		Issuer: "https://issuer.example", Subject: subject, Username: subject, Namespace: ahpTestNamespace, TTL: ttl,
 	})
 	require.NoError(e.t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -181,7 +187,7 @@ func (e *ahpTestEnv) connectWith(subject, clientID string) *ahp.Client {
 	e.t.Cleanup(func() { _ = c.Shutdown(context.Background()) })
 	_, err = c.Initialize(ctx, clientID, []string{"0.9.0"}, nil)
 	require.NoError(e.t, err)
-	return c
+	return c, minted
 }
 
 func ahpCtx(t *testing.T) context.Context {

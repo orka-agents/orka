@@ -60,6 +60,10 @@ type ActionReleaser interface {
 	ReleaseClientAction(ctx context.Context, principal Principal, channel string, action ahptypes.StateAction)
 }
 
+type ActionAbandoner interface {
+	AbandonClientAction(ctx context.Context, principal Principal, channel string, action ahptypes.StateAction, reason string, emit Emitter)
+}
+
 type ResourceReader interface {
 	ReadResource(ctx context.Context, principal Principal, session, channel, uri string) (ahptypes.ResourceReadResult, error)
 }
