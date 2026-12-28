@@ -916,8 +916,8 @@ func TestPollOnce_MergeFailure(t *testing.T) {
 			w.WriteHeader(200)
 			_, _ = fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}]}`)
 		case strings.Contains(r.URL.Path, "/merge"):
-			w.WriteHeader(http.StatusConflict)
-			_, _ = fmt.Fprintf(w, `{"message":"merge conflict"}`)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_, _ = fmt.Fprintf(w, `{"message":"Pull Request is not mergeable"}`)
 		default:
 			w.WriteHeader(404)
 		}
