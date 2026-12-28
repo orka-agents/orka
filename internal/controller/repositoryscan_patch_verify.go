@@ -199,8 +199,12 @@ func (r *RepositoryScanReconciler) assessPatchVerifyTaskPhase(
 		}
 		stdout = string(raw)
 	}
+	classificationHarness := strings.TrimSpace(plan.harness)
+	if strings.EqualFold(classificationHarness, security.PoCHarnessShell) {
+		classificationHarness = ""
+	}
 	assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
-		Harness:           plan.harness,
+		Harness:           classificationHarness,
 		Command:           plan.command,
 		Succeeded:         task != nil && task.Status.Phase == corev1alpha1.TaskPhaseSucceeded,
 		Cancelled:         task != nil && task.Status.Phase == corev1alpha1.TaskPhaseCancelled,
@@ -381,7 +385,7 @@ func effectivePatchVerificationPlansWithCatalog(
 		}
 		plans = append(plans, step)
 	}
-	if pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommand(scan, finding); pocProblem != "" {
+	if pocHarness, pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommand(scan, finding); pocProblem != "" {
 		return nil, pocProblem
 	} else if ok {
 		img := effectivePoCVerificationImage(scan)
@@ -395,6 +399,9 @@ func effectivePatchVerificationPlansWithCatalog(
 		duplicate := false
 		for i := range plans {
 			if plans[i].image == img && plans[i].command == pocCmd {
+				if plans[i].harness == "" {
+					plans[i].harness = pocHarness
+				}
 				plans[i].requireFailBeforePass = true
 				plans[i].fromPoC = true
 				plans[i].controlCommand = controlCmd
@@ -410,6 +417,7 @@ func effectivePatchVerificationPlansWithCatalog(
 				depResolution = scan.Spec.PatchVerification.DependencyResolution.DeepCopy()
 			}
 			plans = append(plans, patchVerificationStep{
+				harness:               pocHarness,
 				image:                 img,
 				command:               pocCmd,
 				controlCommand:        controlCmd,
@@ -782,7 +790,15 @@ func (r *RepositoryScanReconciler) basePhaseTriggeredAssertion(
 	if execErr != nil {
 		return false, execErr
 	}
-	return executed && pocExitCodeMatches(exitCode, plan.harness, plan.expectedBaseExitCode), nil
+	harness := strings.ToLower(strings.TrimSpace(plan.harness))
+	inferredHarness := harness
+	if inferredHarness == "" {
+		inferredHarness = security.InferVerificationHarnessFromCommand(plan.command)
+	}
+	if inferredHarness == security.PoCHarnessCargoTest && !baseAssessment.ValidAssertionProof {
+		return false, nil
+	}
+	return executed && pocExitCodeMatches(exitCode, harness, plan.expectedBaseExitCode), nil
 }
 
 func (r *RepositoryScanReconciler) verifyPatchedPoCExecution(

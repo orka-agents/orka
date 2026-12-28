@@ -1093,3 +1093,163 @@ func TestProfilePlatformSchedulingAndTaskIdentityInPatchAndPrePushVerification(t
 		}
 	})
 }
+
+func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	baseSHA := strings.Repeat("a", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-shell-poc", Namespace: "default", UID: types.UID("scan-shell-poc-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+		},
+	}
+	patchTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch-shell", Namespace: "default"}}
+	finding := &store.Finding{ID: "fnd-shell", ScanRunID: "run-shell"}
+	plan := patchVerificationStep{
+		image:                 testPatchVerificationImage,
+		command:               "pytest test_poc.py || exit 42",
+		controlCommand:        "pytest test_benign.py",
+		requireFailBeforePass: true,
+		fromPoC:               true,
+		expectedBaseExitCode:  42,
+		timeout:               patchVerifyTimeout,
+	}
+	baseTask := buildDesiredPatchVerifyTask(scan, patchTask, finding, patchVerifyPhaseBase, baseSHA, plan.image, plan.command, plan.timeout, false)
+	baseTask.UID = types.UID("uid-base-shell")
+	baseTask.Status = corev1alpha1.TaskStatus{
+		Phase:   corev1alpha1.TaskPhaseFailed,
+		JobName: baseTask.Name + "-job",
+		JobUID:  "job-uid-base-shell",
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, baseTask).Build()
+	createAttestedPoCVerifyJobAndPod(t, k8sClient, baseTask, testPoCVerifyPodSpec(baseTask), baseTask.Name+"-pod", 42, "Error")
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	assessment := security.VerificationExitAssessment{
+		Classification: security.VerificationFailureClassAssertionFailed,
+	}
+	triggered, err := reconciler.basePhaseTriggeredAssertion(ctx, baseTask, plan, assessment)
+	if err != nil {
+		t.Fatalf("basePhaseTriggeredAssertion() error = %v", err)
+	}
+	if !triggered {
+		t.Fatal("expected shell PoC with expected exit code 42 to remain accepted when plan.harness is empty")
+	}
+
+	cargoShellScan := scan.DeepCopy()
+	cargoShellScan.Spec.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image:            testPatchVerificationImage,
+		AllowedHarnesses: []string{security.PoCHarnessShell},
+	}
+	validationJSON, err := json.Marshal(security.ValidationArtifact{
+		Version:   1,
+		FindingID: finding.ID,
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed",
+		PoC: &security.ValidationPoC{
+			Harness:          security.PoCHarnessShell,
+			Command:          "cargo test --offline || exit 42",
+			ControlCommand:   "cargo test --offline -- --exact benign_control",
+			ExpectedExitCode: 42,
+		},
+		PoCVerification: &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusVerified,
+			Harness:      security.PoCHarnessShell,
+			PolicyDigest: pocExecutionPolicyDigest(cargoShellScan),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cargoShellFinding := &store.Finding{ID: "fnd-cargo-shell", ScanRunID: "run-shell", ValidationJSON: string(validationJSON)}
+	plans, problem := effectivePatchVerificationPlans(cargoShellScan, cargoShellFinding)
+	if problem != "" || len(plans) != 1 {
+		t.Fatalf("effectivePatchVerificationPlans() = (plans=%#v, problem=%q), want 1 shell plan", plans, problem)
+	}
+	if plans[0].harness != security.PoCHarnessShell {
+		t.Fatalf("plan.harness = %q, want %q", plans[0].harness, security.PoCHarnessShell)
+	}
+	cargoShellTask := buildDesiredPatchVerifyTask(cargoShellScan, patchTask, cargoShellFinding, patchVerifyPhaseBase, baseSHA, plans[0].image, plans[0].command, plans[0].timeout, false)
+	cargoShellTask.UID = types.UID("uid-base-cargo-shell")
+	cargoShellTask.Status = corev1alpha1.TaskStatus{
+		Phase:   corev1alpha1.TaskPhaseFailed,
+		JobName: cargoShellTask.Name + "-job",
+		JobUID:  "job-uid-base-cargo-shell",
+	}
+	k8sClient2 := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cargoShellScan, cargoShellTask).Build()
+	createAttestedPoCVerifyJobAndPod(t, k8sClient2, cargoShellTask, testPoCVerifyPodSpec(cargoShellTask), cargoShellTask.Name+"-pod", 42, "Error")
+	reconciler2 := &RepositoryScanReconciler{Client: k8sClient2, APIReader: k8sClient2, Scheme: scheme}
+	exit42 := 42
+	cargoShellAssessment := security.ClassifyVerificationExit(security.VerificationExitInput{
+		Harness:  plans[0].harness,
+		Command:  plans[0].command,
+		ExitCode: &exit42,
+		Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+	})
+	triggered, err = reconciler2.basePhaseTriggeredAssertion(ctx, cargoShellTask, plans[0], cargoShellAssessment)
+	if err != nil {
+		t.Fatalf("basePhaseTriggeredAssertion(cargo shell) error = %v", err)
+	}
+	if !triggered {
+		t.Fatalf("expected harness=sh PoC with cargo test || exit 42 to remain accepted, assessment=%+v", cargoShellAssessment)
+	}
+
+	goBuildFailPlan := patchVerificationStep{
+		harness:              security.PoCHarnessShell,
+		image:                testPatchVerificationImage,
+		command:              "go test ./... || exit 42",
+		fromPoC:              true,
+		expectedBaseExitCode: 42,
+	}
+	goBuildFailTask := buildDesiredPatchVerifyTask(cargoShellScan, patchTask, cargoShellFinding, patchVerifyPhaseBase, baseSHA, goBuildFailPlan.image, goBuildFailPlan.command, time.Minute, false)
+	goBuildFailTask.UID = types.UID("uid-base-go-shell-build-fail")
+	goBuildFailTask.Status = corev1alpha1.TaskStatus{
+		Phase:     corev1alpha1.TaskPhaseFailed,
+		JobName:   goBuildFailTask.Name + "-job",
+		JobUID:    "job-uid-base-go-shell-build-fail",
+		ResultRef: &corev1alpha1.ResultReference{Available: true},
+	}
+	goZeroTestsTask := buildDesiredPatchVerifyTask(cargoShellScan, patchTask, cargoShellFinding, patchVerifyPhasePatched, baseSHA, goBuildFailPlan.image, "go test ./... -run TestMissing", time.Minute, true)
+	goZeroTestsTask.UID = types.UID("uid-patched-go-shell-zero-tests")
+	goZeroTestsTask.Status = corev1alpha1.TaskStatus{
+		Phase:     corev1alpha1.TaskPhaseSucceeded,
+		ResultRef: &corev1alpha1.ResultReference{Available: true},
+	}
+	k8sClient3 := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cargoShellScan, goBuildFailTask, goZeroTestsTask).Build()
+	createAttestedPoCVerifyJobAndPod(t, k8sClient3, goBuildFailTask, testPoCVerifyPodSpec(goBuildFailTask), goBuildFailTask.Name+"-pod", 42, "Error")
+	reconciler3 := &RepositoryScanReconciler{
+		Client:    k8sClient3,
+		APIReader: k8sClient3,
+		Scheme:    scheme,
+		ResultStore: &stubPoCResultStore{
+			results: map[string][]byte{
+				goBuildFailTask.Name: []byte("FAIL\texample.com/pkg [build failed]\n"),
+				goZeroTestsTask.Name: []byte("ok  \texample.com/pkg\t0.001s [no tests to run]\n"),
+			},
+		},
+	}
+	_, goBuildFailAssessment, err := reconciler3.assessPatchVerifyTaskPhase(ctx, cargoShellScan, goBuildFailTask, patchVerifyPhaseBase, baseSHA, goBuildFailPlan)
+	if err != nil {
+		t.Fatalf("assessPatchVerifyTaskPhase(go build fail) error = %v", err)
+	}
+	if goBuildFailAssessment.Classification != security.VerificationFailureClassBuildFailed {
+		t.Fatalf("go build fail classification = %q, want %q", goBuildFailAssessment.Classification, security.VerificationFailureClassBuildFailed)
+	}
+	triggered, err = reconciler3.basePhaseTriggeredAssertion(ctx, goBuildFailTask, goBuildFailPlan, goBuildFailAssessment)
+	if err != nil {
+		t.Fatalf("basePhaseTriggeredAssertion(go build fail) error = %v", err)
+	}
+	if triggered {
+		t.Fatal("expected shell PoC go test build failure to be rejected")
+	}
+	goZeroTestsPlan := goBuildFailPlan
+	goZeroTestsPlan.command = "go test ./... -run TestMissing"
+	_, goZeroTestsAssessment, err := reconciler3.assessPatchVerifyTaskPhase(ctx, cargoShellScan, goZeroTestsTask, patchVerifyPhasePatched, baseSHA, goZeroTestsPlan)
+	if err != nil {
+		t.Fatalf("assessPatchVerifyTaskPhase(go zero tests) error = %v", err)
+	}
+	if goZeroTestsAssessment.Classification != security.VerificationFailureClassZeroTests {
+		t.Fatalf("go zero tests classification = %q, want %q", goZeroTestsAssessment.Classification, security.VerificationFailureClassZeroTests)
+	}
+}
