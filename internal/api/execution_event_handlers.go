@@ -177,7 +177,7 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 			}
 			return current && stillOwned(), true
 		}
-		writeAvailable := func() bool {
+		writeAvailable := func() (more, open bool) {
 			listed, err := streamStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
 				Namespace:  namespace,
 				StreamType: events.ExecutionEventStreamTypeTask,
@@ -189,7 +189,7 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 			if err != nil {
 				metrics.RecordExecutionEventStreamError("task", "list")
 				log.Error(err, "failed to list execution events for stream", "namespace", namespace, "task", taskName)
-				return true
+				return false, true
 			}
 			nextSeq, nextTerminal := advanceTaskEventCursor(listed, lastSeq, pendingTerminal)
 			nextScanSeq := terminalScanSeq
@@ -199,7 +199,7 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				if err != nil {
 					metrics.RecordExecutionEventStreamError("task", "list")
 					log.Error(err, "failed to find terminal execution event for stream", "namespace", namespace, "task", taskName)
-					return true
+					return false, true
 				}
 				nextScanSeq = max(nextScanSeq, scannedThrough)
 				if found {
@@ -208,16 +208,16 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 			}
 			current, ok := authorizedTaskCurrent()
 			if !ok {
-				return true
+				return false, true
 			}
 			if !current {
 				writeDeletedTaskStreamComplete(w, namespace, taskName, lastSeq)
-				return false
+				return false, false
 			}
 			for _, event := range listed {
 				if !writeEvent(w, event) {
 					metrics.RecordExecutionEventStreamError("task", "write")
-					return false
+					return false, false
 				}
 			}
 			lastSeq = nextSeq
@@ -229,7 +229,7 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				if shouldWriteDiscoveredTerminal {
 					if !writeEvent(w, *discovered) {
 						metrics.RecordExecutionEventStreamError("task", "write")
-						return false
+						return false, false
 					}
 				}
 				lastSeq = max(lastSeq, discovered.Seq)
@@ -240,24 +240,34 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				terminal = true
 				if !writeExecutionEventStreamCompleteSSEFrame(w, *pendingTerminal, lastSeq) {
 					metrics.RecordExecutionEventStreamError("task", "write")
-					return false
+					return false, false
 				}
 				wroteComplete = true
 			}
 			if len(listed) > 0 || wroteComplete {
 				if err := w.Flush(); err != nil {
 					metrics.RecordExecutionEventStreamError("task", "write")
-					return false
+					return false, false
 				}
 			}
-			return !terminal
+			return len(listed) == store.MaxExecutionEventLimit, !terminal
 		}
-		if !writeAvailable() {
+		more, open := writeAvailable()
+		if !open {
 			return
 		}
 
-		followTaskEventStream(ctx, w, taskUID, liveC, intervals, writeAvailable)
+		followTaskEventStream(ctx, w, taskUID, liveC, intervals, more, writeAvailable)
 	})
+}
+
+func eventBacklog(more bool) <-chan struct{} {
+	if !more {
+		return nil
+	}
+	ready := make(chan struct{})
+	close(ready)
+	return ready
 }
 
 func parseExecutionEventLiveQuery(c fiber.Ctx) (bool, error) {
@@ -330,16 +340,20 @@ func followTaskEventStream(
 	taskUID string,
 	liveC <-chan liveevents.Event,
 	intervals executionEventStreamIntervals,
-	writeAvailable func() bool,
+	more bool,
+	writeAvailable func() (more, open bool),
 ) {
+	open := true
 	poll := time.NewTicker(intervals.poll)
 	defer poll.Stop()
 	heartbeat := time.NewTicker(intervals.heartbeat)
 	defer heartbeat.Stop()
-	for {
+	for open {
 		select {
 		case <-ctx.Done():
 			return
+		case <-eventBacklog(more):
+			more, open = writeAvailable()
 		case event, ok := <-liveC:
 			if ok && event.TaskUID != taskUID {
 				continue
@@ -352,9 +366,7 @@ func followTaskEventStream(
 				liveC = nil
 			}
 		case <-poll.C:
-			if !writeAvailable() {
-				return
-			}
+			more, open = writeAvailable()
 		case <-heartbeat.C:
 			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
 				metrics.RecordExecutionEventStreamError("task", "write")
@@ -502,7 +514,7 @@ func (h *Handlers) StreamSessionEvents(c fiber.Ctx) error {
 		done := metrics.RecordExecutionEventStreamOpen("session", query.afterSeq > 0)
 		defer done()
 		lastSeq := query.afterSeq
-		writeAvailable := func() bool {
+		writeAvailable := func() (more, open bool) {
 			listed, _, err := streamStore.ListSessionExecutionEvents(ctx, store.SessionExecutionEventFilter{
 				Namespace:   namespace,
 				SessionName: sessionName,
@@ -513,7 +525,7 @@ func (h *Handlers) StreamSessionEvents(c fiber.Ctx) error {
 			if err != nil {
 				metrics.RecordExecutionEventStreamError("session", "list")
 				log.Error(err, "failed to list execution events for session stream", "namespace", namespace, "session", sessionName)
-				return true
+				return false, true
 			}
 			for _, event := range listed {
 				if event.SessionSeq > lastSeq {
@@ -521,18 +533,19 @@ func (h *Handlers) StreamSessionEvents(c fiber.Ctx) error {
 				}
 				if !writeSessionExecutionEventSSEFrame(w, event) {
 					metrics.RecordExecutionEventStreamError("session", "write")
-					return false
+					return false, false
 				}
 			}
 			if len(listed) > 0 {
 				if err := w.Flush(); err != nil {
 					metrics.RecordExecutionEventStreamError("session", "write")
-					return false
+					return false, false
 				}
 			}
-			return true
+			return len(listed) == store.MaxExecutionEventLimit, true
 		}
-		if !writeAvailable() {
+		more, open := writeAvailable()
+		if !open {
 			return
 		}
 
@@ -544,8 +557,12 @@ func (h *Handlers) StreamSessionEvents(c fiber.Ctx) error {
 			select {
 			case <-ctx.Done():
 				return
+			case <-eventBacklog(more):
+				if more, open = writeAvailable(); !open {
+					return
+				}
 			case <-poll.C:
-				if !writeAvailable() {
+				if more, open = writeAvailable(); !open {
 					return
 				}
 				if !h.writeSessionDeletedStreamComplete(ctx, w, namespace, sessionName, lastSeq) {
