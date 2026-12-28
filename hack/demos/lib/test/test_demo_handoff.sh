@@ -39,6 +39,10 @@ for render in render_chat_request_file render_manual_task_manifest; do
   assert_contains "${prompt}" 'use the coder task_name for both create_pull_request and check_pull_request_ci'
   assert_contains "${prompt}" 'publicationGitRepo: https://github.com/example/fork.git'
   assert_contains "${prompt}" 'prBaseBranch: stable'
+  assert_contains "${prompt}" 'read-only create_container_task pinned to the verified headSHA'
+  assert_contains "${prompt}" 'merge base with stable'
+  assert_contains "${prompt}" 'include the complete diff in both reviewer prompts'
+  assert_contains "${prompt}" 'REVIEW_BLOCKED'
 done
 
 kubectl() { printf '%s' '{"items":[],"metadata":{"name":"demo"},"status":{"phase":"Succeeded"}}'; }
