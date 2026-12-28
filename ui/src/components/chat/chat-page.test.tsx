@@ -28,6 +28,8 @@ vi.mock('@/hooks/use-providers', () => ({
 }))
 
 import { fireEvent, waitFor } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { server } from '@/test/mocks/server'
 
 import { render, screen } from '@/test/test-utils'
 import { ChatPage } from './chat-page'
@@ -73,6 +75,49 @@ describe('ChatPage', () => {
   it('renders without crashing', () => {
     const { container } = render(<ChatPage />)
     expect(container).toBeTruthy()
+  })
+
+  it('continues the chat session named in the URL', async () => {
+    server.use(
+      http.get('/api/v1/sessions/:id', ({ params }) => HttpResponse.json({
+        name: params.id,
+        namespace: 'default',
+        transcript: [
+          JSON.stringify({ role: 'user', content: 'earlier question' }),
+          JSON.stringify({ role: 'assistant', content: 'earlier answer' }),
+        ].join('\n'),
+      })),
+    )
+    const onResumed = vi.fn()
+    render(<ChatPage resumeSessionId="chat-23fabd3d" onResumed={onResumed} />)
+    expect(screen.getByText('Opening chat…')).toBeInTheDocument()
+    await waitFor(() => expect(onResumed).toHaveBeenCalledTimes(1))
+    expect(screen.getByText('earlier answer')).toBeInTheDocument()
+    expect(useChatStore.getState().currentSessionId).toBe('chat-23fabd3d')
+    expect(screen.getByTitle('chat-23fabd3d')).toBeInTheDocument()
+  })
+
+  it('New Chat abandons a chat that is still opening', async () => {
+    let reached = false
+    let release: () => void = () => {}
+    server.use(
+      http.get('/api/v1/sessions/:id', async ({ params }) => {
+        reached = true
+        await new Promise<void>((resolve) => { release = resolve })
+        return HttpResponse.json({ name: params.id, namespace: 'default', transcript: JSON.stringify({ role: 'user', content: 'old' }) })
+      }),
+    )
+    useChatStore.setState({ messages: [{ id: 'm1', role: 'user', content: 'draft chat', timestamp: '' }] })
+    const onResumed = vi.fn()
+    render(<ChatPage resumeSessionId="chat-old" onResumed={onResumed} />)
+    await waitFor(() => expect(reached).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: /New Chat/ }))
+    expect(onResumed).toHaveBeenCalledTimes(1)
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(useChatStore.getState().currentSessionId).toBeNull()
+    expect(useChatStore.getState().messages).toEqual([])
+    expect(screen.queryByText('Opening chat…')).not.toBeInTheDocument()
   })
 
   it('New Chat button appears when messages exist', () => {

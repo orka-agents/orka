@@ -23,6 +23,7 @@ interface ChatState {
   setStreaming: (streaming: boolean) => void
   requestStop: () => void
   newSession: () => void
+  resumeSession: (id: string, messages: ChatMessage[]) => void
   resetForIdentityChange: () => void
   setUsageOnLastAssistant: (usage: ChatUsage, tasksCreatedNames?: string[]) => void
 }
@@ -123,6 +124,7 @@ export const useChatStore = create<ChatState>()(
   setStreaming: (streaming) => set({ isStreaming: streaming, stopRequested: false }),
   requestStop: () => set((state) => (state.isStreaming ? { stopRequested: true } : {})),
   newSession: () => set((state) => ({ messages: [], currentSessionId: null, isStreaming: false, stopRequested: false, turnEpoch: state.turnEpoch + 1 })),
+  resumeSession: (id, messages) => set((state) => ({ messages, currentSessionId: id, isStreaming: false, stopRequested: false, turnEpoch: state.turnEpoch + 1 })),
 
   resetForIdentityChange: () =>
     set((state) => ({
