@@ -119,7 +119,10 @@ func newConfigViewCmd() *cobra.Command {
 		Use:   "view",
 		Short: "Show current configuration",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			cfg := loadConfig()
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
 			server := cfg.Server
 			if server == "" {
 				server = notSet

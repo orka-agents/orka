@@ -1852,6 +1852,8 @@ func redactToolHTTPErrorBody(body string, secrets ...string) string {
 	return redacted
 }
 
+var readToolSecretFile = os.ReadFile
+
 func (e *ToolExecutor) getSecretKey(ctx context.Context, secretName, key string) (string, error) {
 	if e != nil {
 		if err := outboundaccess.ValidateCredentialAuthority(
@@ -1872,17 +1874,8 @@ func (e *ToolExecutor) getSecretKey(ctx context.Context, secretName, key string)
 			return value, nil
 		}
 	}
-	paths := []string{
-		fmt.Sprintf("%s/%s/%s", e.secretPath, secretName, key),
-		fmt.Sprintf("/secrets/task/%s", key),
-		fmt.Sprintf("/secrets/agent/%s", key),
-	}
-
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err == nil {
-			return strings.TrimSpace(string(data)), nil
-		}
+	if data, err := readToolSecretFile(fmt.Sprintf("%s/%s/%s", e.secretPath, secretName, key)); err == nil {
+		return strings.TrimSpace(string(data)), nil
 	}
 
 	if e.k8sClient != nil {

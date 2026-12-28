@@ -89,7 +89,7 @@ describe('AgentCreateForm', () => {
     expect(screen.getByLabelText('Soul (optional)')).toBeInTheDocument()
   })
 
-  it('shows all built-in ACP runtime options without legacy loop controls', async () => {
+  it('shows all built-in ACP runtime options', async () => {
     useStateModeOverride = 'runtime'
     const user = userEvent.setup()
     render(<AgentCreateForm />)
@@ -98,9 +98,6 @@ describe('AgentCreateForm', () => {
     expect(screen.getAllByText('Orka-managed RuntimePool').length).toBeGreaterThan(0)
     expect(screen.getByLabelText('Model')).toBeRequired()
     expect(screen.getByLabelText('Model')).toHaveAttribute('placeholder', 'Enter model identifier')
-    expect(screen.queryByText('Max Turns')).not.toBeInTheDocument()
-    expect(screen.queryByText('Allowed Tools')).not.toBeInTheDocument()
-    expect(screen.queryByText('Allow Bash')).not.toBeInTheDocument()
 
     const profileTrigger = screen.getByText('Runtime profile').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await user.click(profileTrigger)
@@ -127,7 +124,6 @@ describe('AgentCreateForm', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent created'))
     expect(submitted.spec.runtime).toEqual({ type: 'claude' })
     expect(submitted.spec.model).toEqual({ name: 'claude-sonnet-4-20250514' })
-    expect(submitted.spec.runtime.defaultMaxTurns).toBeUndefined()
     expect(submitted.spec.secretRef).toBeUndefined()
     expect(submitted.spec.systemPrompt).toBeUndefined()
     expect(submitted.spec.soul).toBeUndefined()

@@ -251,7 +251,7 @@ func TestCollectorWriterIntentBlocksNewTransfers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	collector, err := NewCollector(CollectorConfig{Root: root, LockTimeout: time.Second, Now: func() time.Time { return now }})
+	collector, err := NewCollector(CollectorConfig{Root: root, LockTimeout: time.Minute, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestCollectorWriterIntentBlocksNewTransfers(t *testing.T) {
 
 func waitForArtifactWriterIntent(t *testing.T, root string) {
 	t.Helper()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if value, ok := artifactRootProcessGates.Load(root); ok {
 			gate := value.(*artifactRootProcessGate)

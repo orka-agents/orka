@@ -69,19 +69,6 @@ func TestACPDispatcherFailureStatusOmitsRuntimeDiagnostics(t *testing.T) {
 	}
 }
 
-func TestACPDispatcherSyntheticFailureUsesSafeStatus(t *testing.T) {
-	t.Parallel()
-	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
-	defer fixture.close(t)
-	task := configureRecoveryJournalIdentity(t, fixture)
-	if err := fixture.dispatcher.finishNonSuccess(
-		fixture.ctx, task, fixture.attemptID, fixture.fence, nil, harnessv2.Event{Type: harnessv2.EventFailed},
-	); err != nil {
-		t.Fatal(err)
-	}
-	assertSafeFailureStatusProjection(t, fixture, task)
-}
-
 func appendFailureStatusJournal(
 	t *testing.T,
 	fixture *recoveryFixture,

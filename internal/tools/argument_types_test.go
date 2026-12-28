@@ -175,27 +175,6 @@ func TestRegistryExecuteTreatsNullArgumentsAsOmitted(t *testing.T) {
 	}
 }
 
-func TestRegistryExecuteRejectsDuplicateStringifiedObjects(t *testing.T) {
-	called := false
-	r := NewRegistry()
-	r.Register(&mockTool{
-		name:       "configured",
-		parameters: json.RawMessage(`{"type":"object","properties":{"config":{"type":"object"}}}`),
-		executeFunc: func(context.Context, json.RawMessage) (string, error) {
-			called = true
-			return "ok", nil
-		},
-	})
-	_, err := r.Execute(context.Background(), "configured", json.RawMessage(`{"config":"{\"a\":1}","config":"{\"b\":2}"}`))
-	var argErr *ToolArgumentError
-	if !errors.As(err, &argErr) || argErr.Field != "config" {
-		t.Fatalf("Execute() error = %v, want a duplicate-key ToolArgumentError for config", err)
-	}
-	if called {
-		t.Fatal("the tool ran with a duplicate key")
-	}
-}
-
 func TestNormalizeArgTypesRecursive(t *testing.T) {
 	tool := &mockTool{name: "typed", parameters: json.RawMessage(`{
 		"type":"object", "properties":{

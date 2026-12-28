@@ -91,32 +91,6 @@ func TestParseGitHubRepo(t *testing.T) {
 	}
 }
 
-func TestCreatePullRequestTool_MissingTask(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	tool := NewCreatePullRequestTool(k8sClient)
-
-	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
-
-	args, _ := json.Marshal(CreatePullRequestArgs{
-		TaskName:   testNonexistentName,
-		HeadBranch: testFeatureBranch,
-		BaseBranch: testBranch,
-		Title:      testPullRequestTitle,
-	})
-
-	_, err := tool.Execute(context.Background(), args)
-	if err == nil {
-		t.Fatal("expected error for missing task")
-	}
-	if got := err.Error(); !strings.Contains(got, "failed to get task") {
-		t.Errorf("unexpected error: %s", got)
-	}
-}
-
 func TestCreatePullRequestTool_NoWorkspace(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)

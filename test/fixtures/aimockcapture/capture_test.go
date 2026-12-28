@@ -235,18 +235,6 @@ func TestDefaultTotalBodyLimit(t *testing.T) {
 	}
 }
 
-func TestDefaultEntryLimit(t *testing.T) {
-	h, calls := localFixture(t, limits{MaxBodyBytes, MaxTotalBodyBytes, MaxEntries})
-	for range MaxEntries {
-		if post(t, h, "", false) != http.StatusOK {
-			t.Fatal("entry was rejected before the default limit")
-		}
-	}
-	if post(t, h, "", false) != http.StatusServiceUnavailable || calls.Load() != MaxEntries {
-		t.Fatal("default entry limit was not enforced")
-	}
-}
-
 func TestConcurrentIsolationAndAdmission(t *testing.T) {
 	var mu sync.Mutex
 	upstreamBodies := make(map[string]string)

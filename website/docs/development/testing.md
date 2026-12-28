@@ -16,8 +16,8 @@ it.
 # Run test pipeline (manifests, generate, fmt, vet, then Go tests)
 make test
 
-# Run Go tests with coverage report
-make test
+# Run Go tests with coverage report (compiles every package a second time)
+make test TEST_COVERPROFILE=cover.out
 go tool cover -func=cover.out | grep total
 
 # Run release automation and workspace cleanup tests without a cluster
@@ -75,6 +75,14 @@ deployments accept it.
 
 ### Local environment notes
 
+- **Share compiled packages between worktrees.** Without `-trimpath`, Go keys every
+  package of this module by its absolute directory, so each worktree compiles all of
+  them again and adds its own copy to the build cache. The Makefile sets
+  `GOFLAGS=-trimpath` unless you set `GOFLAGS` yourself. Run
+  `go env -w GOFLAGS=-trimpath` once so that bare `go build`, `go vet`, and `go test`
+  commands reuse the same packages. Tests must find repository files relative to their
+  package directory, not through `runtime.Caller`, which has no absolute path in these
+  builds.
 - **Script test suites need bash >= 4.** The suites under `scripts/tests/`
   rely on `set -e` stopping on failed `(( ))` arithmetic, which macOS's stock
   bash 3.2 does not honor — failures would pass silently. The suites refuse to
@@ -231,6 +239,11 @@ Markdown, `.agents/`, `.claude/`, `LICENSE`, `.gitignore`, and `.github/` (a cha
 workflow. A UI change is covered by `UI Lint`, `UI Tests`, and the `Website` workflow, whose dashboard build runs `tsc -b`;
 example and docs changes are covered by `Docs Check` and `Go Tests`. `Go Tests` and `Lint` still run on UI changes
 because they are also the release gates, and one Go test reads `ui/src/routes`.
+
+On pull requests, changes to `internal/**/*_test.go` do not trigger `E2E Tests`, `Gateway Live E2E`,
+`Agent Substrate MCP E2E`, `Human approval v2 E2E`, `Live Connectors E2E`, `Security Scan E2E`, or
+`Storage Adapter E2E`. Those unit tests run in `Go Tests` and are excluded from the Docker build context.
+Other matching files in the same pull request still trigger each lane. Push and manual triggers are unchanged.
 
 `E2E Tests` builds each image once and runs the specs in parallel shards. Six `Build images` jobs each build a group
 of the 13 suite images (`scripts/e2e-build-images.sh`, whose plan a unit test compares with the suite's own build list),

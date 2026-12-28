@@ -81,25 +81,6 @@ const (
 	testRuntimeAgentName  = "runtime-agent"
 )
 
-func TestProviderResolver_LookupProvider(t *testing.T) {
-	t.Parallel()
-	provider := makeProvider("my-provider", "default", corev1alpha1.ProviderTypeOpenAI, "my-secret", "gpt-4")
-	k := fake.NewClientBuilder().WithScheme(newScheme()).WithRuntimeObjects(provider).Build()
-	r := NewProviderResolver(k, DefaultChatConfig())
-
-	t.Run("found", func(t *testing.T) {
-		p, err := r.LookupProvider(context.Background(), "my-provider", "default")
-		require.NoError(t, err)
-		assert.Equal(t, "my-provider", p.Name)
-	})
-
-	t.Run("not found", func(t *testing.T) {
-		_, err := r.LookupProvider(context.Background(), "nonexistent", "default")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not found")
-	})
-}
-
 func TestProviderResolver_ResolveAPIKey(t *testing.T) {
 	t.Parallel()
 	provider := makeProvider("p", "default", corev1alpha1.ProviderTypeOpenAI, "my-secret", "")
@@ -321,6 +302,43 @@ func TestProviderResolver_Resolve(t *testing.T) {
 			},
 			wantModel: "gpt-4o",
 			wantPType: openaiProviderName,
+		},
+		{
+			name:    "model without a provider uses config default provider",
+			objects: []runtime.Object{openaiProvider, openaiSecret},
+			config: func() ChatConfig {
+				c := DefaultChatConfig()
+				c.Provider = openaiProviderName
+				return c
+			}(),
+			opts: ResolveOpts{
+				Model:     "gpt-4o",
+				Namespace: ns,
+			},
+			wantModel: "gpt-4o",
+			wantPType: openaiProviderName,
+		},
+		{
+			name:    "model without a provider uses default provider CRD",
+			objects: []runtime.Object{defaultProvider, defaultSecret},
+			config:  DefaultChatConfig(),
+			opts: ResolveOpts{
+				Model:     "some-model",
+				Namespace: ns,
+			},
+			wantModel: "some-model",
+			wantPType: openaiProviderName,
+		},
+		{
+			name:    "model without a provider uses the sole ready provider",
+			objects: []runtime.Object{readyProvider(anthropicProvider), anthropicSecret},
+			config:  DefaultChatConfig(),
+			opts: ResolveOpts{
+				Model:     "some-model",
+				Namespace: ns,
+			},
+			wantModel: "some-model",
+			wantPType: "anthropic",
 		},
 		{
 			name:    "model str falls through to default provider CRD",

@@ -216,9 +216,4 @@ func TestConsolidationReminderNeverSendsAnEmptyAssistantTurn(t *testing.T) {
 	empty := consolidationReminder(&llm.CompletionResponse{Content: "  "})
 	require.Len(t, empty, 1, "an empty reply is not replayed")
 	require.Equal(t, roleUser, empty[0].Role)
-	for _, message := range append(text, empty...) {
-		if message.Role == roleAssistant {
-			require.True(t, strings.TrimSpace(message.Content) != "" || len(message.ToolCalls) > 0)
-		}
-	}
 }

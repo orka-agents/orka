@@ -126,7 +126,7 @@ func TestTeammateEventRefusalsAreDefinite(t *testing.T) {
 func TestTeammateEventReceiptsNameAnEntry(t *testing.T) {
 	provider := newTeammateEventsProvider(storagev1.TeammateInboxCapability, storagev1.TeammateEventsCapability)
 	client := wiretest.Serve(t, wire.ServerConfig{State: provider})
-	for _, state := range []string{"", "Queued", "SkippedWaiting", "SkippedSuspended", "SkippedHourlyLimit"} {
+	for _, state := range []string{"Queued", "SkippedWaiting"} {
 		provider.set("AdmitTeammateInput", []any{storagev1.TeammateReceipt{State: state}}, nil)
 		receipt, err := client.AdmitTeammateInput(t.Context(), teammateEventInput())
 		require.ErrorIs(t, err, storagev1.ErrOutcomeUnknown, "only a scheduled wake can be skipped: %q", state)

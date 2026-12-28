@@ -37,7 +37,7 @@ var deniedAddressPrefixes = mustPrefixes(
 	"64:ff9b:1::/48",
 	"100::/64",
 	"100:0:0:1::/64",
-	"2001::/32",
+	"2001::/23",
 	"2001:2::/48",
 	"2001:db8::/32",
 	"2001:10::/28",
@@ -47,6 +47,7 @@ var deniedAddressPrefixes = mustPrefixes(
 	"5f00::/16",
 	"fc00::/7",
 	"fe80::/10",
+	"fec0::/10",
 	"ff00::/8",
 )
 
@@ -105,7 +106,7 @@ func validateResolvedAddresses(addresses []netip.Addr) error {
 }
 
 func publicAddress(address netip.Addr) bool {
-	if !address.IsValid() {
+	if !address.IsValid() || address.Zone() != "" {
 		return false
 	}
 	address = address.Unmap()

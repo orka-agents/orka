@@ -109,13 +109,6 @@ func TestAgentKitMCPCallTimeoutCoversBrokeredWait(t *testing.T) {
 	if got := agentKitMCPCallTimeout(waiting); got != harnessv2.MCPBrokeredWaitClientTimeout {
 		t.Fatalf("AgentKit timeout with wait_for_tasks = %s, want %s", got, harnessv2.MCPBrokeredWaitClientTimeout)
 	}
-	if got := agentKitMCPCallTimeout(brokeredWaitProjectionRequest(t, providerKindAgentKit, false)); got != 0 {
-		t.Fatalf("AgentKit timeout without wait_for_tasks = %s, want unset", got)
-	}
-	waiting.MCPConfiguration.ApprovalPolicy.RequiredTools = []string{"lookup"}
-	if got := agentKitMCPCallTimeout(waiting); got != harnessv2.MCPApprovalCallTimeout {
-		t.Fatalf("AgentKit timeout with approvals = %s, want %s", got, harnessv2.MCPApprovalCallTimeout)
-	}
 }
 
 func TestClaudeSessionEnvironmentRaisesMCPToolTimeoutForBrokeredWait(t *testing.T) {

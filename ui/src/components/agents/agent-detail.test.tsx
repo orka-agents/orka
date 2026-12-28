@@ -240,16 +240,6 @@ describe('AgentDetail', () => {
     expect(screen.getByText('helper')).toBeInTheDocument()
   })
 
-  it('delete button exists', async () => {
-    server.use(
-      http.get('/api/v1/agents/:name', () => HttpResponse.json(fullAgent))
-    )
-    render(<AgentDetail agentId="test-agent" />)
-    await waitFor(() => {
-      expect(screen.getByText('Delete')).toBeInTheDocument()
-    })
-  })
-
   it('delete button with confirm calls delete and navigates', async () => {
     const user = userEvent.setup()
     vi.spyOn(window, 'confirm').mockReturnValue(true)

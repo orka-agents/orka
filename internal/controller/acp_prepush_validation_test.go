@@ -3,15 +3,20 @@ package controller
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/artifactcap"
@@ -337,6 +342,113 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 			t.Fatalf("expected verified pre-push validator to bypass occupied namespace limit, got done=%v waiting=%v err=%v", done, waiting, err)
 		}
 	})
+}
+
+func TestPrePushValidationKeepsDeltaDownloadUsable(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		existing   bool
+		releaseAt  time.Duration
+		failWrites int
+		wantRenew  bool
+	}{
+		{name: "slow start", wantRenew: true},
+		{name: "secret left by an earlier wait", existing: true, wantRenew: true},
+		{name: "secret updates fail for a while", failWrites: 20, wantRenew: true},
+		{name: "validation command already running", releaseAt: time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				testPrePushDeltaDownload(t, tt.existing, tt.releaseAt, tt.failWrites, tt.wantRenew)
+			})
+		})
+	}
+}
+
+func testPrePushDeltaDownload(t *testing.T, existingSecret bool, releaseAt time.Duration, failWrites int, wantRenew bool) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	digest := artifactcap.DigestBytes([]byte("delta"))
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: "default", UID: "scan-uid"},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:           "https://github.com/orka-agents/example",
+			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{Image: testPatchVerificationImage, Command: "go test ./..."},
+		},
+	}
+	owner := []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind(repositoryScanResourceKind))}
+	patchTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "patch", Namespace: "default", UID: "patch-uid", OwnerReferences: owner},
+		Spec:       corev1alpha1.TaskSpec{Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentWrite, GitRepo: scan.Spec.RepoURL}},
+	}
+	revision := strings.Repeat("a", 40)
+	name := prePushDeltaValidationTaskName(scan.Name, patchTask.Name, "patched", revision, scan.Spec.RepoURL, "", digest, testPatchVerificationImage, "go test ./...")
+	objects := []client.Object{scan, patchTask}
+	if existingSecret {
+		objects = append(objects, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: name + "-delta-cap", Namespace: "default", OwnerReferences: owner},
+			Data:       map[string][]byte{repositoryMonitorValidationDeltaCapabilityKey: []byte("expired")},
+		})
+	}
+	key := []byte(strings.Repeat("k", artifactcap.MinSecretBytes))
+	start := time.Now()
+	wait := prePushDeltaCapabilityTTL + 2*time.Minute
+	started, usable, updates := false, false, 0
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithStatusSubresource(&corev1alpha1.Task{}).WithInterceptorFuncs(interceptor.Funcs{
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if _, ok := obj.(*corev1.Secret); ok {
+				if updates++; updates <= failWrites {
+					return errors.New("write failed")
+				}
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+		Get: func(ctx context.Context, c client.WithWatch, objectKey client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			task, ok := obj.(*corev1alpha1.Task)
+			if !ok || objectKey.Name != name {
+				return c.Get(ctx, objectKey, obj, opts...)
+			}
+			if err := c.Get(ctx, objectKey, task, opts...); err != nil {
+				return err
+			}
+			elapsed := time.Since(start)
+			if releaseAt > 0 && !started && elapsed >= releaseAt {
+				started = true
+				gate := repositoryMonitorValidationGateConfigMap(task)
+				gate.Data[repositoryMonitorValidationNetworkGateKey] = repositoryMonitorValidationNetworkGateReady
+				if err := c.Create(ctx, gate); err != nil {
+					return err
+				}
+			}
+			if elapsed < wait || task.Status.Phase.IsTerminal() {
+				return nil
+			}
+			secret := &corev1.Secret{}
+			if err := c.Get(ctx, client.ObjectKey{Namespace: "default", Name: name + "-delta-cap"}, secret); err != nil {
+				return err
+			}
+			path, err := artifactcap.ObjectPath(digest)
+			if err != nil {
+				return err
+			}
+			_, err = artifactcap.Verify(key, string(secret.Data[repositoryMonitorValidationDeltaCapabilityKey]), artifactcap.PresentedRequest{
+				Method: http.MethodGet, Path: path, ObjectDigest: digest, ContentLength: 5, MediaType: artifactcap.MediaTypeWorkspaceDelta,
+				RequestDigest: task.Annotations[labels.AnnotationValidationDeltaRequestDigest],
+			}, time.Now())
+			usable = err == nil
+			task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+			return c.Status().Update(ctx, task)
+		},
+	}).Build()
+	recorder := &stubArtifactReservationRecorder{}
+	dispatcher := &ACPDispatcher{Client: cl, APIReader: cl, ArtifactCapabilitySecret: key, ArtifactReservations: recorder}
+	err := dispatcher.validateSecurityPatchDeltaBeforePublication(t.Context(), patchTask, harnessv2.WorkspaceBaseline{Revision: revision}, harnessv2.WorkspaceDeltaDescriptor{
+		Artifact: &harnessv2.ArtifactReference{ArtifactID: "delta", Digest: digest, SizeBytes: 5, MediaType: artifactcap.MediaTypeWorkspaceDelta},
+	})
+	require.NoError(t, err)
+	require.Equal(t, wantRenew, usable)
+	require.Equal(t, wantRenew, len(recorder.reserved) > 1)
 }
 
 func TestJobBuilderAddsDeltaApplyInitContainerBeforeNetworkGate(t *testing.T) {

@@ -577,6 +577,7 @@ Evidence limits:
 | Annotations kept per check | 10 |
 | `output.summary`, with `text: true` | 1,536 bytes and 30 lines |
 | Annotation message, with `text: true` | 512 bytes and 8 lines |
+| Log tail, with `jobLogs: true` | 2,048 bytes and 40 lines, for the first 3 failing jobs; when a log is over 16 MiB, the tail is left out and `truncated` lists `logTail` |
 | One entry, as indented in the prompt | 4 KiB |
 | All entries, as indented in the prompt with their separators | 16 KiB, pending checks included; entries that do not fit are counted as omitted |
 | Time for annotation reads | 20 seconds |

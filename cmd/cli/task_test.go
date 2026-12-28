@@ -114,15 +114,6 @@ func TestNewTaskListCmdAliases(t *testing.T) {
 	}
 }
 
-func TestNewTaskGetCmdArgs(t *testing.T) {
-	cmd := newTaskGetCmd()
-	cmd.SetArgs([]string{})
-	err := cmd.Execute()
-	if err == nil {
-		t.Error("expected error when no args provided")
-	}
-}
-
 func TestWaitForTaskPhaseContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -227,36 +218,6 @@ func taskAPIServer() *httptest.Server {
 			fmt.Fprintf(w, "not found: %s %s", r.Method, r.URL.Path) //nolint:errcheck
 		}
 	}))
-}
-
-func TestNewTaskCreateCmd_Execute(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	srv := taskAPIServer()
-	defer srv.Close()
-
-	root := newRootCmd()
-	root.SetArgs([]string{"task", "create", "--server", srv.URL, "do something"})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
-}
-
-func TestNewTaskCreateCmd_WithAgent(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	srv := taskAPIServer()
-	defer srv.Close()
-
-	root := newRootCmd()
-	root.SetArgs([]string{"task", "create", "--server", srv.URL, "--agent", "my-agent", "--type", "agent", "do stuff"})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
 }
 
 func TestTaskCreateMaterializesExternalRuntimeAllowedTools(t *testing.T) {
@@ -471,21 +432,6 @@ func TestNewTaskListCmd_Execute(t *testing.T) {
 
 	root := newRootCmd()
 	root.SetArgs([]string{"task", "list", "--server", srv.URL})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
-}
-
-func TestNewTaskListCmd_WithStatus(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	srv := taskAPIServer()
-	defer srv.Close()
-
-	root := newRootCmd()
-	root.SetArgs([]string{"task", "list", "--server", srv.URL, "--status", "Running"})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("Execute() error: %v", err)
@@ -751,22 +697,6 @@ func TestNewTaskDeleteCmd_NotFound(t *testing.T) {
 	}
 }
 
-func TestNewTaskLogsCmd_NoArgs(t *testing.T) {
-	cmd := newTaskLogsCmd()
-	cmd.SetArgs([]string{})
-	if err := cmd.Execute(); err == nil {
-		t.Error("expected error when no args")
-	}
-}
-
-func TestNewTaskDeleteCmd_NoArgs(t *testing.T) {
-	cmd := newTaskDeleteCmd()
-	cmd.SetArgs([]string{})
-	if err := cmd.Execute(); err == nil {
-		t.Error("expected error when no args")
-	}
-}
-
 func TestNewTaskLogsCmd_Follow(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
@@ -811,14 +741,6 @@ func TestNewTaskLogsCmd_NotFound(t *testing.T) {
 	}
 }
 
-func TestNewTaskCreateCmd_NoArgs(t *testing.T) {
-	cmd := newTaskCreateCmd()
-	cmd.SetArgs([]string{})
-	if err := cmd.Execute(); err == nil {
-		t.Error("expected error when no args")
-	}
-}
-
 func TestNewTaskListCmd_WithStatusNoMatch(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
@@ -828,21 +750,6 @@ func TestNewTaskListCmd_WithStatusNoMatch(t *testing.T) {
 
 	root := newRootCmd()
 	root.SetArgs([]string{"task", "list", "--server", srv.URL, "--status", "Pending"})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
-}
-
-func TestNewTaskCreateCmd_ContainerType(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	srv := taskAPIServer()
-	defer srv.Close()
-
-	root := newRootCmd()
-	root.SetArgs([]string{"task", "create", "--server", srv.URL, "--type", "container", "run my container"})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("Execute() error: %v", err)

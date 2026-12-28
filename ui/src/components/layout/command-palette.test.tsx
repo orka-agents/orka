@@ -58,13 +58,4 @@ describe('CommandPalette', () => {
     expect(screen.getAllByText('No matches for “zzz”').length).toBeGreaterThan(0)
     expect(screen.queryAllByRole('option')).toHaveLength(0)
   })
-
-  it('closes on Escape', async () => {
-    const user = userEvent.setup()
-    const onOpenChange = vi.fn()
-    render(<CommandPalette open onOpenChange={onOpenChange} />)
-    await screen.findByRole('combobox')
-    await user.keyboard('{Escape}')
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
 })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -14,6 +15,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/artifactcap"
@@ -102,7 +105,6 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 	findingID := strings.TrimSpace(task.Labels[labels.LabelSecurityFindingID])
 	scanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
 
-	now := time.Now().UTC()
 	binding := artifactcap.OperationRequest{
 		Operation:     artifactcap.OperationDownload,
 		ObjectDigest:  delta.Artifact.Digest,
@@ -111,12 +113,9 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		MediaType:     artifactcap.MediaTypeWorkspaceDelta,
 		OperationID:   "prepush-validate-" + validationTaskName,
 	}
-	authz, err := artifactcap.Issue(d.ArtifactCapabilitySecret, binding, now, prePushDeltaCapabilityTTL)
+	authz, err := d.issuePrePushDeltaCapability(ctx, binding)
 	if err != nil {
-		return fmt.Errorf("issue pre-push delta download capability: %w", err)
-	}
-	if err := d.ArtifactReservations.Reserve(ctx, binding, now.Add(prePushDeltaCapabilityTTL+artifactcap.MaxClockSkew)); err != nil {
-		return fmt.Errorf("reserve pre-push delta download capability: %w", err)
+		return err
 	}
 
 	timeout := metav1.Duration{Duration: patchVerifyTimeout}
@@ -165,7 +164,26 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		return err
 	}
 
-	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, false)
+	renew := func(ctx context.Context) error {
+		authz, err := d.issuePrePushDeltaCapability(ctx, binding)
+		if err != nil {
+			return err
+		}
+		return d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability)
+	}
+	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, false, renew)
+}
+
+func (d *ACPDispatcher) issuePrePushDeltaCapability(ctx context.Context, binding artifactcap.OperationRequest) (artifactcap.Authorization, error) {
+	now := time.Now().UTC()
+	authz, err := artifactcap.Issue(d.ArtifactCapabilitySecret, binding, now, prePushDeltaCapabilityTTL)
+	if err != nil {
+		return artifactcap.Authorization{}, fmt.Errorf("issue pre-push delta download capability: %w", err)
+	}
+	if err := d.ArtifactReservations.Reserve(ctx, binding, now.Add(prePushDeltaCapabilityTTL+artifactcap.MaxClockSkew)); err != nil {
+		return artifactcap.Authorization{}, fmt.Errorf("reserve pre-push delta download capability: %w", err)
+	}
+	return authz, nil
 }
 
 func (d *ACPDispatcher) runPrePushBaselineVerification(
@@ -220,7 +238,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 	if err != nil {
 		return err
 	}
-	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, true)
+	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, true, nil)
 }
 
 func (r *TaskReconciler) isVerifiedPrePushPatchVerifyTask(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
@@ -434,7 +452,7 @@ func (d *ACPDispatcher) ensurePrePushDeltaCapabilitySecret(
 			return fmt.Errorf("create pre-push delta capability secret: %w", err)
 		}
 		existing := &corev1.Secret{}
-		if getErr := d.Client.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: name}, existing); getErr != nil {
+		if getErr := uncachedReader(d.APIReader, d.Client).Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: name}, existing); getErr != nil {
 			return fmt.Errorf("read existing pre-push delta capability secret: %w", getErr)
 		}
 		if !metav1.IsControlledBy(existing, scan) {
@@ -445,7 +463,10 @@ func (d *ACPDispatcher) ensurePrePushDeltaCapabilitySecret(
 				message: fmt.Sprintf("existing secret %s is not owned by RepositoryScan %s", name, scan.Name),
 			}
 		}
-		return nil
+		existing.Data = secret.Data
+		if updateErr := d.Client.Update(ctx, existing); updateErr != nil {
+			return fmt.Errorf("update pre-push delta capability secret: %w", updateErr)
+		}
 	}
 	return nil
 }
@@ -470,6 +491,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 	desired *corev1alpha1.Task,
 	expectedUID types.UID,
 	expectNonZeroExit bool,
+	renewCapability func(context.Context) error,
 ) error {
 	waitCtx, cancel := context.WithTimeout(ctx, prePushDeltaWaitTimeout)
 	defer cancel()
@@ -479,6 +501,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 	}
 	ticker := time.NewTicker(prePushDeltaPollInterval)
 	defer ticker.Stop()
+	renewAt := time.Now().Add(publicationCheckRenewInterval)
 
 	for {
 		current := &corev1alpha1.Task{}
@@ -519,6 +542,23 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 				message: msg,
 			}
 		}
+		if renewCapability != nil && !time.Now().Before(renewAt) {
+			released, err := prePushValidationReleased(waitCtx, reader, current)
+			if err == nil && !released {
+				err = renewCapability(waitCtx)
+			}
+			if deliveryErr, ok := errors.AsType[*acpDeliveryError](err); ok {
+				return deliveryErr
+			}
+			switch {
+			case released:
+				renewCapability = nil
+			case err == nil:
+				renewAt = time.Now().Add(publicationCheckRenewInterval)
+			default:
+				log.FromContext(ctx).V(1).Info("pre-push delta capability renewal will be retried", "task", desired.Name, "error", err.Error())
+			}
+		}
 		select {
 		case <-waitCtx.Done():
 			return &acpDeliveryError{
@@ -530,4 +570,13 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 		case <-ticker.C:
 		}
 	}
+}
+
+func prePushValidationReleased(ctx context.Context, reader client.Reader, task *corev1alpha1.Task) (bool, error) {
+	gate := &corev1.ConfigMap{}
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(task), gate); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return metav1.IsControlledBy(gate, task) &&
+		gate.Data[repositoryMonitorValidationNetworkGateKey] == repositoryMonitorValidationNetworkGateReady, nil
 }
