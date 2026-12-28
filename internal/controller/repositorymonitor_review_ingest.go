@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -1017,6 +1018,8 @@ func parseRepositoryMonitorReviewResult(raw []byte) (*repositoryMonitorReviewRes
 	return &result, nil
 }
 
+var unclosedObjectPattern = regexp.MustCompile(`^\{\s*(?:["']|[\w$-]+\s*:)`)
+
 func repositoryMonitorReviewJSONPayload(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -1026,12 +1029,25 @@ func repositoryMonitorReviewJSONPayload(raw string) (string, error) {
 		return raw, nil
 	}
 	var reviewPayload string
+	unclosedBraces := 0
 	for {
-		payload, ok := firstJSONObject(raw)
-		if !ok {
+		start := strings.IndexByte(raw, '{')
+		if start < 0 {
 			break
 		}
-		raw = raw[strings.IndexByte(raw, '{')+len(payload):]
+		payload, ok := firstJSONObject(raw)
+		if !ok {
+			if unclosedObjectPattern.MatchString(raw[start:]) {
+				break
+			}
+			unclosedBraces++
+			if unclosedBraces > repositoryMonitorIssueJSONDecodeAttempts {
+				return "", fmt.Errorf("review result contains too many unclosed braces")
+			}
+			raw = raw[start+1:]
+			continue
+		}
+		raw = raw[start+len(payload):]
 		var header struct {
 			SchemaVersion string `json:"schemaVersion"`
 		}

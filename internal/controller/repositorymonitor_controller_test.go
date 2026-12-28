@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -8195,6 +8196,31 @@ func TestRepositoryMonitorRequireGreenCIGatesReviewQueue(t *testing.T) {
 	}
 	if item.LastReviewID != "" || item.SkipReason != "ci_not_green" || item.CIState != "ci_not_green" {
 		t.Fatalf("item = %#v, want no review task and ci_not_green", item)
+	}
+}
+
+func TestRepositoryMonitorCheckCIWithoutCredentialSendsNoAuthorization(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if values := r.Header.Values("Authorization"); len(values) != 0 {
+			t.Errorf("%s Authorization = %q, want none", r.URL.Path, values)
+		}
+		if strings.HasSuffix(r.URL.Path, "/check-runs") {
+			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"name":"test","status":"completed","conclusion":"success"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"total_count":0,"statuses":[],"workflow_runs":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	monitor, _ := repositoryMonitorInventoryTestObjects("public-green-ci")
+	monitor.Spec.GitSecretRef = nil
+	monitor.Spec.ForgeCredentialRef = nil
+	reconciler := &RepositoryMonitorReconciler{GitHubAPIBaseURL: server.URL}
+	ci, err := reconciler.repositoryMonitorCheckCI(context.Background(), monitor, "head90")
+	if err != nil || !ci.passed || requests.Load() == 0 {
+		t.Fatalf("repositoryMonitorCheckCI() = %+v, %v after %d requests, want passed", ci, err, requests.Load())
 	}
 }
 

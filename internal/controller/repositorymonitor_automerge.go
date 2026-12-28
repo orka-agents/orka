@@ -232,9 +232,8 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedBody(ctx c
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("Authorization", strings.Join([]string{bearerAuthScheme, token}, " "))
+	repositoryMonitorSetGitHubHeaders(req, token)
 	req.Header.Set("Accept", accept)
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	httpClient := r.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
