@@ -42,7 +42,11 @@ func (r brokerLookupFault) Get(ctx context.Context, key client.ObjectKey, object
 }
 
 func (r brokerLookupFault) List(ctx context.Context, list client.ObjectList, options ...client.ListOption) error {
-	if r.call == fmt.Sprintf("List %T", list) {
+	call := fmt.Sprintf("List %T", list)
+	if metadata, ok := list.(*metav1.PartialObjectMetadataList); ok {
+		call = "List *v1alpha1." + metadata.Kind
+	}
+	if r.call == call {
 		return r.err
 	}
 	return r.Reader.List(ctx, list, options...)
