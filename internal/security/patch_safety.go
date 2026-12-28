@@ -871,29 +871,18 @@ func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
 }
 
 var (
-	pythonBlockHeaderPattern  = regexp.MustCompile(`^[ \t]*(?:(?:async[ \t]+)?def|class)\b.*:[ \t]*(?:#.*)?$`)
 	pythonLeadingWordPattern  = regexp.MustCompile(`^[\p{L}\p{N}_]+`)
 	pythonAfterStringKeywords = map[string]struct{}{
-		"and": {}, "as": {}, "else": {}, "for": {}, "if": {}, "in": {}, "is": {}, "not": {}, "or": {},
+		"and": {}, "as": {}, "async": {}, "else": {}, "for": {}, "from": {}, "if": {}, "in": {}, "is": {}, "not": {}, "or": {},
 	}
 )
 
 func pythonTripleQuoteMustOpen(text string, i int) bool {
 	rest := text[i+3:]
-	if word := pythonLeadingWordPattern.FindString(rest); word != "" {
-		_, keyword := pythonAfterStringKeywords[word]
-		next := strings.TrimPrefix(rest, word)
-		return !keyword && !strings.HasPrefix(next, `"`) && !strings.HasPrefix(next, "'")
-	}
-	lineStart := strings.LastIndexByte(text[:i], '\n') + 1
-	indent := text[lineStart:i]
-	if strings.Trim(indent, " \t") != "" {
-		return false
-	}
-	before := strings.TrimRight(text[:lineStart], "\n")
-	header := before[strings.LastIndexByte(before, '\n')+1:]
-	headerIndent := header[:len(header)-len(strings.TrimLeft(header, " \t"))]
-	return pythonBlockHeaderPattern.MatchString(header) && len(indent) > len(headerIndent)
+	word := pythonLeadingWordPattern.FindString(rest)
+	_, keyword := pythonAfterStringKeywords[word]
+	next := strings.TrimPrefix(rest, word)
+	return word != "" && !keyword && !strings.HasPrefix(next, `"`) && !strings.HasPrefix(next, "'")
 }
 
 func hasPythonFStringPrefix(text string, quoteIdx int) bool {

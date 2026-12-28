@@ -382,18 +382,6 @@ func TestCheckSecurityPatchDiffSafetyPythonDocstringBoundaries(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "next docstring opens on its own line",
-			post: `     Returns the value.
-     """
-+    subprocess.run(cmd, shell=True)
-
- def f():
-     """
-     Doc start
-`,
-			want: true,
-		},
-		{
 			name: "single-quoted docstrings",
 			post: ` '''
 +os.system(user_input)
@@ -457,6 +445,22 @@ func TestCheckSecurityPatchDiffSafetyPythonDocstringBoundaries(t *testing.T) {
  def main():
  """
  print(HEADER)
+`,
+		},
+		{
+			name: "text template ending with an indented delimiter under a function header",
+			post: ` TEMPLATE = """
++Never use os.system(cmd) here.
+ def main():
+     """
+ print(TEMPLATE)
+`,
+		},
+		{
+			name: "string in an asynchronous comprehension",
+			post: ` texts = ["""
++never call os.system(cmd)
+ """async for item in source]
 `,
 		},
 		{
