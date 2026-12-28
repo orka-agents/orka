@@ -457,6 +457,16 @@ func TestCheckSecurityPatchDiffSafetyPythonDocstringBoundaries(t *testing.T) {
 `,
 		},
 		{
+			name: "docstring that shows the other quote style",
+			post: ` More documentation.
+ '''Example
++Never use os.system(cmd) here.
+ '''Text after the example.
+ """
+ text = """Other text
+`,
+		},
+		{
 			name: "string in an asynchronous comprehension",
 			post: ` texts = ["""
 +never call os.system(cmd)

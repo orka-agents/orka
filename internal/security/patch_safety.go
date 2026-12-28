@@ -863,7 +863,7 @@ func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
 	if !inComment && len(endStack) > 0 {
 		return true
 	}
-	if quote == 0 {
+	if quote == 0 || (strings.Contains(text, `"""`) && strings.Contains(text, "'''")) {
 		return false
 	}
 	stack, inLineComment, _ = scanLexicalState(text, limit, isPython, []lexicalStringFrame{{quote: quote, triple: true}}, nil)
