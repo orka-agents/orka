@@ -796,26 +796,38 @@ func TestCreateRepositoryMonitor_RejectsInvalidOpenCodeReadOnlyAgent(t *testing.
 	require.Contains(t, readRespBody(t, resp), "invalid OpenCode configuration")
 }
 
-func TestCreateRepositoryMonitor_RejectsCodexIssueReadOnlyAgent(t *testing.T) {
+func TestRepositoryMonitorAcceptsCodexIssueReadOnlyAgents(t *testing.T) {
 	t.Parallel()
-	triager := repositoryMonitorHandlerTestAgent("codex-triager", corev1alpha1.AgentRuntimeCodex)
-	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff, triager)
-	body := fmt.Sprintf(`{
-		"name":"repo-monitor",
-		"namespace":"demo",
-		"spec":{
-			"repoURL":%q,
-			"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},
-			"agents":{"triager":{"name":"codex-triager"}}
-		}
-	}`, monitorTestRepoURL)
-
-	req := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	require.Contains(t, readRespBody(t, resp), "is not supported")
+	for _, role := range []string{"triager", "researcher", "planner"} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			agent := repositoryMonitorHandlerTestAgent("codex-agent", corev1alpha1.AgentRuntimeCodex)
+			app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff, agent)
+			body := fmt.Sprintf(`{
+				"name":"repo-monitor",
+				"namespace":"demo",
+				"spec":{
+					"repoURL":%q,
+					"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},
+					"agents":{%q:{"name":"codex-agent"}}
+				}
+			}`, monitorTestRepoURL, role)
+			for _, request := range []struct {
+				method string
+				path   string
+				status int
+			}{
+				{method: http.MethodPost, path: "/monitors/repositories", status: http.StatusCreated},
+				{method: http.MethodPut, path: "/monitors/repositories/repo-monitor?namespace=demo", status: http.StatusOK},
+			} {
+				req := httptest.NewRequest(request.method, request.path, strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := app.Test(req)
+				require.NoError(t, err)
+				require.Equal(t, request.status, resp.StatusCode, readRespBody(t, resp))
+			}
+		})
+	}
 }
 
 func TestCreateRepositoryMonitor_RejectsBuiltInReviewerSecretRef(t *testing.T) {
@@ -1044,7 +1056,7 @@ func TestCreateRepositoryMonitor_ContextTokenAgentScopeAuthorizesBeforeReviewerL
 func TestCreateRepositoryMonitor_RejectsUnsupportedIssueReadOnlyAgent(t *testing.T) {
 	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff,
-		repositoryMonitorHandlerTestAgent("codex-planner", corev1alpha1.AgentRuntimeCodex),
+		repositoryMonitorHandlerTestAgent("copilot-planner", corev1alpha1.AgentRuntimeCopilot),
 	)
 	body := fmt.Sprintf(`{
 		"name":"repo-monitor",
@@ -1052,7 +1064,7 @@ func TestCreateRepositoryMonitor_RejectsUnsupportedIssueReadOnlyAgent(t *testing
 		"spec":{
 			"repoURL":%q,
 			"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},
-			"agents":{"planner":{"name":"codex-planner"}}
+			"agents":{"planner":{"name":"copilot-planner"}}
 		}
 	}`, monitorTestRepoURL)
 	req := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1063,6 +1075,7 @@ func TestCreateRepositoryMonitor_RejectsUnsupportedIssueReadOnlyAgent(t *testing
 	responseBody := readRespBody(t, resp)
 	require.Contains(t, responseBody, "spec.agents.planner")
 	require.Contains(t, responseBody, "not supported")
+	require.Contains(t, responseBody, "use claude, codex, or opencode")
 }
 
 func TestRepositoryMonitorPullRequestCommandTargetSHARequirement(t *testing.T) {

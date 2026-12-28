@@ -1026,12 +1026,22 @@ func repositoryMonitorReviewJSONPayload(raw string) (string, error) {
 		return raw, nil
 	}
 	var reviewPayload string
+	unclosedBraces := 0
 	for {
-		payload, ok := firstJSONObject(raw)
-		if !ok {
+		start := strings.IndexByte(raw, '{')
+		if start < 0 {
 			break
 		}
-		raw = raw[strings.IndexByte(raw, '{')+len(payload):]
+		payload, ok := firstJSONObject(raw)
+		if !ok {
+			unclosedBraces++
+			if unclosedBraces > repositoryMonitorIssueJSONDecodeAttempts {
+				break
+			}
+			raw = raw[start+jsonPrefixLength(raw[start:]):]
+			continue
+		}
+		raw = raw[start+len(payload):]
 		var header struct {
 			SchemaVersion string `json:"schemaVersion"`
 		}
@@ -1047,6 +1057,15 @@ func repositoryMonitorReviewJSONPayload(raw string) (string, error) {
 		return "", fmt.Errorf("review result does not contain a JSON review object")
 	}
 	return reviewPayload, nil
+}
+
+func jsonPrefixLength(raw string) int {
+	var value json.RawMessage
+	var syntaxErr *json.SyntaxError
+	if err := json.Unmarshal([]byte(raw), &value); errors.As(err, &syntaxErr) {
+		return max(int(syntaxErr.Offset)-1, 1)
+	}
+	return len(raw)
 }
 
 func firstJSONObject(raw string) (string, bool) {
