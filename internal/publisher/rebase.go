@@ -280,7 +280,7 @@ func buildRebasedSignedCommitObject(treeOID, parentOID, authorName, authorEmail,
 	fmt.Fprintf(&b, "parent %s\n", parentOID)
 	fmt.Fprintf(&b, "author %s <%s> %s\n", authorName, authorEmail, authorDate)
 	fmt.Fprintf(&b, "committer %s <%s> %s\n", committerName, committerEmail, committerDate)
-	b.WriteString("gpgsig ")
+	b.WriteString(gitSignatureHeader(treeOID) + " ")
 	sigLines := strings.Split(armoredSig, "\n")
 	for i, line := range sigLines {
 		if i > 0 {

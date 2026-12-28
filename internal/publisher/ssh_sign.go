@@ -253,6 +253,13 @@ func buildUnsignedCommitObject(treeOID string, parents []string, authorName, aut
 	return buf.Bytes()
 }
 
+func gitSignatureHeader(treeOID string) string {
+	if objectFormat(treeOID) == "sha256" {
+		return "gpgsig-sha256"
+	}
+	return "gpgsig"
+}
+
 func buildSignedCommitObject(treeOID string, parents []string, authorName, authorEmail, date, armoredSig, message string) []byte {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "tree %s\n", treeOID)
@@ -261,7 +268,7 @@ func buildSignedCommitObject(treeOID string, parents []string, authorName, autho
 	}
 	fmt.Fprintf(&buf, "author %s <%s> %s\n", authorName, authorEmail, date)
 	fmt.Fprintf(&buf, "committer %s <%s> %s\n", authorName, authorEmail, date)
-	buf.WriteString("gpgsig ")
+	buf.WriteString(gitSignatureHeader(treeOID) + " ")
 	sigLines := strings.Split(armoredSig, "\n")
 	for i, line := range sigLines {
 		if i > 0 {

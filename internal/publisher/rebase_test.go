@@ -14,15 +14,21 @@ import (
 )
 
 func TestRebaseBranchLinearSignedAndConflictRejection(t *testing.T) {
+	t.Run("sha1", func(t *testing.T) { testRebaseBranchLinearSignedAndConflictRejection(t, gitObjectFormatSHA1, "gpgsig") })
+	t.Run("sha256", func(t *testing.T) { testRebaseBranchLinearSignedAndConflictRejection(t, "sha256", "gpgsig-sha256") })
+}
+
+func testRebaseBranchLinearSignedAndConflictRejection(t *testing.T, format, signatureHeader string) {
 	ctx := context.Background()
 	pub := newTestPublisher(t)
 	keyPEM, sshPub := generateTestEd25519KeyPEM(t)
 
 	remoteDir := filepath.Join(t.TempDir(), "remote.git")
-	runTestGit(t, "", nil, "init", "--bare", "-b", "main", remoteDir)
+	runTestGit(t, "", nil, "init", "--bare", "--object-format="+format, "-b", "main", remoteDir)
 
 	work := filepath.Join(t.TempDir(), "work")
-	runTestGit(t, "", nil, "clone", remoteDir, work)
+	runTestGit(t, "", nil, "init", "--object-format="+format, "-b", "main", work)
+	runTestGit(t, work, nil, "remote", "add", "origin", remoteDir)
 	mustWriteFile(t, filepath.Join(work, "base.txt"), "v1\n", 0o644)
 	runTestGit(t, work, fixedCommitEnvironment(), "add", "--all")
 	runTestGit(t, work, fixedCommitEnvironment(), "commit", "-m", "base v1")
@@ -68,8 +74,8 @@ func TestRebaseBranchLinearSignedAndConflictRejection(t *testing.T) {
 		t.Fatalf("rebased commit parent = %s, want %s", parent, baseOID)
 	}
 	rawCommit := runTestGit(t, "", nil, "--git-dir="+remoteDir, "cat-file", "commit", result.NewHeadOID)
-	if !strings.Contains(rawCommit, "gpgsig -----BEGIN SSH SIGNATURE-----") {
-		t.Fatalf("expected SSH signature on rebased commit:\n%s", rawCommit)
+	if !strings.Contains(rawCommit, signatureHeader+" -----BEGIN SSH SIGNATURE-----") {
+		t.Errorf("expected %s SSH signature header on rebased commit", signatureHeader)
 	}
 	if !strings.Contains(rawCommit, "Signed-off-by: Dynamo Bot <dynamo-bot@example.com>") {
 		t.Fatalf("expected DCO trailer on rebased commit:\n%s", rawCommit)
