@@ -413,7 +413,7 @@ func oidcEndpointAllowed(raw string) error {
 	if parsed.Scheme == httpsScheme {
 		return nil
 	}
-	if parsed.Scheme == plainHTTPScheme && isLoopbackHostname(parsed.Hostname()) {
+	if parsed.Scheme == plainHTTPScheme && isLoopbackHost(parsed.Hostname()) {
 		return nil
 	}
 	return fmt.Errorf("OIDC endpoint %s must use https (or http only for localhost)", raw)

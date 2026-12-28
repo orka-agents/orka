@@ -219,15 +219,6 @@ func loginServer(cmd *cobra.Command) (string, error) {
 	return server, nil
 }
 
-func isLoopbackHostname(host string) bool {
-	switch strings.ToLower(host) {
-	case "localhost", "127.0.0.1", "::1":
-		return true
-	default:
-		return false
-	}
-}
-
 func sessionServerAllowed(server string) error {
 	parsed, err := url.Parse(server)
 	if err != nil || parsed.Host == "" {
@@ -236,7 +227,7 @@ func sessionServerAllowed(server string) error {
 	if parsed.Scheme == httpsScheme {
 		return nil
 	}
-	if parsed.Scheme == plainHTTPScheme && isLoopbackHostname(parsed.Hostname()) {
+	if parsed.Scheme == plainHTTPScheme && isLoopbackHost(parsed.Hostname()) {
 		return nil
 	}
 	return fmt.Errorf("%s would carry your session in the clear; use https, or http only to localhost", server)
