@@ -31,12 +31,13 @@ const (
 )
 
 var (
-	validationProcessLimitInstall   = installValidationProcessLimit
-	validationNetworkSandboxInstall = installValidationNetworkSandbox
-	validationNetworkSandboxExec    = execValidationNetworkSandbox
-	validationOutputTailStart       = func(cmd *exec.Cmd) error { return cmd.Start() }
-	validationTerminationLogPath    = "/dev/termination-log"
-	errValidationCommandUnavailable = errors.New("validation command unavailable")
+	validationProcessLimitInstall    = installValidationProcessLimit
+	validationNetworkSandboxInstall  = installValidationNetworkSandbox
+	validationLoopbackSandboxInstall = installValidationLoopbackSandbox
+	validationNetworkSandboxExec     = execValidationNetworkSandbox
+	validationOutputTailStart        = func(cmd *exec.Cmd) error { return cmd.Start() }
+	validationTerminationLogPath     = "/dev/termination-log"
+	errValidationCommandUnavailable  = errors.New("validation command unavailable")
 )
 
 type validationCommandExitError struct {
@@ -48,6 +49,14 @@ func (e validationCommandExitError) Error() string {
 }
 
 func runValidationNetworkSandbox(args []string) error {
+	return runValidationSandbox(args, validationNetworkSandboxInstall)
+}
+
+func runValidationLoopbackSandbox(args []string) error {
+	return runValidationSandbox(args, validationLoopbackSandboxInstall)
+}
+
+func runValidationSandbox(args []string, install func() error) error {
 	outputTailBytes, command, err := parseValidationOutputTail(args)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errValidationCommandUnavailable, err)
@@ -61,7 +70,7 @@ func runValidationNetworkSandbox(args []string) error {
 	if err := validationProcessLimitInstall(); err != nil {
 		return fmt.Errorf("%w: install validation process limit: %w", errValidationCommandUnavailable, err)
 	}
-	if err := validationNetworkSandboxInstall(); err != nil {
+	if err := install(); err != nil {
 		return fmt.Errorf("%w: install validation network sandbox: %w", errValidationCommandUnavailable, err)
 	}
 	if outputTailBytes > 0 {

@@ -668,9 +668,14 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 	if task == nil || len(task.Spec.Command) == 0 || len(task.Spec.Args) == 0 || strings.TrimSpace(task.Spec.Image) == "" {
 		return false
 	}
+	wantSandboxMode := repositoryMonitorValidationSandboxWorkerMode
+	if isRepositoryScanPatchVerifyTask(task) &&
+		strings.TrimSpace(task.Annotations[labels.AnnotationVerificationBackend]) == security.VerificationBackendEnvtestK8sJob {
+		wantSandboxMode = repositoryMonitorValidationLoopbackSandboxWorkerMode
+	}
 	wantCommand := []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
 	wantArgs := make([]string, 0, 1+len(task.Spec.Command)+len(task.Spec.Args))
-	wantArgs = append(wantArgs, repositoryMonitorValidationSandboxWorkerMode)
+	wantArgs = append(wantArgs, wantSandboxMode)
 	wantArgs = append(wantArgs, task.Spec.Command...)
 	wantArgs = append(wantArgs, task.Spec.Args...)
 	wantWorkingDir := workspaceWorkingDir(task)

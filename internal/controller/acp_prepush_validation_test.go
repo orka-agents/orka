@@ -558,8 +558,8 @@ func TestValidateSecurityPatchDeltaBeforePublicationDependencyResolution(t *test
 
 	baseDepTaskName := dependencyResolverTaskName(scan.Name, "prepush-base", baseSHA+"@"+string(patchTask.UID), depSpec.Ecosystem, baseBundleDigest, depSpec.ResolverImage, depSpec.BundleClaimName, effectiveDependencyResolverTimeout(depSpec))
 	patchedDepTaskName := dependencyResolverTaskName(scan.Name, "prepush", baseSHA+"+"+deltaDigest+"@"+string(patchTask.UID), depSpec.Ecosystem, patchedBundleDigest, depSpec.ResolverImage, depSpec.BundleClaimName, effectiveDependencyResolverTimeout(depSpec))
-	baseVerifyTaskName := prePushDeltaValidationTaskNameWithBindings(scan.Name, patchTask.Name, "base", baseSHA, patchTask.Spec.Workspace.GitRepo, patchTask.Spec.Workspace.SubPath, "", testPatchVerificationImage, "go test -json ./...", "", depSpec.BundleClaimName, depSpec.Ecosystem, baseBundleDigest)
-	patchedVerifyTaskName := prePushDeltaValidationTaskNameWithBindings(scan.Name, patchTask.Name, "patched", baseSHA, patchTask.Spec.Workspace.GitRepo, patchTask.Spec.Workspace.SubPath, deltaDigest, testPatchVerificationImage, "go test -json ./...", "", depSpec.BundleClaimName, depSpec.Ecosystem, patchedBundleDigest)
+	baseVerifyTaskName := prePushDeltaValidationTaskNameWithBindings(scan.Name, patchTask.Name, "base", baseSHA, patchTask.Spec.Workspace.GitRepo, patchTask.Spec.Workspace.SubPath, "", testPatchVerificationImage, "go test -json ./...", "", "", depSpec.BundleClaimName, depSpec.Ecosystem, baseBundleDigest)
+	patchedVerifyTaskName := prePushDeltaValidationTaskNameWithBindings(scan.Name, patchTask.Name, "patched", baseSHA, patchTask.Spec.Workspace.GitRepo, patchTask.Spec.Workspace.SubPath, deltaDigest, testPatchVerificationImage, "go test -json ./...", "", "", depSpec.BundleClaimName, depSpec.Ecosystem, patchedBundleDigest)
 
 	t.Run("resolves separate baseline and delta bundles, attaches delta init container, and passes verification", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

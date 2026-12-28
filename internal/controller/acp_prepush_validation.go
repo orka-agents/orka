@@ -118,6 +118,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		step.image,
 		step.command,
 		step.platform,
+		step.backend,
 		depClaim,
 		depEco,
 		step.dependencyDigest,
@@ -179,6 +180,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		},
 	}
 	applyDependencyBundleAnnotations(verifyTask, step.dependencyResolution, step.dependencyDigest)
+	applyVerificationBackendAnnotation(verifyTask, step.backend)
 
 	applyVerificationPlatformExecution(verifyTask, step.platform)
 	if err := d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability); err != nil {
@@ -214,6 +216,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 		step.image,
 		step.command,
 		step.platform,
+		step.backend,
 		depClaim,
 		depEco,
 		step.dependencyDigest,
@@ -250,6 +253,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 	}
 	applyVerificationPlatformExecution(baseTask, step.platform)
 	applyDependencyBundleAnnotations(baseTask, step.dependencyResolution, step.dependencyDigest)
+	applyVerificationBackendAnnotation(baseTask, step.backend)
 	ensured, err := d.ensurePrePushValidationTask(ctx, scan, baseTask)
 	if err != nil {
 		return err
@@ -273,6 +277,20 @@ func applyVerificationPlatformExecution(task *corev1alpha1.Task, platform string
 	}
 	task.Spec.Execution.NodeSelector["kubernetes.io/os"] = osName
 	task.Spec.Execution.NodeSelector["kubernetes.io/arch"] = arch
+}
+
+func applyVerificationBackendAnnotation(task *corev1alpha1.Task, backend string) {
+	if task == nil {
+		return
+	}
+	backend = strings.TrimSpace(backend)
+	if backend == "" || backend == security.VerificationBackendConfinedK8sJob {
+		return
+	}
+	if task.Annotations == nil {
+		task.Annotations = map[string]string{}
+	}
+	task.Annotations[labels.AnnotationVerificationBackend] = backend
 }
 
 func applyDependencyBundleAnnotations(
@@ -509,6 +527,7 @@ func prePushValidationTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, exis
 		labels.AnnotationDependencyBundleDigest,
 		labels.AnnotationDependencyBundleEcosystem,
 		labels.AnnotationDependencyResolverMirrorURL,
+		labels.AnnotationVerificationBackend,
 	} {
 		if existing.Annotations[key] != desired.Annotations[key] {
 			return false
@@ -553,10 +572,10 @@ func dependencyBindingFields(spec *corev1alpha1.RepositoryScanDependencyResoluti
 }
 
 func prePushDeltaValidationTaskNameWithPlatform(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform string) string {
-	return prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, "", "", "")
+	return prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, "", "", "", "")
 }
 
-func prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, depClaim, depEco, depDigest string) string {
+func prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, backend, depClaim, depEco, depDigest string) string {
 	parts := []string{
 		scanName,
 		patchTaskName,
@@ -570,6 +589,9 @@ func prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, 
 	}
 	if trimmedPlatform := strings.ToLower(strings.TrimSpace(platform)); trimmedPlatform != "" {
 		parts = append(parts, trimmedPlatform)
+	}
+	if trimmedBackend := strings.ToLower(strings.TrimSpace(backend)); trimmedBackend != "" && trimmedBackend != security.VerificationBackendConfinedK8sJob {
+		parts = append(parts, trimmedBackend)
 	}
 	if strings.TrimSpace(depDigest) != "" || strings.TrimSpace(depClaim) != "" || strings.TrimSpace(depEco) != "" {
 		parts = append(parts,
