@@ -310,6 +310,7 @@ func TestRepositoryMonitorPullRequestLabelCommandScopeRejection(t *testing.T) {
 			m.Spec.Targets.PullRequests.IncludeLabels = []string{"orka-ok"}
 		}, wantReason: repositoryMonitorCommandReasonMissingLabel, wantPolicy: "spec.targets.pullRequests.includeLabels"},
 		{name: "other base", target: githubLabelTarget{IsPR: true, State: "open", BaseBranch: "release"}, wantReason: repositoryMonitorCommandReasonOtherBaseBranch, wantPolicy: "spec.branch"},
+		{name: "base differs only by case", target: githubLabelTarget{IsPR: true, State: "open", BaseBranch: "Main"}, wantReason: repositoryMonitorCommandReasonOtherBaseBranch, wantPolicy: "spec.branch"},
 		{name: "in scope", target: githubLabelTarget{IsPR: true, State: "open", BaseBranch: "main"}},
 	}
 	for _, tt := range tests {
