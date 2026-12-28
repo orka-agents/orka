@@ -20,7 +20,6 @@ import (
 	"github.com/orka-agents/orka/pkg/storage/v1/wire/wiretest"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -108,18 +107,6 @@ func TestIsPublishRecordUniqueConflictUsesConflictContract(t *testing.T) {
 	}
 }
 
-func repositoryMonitorConflictTestScheme(t *testing.T) *runtime.Scheme {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	return scheme
-}
-
 func TestRepositoryMonitorWorkActionCreateUsesConflictContract(t *testing.T) {
 	t.Parallel()
 	for _, tc := range repositoryMonitorCreateErrorCases(t) {
@@ -146,7 +133,7 @@ func TestRepositoryMonitorRepairJobCreateUsesConflictContract(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			db, injector := newRepositoryMonitorFaultStore(t)
-			scheme := repositoryMonitorConflictTestScheme(t)
+			scheme := repositoryMonitorTestScheme(t)
 			monitor, secret := repositoryMonitorInventoryTestObjects("repair-conflict")
 			monitor.Spec.Repair.Enabled = true
 			monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
@@ -218,7 +205,7 @@ func TestRepositoryMonitorPullRequestOpenedRecordCreateUsesConflictContract(t *t
 	for _, tc := range repositoryMonitorCreateErrorCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			db, injector := newRepositoryMonitorFaultStore(t)
-			scheme := repositoryMonitorConflictTestScheme(t)
+			scheme := repositoryMonitorTestScheme(t)
 			monitor, secret := repositoryMonitorInventoryTestObjects("pr-opened-conflict")
 			monitor.UID = "monitor-uid"
 			monitor.Spec.RepoURL = "https://github.com/org/repo.git"

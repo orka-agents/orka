@@ -47,10 +47,8 @@ const (
 	repositoryMonitorTestForgeCredential           = "repository-forge"
 )
 
-func TestRepositoryMonitorReconcileRecordsMetadataAndStatus(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	monitorStore := setupControllerSQLiteStore(t)
+func repositoryMonitorTestScheme(t *testing.T) *runtime.Scheme {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -58,6 +56,14 @@ func TestRepositoryMonitorReconcileRecordsMetadataAndStatus(t *testing.T) {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("corev1 AddToScheme() error = %v", err)
 	}
+	return scheme
+}
+
+func TestRepositoryMonitorReconcileRecordsMetadataAndStatus(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -109,28 +115,9 @@ func TestRepositoryMonitorReconcileSkipsNoOpIdleStatusPatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "idle",
-			Namespace: "default",
-			UID:       "uid-idle",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("idle")
 	countingClient := &statusPatchCountingClient{
 		Client: fake.NewClientBuilder().
 			WithScheme(scheme).
@@ -160,13 +147,7 @@ func TestRepositoryMonitorReconcileQueuesDueScheduledRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -220,13 +201,7 @@ func TestRepositoryMonitorReconcileDoesNotQueueScheduledRunWhenActiveRunExists(t
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -293,13 +268,7 @@ func TestRepositoryMonitorReconcileProcessesQueuedRunWhenAsksFail(t *testing.T) 
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	server := newRepositoryMonitorPullRequestInventoryServerWithoutAuth(t, `[
 		{"number":1,"title":"Ready","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1"},"head":{"ref":"feature","sha":"sha1"},"labels":[]}
 	]`)
@@ -340,13 +309,7 @@ func TestRepositoryMonitorReconcileEnqueuesADueScheduledRunWhileAsksArePending(t
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
 		ObjectMeta: metav1.ObjectMeta{
@@ -382,13 +345,7 @@ func TestRepositoryMonitorReconcileProcessesQueuedRunBeforeInvalidSchedule(t *te
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithoutAuth(t, `[
 		{"number":1,"title":"Ready","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1"},"head":{"ref":"feature","sha":"sha1"},"labels":[]}
@@ -482,13 +439,7 @@ func TestRepositoryMonitorReconcilePreservesLatestFailedRunStatus(t *testing.T) 
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -549,13 +500,7 @@ func TestRepositoryMonitorReconcileReplaysLatestSuccessfulRunStatus(t *testing.T
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -634,28 +579,9 @@ func TestRepositoryMonitorReconcileRecoversStaleRunningRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "stale-running",
-			Namespace: "default",
-			UID:       "uid-stale-running",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("stale-running")
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
@@ -710,28 +636,9 @@ func TestRepositoryMonitorReconcileKeepsFreshRunningRunActive(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "fresh-running",
-			Namespace: "default",
-			UID:       "uid-fresh-running",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("fresh-running")
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
@@ -770,28 +677,9 @@ func TestRepositoryMonitorReconcileMarksRunFailedWhenStartEventWriteFails(t *tes
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "event-failure",
-			Namespace: "default",
-			UID:       "uid-event-failure",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("event-failure")
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
@@ -852,16 +740,7 @@ func TestRepositoryMonitorReconcileProcessesQueuedPRInventoryRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("core AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServer(t)
 	t.Cleanup(server.Close)
@@ -1140,16 +1019,7 @@ func TestRepositoryMonitorReconcileExpiredReviewedHeadRespectsMaxPerRun(t *testi
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("core AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, `[
 		{"number":1,"title":"Ready","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"ready","sha":"sha1","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]},
@@ -1232,13 +1102,7 @@ func TestRepositoryMonitorReconcileSkipsPendingReviewWithoutConsumingCapacity(t 
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithoutAuth(t, `[
 		{"number":1,"title":"Pending","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1"},"head":{"ref":"pending","sha":"sha1"},"labels":[]},
@@ -1337,33 +1201,14 @@ func TestRepositoryMonitorReconcileCreatesTaskForQueuedItemMissingBackingTask(t 
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithoutAuth(t, `[
 		{"number":1,"title":"Previously queued","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1"},"head":{"ref":"queued","sha":"sha1"},"labels":[]}
 	]`)
 	t.Cleanup(server.Close)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "queued-without-task",
-			Namespace: "default",
-			UID:       "uid-queued-without-task",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("queued-without-task")
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
@@ -1426,33 +1271,14 @@ func TestRepositoryMonitorReconcileFailsClosedOnReviewTaskNameCollision(t *testi
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithoutAuth(t, `[
 		{"number":1,"title":"Ready","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature","sha":"sha1","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}
 	]`)
 	t.Cleanup(server.Close)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "collision",
-			Namespace: "default",
-			UID:       "uid-collision",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("collision")
 	run := &store.MonitorRun{
 		ID:               "run-collision",
 		MonitorNamespace: "default",
@@ -1532,28 +1358,9 @@ func TestRepositoryMonitorReconcileFailsClosedOnReviewTaskNameCollision(t *testi
 func TestRepositoryMonitorReviewTaskReuseAllowsDefaultedTaskScheduleFields(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "defaulted-task",
-			Namespace: "default",
-			UID:       "uid-defaulted-task",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("defaulted-task")
 	run := &store.MonitorRun{
 		ID:               "run-defaulted-task",
 		MonitorNamespace: "default",
@@ -1613,33 +1420,14 @@ func TestRepositoryMonitorReconcileKeepsSucceededBackingTaskPendingWithoutTypedR
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const terminalReviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithoutAuth(t, `[
 		{"number":1,"title":"Completed task","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1"},"head":{"ref":"queued","sha":"sha1"},"labels":[]}
 	]`)
 	t.Cleanup(server.Close)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "queued-terminal-task",
-			Namespace: "default",
-			UID:       "uid-queued-terminal-task",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("queued-terminal-task")
 	completedReviewTask := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "completed-review-task", Namespace: "default"},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent},
@@ -1782,13 +1570,7 @@ func TestRepositoryMonitorNormalizesEmptyReviewerEscalation(t *testing.T) {
 				}
 				task.Spec.Prompt += renderRepositoryMonitorReviewPlanLine(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: prior}) + "\n"
 			}
-			scheme := runtime.NewScheme()
-			if err := corev1alpha1.AddToScheme(scheme); err != nil {
-				t.Fatal(err)
-			}
-			if err := corev1.AddToScheme(scheme); err != nil {
-				t.Fatal(err)
-			}
+			scheme := repositoryMonitorTestScheme(t)
 			server := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{HeadSHA: repositoryMonitorTestHeadSHA})
 			t.Cleanup(server.Close)
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryMonitorControllerObjects(monitor, task, secret)...).Build()
@@ -1859,13 +1641,7 @@ func TestRepositoryMonitorReconcileIngestsTypedReviewResult(t *testing.T) {
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := repositoryMonitorReviewIngestTestMonitor("review-ingest")
 	task := repositoryMonitorReviewIngestTestTask("completed-review-task", "review-ingest", 1, reviewHeadSHA)
@@ -1950,13 +1726,7 @@ func TestRepositoryMonitorReconcileSkippedReviewResultDoesNotMarkHeadFresh(t *te
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := repositoryMonitorReviewIngestTestMonitor("review-skipped")
 	task := repositoryMonitorReviewIngestTestTask("skipped-review-task", "review-skipped", 1, reviewHeadSHA)
@@ -2005,13 +1775,7 @@ func TestRepositoryMonitorReviewPublishDisabledSkipsWithoutGitHubCall(t *testing
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	calledGitHub := false
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -2052,13 +1816,7 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	publishServer := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{
 		HeadSHA:     reviewHeadSHA,
@@ -2274,13 +2032,7 @@ func TestRepositoryMonitorReviewPublishSafetySkips(t *testing.T) {
 			ctx := context.Background()
 			monitorStore := setupControllerSQLiteStore(t)
 			const reviewHeadSHA = "sha1"
-			scheme := runtime.NewScheme()
-			if err := corev1alpha1.AddToScheme(scheme); err != nil {
-				t.Fatalf("AddToScheme() error = %v", err)
-			}
-			if err := corev1.AddToScheme(scheme); err != nil {
-				t.Fatalf("corev1 AddToScheme() error = %v", err)
-			}
+			scheme := repositoryMonitorTestScheme(t)
 			monitorName := "publish-skip-" + repositoryMonitorBoundedDNSName(strings.ReplaceAll(tt.name, " ", "-"), 40)
 			serverConfig := tt.serverConfig
 			if serverConfig.HeadSHA == "" {
@@ -2357,13 +2109,7 @@ func TestRepositoryMonitorReviewPublishRetriesReviewRecordWithoutTerminalPublish
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	publishServer := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{HeadSHA: reviewHeadSHA})
 	t.Cleanup(publishServer.Close)
 
@@ -2425,13 +2171,7 @@ func TestRepositoryMonitorReviewPublishRetriesRecoverableSkippedRecord(t *testin
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	publishServer := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{HeadSHA: reviewHeadSHA})
 	t.Cleanup(publishServer.Close)
 
@@ -2511,13 +2251,7 @@ func TestRepositoryMonitorReviewPublishWaitsBeforeRetryingRecentRecoverableSkip(
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	publishServer := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{HeadSHA: reviewHeadSHA})
 	t.Cleanup(publishServer.Close)
 
@@ -2597,13 +2331,7 @@ func TestRepositoryMonitorReviewPublishGitHubPermissionFailureCreatesFailedRecor
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	publishServer := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{HeadSHA: reviewHeadSHA, PostStatus: http.StatusForbidden, PostBody: `{"message":"forbidden"}`})
 	t.Cleanup(publishServer.Close)
@@ -2647,13 +2375,7 @@ func TestRepositoryMonitorReconcileRetriesTransientReviewResultReadError(t *test
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := repositoryMonitorReviewIngestTestMonitor("review-transient-result-error")
 	task := repositoryMonitorReviewIngestTestTask("transient-review-task", "review-transient-result-error", 1, reviewHeadSHA)
@@ -2710,13 +2432,7 @@ func TestRepositoryMonitorReconcileRejectsMalformedReviewResult(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := repositoryMonitorReviewIngestTestMonitor("review-malformed")
 	task := repositoryMonitorReviewIngestTestTask("malformed-review-task", "review-malformed", 2, "sha2")
@@ -2756,13 +2472,7 @@ func TestRepositoryMonitorReconcileRejectsStaleReviewResult(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := repositoryMonitorReviewIngestTestMonitor("review-stale")
 	task := repositoryMonitorReviewIngestTestTask("stale-review-task", "review-stale", 3, "oldsha")
@@ -2826,13 +2536,7 @@ func TestRepositoryMonitorReconcileRejectsReviewTaskBindingMismatch(t *testing.T
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := repositoryMonitorReviewIngestTestMonitor("review-task-mismatch")
 	task := repositoryMonitorReviewIngestTestTask("mismatched-review-task", "review-task-mismatch", 99, "sha4")
@@ -2875,16 +2579,7 @@ func TestRepositoryMonitorReconcileForkPullRequestTaskUsesHeadRepoWithoutBaseSec
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("core AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, `[
 		{"number":7,"title":"Fork PR","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"forker"},"base":{"ref":"main","sha":"base7","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature","sha":"fork-sha","repo":{"full_name":"forker/orka","clone_url":"https://github.com/forker/orka.git"}},"labels":[]}
@@ -2944,16 +2639,7 @@ func TestRepositoryMonitorReconcileSameRepoSSHMonitorUsesHTTPSCloneURL(t *testin
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("core AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, `[
 		{"number":9,"title":"Same repo SSH monitor","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base9","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature","sha":"ssh-head-sha","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}
@@ -3011,16 +2697,7 @@ func TestRepositoryMonitorReconcileMissingHeadRepoDoesNotAttachBaseSecret(t *tes
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("core AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, `[
 		{"number":8,"title":"Missing head repo","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"forker"},"base":{"ref":"main","sha":"base8","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature","sha":"unknown-head-sha"},"labels":[]}
@@ -3077,33 +2754,14 @@ func TestRepositoryMonitorReconcileProcessesPublicInventoryWithoutGitSecret(t *t
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithoutAuth(t, `[
 		{"number":1,"title":"Ready","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1"},"head":{"ref":"feature","sha":"sha1"},"labels":[]}
 	]`)
 	t.Cleanup(server.Close)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "public-inventory",
-			Namespace: "default",
-			UID:       "uid-public-inventory",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("public-inventory")
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
@@ -3143,16 +2801,7 @@ func TestRepositoryMonitorReconcileProcessesQueuedRunWhenSuspended(t *testing.T)
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("core AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, `[
 		{"number":1,"title":"Ready","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1"},"head":{"ref":"feature","sha":"sha1"},"labels":[]}
@@ -3218,16 +2867,7 @@ func TestRepositoryMonitorReconcileTargetedRunPreservesRepositoryWideStatusCount
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("core AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorSinglePullRequestServerWithBody(t, 2, `{"number":2,"title":"Targeted","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"bob"},"base":{"ref":"main","sha":"base2"},"head":{"ref":"targeted","sha":"sha2"},"labels":[]}`)
 	t.Cleanup(server.Close)
@@ -3337,16 +2977,7 @@ func TestRepositoryMonitorReconcileStaleExactEventDoesNotRewriteCurrentPullReque
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("core AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorSinglePullRequestServerWithBody(t, 2, `{"number":2,"title":"Current head","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"bob"},"base":{"ref":"main","sha":"base2"},"head":{"ref":"targeted","sha":"new-sha"},"labels":[]}`)
 	t.Cleanup(server.Close)
@@ -3422,13 +3053,7 @@ func TestRepositoryMonitorStaleHeadCommandBlocksWorkAction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	server := newRepositoryMonitorSinglePullRequestServerWithBody(t, 2, `{"number":2,"title":"Current head","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"bob"},"base":{"ref":"main","sha":"base2"},"head":{"ref":"targeted","sha":"new-sha"},"labels":[]}`)
 	t.Cleanup(server.Close)
 	monitor, secret := repositoryMonitorInventoryTestObjects("stale-head-command")
@@ -3525,13 +3150,7 @@ func TestRepositoryMonitorResumeCommandRequiresLiveUnblockedTarget(t *testing.T)
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	server := newRepositoryMonitorSinglePullRequestServerWithBody(t, 42, `{"number":42,"title":"Paused","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"bob"},"base":{"ref":"main","sha":"base42"},"head":{"ref":"targeted","sha":"head42"},"labels":[{"name":"hold"}]}`)
 	t.Cleanup(server.Close)
 	monitor, secret := repositoryMonitorInventoryTestObjects("resume-live-validation")
@@ -3564,13 +3183,7 @@ func TestRepositoryMonitorUnknownStopTargetDoesNotCreateOpenInventoryItem(t *tes
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/repos/orka-agents/orka/pulls/404" {
 			t.Fatalf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
@@ -3638,16 +3251,7 @@ func TestRepositoryMonitorReconcileFullInventoryRetiresMissingPullRequests(t *te
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("core AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, `[
 		{"number":1,"title":"Still open","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1"},"head":{"ref":"feature","sha":"sha1"},"labels":[]}
@@ -3721,28 +3325,9 @@ func TestRepositoryMonitorReconcileFailsUnsupportedRunTargetKind(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "unsupported-run",
-			Namespace: "default",
-			UID:       "uid-unsupported-run",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("unsupported-run")
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
@@ -3911,28 +3496,9 @@ func TestRepositoryMonitorReconcileProcessesOldestQueuedRunFirst(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
-	monitor := &corev1alpha1.RepositoryMonitor{
-		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "fifo-runs",
-			Namespace: "default",
-			UID:       "uid-fifo-runs",
-		},
-		Spec: corev1alpha1.RepositoryMonitorSpec{
-			RepoURL: "https://github.com/orka-agents/orka",
-			Agents: corev1alpha1.RepositoryMonitorAgents{
-				Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"},
-			},
-		},
-	}
+	monitor := repositoryMonitorReviewIngestTestMonitor("fifo-runs")
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
@@ -4664,13 +4230,7 @@ func TestRepositoryMonitorReconcileRejectsInvalidRepoURLWithoutPersistingMetadat
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -4715,13 +4275,7 @@ func TestRepositoryMonitorReconcileRejectsUnsupportedTargetWithoutPersistingMeta
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	pullRequestsEnabled := false
 	monitor := &corev1alpha1.RepositoryMonitor{
@@ -4768,13 +4322,7 @@ func TestRepositoryMonitorReconcileRejectsLegacyValidationCommandsWithoutPersist
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := repositoryMonitorReviewIngestTestMonitor("legacy-validation-commands")
 	monitor.Spec.Validation.Mode = "full"
@@ -4839,13 +4387,7 @@ func TestRepositoryMonitorReviewTaskFreezesValidationSettings(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
-			scheme := runtime.NewScheme()
-			if err := corev1alpha1.AddToScheme(scheme); err != nil {
-				t.Fatalf("AddToScheme() error = %v", err)
-			}
-			if err := corev1.AddToScheme(scheme); err != nil {
-				t.Fatalf("corev1 AddToScheme() error = %v", err)
-			}
+			scheme := repositoryMonitorTestScheme(t)
 			monitor := &corev1alpha1.RepositoryMonitor{
 				TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
 				ObjectMeta: metav1.ObjectMeta{Name: "freeze-settings", Namespace: "default", UID: "uid-freeze-settings"},
@@ -5184,13 +4726,7 @@ func TestRepositoryMonitorRejectsInvalidValidationSettings(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			monitorStore := setupControllerSQLiteStore(t)
-			scheme := runtime.NewScheme()
-			if err := corev1alpha1.AddToScheme(scheme); err != nil {
-				t.Fatalf("AddToScheme() error = %v", err)
-			}
-			if err := corev1.AddToScheme(scheme); err != nil {
-				t.Fatalf("corev1 AddToScheme() error = %v", err)
-			}
+			scheme := repositoryMonitorTestScheme(t)
 			monitor := repositoryMonitorReviewIngestTestMonitor("invalid-validation-settings")
 			monitor.Spec.Validation = validation
 			cl := fake.NewClientBuilder().
@@ -5225,13 +4761,7 @@ func TestRepositoryMonitorReconcileRejectsInvalidValidationImageWithoutPersistin
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := repositoryMonitorReviewIngestTestMonitor("invalid-validation-image")
 	monitor.Spec.Validation.Image = "https://registry.example/repo@sha256:" + strings.Repeat("a", 64)
@@ -5265,13 +4795,7 @@ func TestRepositoryMonitorReconcileRejectsMissingReviewerWithoutPersistingMetada
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -5358,13 +4882,7 @@ func TestRepositoryMonitorReconcileRejectsInvalidReviewerAgentWithoutPersistingM
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			monitorStore := setupControllerSQLiteStore(t)
-			scheme := runtime.NewScheme()
-			if err := corev1alpha1.AddToScheme(scheme); err != nil {
-				t.Fatalf("AddToScheme() error = %v", err)
-			}
-			if err := corev1.AddToScheme(scheme); err != nil {
-				t.Fatalf("corev1 AddToScheme() error = %v", err)
-			}
+			scheme := repositoryMonitorTestScheme(t)
 
 			monitor := &corev1alpha1.RepositoryMonitor{
 				TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -5415,13 +4933,7 @@ func TestRepositoryMonitorReconcileRejectsInvalidReviewerAgentWithoutPersistingM
 func TestRepositoryMonitorValidationAllowsCodexReviewer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	monitor := &corev1alpha1.RepositoryMonitor{
 		ObjectMeta: metav1.ObjectMeta{Name: "codex-review-monitor", Namespace: "default"},
 		Spec: corev1alpha1.RepositoryMonitorSpec{
@@ -5477,13 +4989,7 @@ func TestRepositoryMonitorReconcileRejectsInvalidGitSecretWithoutPersistingMetad
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -5543,13 +5049,7 @@ func TestRepositoryMonitorReconcileUnsuspendSetsReady(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	monitor := &corev1alpha1.RepositoryMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
@@ -5908,13 +5408,7 @@ func TestRepositoryMonitorIssueActionTaskResultModes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("issue-result-mode")
 	monitor.Spec.Agents.Planner = &corev1alpha1.AgentReference{Name: "planner"}
 	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
@@ -5980,13 +5474,7 @@ func TestRepositoryMonitorImplementationTaskCreationFailureCleansRuntimeAuthSnap
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("implementation-create-cleanup")
 	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
 	configureRepositoryMonitorTestWriteCredentials(monitor)
@@ -6025,13 +5513,7 @@ func TestRepositoryMonitorImplementationTaskAmbiguousCreateReusesCredentialFreeT
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("implementation-ambiguous-create")
 	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
 	configureRepositoryMonitorTestWriteCredentials(monitor)
@@ -6119,13 +5601,7 @@ func TestRepositoryMonitorReconcileInventoriesIssues(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repos/orka-agents/orka/issues" {
@@ -6181,13 +5657,7 @@ func TestRepositoryMonitorIssueTriageTaskQueuesAndIngestsActionRecord(t *testing
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repos/orka-agents/orka/issues/22" {
 			t.Fatalf("request path = %q, want targeted issue path", r.URL.Path)
@@ -6262,13 +5732,7 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	createdPR := false
 	createdStatusComment := false
@@ -6624,13 +6088,7 @@ func TestRepositoryMonitorIssueImplementContinuesAfterAutoApprovedPlan(t *testin
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -6774,13 +6232,7 @@ func TestRepositoryMonitorPullRequestFixCommandQueuesRepairTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, `{"number":31,"title":"Fix me","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature-fix","sha":"head31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`, "Bearer forge-token")
 	t.Cleanup(server.Close)
 	monitor, secret := repositoryMonitorInventoryTestObjects("pr-fix")
@@ -6834,13 +6286,7 @@ func TestRepositoryMonitorRepairTaskCreationRetryRestoresQueuedJob(t *testing.T)
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("repair-create-retry")
 	monitor.Spec.Repair.Enabled = true
 	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
@@ -6905,13 +6351,7 @@ func TestRepositoryMonitorIssueStopPreventsLateImplementationMutation(t *testing
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repos/orka-agents/orka/issues/79" {
 			t.Fatalf("request path = %q, want targeted issue path", r.URL.Path)
@@ -7162,13 +6602,7 @@ func TestRepositoryMonitorIssuePatchRejectsInjectedRuntimeCredential(t *testing.
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	opaqueValue := strings.Repeat("z", 24) + "-opaque"
 	runtimeConfig := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "implementation-runtime-config", Namespace: defaultNS}, Data: map[string][]byte{workerenv.OpenAIAPIKey: []byte(opaqueValue)}}
 	agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "opaque-implementer", Namespace: defaultNS}, Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex}, SecretRef: &corev1.LocalObjectReference{Name: runtimeConfig.Name}}}
@@ -7192,13 +6626,7 @@ func TestRepositoryMonitorIssueImplementationResultRedactsRuntimeCredentialBefor
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	immutable := true
 	credential := strings.Repeat("q", 24) + "-opaque"
 	runtimeConfig := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "pinned-runtime", Namespace: defaultNS, UID: "uid-pinned-runtime"}, Data: map[string][]byte{workerenv.OpenAIAPIKey: []byte(credential)}, Immutable: &immutable}
@@ -7352,13 +6780,7 @@ func TestRepositoryMonitorIssuePatchCredentialLookupErrorRemainsRetryable(t *tes
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	lookupErr := errors.New("transient agent lookup failure")
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
@@ -8150,13 +7572,7 @@ func TestRepositoryMonitorRequireGreenCIGatesReviewQueue(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -8527,13 +7943,7 @@ func TestRepositoryMonitorUnresolvedPlanBlocksImplementation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/repos/orka-agents/orka/issues/44/comments" {
 			t.Fatalf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
@@ -8584,13 +7994,7 @@ func TestRepositoryMonitorIssueStatusCommentRecreatesDeletedComment(t *testing.T
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
+	scheme := repositoryMonitorTestScheme(t)
 	monitor, gitSecret := repositoryMonitorInventoryTestObjects("comment-recovery")
 	monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: repositoryMonitorTestForgeCredential}
 	patchCalls := 0

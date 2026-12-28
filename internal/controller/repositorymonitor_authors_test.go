@@ -14,9 +14,7 @@ import (
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/stretchr/testify/require"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -29,18 +27,6 @@ func repositoryMonitorAuthorTestPullRequestJSON(number int, author string, prLab
 	}
 	return fmt.Sprintf(`{"number":%d,"title":"PR %d","state":"open","draft":false,"mergeable_state":"clean","user":{"login":%q},"base":{"ref":"main","sha":"base%d","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"branch-%d","sha":"sha%d","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[%s]}`,
 		number, number, author, number, number, number, strings.Join(labelJSON, ","))
-}
-
-func repositoryMonitorAuthorTestScheme(t *testing.T) *runtime.Scheme {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	return scheme
 }
 
 func TestRepositoryMonitorPullRequestAuthorScope(t *testing.T) {
@@ -122,7 +108,7 @@ func TestRepositoryMonitorInventoryScopesPullRequestsByAuthors(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := repositoryMonitorAuthorTestScheme(t)
+	scheme := repositoryMonitorTestScheme(t)
 	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, "["+strings.Join([]string{
 		repositoryMonitorAuthorTestPullRequestJSON(1, "bob"),
 		repositoryMonitorAuthorTestPullRequestJSON(2, "Alice"),
@@ -189,7 +175,7 @@ func TestRepositoryMonitorInventoryAuthorsComposeWithIncludeLabels(t *testing.T)
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
-	scheme := repositoryMonitorAuthorTestScheme(t)
+	scheme := repositoryMonitorTestScheme(t)
 	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, "["+strings.Join([]string{
 		repositoryMonitorAuthorTestPullRequestJSON(1, "alice", "orka:review"),
 		repositoryMonitorAuthorTestPullRequestJSON(2, "alice"),
@@ -227,7 +213,7 @@ func TestRepositoryMonitorTargetedCommandBlockedByAuthor(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			monitorStore := setupControllerSQLiteStore(t)
-			scheme := repositoryMonitorAuthorTestScheme(t)
+			scheme := repositoryMonitorTestScheme(t)
 			server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, repositoryMonitorAuthorTestPullRequestJSON(31, "bob"), "Bearer forge-token")
 			t.Cleanup(server.Close)
 			monitor, secret := repositoryMonitorInventoryTestObjects("authors-fix")
