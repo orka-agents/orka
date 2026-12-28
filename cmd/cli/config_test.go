@@ -3,9 +3,14 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 const configTestNamespace = "orka-system"
@@ -39,7 +44,7 @@ func TestConfigSetServerCmd(t *testing.T) {
 		t.Fatalf("Execute() error: %v", err)
 	}
 
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Server != "http://my-server.local:8080" {
 		t.Errorf("Server = %q, want %q", cfg.Server, "http://my-server.local:8080")
 	}
@@ -64,7 +69,7 @@ func TestConfigSetTokenCmd(t *testing.T) {
 		t.Fatalf("Execute() error: %v", err)
 	}
 
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Token != "opaque-value-123" {
 		t.Errorf("Token = %q, want %q", cfg.Token, "opaque-value-123")
 	}
@@ -94,7 +99,7 @@ func TestConfigSetTokenCmdFromFile(t *testing.T) {
 		t.Fatalf("Execute() error: %v", err)
 	}
 
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Token != "file-value-123" {
 		t.Errorf("Token = %q, want %q", cfg.Token, "file-value-123")
 	}
@@ -112,7 +117,7 @@ func TestConfigSetTokenCmdFromStdin(t *testing.T) {
 		t.Fatalf("Execute() error: %v", err)
 	}
 
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Token != "stdin-value-123" {
 		t.Errorf("Token = %q, want %q", cfg.Token, "stdin-value-123")
 	}
@@ -137,7 +142,7 @@ func TestConfigSetNamespaceCmd(t *testing.T) {
 		t.Fatalf("Execute() error: %v", err)
 	}
 
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Namespace != configTestNamespace {
 		t.Errorf("Namespace = %q, want %q", cfg.Namespace, configTestNamespace)
 	}
@@ -188,11 +193,132 @@ func TestConfigSetServerPreservesToken(t *testing.T) {
 		t.Fatalf("set-server error: %v", err)
 	}
 
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Token != "opaque-value-456" {
 		t.Errorf("Token = %q, want %q (should be preserved)", cfg.Token, "opaque-value-456")
 	}
 	if cfg.Server != "http://srv:8080" {
 		t.Errorf("Server = %q, want %q", cfg.Server, "http://srv:8080")
 	}
+}
+
+func writeTestConfig(t *testing.T, content string) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	path := configPath()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func TestInvalidConfigStopsCommandsAndKeepsTheFile(t *testing.T) {
+	const savedToken = "saved-value-123"
+	contents := map[string]struct {
+		content string
+		line    string
+	}{
+		"syntax error": {
+			content: "server: https://orka.example\ntoken: " + savedToken + "\nnamespace team-a\noidcRefreshToken: " + savedToken + "\n",
+			line:    "near line",
+		},
+		"wrong type":     {content: "server: https://orka.example\ntoken: [" + savedToken + "]\n", line: "near line 2"},
+		"invalid time":   {content: "server: https://orka.example\ntokenExpiresAt: " + savedToken + "\n"},
+		"unknown anchor": {content: "server: https://orka.example\ntoken: *" + savedToken + "\n"},
+	}
+	commands := map[string][]string{
+		"set-server":    {"config", "set-server", "https://other.example"},
+		"set-namespace": {"config", "set-namespace", "team-b"},
+		"set-token":     {"config", "set-token", "new-value"},
+		"view":          {"config", "view"},
+		"login":         {"login", "--server", "https://other.example"},
+		"auth login":    {"auth", "login", "--server", "https://other.example"},
+		"auth token":    {"auth", "token", "--server", "https://other.example"},
+		"logout":        {"logout"},
+		"dashboard":     {"dashboard", "--no-open"},
+		"teammate":      {"teammate", "status", "helper"},
+	}
+	for contentName, tc := range contents {
+		for commandName, args := range commands {
+			t.Run(contentName+"/"+commandName, func(t *testing.T) {
+				path := writeTestConfig(t, tc.content)
+				cmd := newRootCmd()
+				cmd.SetArgs(args)
+				output, err := captureOutput(t, cmd.Execute)
+				require.ErrorContains(t, err, path)
+				require.ErrorContains(t, err, tc.line)
+				require.ErrorContains(t, err, "rename it to start with an empty config")
+				require.NotContains(t, err.Error()+output, savedToken[:8])
+				kept, readErr := os.ReadFile(path)
+				require.NoError(t, readErr)
+				require.Equal(t, tc.content, string(kept))
+			})
+		}
+	}
+}
+
+func TestConfigCommandsWorkAfterRenamingAnInvalidConfig(t *testing.T) {
+	path := writeTestConfig(t, "server https://orka.example\ntoken: a\n")
+	require.NoError(t, os.Rename(path, path+".old"))
+	cmd := newConfigSetServerCmd()
+	cmd.SetArgs([]string{"https://other.example"})
+	_, err := captureOutput(t, cmd.Execute)
+	require.NoError(t, err)
+	require.Equal(t, orkaConfig{Server: "https://other.example"}, mustLoadConfig(t))
+}
+
+func TestUnreadableConfigIsNotReplaced(t *testing.T) {
+	path := configPathAsDirectory(t)
+	require.Error(t, updateConfig(func(cfg *orkaConfig) error {
+		cfg.Namespace = "team-b"
+		return nil
+	}))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.True(t, info.IsDir())
+	_, err = loadConfig()
+	require.ErrorContains(t, err, "read the Orka config")
+}
+
+func configPathAsDirectory(t *testing.T) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	path := configPath()
+	require.NoError(t, os.MkdirAll(path, 0o700))
+	return path
+}
+
+func TestConfiguredServerDropsTrailingSlashes(t *testing.T) {
+	for name, tc := range map[string]struct{ flag, env, config string }{
+		"flag":   {flag: "https://orka.example/ ", env: "https://env.example", config: "https://config.example"},
+		"env":    {env: "https://orka.example//", config: "https://config.example"},
+		"config": {config: " https://orka.example/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(envServer, tc.env)
+			cmd := newRootCmd()
+			require.NoError(t, cmd.ParseFlags([]string{"--server", tc.flag}))
+			require.Equal(t, "https://orka.example", configuredServer(cmd, orkaConfig{Server: tc.config}))
+		})
+	}
+}
+
+func TestTrailingSlashServerSendsCleanRequestPaths(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	paths := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer server.Close()
+	for _, args := range [][]string{
+		{"config", "set-server", server.URL + "/"},
+		{"agent", "list", "--token", "example"},
+	} {
+		cmd := newRootCmd()
+		cmd.SetArgs(args)
+		_, err := captureOutput(t, cmd.Execute)
+		require.NoError(t, err)
+	}
+	require.Equal(t, "/api/v1/agents", <-paths)
 }

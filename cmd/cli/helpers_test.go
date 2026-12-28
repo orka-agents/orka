@@ -61,7 +61,7 @@ func TestLoadConfigEmpty(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Server != "" || cfg.Token != "" || cfg.Namespace != "" {
 		t.Errorf("loadConfig() on missing file should return empty config, got %+v", cfg)
 	}
@@ -81,7 +81,7 @@ func TestSaveAndLoadConfig(t *testing.T) {
 		t.Fatalf("saveConfig() error: %v", err)
 	}
 
-	got := loadConfig()
+	got := mustLoadConfig(t)
 	if got.Server != want.Server {
 		t.Errorf("Server = %q, want %q", got.Server, want.Server)
 	}

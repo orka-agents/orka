@@ -160,7 +160,7 @@ func TestAuthLoginDiscoversOIDCAndRefreshesExpiredToken(t *testing.T) {
 		}
 	}
 
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Token == "" || cfg.TokenKind != tokenKindOIDC || cfg.OIDCRefreshToken != "oidc-refresh-1" {
 		t.Fatalf("saved config = %+v", cfg)
 	}
@@ -183,7 +183,7 @@ func TestAuthLoginDiscoversOIDCAndRefreshesExpiredToken(t *testing.T) {
 	if refreshCalls != 1 {
 		t.Fatalf("refreshCalls = %d, want 1", refreshCalls)
 	}
-	updated := loadConfig()
+	updated := mustLoadConfig(t)
 	if updated.Token == "" || updated.Token == firstToken || updated.OIDCRefreshToken != "oidc-refresh-2" {
 		t.Fatalf("updated config = %+v", updated)
 	}
@@ -459,7 +459,7 @@ func TestOIDCRefreshClearsRefreshTokenOnInvalidGrantAndSavesRotatedTokenOnUnusab
 		cmd.SetErr(&errBuf)
 		_ = configuredOIDCToken(cmd, "https://orka.example", initial)
 
-		after := loadConfig()
+		after := mustLoadConfig(t)
 		if after.OIDCRefreshToken != "" {
 			t.Fatalf("OIDCRefreshToken = %q, want cleared after invalid_grant", after.OIDCRefreshToken)
 		}
@@ -500,7 +500,7 @@ func TestOIDCRefreshClearsRefreshTokenOnInvalidGrantAndSavesRotatedTokenOnUnusab
 		cmd.SetErr(&errBuf)
 		_ = configuredOIDCToken(cmd, "https://orka.example", initial)
 
-		after := loadConfig()
+		after := mustLoadConfig(t)
 		if after.OIDCRefreshToken != "rotated-refresh-token-2" {
 			t.Fatalf("OIDCRefreshToken = %q, want rotated-refresh-token-2", after.OIDCRefreshToken)
 		}
