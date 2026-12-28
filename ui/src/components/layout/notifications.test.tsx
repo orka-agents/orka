@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { render, screen, waitFor, within } from '@/test/test-utils'
 import { server } from '@/test/mocks/server'
@@ -32,6 +33,12 @@ function attention(items: unknown[]) {
 
 const approval = { id: 'ap1', approval: { id: 'r1' }, kind: 'approval', rank: 1, since: '2026-12-10T10:00:00Z', summary: 'Roll back checkout', task: { namespace: 'default', name: 'incident-1', uid: 'u1' } }
 const failed = { id: 'f1', kind: 'failed', rank: 2, since: '2026-12-10T08:00:00Z', summary: 'Ran past the timeout', task: { namespace: 'default', name: 'deps-bump', uid: 'u2' } }
+
+function renderWithClient() {
+  const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } })
+  render(<QueryClientProvider client={client}><NotificationsBell /></QueryClientProvider>)
+  return client
+}
 
 describe('NotificationsBell', () => {
   beforeAll(() => {
@@ -87,6 +94,70 @@ describe('NotificationsBell', () => {
     render(<NotificationsBell />)
     await user.click(await screen.findByRole('button', { name: 'Notifications' }))
     expect(await screen.findByText('Nothing new.')).toBeInTheDocument()
+  })
+
+  it('says it is loading until the list arrives', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    server.use(http.get('/api/v1/attention', async () => {
+      await gate
+      return HttpResponse.json(attention([]))
+    }))
+    const user = userEvent.setup()
+    render(<NotificationsBell />)
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    expect(await screen.findByText('Loading notifications…')).toBeInTheDocument()
+    expect(screen.queryByText('Nothing new.')).not.toBeInTheDocument()
+    release()
+    expect(await screen.findByText('Nothing new.')).toBeInTheDocument()
+  })
+
+  it.each([
+    { status: 500, message: 'storage is down', text: 'Could not load notifications (storage is down).' },
+    { status: 403, message: 'forbidden', text: 'Your token cannot list tasks in this namespace.' },
+  ])('reports a failed load with HTTP $status', async ({ status, message, text }) => {
+    server.use(http.get('/api/v1/attention', () => HttpResponse.json({ error: { code: status, message } }, { status })))
+    const user = userEvent.setup()
+    renderWithClient()
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+    expect(screen.queryByText('Nothing new.')).not.toBeInTheDocument()
+  })
+
+  it('keeps the last list and says so when a refresh fails', async () => {
+    let failing = false
+    server.use(http.get('/api/v1/attention', () => failing
+      ? HttpResponse.json({ error: { code: 500, message: 'storage is down' } }, { status: 500 })
+      : HttpResponse.json(attention([approval]))))
+    const user = userEvent.setup()
+    const client = renderWithClient()
+    await user.click(await screen.findByRole('button', { name: 'Notifications, 1 new' }))
+    failing = true
+    await client.refetchQueries({ queryKey: ['attention'] })
+    expect(await screen.findByRole('status')).toHaveTextContent('Could not load notifications (storage is down). Showing the last loaded list.')
+    expect(screen.getByRole('listitem')).toHaveTextContent('incident-1 is waiting for your approval')
+  })
+
+  it('says when some approvals could not be checked', async () => {
+    server.use(http.get('/api/v1/attention', () => HttpResponse.json({ ...attention([]), sources: { approvals: 'partial', monitors: 'included' } })))
+    const user = userEvent.setup()
+    render(<NotificationsBell />)
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    expect(await screen.findByText('Nothing else needs you right now, but some approvals could not be checked.')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/your token cannot read the approvals of every Task/)
+    expect(screen.queryByText('Nothing new.')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { name: 'an empty list', items: [] },
+    { name: 'a list with items', items: [approval] },
+  ])('says when $name may be incomplete', async ({ items }) => {
+    server.use(http.get('/api/v1/attention', () => HttpResponse.json({ ...attention(items), incomplete: true, incompleteReasons: ['taskScanLimit'] })))
+    const user = userEvent.setup()
+    render(<NotificationsBell />)
+    await user.click(await screen.findByRole('button', { name: /^Notifications/ }))
+    expect(await screen.findByRole('status')).toHaveTextContent('This list may be incomplete: only the first Tasks in the namespace were scanned.')
+    expect(screen.queryByText('Nothing new.')).not.toBeInTheDocument()
   })
 
   it('reverts the desktop switch with an explanation when permission is denied', async () => {

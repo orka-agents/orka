@@ -98,6 +98,22 @@ describe('ToolList', () => {
     expect(screen.getByRole('heading', { name: 'Built-in' })).toBeInTheDocument()
   })
 
+  it('lists and counts the tools from every page', async () => {
+    const custom = (name: string) => ({ name, namespace: 'default', builtin: false, description: name, available: true })
+    server.use(
+      http.get('/api/v1/tools', ({ request }) =>
+        new URL(request.url).searchParams.get('continue') === 'next'
+          ? HttpResponse.json({ items: [custom('last-tool')], metadata: {} })
+          : HttpResponse.json({ items: [{ name: 'create_task', builtin: true }, custom('first-tool')], metadata: { continue: 'next' } }),
+      ),
+    )
+
+    render(<ToolList />)
+    expect(await screen.findByText('last-tool', { selector: 'a' })).toBeInTheDocument()
+    expect(screen.getByText('first-tool', { selector: 'a' })).toBeInTheDocument()
+    expect(screen.getByText('Tools', { selector: '[data-slot="stat"] span' }).parentElement).toHaveTextContent('3Tools')
+  })
+
   it('built-in tools show "Built-in" badge', async () => {
     server.use(
       http.get('/api/v1/tools', () =>

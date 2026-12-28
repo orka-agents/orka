@@ -284,6 +284,29 @@ describe('useSendMessage', () => {
     expect(assistant?.tasksCreatedNames).toEqual(['flat-task'])
   })
 
+  it('links the task that create_agent starts, and never the agent itself', async () => {
+    mockSSEFetch([
+      {
+        event: 'tool_result',
+        data: JSON.stringify({ id: 'tc-1', name: 'create_agent', result: { success: true, data: { agentName: 'coder', agentNamespace: 'default', taskName: 'coder-task', taskNamespace: 'default' } } }),
+      },
+      {
+        event: 'tool_result',
+        data: JSON.stringify({ id: 'tc-2', name: 'create_agent', result: { success: true, data: { name: 'reviewer', namespace: 'default' } } }),
+      },
+      { event: 'message', data: JSON.stringify({ content: 'Created two agents and one task.' }) },
+      { event: 'done', data: JSON.stringify({ usage: { tasksCreated: 1 } }) },
+    ])
+
+    const { result } = renderHook(() => useSendMessage(), { wrapper: createWrapper() })
+    await act(async () => {
+      await result.current('make a coder and start it')
+    })
+
+    const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
+    expect(assistant?.tasksCreatedNames).toEqual(['coder-task'])
+  })
+
   it('does NOT harvest names from non-creation task tools (lookup/update/delete)', async () => {
     mockSSEFetch([
       {
