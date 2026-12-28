@@ -1,0 +1,65 @@
+steps:
+  - name: triage
+    task:
+      type: container
+      image: python:3.13-alpine
+      command: [python3, -c]
+      args:
+        - |
+          import json, sys
+          case = json.loads(sys.argv[1])
+          if not case['owner'] or not case['consumers']:
+              sys.exit('Missing handoff information')
+          print('Coordinate release with', case['owner'])
+        - &case '{"owner":"service-team","release":"demo-v2","consumers":["builder","cache"],"published":true}'
+  - name: accept-plan
+    needs: [triage]
+    approval: Accept the simulated remediation plan and downstream handoff?
+  - name: upstream-release
+    needs: [accept-plan]
+    task:
+      type: container
+      image: python:3.13-alpine
+      command: [python3, -c]
+      args:
+        - |
+          import json, sys
+          case = json.loads(sys.argv[1])
+          if not case['published']:
+              sys.exit('Upstream release unavailable')
+          print('Published:', case['release'])
+        - *case
+  - name: downstream-handoff
+    needs: [accept-plan]
+    task:
+      type: container
+      image: python:3.13-alpine
+      command: [python3, -c]
+      args:
+        - |
+          import json, sys
+          case = json.loads(sys.argv[1])
+          print('Draft for', case['owner'], ': verify', case['release'], 'on', ', '.join(case['consumers']))
+        - *case
+  - name: global-rollout
+    needs: [upstream-release, downstream-handoff]
+    waitUntil:
+      subject: demo-v2
+      interval: 30m
+      timeout: 720h
+      probe:
+        type: container
+        image: python:3.13-alpine
+        command: [python3, -c]
+        args:
+          - |
+            import json, sys
+            case, deployed = map(json.loads, sys.argv[1:])
+            targets = case['consumers']
+            complete = targets and all(deployed.get(t) == case['release'] for t in targets)
+            print(json.dumps({'subject': case['release'], 'verdict': 'Complete' if complete else 'Pending'}))
+          - *case
+          - '{"builder":"demo-v2","cache":"demo-v1"}'
+  - name: closeout
+    needs: [global-rollout]
+    approval: Confirm simulated closeout after verifying every target?

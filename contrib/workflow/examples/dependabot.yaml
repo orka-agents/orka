@@ -1,0 +1,41 @@
+steps:
+  - name: inspect-update
+    task:
+      type: container
+      image: python:3.13-alpine
+      command: [python3, -c]
+      args:
+        - |
+          import json, sys
+          pr = json.loads(sys.argv[1])
+          if pr['author'] != 'dependabot[bot]' or pr['draft']:
+              sys.exit('Not a ready dependency PR')
+          print('Review', pr['update'], 'at', pr['head'])
+        - &pr '{"author":"dependabot[bot]","draft":false,"head":"demo-revision-2","update":"example 1.0 to 1.1"}'
+  - name: required-checks
+    needs: [inspect-update]
+    waitUntil:
+      subject: demo-revision-2
+      interval: 5m
+      timeout: 2h
+      probe:
+        type: container
+        image: python:3.13-alpine
+        command: [python3, -c]
+        args:
+          - |
+            import json, sys
+            pr, ci = map(json.loads, sys.argv[1:])
+            results = [ci['checks'].get(name) for name in ('unit', 'integration')]
+            verdict = 'Pending'
+            if ci['head'] == pr['head']:
+                if 'failed' in results:
+                    verdict = 'Failed'
+                elif all(r == 'passed' for r in results):
+                    verdict = 'Complete'
+            print(json.dumps({'subject': ci['head'], 'verdict': verdict}))
+          - *pr
+          - '{"head":"demo-revision-2","checks":{"unit":"passed","integration":"passed"}}'
+  - name: review
+    needs: [required-checks]
+    approval: Accept the dependency update for this rehearsal? No merge will be performed.
