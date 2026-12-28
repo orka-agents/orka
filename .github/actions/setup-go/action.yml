@@ -34,6 +34,9 @@ runs:
         go-version-file: ${{ inputs.go-version == '' && inputs.go-version-file || '' }}
         check-latest: true
         cache: false
+    - name: Compile with the Makefile's flags so every job shares the cache
+      shell: bash
+      run: go env -w GOFLAGS=-trimpath
     - name: Compute the cache key
       id: key
       shell: bash
