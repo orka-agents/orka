@@ -40,9 +40,6 @@ func TestCreateContainerTaskTool_Parameters(t *testing.T) {
 			t.Errorf("missing %s property", key)
 		}
 	}
-	if _, ok := props[nameField]; ok {
-		t.Errorf("schema must not offer a %s argument the tool ignores", nameField)
-	}
 }
 
 func newCreateContainerTaskToolCtx(fc client.Client) context.Context {

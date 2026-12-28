@@ -44,11 +44,19 @@ func TestApplyWorkspaceDeltaInitDownloadsVerifiesAndApplies(t *testing.T) {
 		t.Fatal(err)
 	}
 	const wantCapability = "cap-token-123"
+	capFile := filepath.Join(t.TempDir(), "cap")
 	const wantReqDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != wantPath {
 			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get(artifactcap.CapabilityHeader) == "expired" {
+			if err := os.WriteFile(capFile, []byte(wantCapability), 0o600); err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		if r.Header.Get(artifactcap.CapabilityHeader) != wantCapability ||
@@ -65,8 +73,7 @@ func TestApplyWorkspaceDeltaInitDownloadsVerifiesAndApplies(t *testing.T) {
 	}))
 	defer server.Close()
 
-	capFile := filepath.Join(t.TempDir(), "cap")
-	if err := os.WriteFile(capFile, []byte(wantCapability), 0o600); err != nil {
+	if err := os.WriteFile(capFile, []byte("expired"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(applyDeltaArtifactAPIURLEnv, server.URL)

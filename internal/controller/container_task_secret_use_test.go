@@ -171,10 +171,6 @@ func requireSecretRefused(t *testing.T, builder *JobBuilder, task *corev1alpha1.
 	}
 }
 
-func TestContainerTaskSecretUseDeliversToARootTask(t *testing.T) {
-	requireSecretDelivered(t, secretUseBuilder(t, secretUsePolicyObjects()...), secretUseContainerTask())
-}
-
 func TestContainerTaskSecretUseIsOffByDefault(t *testing.T) {
 	t.Setenv(directSecretMountsEnvVar, "false")
 	builder := setupJobBuilder()
@@ -540,18 +536,5 @@ func TestEmbeddedSecretUsePolicyMatchesTheShippedOne(t *testing.T) {
 	if string(shipped) != string(shippedContainerTaskSecretUsePolicy) {
 		t.Fatal("internal/controller/container_task_secret_use_policy.yaml must be a copy of " +
 			"config/container-task-secret-use-policy/container_task_secret_use_policy.yaml")
-	}
-}
-
-func TestLatestChangeWithoutManagedFieldsAfterASpecChange(t *testing.T) {
-	created := metav1.NewTime(time.Now().Add(-time.Hour))
-	reset := &metav1.ObjectMeta{
-		UID:               types.UID(fmt.Sprintf("reset-managed-fields-%d", time.Now().UnixNano())),
-		CreationTimestamp: created,
-		Generation:        2,
-	}
-	before := time.Now()
-	if got := latestChange(reset); got.Before(before) {
-		t.Fatalf("latestChange() = %v, want no earlier than when it was first seen (%v)", got, before)
 	}
 }

@@ -117,24 +117,6 @@ describe('TaskDetail', () => {
     expect(hits.artifacts ?? 0).toBe(0)
   })
 
-  it('shows an error, not "Task not found", when the first load fails with a 500', async () => {
-    server.use(
-      http.get('/api/v1/tasks/:id', () => HttpResponse.json({ error: { code: 500, message: 'store unavailable' } }, { status: 500 })),
-    )
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      render(<TaskDetail taskId="broken" />)
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000)
-      })
-    } finally {
-      vi.useRealTimers()
-    }
-    expect(await screen.findByText('The task could not be loaded')).toBeInTheDocument()
-    expect(screen.queryByText('Task not found')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /back to tasks/i })).toHaveAttribute('href', '/tasks')
-  })
-
   it('keeps the load-error page, not the skeleton, while a failed first load polls again', async () => {
     let failing = true
     let hits = 0

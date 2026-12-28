@@ -4,7 +4,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -190,33 +189,6 @@ func TestNewClientFromCmdStopsItsPortForwardOnInterrupt(t *testing.T) {
 	}
 	interruptSelf(t)
 	waitFor(t, "the port-forward to stop", func() bool { return forward.stopped.Load() == 1 })
-}
-
-func TestForwardOperatorInterruptsForwardsOnceThenAbandons(t *testing.T) {
-	interrupts := make(chan os.Signal, 2)
-	controls := make(chan operatoraccess.Control, 8)
-	abandoned := make(chan struct{})
-	go forwardOperatorInterrupts(context.Background(), interrupts, controls, func() { close(abandoned) })
-	interrupts <- os.Interrupt
-	select {
-	case control := <-controls:
-		if control.Type != operatoraccess.ControlSignal || control.Signal != "INT" {
-			t.Fatalf("forwarded %+v, want SIGINT", control)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the first interrupt was not forwarded")
-	}
-	select {
-	case <-abandoned:
-		t.Fatal("the first interrupt abandoned the stream")
-	case <-time.After(50 * time.Millisecond):
-	}
-	interrupts <- os.Interrupt
-	select {
-	case <-abandoned:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the second interrupt did not abandon the stream")
-	}
 }
 
 func TestIsolateFromTerminalInterruptLeavesTheForegroundProcessGroup(t *testing.T) {

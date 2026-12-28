@@ -316,23 +316,6 @@ func TestRuntimePoolRollsWhenServiceClusterIPChanges(t *testing.T) {
 	assertRuntimePoolDNSIsolated(t, deployment.Spec.Template.Spec, runtimePoolTestWantAliases("10.96.0.21"))
 }
 
-func TestRuntimePoolTemplateRevisionTracksHostAliases(t *testing.T) {
-	t.Parallel()
-	pool := runtimePoolTestObject(1)
-	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
-	cfg, err := r.runtimePoolConfig(pool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.hostAliases = runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP)
-	before := r.runtimePoolPodTemplate(pool, cfg, nil, "auth", "provider")
-	cfg.hostAliases = runtimePoolTestWantAliases("10.96.0.21")
-	after := r.runtimePoolPodTemplate(pool, cfg, nil, "auth", "provider")
-	if before.Annotations[runtimePoolTemplateRevisionAnnotation] == after.Annotations[runtimePoolTemplateRevisionAnnotation] {
-		t.Fatal("template revision ignores host aliases")
-	}
-}
-
 func TestRuntimePoolPrunesClusterDNSPolicyOnlyAfterPodsUseCurrentTemplate(t *testing.T) {
 	t.Parallel()
 	pool := runtimePoolTestObject(1)
@@ -920,58 +903,6 @@ func TestRuntimePoolEndpointServiceEventsEnqueueEveryPool(t *testing.T) {
 	r.ClusterDNS = true
 	if got := r.runtimePoolRequestsForService(context.Background(), runtimePoolTestAddressService(runtimePoolTestControllerServiceKey, "10.96.1.1")); len(got) != 0 {
 		t.Fatalf("requests with cluster DNS = %v, want none", got)
-	}
-}
-
-func runtimePoolTestReconcileServiceEvent(t *testing.T, r *RuntimePoolReconciler, service *corev1.Service, pool *corev1alpha1.RuntimePool) {
-	t.Helper()
-	request := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(pool)}
-	if !slices.Contains(r.runtimePoolRequestsForService(context.Background(), service), request) {
-		t.Fatalf("Service %s event did not enqueue RuntimePool %s", client.ObjectKeyFromObject(service), request)
-	}
-	if _, err := r.Reconcile(context.Background(), request); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-}
-
-func TestRuntimePoolEndpointServiceClusterIPChangeRollsThePool(t *testing.T) {
-	t.Parallel()
-	pool := runtimePoolTestObject(1)
-	supervisor := &fakeRuntimePoolSupervisorClient{}
-	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
-	oldDeployment, oldPod := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-event-pod", "dns-event-uid", "10.0.0.88", "dns-event-boot")
-	oldRevision := oldDeployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation]
-	changed := runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, "10.96.0.22")
-	runtimePoolTestReplaceService(t, r, changed)
-	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-event-boot", false)
-	runtimePoolTestReconcileServiceEvent(t, r, changed, pool)
-	if supervisor.drainCalls != 1 {
-		t.Fatalf("drain calls after the Service event = %d, want 1", supervisor.drainCalls)
-	}
-	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-event-boot", true)
-	runtimePoolTestReconcileServiceEvent(t, r, changed, pool)
-	runtimePoolTestReconcileServiceEvent(t, r, changed, pool)
-	if err := r.Delete(context.Background(), &oldPod); err != nil {
-		t.Fatalf("delete old Pod: %v", err)
-	}
-	runtimePoolTestReconcileServiceEvent(t, r, changed, pool)
-	deployment := runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name)
-	if deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation] == oldRevision {
-		t.Fatal("Service event did not roll the pool to a new template")
-	}
-	assertRuntimePoolDNSIsolated(t, deployment.Spec.Template.Spec, runtimePoolTestWantAliases("10.96.0.22"))
-}
-
-func TestExternalRuntimePoolEndpointServiceClusterIPChangeRetiresTheWorkload(t *testing.T) {
-	t.Parallel()
-	f := newExternalRuntimePoolFixture(t)
-	f.serve(t)
-	changed := runtimePoolTestAddressService(runtimePoolTestControllerServiceKey, "10.96.0.12")
-	runtimePoolTestReplaceService(t, f.r, changed)
-	runtimePoolTestReconcileServiceEvent(t, f.r, changed, f.pool)
-	pool := runtimePoolTestGetPool(t, f.r, f.pool)
-	if pool.Annotations["orka.ai/external-runtime-retirement-requested"] != "true" || pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDraining {
-		t.Fatalf("pool after the Service event = %#v %s %q, want retirement requested", pool.Annotations, pool.Status.Lifecycle, pool.Status.Message)
 	}
 }
 

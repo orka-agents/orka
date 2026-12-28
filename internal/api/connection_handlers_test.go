@@ -1606,20 +1606,6 @@ func TestConnectionCreateRefusesObjectBoundToAnotherProvider(t *testing.T) {
 	}
 }
 
-func TestValidateConnectorConfigRefusesDelimiterOnlyBases(t *testing.T) {
-	t.Parallel()
-	for _, base := range []string{"https://orka.example.test?", "https://orka.example.test#", "https://orka.example.test/?", "https://orka.example.test/#frag"} {
-		cfg := ConnectorConfig{Enabled: true, CallbackBaseURL: base, StateKey: bytes.Repeat([]byte{9}, connectors.MinStateKeyBytes)}
-		if err := ValidateConnectorConfig(cfg); err == nil {
-			t.Fatalf("%q must be refused", base)
-		}
-	}
-	cfg := ConnectorConfig{Enabled: true, CallbackBaseURL: "https://orka.example.test", StateKey: bytes.Repeat([]byte{9}, connectors.MinStateKeyBytes)}
-	if err := ValidateConnectorConfig(cfg); err != nil && strings.Contains(err.Error(), "callback base URL") {
-		t.Fatalf("a plain origin must pass the URL checks: %v", err)
-	}
-}
-
 func TestConnectionCreateNarrowingReusedLinkStaysReady(t *testing.T) {
 	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())

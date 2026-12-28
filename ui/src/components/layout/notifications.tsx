@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { notificationDetail, notificationTitle, useNotificationAlerts, useNotifications } from '@/hooks/use-notifications'
 import { useNotificationsStore } from '@/stores/notifications'
+import { isForbiddenError } from '@/lib/api-client'
+import { attentionSourceNotes, incompleteText, needsYouEmptyText } from '@/lib/attention-lanes'
 import { timeAgo } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import type { AttentionItem } from '@/schemas/attention'
@@ -147,8 +149,18 @@ function AlertSettings() {
 
 export function NotificationsBell() {
   const [open, setOpen] = useState(false)
-  const { items, isRead, markRead, markAllRead, unreadCount, loaded } = useNotifications()
+  const { items, isRead, markRead, markAllRead, unreadCount, loaded, error, sources, incomplete, incompleteReasons } = useNotifications()
   useNotificationAlerts(items, loaded, unreadCount)
+
+  const notes = loaded ? attentionSourceNotes(sources) : undefined
+  let errorText = ''
+  if (isForbiddenError(error)) errorText = 'Your token cannot list tasks in this namespace.'
+  else if (error) errorText = `Could not load notifications (${error instanceof Error ? error.message : 'request failed'}).`
+  let emptyText = 'Nothing new.'
+  if (errorText) emptyText = errorText
+  else if (!loaded) emptyText = 'Loading notifications…'
+  else if (notes?.approvalsUnread) emptyText = `${needsYouEmptyText(notes)}.`
+  else if (incomplete) emptyText = 'Nothing new in what was checked.'
 
   const openItem = (id: string) => {
     markRead(id)
@@ -197,13 +209,23 @@ export function NotificationsBell() {
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {items.length === 0 ? (
-              <p className="border-t border-border px-3.5 py-6 text-sm text-muted-foreground">Nothing new.</p>
+              <p className="border-t border-border px-3.5 py-6 text-sm text-muted-foreground" role={errorText ? 'alert' : undefined}>{emptyText}</p>
             ) : (
               <ul>
                 {items.map((item) => (
                   <NotificationRow key={item.id} item={item} unread={!isRead(item.id)} onOpen={() => openItem(item.id)} />
                 ))}
               </ul>
+            )}
+            {(notes?.approvalsNote || notes?.monitorsNote || incomplete || (errorText && items.length > 0)) && (
+              <div className="flex flex-col gap-2 border-t border-border px-3.5 py-3 text-xs">
+                {errorText && items.length > 0 && (
+                  <p className="text-status-failed" role="status">{errorText} Showing the last loaded list.</p>
+                )}
+                {incomplete && <p className="text-status-failed" role="status">{incompleteText(incompleteReasons)}</p>}
+                {notes?.approvalsNote && <p className="text-status-failed" role="status">{notes.approvalsNote}</p>}
+                {notes?.monitorsNote && <p className="text-muted-foreground">{notes.monitorsNote}</p>}
+              </div>
             )}
           </div>
           <AlertSettings />

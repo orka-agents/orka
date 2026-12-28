@@ -18,6 +18,7 @@ on:
       - "go.sum"
       - "hack/**"
       - "internal/**"
+      - "!internal/**/*_test.go"
       - "pkg/**"
       - "scripts/agent-substrate-e2e.sh"
       - "scripts/lib/substrate-*.sh"

@@ -441,7 +441,7 @@ func buildCanonicalMCPToolDescriptors(
 		}
 		descriptor, descriptorErr := customACPMCPToolDescriptor(custom)
 		if descriptorErr != nil {
-			return nil, descriptorErr
+			return nil, permanentACPAgentConfiguration(descriptorErr)
 		}
 		if resource != name {
 			if descriptor, descriptorErr = forwardingWriteDescriptor(custom, descriptor); descriptorErr != nil {
@@ -482,7 +482,7 @@ func customACPMCPToolDescriptor(tool *corev1alpha1.Tool) (harnessv2.MCPToolDescr
 		return harnessv2.MCPToolDescriptor{}, fmt.Errorf("custom tool identity is required")
 	}
 	if tool.Spec.MCP != nil && tool.Spec.MCP.Remote != nil {
-		return harnessv2.MCPToolDescriptor{}, fmt.Errorf("remote MCP tools are supported only by native AI Tasks")
+		return harnessv2.MCPToolDescriptor{}, fmt.Errorf("tool %q: remote MCP tools are supported only by native AI Tasks", tool.Name)
 	}
 	if tool.Spec.BrokeredToolClass == "" {
 		return harnessv2.MCPToolDescriptor{}, fmt.Errorf("tool %q does not declare brokeredToolClass and cannot be exposed to ACP", tool.Name)
@@ -522,7 +522,7 @@ func customACPMCPToolDescriptor(tool *corev1alpha1.Tool) (harnessv2.MCPToolDescr
 		descriptor.Forward = &forward
 	}
 	if err := descriptor.Validate(); err != nil {
-		return harnessv2.MCPToolDescriptor{}, err
+		return harnessv2.MCPToolDescriptor{}, fmt.Errorf("tool %q: %w", tool.Name, err)
 	}
 	return descriptor, nil
 }

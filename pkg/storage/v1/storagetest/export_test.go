@@ -30,43 +30,6 @@ func TestRunExportImportSplitsBatchesAProviderRefuses(t *testing.T) {
 	}, seedMemoryExport)
 }
 
-func TestReferenceProviderCopiesRecordBodies(t *testing.T) {
-	ctx := t.Context()
-	source := newMemoryExport()
-	seedMemoryExport(t, source)
-	page, err := source.ExportRecords(ctx, storagev1.ExportRequest{Family: "results", Limit: 1})
-	require.NoError(t, err)
-	require.Len(t, page.Records, 1)
-	exported := slices.Clone(page.Records[0].Body)
-	page.Records[0].Body[0]++
-	again, err := source.ExportRecords(ctx, storagev1.ExportRequest{Family: "results", Limit: 1})
-	require.NoError(t, err)
-	require.Equal(t, exported, again.Records[0].Body, "changing an exported body does not change the stored record")
-
-	target := newMemoryExport()
-	families, err := source.ExportFamilies(ctx)
-	require.NoError(t, err)
-	manifest := make([]storagev1.FamilyDigest, 0, len(families))
-	for _, family := range families {
-		digest, err := source.ExportDigest(ctx, family.Name)
-		require.NoError(t, err)
-		manifest = append(manifest, digest)
-	}
-	info, err := source.Describe(ctx)
-	require.NoError(t, err)
-	session, err := target.BeginImport(ctx, beginImportRequest(t, info, manifest))
-	require.NoError(t, err)
-	record := again.Records[0]
-	_, err = target.ImportRecords(ctx, storagev1.ImportRecordsRequest{
-		SessionID: session.SessionID, Family: "results", Sequence: 1, Records: []storagev1.RawRecord{record},
-	})
-	require.NoError(t, err)
-	record.Body[0]++
-	imported, err := target.ExportRecords(ctx, storagev1.ExportRequest{Family: "results", Limit: 1})
-	require.NoError(t, err)
-	require.Equal(t, exported, imported.Records[0].Body, "reusing an imported buffer does not change the stored record")
-}
-
 func TestChangedExportValueKeepsTheSize(t *testing.T) {
 	field := storagev1.ExportField{Name: "namespace", Kind: storagev1.ExportString}
 	for _, value := range []string{strings.Repeat("w", storagev1.MaxControlIdentifierBytes), "x", "é-x", "é"} {

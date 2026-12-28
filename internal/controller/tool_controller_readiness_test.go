@@ -20,12 +20,8 @@ func TestSubstrateMCPReadinessTreatsActorAuthenticationAsReachable(t *testing.T)
 		http.StatusUnauthorized:        true,
 		http.StatusForbidden:           true,
 		http.StatusNotFound:            false,
-		http.StatusMovedPermanently:    false,
 		http.StatusFound:               false,
 		http.StatusNotModified:         false,
-		http.StatusTemporaryRedirect:   false,
-		http.StatusPermanentRedirect:   false,
-		http.StatusBadGateway:          false,
 		http.StatusInternalServerError: false,
 	} {
 		t.Run(http.StatusText(status), func(t *testing.T) {

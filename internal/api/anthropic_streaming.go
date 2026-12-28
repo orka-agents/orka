@@ -76,15 +76,10 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 				sent = llm.TruncateMessages(messages, h.config.MaxSessionSize/4)
 			}
 
-			compReq := &llm.CompletionRequest{
-				Model:              model,
-				Messages:           sent,
-				SystemPrompt:       capturedReq.SystemPrompt,
-				SystemPromptStable: capturedReq.SystemPromptStable,
-				Tools:              capturedReq.Tools,
-				MaxTokens:          capturedReq.MaxTokens,
-				Temperature:        capturedReq.Temperature,
-			}
+			compReqCopy := *capturedReq
+			compReq := &compReqCopy
+			compReq.Model = model
+			compReq.Messages = sent
 
 			resp, usedStream, ok := completeAnthropicTurnOrWriteError(streamCtx, w, capturedProvider, compReq)
 			if !ok {
@@ -105,11 +100,11 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 
 			if len(toolCalls) == 0 {
 				if isTokenBudgetTruncatedText(resp) {
-					finishAnthropicTextStream(w, &blockIndex, textContent, oaiParamMaxTokens, totalUsage)
+					finishAnthropicTextStream(w, &blockIndex, textContent, oaiParamMaxTokens, "", totalUsage)
 					return
 				}
 				if hasGoalStateSentinelPrefix(textContent) {
-					finishAnthropicTextStream(w, &blockIndex, textContent, oaiStopReasonEndTurn, totalUsage)
+					finishAnthropicTextStream(w, &blockIndex, textContent, coordinatorTextStopReason(resp), resp.StopSequence, totalUsage)
 					return
 				}
 				if prematureEndRetries >= h.config.MaxPrematureEndRetries {
@@ -117,7 +112,7 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 						"iteration", iteration,
 						"retries", prematureEndRetries,
 					)
-					finishAnthropicTextStream(w, &blockIndex, textContent, oaiStopReasonEndTurn, totalUsage)
+					finishAnthropicTextStream(w, &blockIndex, textContent, coordinatorTextStopReason(resp), resp.StopSequence, totalUsage)
 					return
 				}
 				prematureEndRetries++
@@ -180,7 +175,7 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 				for {
 					select {
 					case <-streamCtx.Done():
-						_ = writeMessageDelta(w, oaiStopReasonEndTurn, totalUsage)
+						_ = writeMessageDelta(w, oaiStopReasonEndTurn, "", totalUsage)
 						_ = writeMessageStop(w)
 						return
 					default:
@@ -222,7 +217,7 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 			}
 		}
 
-		_ = writeMessageDelta(w, oaiStopReasonEndTurn, totalUsage)
+		_ = writeMessageDelta(w, oaiStopReasonEndTurn, "", totalUsage)
 		_ = writeMessageStop(w)
 	})
 }
@@ -232,7 +227,7 @@ func writeAnthropicLoopTimeout(w *bufio.Writer, blockIndex int, totalUsage anthr
 		_ = writeContentBlockDelta(w, blockIndex, AnthropicDelta{Type: anthropicTextDelta, Text: "Request timed out during tool execution."})
 		_ = writeContentBlockStop(w, blockIndex)
 	}
-	_ = writeMessageDelta(w, oaiStopReasonEndTurn, totalUsage)
+	_ = writeMessageDelta(w, oaiStopReasonEndTurn, "", totalUsage)
 	_ = writeMessageStop(w)
 }
 
@@ -270,9 +265,16 @@ func completeAnthropicTurnOrWriteError(
 	return resp, usedStream, true
 }
 
-func finishAnthropicTextStream(w *bufio.Writer, blockIndex *int, textContent, stopReason string, totalUsage anthropicStreamingUsage) {
+func coordinatorTextStopReason(resp *llm.CompletionResponse) string {
+	if stopReason, ok := mapAnthropicCompletionStopReason(resp); ok && stopReason == finishReasonStopSequence {
+		return stopReason
+	}
+	return oaiStopReasonEndTurn
+}
+
+func finishAnthropicTextStream(w *bufio.Writer, blockIndex *int, textContent, stopReason, stopSequence string, totalUsage anthropicStreamingUsage) {
 	writeAnthropicTextProgress(w, blockIndex, stripGoalStateSentinel(textContent))
-	_ = writeMessageDelta(w, stopReason, totalUsage)
+	_ = writeMessageDelta(w, stopReason, stopSequence, totalUsage)
 	_ = writeMessageStop(w)
 }
 
@@ -336,6 +338,7 @@ func (h *AnthropicCompatHandler) handleStreamingProxy(
 		hasToolCalls := false
 		usageResponse := &llm.CompletionResponse{}
 		terminalStopReason := ""
+		terminalStopSequence := ""
 
 		for chunk := range streamCh {
 			if chunk.Error != nil {
@@ -370,10 +373,10 @@ func (h *AnthropicCompatHandler) handleStreamingProxy(
 
 				tc := chunk.ToolCall
 				if err := writeContentBlockStart(w, blockIndex, AnthropicContentBlock{
-					Type: "tool_use", ID: tc.ID, Name: tc.Name, Input: json.RawMessage(""),
+					Type: "tool_use", ID: tc.ID, Name: tc.Name, Input: json.RawMessage("{}"),
 				}); err == nil {
 					_ = writeContentBlockDelta(w, blockIndex, AnthropicDelta{
-						Type: "input_json_delta", PartialJSON: string(tc.Arguments),
+						Type: "input_json_delta", PartialJSON: new(string(tc.Arguments)),
 					})
 					_ = writeContentBlockStop(w, blockIndex)
 					blockIndex++
@@ -384,6 +387,7 @@ func (h *AnthropicCompatHandler) handleStreamingProxy(
 
 			if chunk.Done {
 				terminalStopReason = chunk.StopReason
+				terminalStopSequence = chunk.StopSequence
 				if inTextBlock {
 					_ = writeContentBlockStop(w, blockIndex)
 					inTextBlock = false
@@ -407,7 +411,7 @@ func (h *AnthropicCompatHandler) handleStreamingProxy(
 			_ = writeAnthropicStreamError(w, anthropicUsageOutOfRange)
 			return
 		}
-		_ = writeMessageDelta(w, stopReason, usage)
+		_ = writeMessageDelta(w, stopReason, terminalStopSequence, usage)
 		_ = writeMessageStop(w)
 	})
 }
@@ -497,14 +501,14 @@ func (h *AnthropicCompatHandler) handleStreamingFallback(
 			Type:  "tool_use",
 			ID:    tc.ID,
 			Name:  tc.Name,
-			Input: json.RawMessage(""),
+			Input: json.RawMessage("{}"),
 		}); err != nil {
 			anthropicLog.Error(err, "fallback: failed to write tool content_block_start")
 			return
 		}
 		if err := writeContentBlockDelta(w, blockIndex, AnthropicDelta{
 			Type:        "input_json_delta",
-			PartialJSON: string(tc.Arguments),
+			PartialJSON: new(string(tc.Arguments)),
 		}); err != nil {
 			anthropicLog.Error(err, "fallback: failed to write tool content_block_delta")
 			return
@@ -522,7 +526,7 @@ func (h *AnthropicCompatHandler) handleStreamingFallback(
 		_ = writeAnthropicStreamError(w, anthropicUsageOutOfRange)
 		return
 	}
-	_ = writeMessageDelta(w, stopReason, usage)
+	_ = writeMessageDelta(w, stopReason, resp.StopSequence, usage)
 	_ = writeMessageStop(w)
 }
 
@@ -677,7 +681,7 @@ func retainStreamUsage(resp *llm.CompletionResponse, chunk llm.StreamChunk) {
 	resp.UsageReported = resp.UsageReported || chunk.UsageReported
 }
 
-func writeMessageDelta(w *bufio.Writer, stopReason string, usage anthropicStreamingUsage) error {
+func writeMessageDelta(w *bufio.Writer, stopReason, stopSequence string, usage anthropicStreamingUsage) error {
 	return writeAnthropicSSE(w, "message_delta", struct {
 		Type  string                  `json:"type"`
 		Delta *AnthropicDelta         `json:"delta"`
@@ -685,7 +689,8 @@ func writeMessageDelta(w *bufio.Writer, stopReason string, usage anthropicStream
 	}{
 		Type: "message_delta",
 		Delta: &AnthropicDelta{
-			StopReason: &stopReason,
+			StopReason:   &stopReason,
+			StopSequence: anthropicMatchedStopSequence(stopReason, stopSequence),
 		},
 		Usage: usage,
 	})
@@ -697,18 +702,27 @@ func writeMessageStop(w *bufio.Writer) error {
 	})
 }
 
+type anthropicTextBlockStart struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
 func writeContentBlockStart(w *bufio.Writer, index int, block AnthropicContentBlock) error {
+	var content any = block
+	if block.Type == oaiContentTypeText {
+		content = anthropicTextBlockStart{Type: block.Type, Text: block.Text}
+	}
 	return writeAnthropicSSE(w, "content_block_start", AnthropicStreamEvent{
 		Type:         "content_block_start",
-		Index:        index,
-		ContentBlock: &block,
+		Index:        &index,
+		ContentBlock: content,
 	})
 }
 
 func writeContentBlockDelta(w *bufio.Writer, index int, delta AnthropicDelta) error {
 	return writeAnthropicSSE(w, "content_block_delta", AnthropicStreamEvent{
 		Type:  "content_block_delta",
-		Index: index,
+		Index: &index,
 		Delta: &delta,
 	})
 }
@@ -716,7 +730,7 @@ func writeContentBlockDelta(w *bufio.Writer, index int, delta AnthropicDelta) er
 func writeContentBlockStop(w *bufio.Writer, index int) error {
 	return writeAnthropicSSE(w, "content_block_stop", AnthropicStreamEvent{
 		Type:  "content_block_stop",
-		Index: index,
+		Index: &index,
 	})
 }
 

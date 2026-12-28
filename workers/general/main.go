@@ -451,19 +451,10 @@ func changedFilesForSecurityScan(
 		}
 	}
 
-	deletedOut, err := exec.CommandContext(ctx,
-		"git", "-C", workDir,
-		"diff", "--name-only", "--diff-filter=D", "--relative",
-		baseCommit, headCommit, "--", ".",
-	).CombinedOutput()
+	deletedFiles, err := changedFileNames(ctx, workDir, "D", baseCommit, headCommit)
 	if err != nil {
-		message := strings.TrimSpace(string(deletedOut))
-		if message == "" {
-			message = err.Error()
-		}
-		return false, nil, nil, "", message, headCommit
+		return false, nil, nil, "", err.Error(), headCommit
 	}
-	deletedFiles := safeChangedFileLines(deletedOut)
 	if len(deletedFiles) > 0 {
 		message := fmt.Sprintf(
 			"changed-file selection disabled because deleted files require full review: %s",
@@ -472,20 +463,10 @@ func changedFilesForSecurityScan(
 		return false, nil, nil, "", message, headCommit
 	}
 
-	out, err := exec.CommandContext(ctx,
-		"git", "-C", workDir,
-		"diff", "--name-only", "--diff-filter=ACMRT", "--relative",
-		baseCommit, headCommit, "--", ".",
-	).CombinedOutput()
+	files, err := changedFileNames(ctx, workDir, "ACMRT", baseCommit, headCommit)
 	if err != nil {
-		message := strings.TrimSpace(string(out))
-		if message == "" {
-			message = err.Error()
-		}
-		return false, nil, nil, "", message, headCommit
+		return false, nil, nil, "", err.Error(), headCommit
 	}
-
-	files := safeChangedFileLines(out)
 	lineRanges, err := changedLineRangesForSecurityScan(ctx, workDir, baseCommit, headCommit)
 	if err != nil {
 		if errors.Is(err, errChangedDiffTooLarge) {
@@ -503,6 +484,23 @@ func changedFilesForSecurityScan(
 	}
 	diffSummary := fmt.Sprintf("%d changed files; %d changed line ranges", len(files), len(lineRanges))
 	return true, files, lineRanges, diffSummary, "", headCommit
+}
+
+func changedFileNames(ctx context.Context, workDir, diffFilter, baseCommit, headCommit string) ([]string, error) {
+	out, err := exec.CommandContext(ctx,
+		"git", "-C", workDir,
+		"diff", "--name-only", "-z", "--diff-filter="+diffFilter, "--relative",
+		baseCommit, headCommit, "--", ".",
+	).Output()
+	if err != nil {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			if message := strings.TrimSpace(string(exitErr.Stderr)); message != "" {
+				return nil, errors.New(message)
+			}
+		}
+		return nil, err
+	}
+	return safeChangedFileNames(out), nil
 }
 
 const (
@@ -584,8 +582,7 @@ func parseChangedLineRangesFromUnifiedDiffReader(r io.Reader) ([]security.Change
 			case !inHunk && strings.HasPrefix(line, "--- "):
 				expectPlusHeader = true
 			case expectPlusHeader && strings.HasPrefix(line, "+++ "):
-				pathValue := strings.TrimSpace(strings.TrimPrefix(line, "+++ "))
-				currentPath = normalizeDiffPath(pathValue)
+				currentPath = diffHeaderPath(strings.TrimPrefix(line, "+++ "))
 				if currentPath != "" && !security.SafeRepoPath(currentPath) {
 					currentPath = ""
 				}
@@ -636,15 +633,19 @@ func parseChangedLineRangesFromUnifiedDiffReader(r io.Reader) ([]security.Change
 	return mergeChangedLineRanges(ranges), nil
 }
 
-func normalizeDiffPath(value string) string {
-	value = strings.TrimSpace(strings.ReplaceAll(value, "\\", "/"))
-	if value == "/dev/null" || value == "" {
+func diffHeaderPath(value string) string {
+	value, _, _ = strings.Cut(value, "\t")
+	if strings.HasPrefix(value, `"`) {
+		unquoted, err := strconv.Unquote(value)
+		if err != nil {
+			return ""
+		}
+		value = unquoted
+	}
+	if value == "/dev/null" {
 		return ""
 	}
-	if strings.HasPrefix(value, "b/") || strings.HasPrefix(value, "a/") {
-		value = value[2:]
-	}
-	return value
+	return strings.TrimPrefix(value, "b/")
 }
 
 func atoiDiffNumber(value string) int {
@@ -687,20 +688,13 @@ func mergeChangedLineRanges(ranges []security.ChangedLineRange) []security.Chang
 	return out
 }
 
-func safeChangedFileLines(out []byte) []string {
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	seen := make(map[string]struct{}, len(lines))
-	files := make([]string, 0, len(lines))
-	for _, line := range lines {
-		file := strings.TrimSpace(strings.ReplaceAll(line, "\\", "/"))
-		if file == "" || !security.SafeRepoPath(file) {
-			continue
+func safeChangedFileNames(out []byte) []string {
+	names := strings.Split(string(out), "\x00")
+	files := make([]string, 0, len(names))
+	for _, name := range names {
+		if security.SafeRepoPath(name) {
+			files = append(files, name)
 		}
-		if _, ok := seen[file]; ok {
-			continue
-		}
-		seen[file] = struct{}{}
-		files = append(files, file)
 	}
 	sort.Strings(files)
 	return files

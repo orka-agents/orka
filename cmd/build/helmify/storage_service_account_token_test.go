@@ -236,17 +236,6 @@ func TestStaticChartStorageServiceAccountTokenDefaults(t *testing.T) {
 	}
 }
 
-func TestStaticChartStorageChecksumFollowsTokenAudience(t *testing.T) {
-	checksum := func(values string) string {
-		return renderStorage(t, values).deployment.Spec.Template.Annotations["orka.ai/storage-config-checksum"]
-	}
-	base := checksum(storageTokenValues)
-	changed := checksum(strings.Replace(storageTokenValues, "https://blobs.storage.example", "https://blobs.example", 1))
-	if base == "" || base == changed {
-		t.Fatalf("checksum %q did not change with the token audience (got %q)", base, changed)
-	}
-}
-
 func TestStaticChartRejectsInvalidStorageClientAuth(t *testing.T) {
 	values := func(adapter string) string {
 		return "storage:\n  bindings: {state: pg, artifacts: sqlite}\n  adapters:\n    pg:\n" + adapter

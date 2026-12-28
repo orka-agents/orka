@@ -23,7 +23,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/provideridentity"
@@ -290,9 +292,25 @@ func (r *ProviderReconciler) updateStatus(ctx context.Context, provider *corev1a
 	return ctrl.Result{}, nil
 }
 
+func (r *ProviderReconciler) requestsForSecret(ctx context.Context, object client.Object) []reconcile.Request {
+	providers := &corev1alpha1.ProviderList{}
+	if err := r.List(ctx, providers, client.InNamespace(object.GetNamespace())); err != nil {
+		log.FromContext(ctx).Error(err, "failed to list Providers for a Secret change", "secret", object.GetName())
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range providers.Items {
+		if ref := providers.Items[i].Spec.SecretRef; ref != nil && ref.Name == object.GetName() {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&providers.Items[i])})
+		}
+	}
+	return requests
+}
+
 func (r *ProviderReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1alpha1.Provider{}).
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.requestsForSecret)).
 		Named("provider").
 		Complete(r)
 }

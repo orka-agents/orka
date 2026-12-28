@@ -18,6 +18,7 @@ on:
       - "internal/storageclient/**"
       - "internal/storageconfig/**"
       - "internal/store/**"
+      - "!internal/**/*_test.go"
       - "manifest_staging/charts/orka/**"
       - "pkg/storage/**"
       - "scripts/lib/e2e-cleanup.sh"

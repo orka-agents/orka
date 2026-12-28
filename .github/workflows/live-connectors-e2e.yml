@@ -36,6 +36,7 @@ on:
       - "go.mod"
       - "go.sum"
       - "internal/**"
+      - "!internal/**/*_test.go"
       - "scripts/live-connectors-e2e.sh"
       - "scripts/render-worker-images.sh"
       - "scripts/render-acp-runtime-images.sh"

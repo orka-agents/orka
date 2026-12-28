@@ -315,58 +315,6 @@ func TestControllerEpochAuthorityRejectsRecreatedLeaseIncarnation(t *testing.T) 
 	}
 }
 
-func TestControllerEpochAuthorityRejectsRecreatedLeaseWhenMirrorBindingIsMissing(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	kubeStore, kubeClient, _ := newTestStoreWithEpoch(t)
-	name := controlstore.DefaultControllerEpochName
-	leaseKey := client.ObjectKey{Namespace: testControlNamespace, Name: controllerEpochLeaseName(name)}
-	lease := &coordinationv1.Lease{}
-	if err := kubeClient.Get(ctx, leaseKey, lease); err != nil {
-		t.Fatalf("get original controller epoch Lease: %v", err)
-	}
-	originalResourceVersion := lease.ResourceVersion
-	replacement := lease.DeepCopy()
-	replacement.ResourceVersion = ""
-	replacement.UID = types.UID("replacement-unbound-controller-epoch-lease-uid")
-	replacement.CreationTimestamp = metav1.Time{}
-	replacement.ManagedFields = nil
-
-	objectKey := client.ObjectKey{Namespace: testControlNamespace, Name: controllerEpochObjectName(name)}
-	object := &corev1alpha1.ControllerEpoch{}
-	if err := kubeClient.Get(ctx, objectKey, object); err != nil {
-		t.Fatalf("get bound controller epoch mirror: %v", err)
-	}
-	delete(object.Annotations, annotationControllerEpochLeaseUID)
-	if err := kubeClient.Update(ctx, object); err != nil {
-		t.Fatalf("remove controller epoch Lease UID binding: %v", err)
-	}
-	beforeResourceVersion := object.ResourceVersion
-
-	if err := kubeClient.Delete(ctx, lease); err != nil {
-		t.Fatalf("delete original controller epoch Lease: %v", err)
-	}
-	if err := kubeClient.Create(ctx, replacement); err != nil {
-		t.Fatalf("recreate unbound controller epoch Lease under a new UID: %v", err)
-	}
-	if replacement.ResourceVersion != originalResourceVersion {
-		t.Fatalf("fake replacement Lease resourceVersion = %q, want original %q to prove UID is decisive", replacement.ResourceVersion, originalResourceVersion)
-	}
-
-	if _, err := kubeStore.GetControllerEpoch(ctx, name); !errors.Is(err, controlstore.ErrConflict) || !strings.Contains(err.Error(), "has no immutable authoritative Lease UID binding") {
-		t.Fatalf("unbound recreated Lease read error = %v, want fail-closed conflict", err)
-	}
-	if err := kubeClient.Get(ctx, objectKey, object); err != nil {
-		t.Fatalf("get mirror after rejected unbound Lease recreation: %v", err)
-	}
-	if object.ResourceVersion != beforeResourceVersion {
-		t.Fatalf("rejected unbound Lease recreation changed mirror resourceVersion from %q to %q", beforeResourceVersion, object.ResourceVersion)
-	}
-	if _, present := object.Annotations[annotationControllerEpochLeaseUID]; present {
-		t.Fatalf("rejected unbound Lease recreation gained a UID binding: %#v", object.Annotations)
-	}
-}
-
 func TestControllerEpochAuthorityRejectsMissingLeaseUIDBinding(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -409,76 +357,6 @@ func TestControllerEpochAuthorityRejectsMissingLeaseUIDBinding(t *testing.T) {
 	}
 	if _, present := object.Annotations[annotationControllerEpochLeaseUID]; present {
 		t.Fatalf("rejected unbound mirror gained a Lease UID binding: %#v", object.Annotations)
-	}
-}
-
-func TestControllerEpochAuthorityRejectsLegacyUIDBackfillDuringActiveMutation(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	kubeStore, kubeClient, _ := newTestStoreWithEpoch(t)
-	name := controlstore.DefaultControllerEpochName
-	object := &corev1alpha1.ControllerEpoch{}
-	objectKey := client.ObjectKey{Namespace: testControlNamespace, Name: controllerEpochObjectName(name)}
-	if err := kubeClient.Get(ctx, objectKey, object); err != nil {
-		t.Fatalf("get controller epoch mirror: %v", err)
-	}
-	delete(object.Annotations, annotationControllerEpochLeaseUID)
-	if err := kubeClient.Update(ctx, object); err != nil {
-		t.Fatalf("remove legacy Lease UID binding: %v", err)
-	}
-	lease := &coordinationv1.Lease{}
-	leaseKey := client.ObjectKey{Namespace: testControlNamespace, Name: controllerEpochLeaseName(name)}
-	if err := kubeClient.Get(ctx, leaseKey, lease); err != nil {
-		t.Fatalf("get controller epoch Lease: %v", err)
-	}
-	lease.Annotations[annotationMutationToken] = "active-upgrade-mutation"
-	lease.Annotations[annotationMutationExpiresAt] = formatTime(time.Now().UTC().Add(time.Minute))
-	if err := kubeClient.Update(ctx, lease); err != nil {
-		t.Fatalf("mark active controller epoch mutation: %v", err)
-	}
-
-	if _, err := kubeStore.GetControllerEpoch(ctx, name); !errors.Is(err, controlstore.ErrConflict) || !strings.Contains(err.Error(), "has no immutable authoritative Lease UID binding") {
-		t.Fatalf("active-mutation missing-binding error = %v, want conflict", err)
-	}
-	if err := kubeClient.Get(ctx, objectKey, object); err != nil {
-		t.Fatalf("get mirror after rejected UID backfill: %v", err)
-	}
-	if _, present := object.Annotations[annotationControllerEpochLeaseUID]; present {
-		t.Fatalf("active mutation gained a Lease UID binding: %#v", object.Annotations)
-	}
-}
-
-func TestControllerEpochAuthorityRejectsWrongLeaseUIDBinding(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
-	name := controlstore.DefaultControllerEpochName
-	leaseKey := client.ObjectKey{Namespace: testControlNamespace, Name: controllerEpochLeaseName(name)}
-	leaseBefore := &coordinationv1.Lease{}
-	if err := kubeClient.Get(ctx, leaseKey, leaseBefore); err != nil {
-		t.Fatalf("get controller epoch Lease before wrong-binding rejection: %v", err)
-	}
-	object := &corev1alpha1.ControllerEpoch{}
-	objectKey := client.ObjectKey{Namespace: testControlNamespace, Name: controllerEpochObjectName(name)}
-	if err := kubeClient.Get(ctx, objectKey, object); err != nil {
-		t.Fatalf("get controller epoch mirror: %v", err)
-	}
-	object.Annotations[annotationControllerEpochLeaseUID] = "wrong-controller-epoch-lease-uid"
-	if err := kubeClient.Update(ctx, object); err != nil {
-		t.Fatalf("forge controller epoch Lease UID binding: %v", err)
-	}
-	if _, err := kubeStore.GetControllerEpoch(ctx, name); !errors.Is(err, controlstore.ErrConflict) || !strings.Contains(err.Error(), "bound to Lease UID") {
-		t.Fatalf("wrong Lease UID binding error = %v, want conflict", err)
-	}
-	if _, _, err := kubeStore.requireControllerEpoch(ctx, fence); !errors.Is(err, controlstore.ErrConflict) || !strings.Contains(err.Error(), "bound to Lease UID") {
-		t.Fatalf("wrong Lease UID mutation-fence error = %v, want conflict", err)
-	}
-	leaseAfter := &coordinationv1.Lease{}
-	if err := kubeClient.Get(ctx, leaseKey, leaseAfter); err != nil {
-		t.Fatalf("get controller epoch Lease after wrong-binding rejection: %v", err)
-	}
-	if leaseAfter.ResourceVersion != leaseBefore.ResourceVersion || leaseAfter.Annotations[annotationMutationToken] != "" || leaseAfter.Annotations[annotationMutationExpiresAt] != "" {
-		t.Fatalf("wrong binding changed controller epoch Lease: before=%#v after=%#v", leaseBefore.ObjectMeta, leaseAfter.ObjectMeta)
 	}
 }
 

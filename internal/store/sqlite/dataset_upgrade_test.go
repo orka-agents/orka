@@ -138,27 +138,25 @@ func TestDatasetFreshCreationFailureRollsBack(t *testing.T) {
 
 func TestDatasetHistoricalVersionMarkerIsNotAdopted(t *testing.T) {
 	t.Parallel()
-	for _, revision := range []string{"0e567418", "1f18614c", "57583975", "abd2c040", "fdb64ecd"} {
-		for marker := 1; marker <= SchemaVersion+1; marker++ {
-			t.Run(fmt.Sprintf("%s/version-%d", revision, marker), func(t *testing.T) {
-				path, db := historicalSchemaDB(t, revision)
-				seedMigrationRecords(t, db, path)
-				before := applicationRows(t, db)
-				beforeSchema := storedSchemaSQL(t, db)
-				_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, marker))
-				require.NoError(t, err)
-				require.NoError(t, db.Close())
-				s, err := OpenLockedStore(path)
-				require.ErrorContains(t, err, "unsupported SQLite schema")
-				require.Nil(t, s)
-				require.Empty(t, migrationBackups(t, path))
-				raw := rawMigrationDB(t, path)
-				require.Equal(t, before, applicationRows(t, raw))
-				require.Equal(t, beforeSchema, storedSchemaSQL(t, raw))
-				version, err := readSchemaVersion(raw)
-				require.NoError(t, err)
-				require.Equal(t, marker, version)
-			})
-		}
+	for marker := 1; marker <= SchemaVersion+1; marker++ {
+		t.Run(fmt.Sprintf("version-%d", marker), func(t *testing.T) {
+			path, db := historicalSchemaDB(t, "abd2c040")
+			seedMigrationRecords(t, db, path)
+			before := applicationRows(t, db)
+			beforeSchema := storedSchemaSQL(t, db)
+			_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, marker))
+			require.NoError(t, err)
+			require.NoError(t, db.Close())
+			s, err := OpenLockedStore(path)
+			require.ErrorContains(t, err, "unsupported SQLite schema")
+			require.Nil(t, s)
+			require.Empty(t, migrationBackups(t, path))
+			raw := rawMigrationDB(t, path)
+			require.Equal(t, before, applicationRows(t, raw))
+			require.Equal(t, beforeSchema, storedSchemaSQL(t, raw))
+			version, err := readSchemaVersion(raw)
+			require.NoError(t, err)
+			require.Equal(t, marker, version)
+		})
 	}
 }

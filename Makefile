@@ -149,10 +149,6 @@ promote-staging-manifest: ## Promote committed staging manifests into release sn
 verify-release-manifest: ## Validate promoted release snapshots and the harness-v2 Helm render contract.
 	scripts/validate-release-manifest.sh "$(if $(NEWVERSION),$(NEWVERSION),$(VERSION))"
 
-.PHONY: sync-helm-crds
-sync-helm-crds: ## Synchronize generated CRDs into the promoted Helm chart while preserving non-CRD files.
-	scripts/sync-helm-crds.sh
-
 .PHONY: generate
 generate: controller-gen generate-storage ## Generate DeepCopy implementations, the storage client's write envelope decorators, the storage fault wrappers and the orka.storage.v1 wire code.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="github.com/orka-agents/orka/..."

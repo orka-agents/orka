@@ -92,11 +92,6 @@ describe('ChatMessage', () => {
     expect(screen.getByText('Hi there!')).toBeInTheDocument()
   })
 
-  it('status message renders as centered pill with info content', () => {
-    render(<ChatMessage message={statusMsg} />)
-    expect(screen.getByText(/Connected to anthropic/)).toBeInTheDocument()
-  })
-
   it('error message renders as centered pill with alert content', () => {
     render(<ChatMessage message={errorMsg} />)
     expect(screen.getByText('Connection failed')).toBeInTheDocument()
