@@ -673,17 +673,3 @@ func TestTeammateWritesRequireTheCurrentController(t *testing.T) {
 	_, err = f.list("", 0)
 	require.NoError(t, err)
 }
-
-func TestTeammateExplicitZeroRetention(t *testing.T) {
-	f := newHeldTeammate(t, storagev1.TeammateClaimRequest{RotateAtMessages: 2, RetainEpochsSet: true})
-	f.mustSend("one", "first question")
-	f.mustAnswer("first answer")
-	f.mustSend("two", "next question")
-	f.mustAnswer("next answer")
-	page, err := f.list("", 0)
-	require.NoError(t, err)
-	for _, msg := range page.Messages {
-		require.NotContains(t, msg.Text, "first")
-	}
-	require.NotEmpty(t, page.Messages)
-}

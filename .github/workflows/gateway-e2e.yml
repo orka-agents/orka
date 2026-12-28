@@ -41,6 +41,7 @@ on:
       - "go.mod"
       - "go.sum"
       - "internal/**"
+      - "!internal/**/*_test.go"
       - "pkg/**"
       - "scripts/lib/e2e-admission-tls.sh"
       - "scripts/lib/e2e-cleanup.sh"

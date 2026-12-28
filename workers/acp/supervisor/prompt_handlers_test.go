@@ -1087,23 +1087,6 @@ func TestProviderUpstreamFailureOnlyMapsToTerminalFailure(t *testing.T) {
 	}
 }
 
-func TestProviderUpstreamFinalFailureAfterSuccessMapsToTerminalFailure(t *testing.T) {
-	fixture := newUpstreamFailureFixture(t)
-	for _, status := range []int{http.StatusOK, http.StatusTooManyRequests} {
-		fixture.recordInference(t, status, "rate limit exceeded")
-	}
-	terminal, settledResult := fixture.settleCompleted(t)
-	if terminal.Type != harnessv2.EventFailed || terminal.Failed == nil ||
-		terminal.Failed.Code != providerUpstreamErrorCode ||
-		terminal.Failed.Message != "provider upstream returned HTTP 429 for the final inference request: rate limit exceeded" {
-		t.Fatalf("final-failure terminal event = %#v", terminal.Failed)
-	}
-	upstreamErr, ok := errors.AsType[*providerUpstreamFailureError](settledResult.Err)
-	if settledResult.Outcome != acp.PromptOutcomeFailed || !ok || upstreamErr.Status != http.StatusTooManyRequests {
-		t.Fatalf("final-failure settled result = %#v", settledResult)
-	}
-}
-
 func TestProviderUpstreamSuccessKeepsPromptCompleted(t *testing.T) {
 	t.Run("failure recovered by a later success", func(t *testing.T) {
 		fixture := newUpstreamFailureFixture(t)

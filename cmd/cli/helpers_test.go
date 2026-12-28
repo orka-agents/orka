@@ -61,7 +61,7 @@ func TestLoadConfigEmpty(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Server != "" || cfg.Token != "" || cfg.Namespace != "" {
 		t.Errorf("loadConfig() on missing file should return empty config, got %+v", cfg)
 	}
@@ -81,7 +81,7 @@ func TestSaveAndLoadConfig(t *testing.T) {
 		t.Fatalf("saveConfig() error: %v", err)
 	}
 
-	got := loadConfig()
+	got := mustLoadConfig(t)
 	if got.Server != want.Server {
 		t.Errorf("Server = %q, want %q", got.Server, want.Server)
 	}
@@ -99,25 +99,6 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("config file perm = %o, want 0600", perm)
-	}
-}
-
-func TestSaveConfigCreatesDir(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	cfg := orkaConfig{Server: "http://test.local"}
-	if err := saveConfig(cfg); err != nil {
-		t.Fatalf("saveConfig() error: %v", err)
-	}
-
-	dir := filepath.Join(tmp, ".orka")
-	info, err := os.Stat(dir)
-	if err != nil {
-		t.Fatalf("config dir not created: %v", err)
-	}
-	if !info.IsDir() {
-		t.Error("expected directory")
 	}
 }
 

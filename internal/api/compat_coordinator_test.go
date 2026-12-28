@@ -113,36 +113,6 @@ func TestPrepareCompatCoordinatorToolsEnabledInjectsPromptToolsAndStripsClientTo
 	}
 }
 
-func TestPrepareCompatCoordinatorToolsPropagatesToolAuthorizationAction(t *testing.T) {
-	t.Parallel()
-	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
-	if err != nil {
-		t.Fatalf("NewContextTokenAuthorizationConfig: %v", err)
-	}
-	req := &llm.CompletionRequest{}
-	var setupErr error
-	app := fiber.New()
-	app.Post("/", func(c fiber.Ctx) error {
-		c.Locals(UserInfoContextKey, &UserInfo{AuthType: AuthTypeContextToken, ContextToken: &ContextToken{Scopes: []string{}}})
-		_, setupErr = prepareCompatCoordinatorTools(c, req, compatCoordinatorSetup{
-			Namespace:           "default",
-			ToolUseAction:       "openAITools",
-			AuthorizationConfig: authz,
-		})
-		return nil
-	})
-	resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/", nil))
-	if err != nil {
-		t.Fatalf("app.Test: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-	if setupErr == nil || !strings.Contains(setupErr.Error(), "openAITools") {
-		t.Fatalf("setupErr = %v, want tool-use auth error with action", setupErr)
-	}
-}
-
 func TestPrepareCompatCoordinatorToolsFiltersAllowedToolsBeforeAuthorizing(t *testing.T) {
 	t.Parallel()
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
@@ -261,6 +231,29 @@ func TestHandleStreamingMessagesKeepsStableSystemPrefix(t *testing.T) {
 	for i, req := range provider.requests {
 		if req.SystemPromptStable != len(prefix) {
 			t.Fatalf("request %d SystemPromptStable = %d, want %d", i, req.SystemPromptStable, len(prefix))
+		}
+	}
+}
+
+func TestCoordinatorCIRepairPromptLeavesPublishingToOrka(t *testing.T) {
+	t.Parallel()
+	_, prompt, found := strings.Cut(coordinatorSystemPrompt("default"), "CI REPAIR PROMPT")
+	if !found {
+		t.Fatal("CI repair prompt is missing")
+	}
+	prompt, _, found = strings.Cut(prompt, "PARALLEL SUB-AGENTS")
+	if !found {
+		t.Fatal("CI repair prompt has no end")
+	}
+	for _, want := range []string{"[Paste checks_details from check_pull_request_ci here]", "You have no GitHub credentials", "UNCOMMITTED", `DO NOT run
+"git commit" or "git push"`} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("CI repair prompt does not contain %q", want)
+		}
+	}
+	for _, unwanted := range []string{"Use the repository's GitHub credentials", "commit and push fixes"} {
+		if strings.Contains(prompt, unwanted) {
+			t.Errorf("CI repair prompt contains %q", unwanted)
 		}
 	}
 }

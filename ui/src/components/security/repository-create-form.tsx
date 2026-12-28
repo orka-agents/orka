@@ -10,7 +10,7 @@ import { SecretNameField } from '@/components/ui/secret-name-field'
 import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { useCreateRepositoryScan } from '@/hooks/use-security'
-import { useAgentList } from '@/hooks/use-agents'
+import { useAgentListAll } from '@/hooks/use-agents'
 import { everyScheduleError, isCredentialFreeGitHubRepositoryURL, isCronSchedule } from '@/lib/repository-form-validation'
 import { useUIStore } from '@/stores/ui'
 import type { Agent } from '@/schemas/agent'
@@ -36,11 +36,11 @@ export function RepositoryCreateForm() {
   const namespace = useUIStore((s) => s.namespace)
   const setNamespace = useUIStore((s) => s.setNamespace)
   const createRepository = useCreateRepositoryScan()
-  const { data: agents, isLoading: agentsLoading } = useAgentList()
+  const { data: agents, isLoading: agentsLoading } = useAgentListAll()
   const namespaceAgentCount = agents?.items.length ?? 0
   const currentAgents = (agents?.items ?? []).filter(hasRuntime)
   const shouldCheckSystemAgents = namespace !== 'orka-system' && currentAgents.length === 0
-  const { data: systemAgents } = useAgentList({ namespace: 'orka-system', enabled: shouldCheckSystemAgents })
+  const { data: systemAgents } = useAgentListAll({ namespace: 'orka-system', enabled: shouldCheckSystemAgents })
   const systemAgentCount = (systemAgents?.items ?? []).filter(hasRuntime).length
   const noAgentsInNamespace = !agentsLoading && currentAgents.length === 0
 

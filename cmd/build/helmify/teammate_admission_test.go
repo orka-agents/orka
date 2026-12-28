@@ -61,7 +61,7 @@ func requireReleaseCallerCondition(
 	t *testing.T,
 	webhook admissionregistrationv1.ValidatingWebhook,
 	namespace string,
-) string {
+) {
 	t.Helper()
 	if webhook.NamespaceSelector != nil || webhook.ObjectSelector != nil {
 		t.Fatalf("%s must cover its callers' writes in every namespace: %#v", webhook.Name, webhook)
@@ -75,7 +75,6 @@ func requireReleaseCallerCondition(
 	if condition.Name != "caller-is-an-untrusted-release-serviceaccount" || condition.Expression != want {
 		t.Fatalf("%s caller condition = %#v, want %q", webhook.Name, condition, want)
 	}
-	return condition.Expression
 }
 
 func TestTeammateWebhooksMatchSharedAdmission(t *testing.T) {

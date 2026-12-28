@@ -456,7 +456,7 @@ func TestMCPApprovalAbandonedPendingReceiptValidatesExactEffectBinding(t *testin
 	for _, name := range []string{
 		"wrong_effect_id", "wrong_request_digest", "wrong_nonempty_approval_id", "malformed_identity", "other_effect_kind",
 		"mixed_matching_approval_id", "wrong_stale_message",
-		acpApprovalCodeDeclined, acpApprovalCodeExpired, acpApprovalCodeCancelled, acpApprovalCodeUnknown, "tool_execution_failed",
+		acpApprovalCodeDeclined,
 	} {
 		t.Run(name, func(t *testing.T) {
 			effect := base

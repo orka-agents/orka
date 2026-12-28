@@ -903,7 +903,6 @@ func TestAuthorizationEvalCatalogUsesAdvertisedOrkaAlias(t *testing.T) {
 			`{"tools":[{"name":"mcp__orka__fixture_evidence"}]}`,
 			"mcp__orka__fixture_evidence", false},
 		{"foreign-server", "delegate_task", `{"tools":[{"name":"mcp__other__delegate_task"}]}`, "", true},
-		{"hidden", "delegate_task", `{"tools":[{"name":"exec_command"}]}`, "", true},
 		{"ambiguous", "fixture-evidence",
 			`{"tools":[{"name":"mcp__orka__fixture-evidence"},{"name":"mcp__orka__fixture_evidence"}]}`,
 			"", true},

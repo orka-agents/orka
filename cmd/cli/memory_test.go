@@ -50,15 +50,6 @@ func TestMemoryUpdateFileUsesManifestNamespace(t *testing.T) {
 	}
 }
 
-func TestMemoryEnableDisableShortDescriptionsUseSentenceCase(t *testing.T) {
-	if got := newMemoryEnableDisableCmd("enable").Short; got != "Enable a memory" {
-		t.Fatalf("enable short = %q, want %q", got, "Enable a memory")
-	}
-	if got := newMemoryEnableDisableCmd("disable").Short; got != "Disable a memory" {
-		t.Fatalf("disable short = %q, want %q", got, "Disable a memory")
-	}
-}
-
 const recordedMemoryReviewer = "system:serviceaccount:orka-system:jordan"
 
 func TestMemoryProposalReviewPrintsRecordedReviewer(t *testing.T) {

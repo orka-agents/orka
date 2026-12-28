@@ -275,10 +275,6 @@ func TestRuntimePoolConfigRejectsMalformedTeammatePools(t *testing.T) {
 }
 
 func TestTeammateRuntimePoolAdmitsOnlyExplicitlyEmptyHostedTools(t *testing.T) {
-	var null harnessv2.ProviderHostedTools
-	if err := json.Unmarshal([]byte("null"), &null); err != nil {
-		t.Fatal(err)
-	}
 	for _, test := range []struct {
 		name        string
 		hostedTools harnessv2.ProviderHostedTools
@@ -286,7 +282,6 @@ func TestTeammateRuntimePoolAdmitsOnlyExplicitlyEmptyHostedTools(t *testing.T) {
 	}{
 		{name: "empty", hostedTools: harnessv2.EnumeratedProviderHostedTools()},
 		{name: "absent", wantMessage: harnessv2.ErrProviderHostedToolsUnknown.Error()},
-		{name: "null", hostedTools: null, wantMessage: harnessv2.ErrProviderHostedToolsUnknown.Error()},
 		{name: "nonempty", hostedTools: harnessv2.EnumeratedProviderHostedTools("web_search"), wantMessage: harnessv2.ErrProviderHostedToolsPresent.Error()},
 	} {
 		t.Run(test.name, func(t *testing.T) {

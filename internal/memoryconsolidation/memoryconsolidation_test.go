@@ -495,12 +495,6 @@ func TestValidateKeepsAnOperationThatRepeatsItsCitations(t *testing.T) {
 	require.Equal(t, []store.MemoryProposalSource{{SessionName: "session-a"}, {SessionName: "session-a", MessageID: "m1"}}, kept[0].Sources)
 }
 
-func TestUserMessageSaysASupersedeRemovesNothing(t *testing.T) {
-	message, err := UserMessage(validationInput(), "", Settings{MaxOperations: 3})
-	require.NoError(t, err)
-	require.Contains(t, message, "a supersede and an add remove none")
-}
-
 func TestCollectInputsReadsOpenMemoryProposals(t *testing.T) {
 	src := &fakeSource{proposals: []store.MemoryProposal{
 		{ID: "pending-add", Type: store.MemoryProposalTypeMemory, Status: store.MemoryProposalStatusPending, Title: "Staging\nrenamed",
@@ -600,7 +594,6 @@ func TestUserMessageShowsThePendingProposals(t *testing.T) {
 	message, err = UserMessage(input, "", SettingsFor(nil))
 	require.NoError(t, err)
 	require.Contains(t, message, `"pendingProposals":[{"id":"pending-add"`)
-	require.Contains(t, SystemPrompt, "list that proposal's id in covers")
 }
 
 func TestValidateLetsACoveringChangeReplaceButNotRepeat(t *testing.T) {

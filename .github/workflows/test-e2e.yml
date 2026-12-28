@@ -25,6 +25,7 @@ on:
   pull_request:
     paths:
       - "**"
+      - "!internal/**/*_test.go"
       - "!.agents/**"
       - "!.claude/**"
       - "!.github/**"

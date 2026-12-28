@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -48,7 +49,8 @@ const (
 	repositoryMonitorCIEvidenceMaxJobLogChecks       = 3
 	repositoryMonitorCIEvidenceJobLogBytes           = 2048
 	repositoryMonitorCIEvidenceJobLogLines           = 40
-	repositoryMonitorCIEvidenceJobLogRawReadLimit    = 256 << 10
+	repositoryMonitorCIEvidenceJobLogTailWindow      = 256 << 10
+	repositoryMonitorCIEvidenceJobLogMaxRead         = 16 << 20
 	repositoryMonitorCIEvidenceAnnotationPages       = 2
 	repositoryMonitorCIEvidenceAnnotationsPerPage    = 50
 	repositoryMonitorCIEvidenceMaxAnnotations        = 10
@@ -435,30 +437,24 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAddActionsJobLogTail(ctx 
 	}
 	fetch.jobLogChecks++
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/actions/jobs/%d/logs", fetch.baseURL, url.PathEscape(fetch.owner), url.PathEscape(fetch.repo), jobID)
-	rawLog, err := r.fetchRepositoryMonitorActionsJobLog(ctx, endpoint, fetch.token)
+	rawLog, logCut, err := r.fetchRepositoryMonitorActionsJobLog(ctx, endpoint, fetch.token)
 	if err != nil {
 		if availability, _ := repositoryMonitorEvidenceErrorAvailability(err); availability == repositoryMonitorEvidenceRateLimited {
 			fetch.rateLimited = true
 		}
 		return
 	}
-	if strings.TrimSpace(rawLog) == "" {
-		return
-	}
-	tail, cut := repositoryMonitorEvidenceTailText(rawLog, repositoryMonitorCIEvidenceJobLogBytes, repositoryMonitorCIEvidenceJobLogLines)
-	if tail == "" {
-		return
-	}
+	tail, tailCut := repositoryMonitorEvidenceTailText(rawLog, repositoryMonitorCIEvidenceJobLogBytes, repositoryMonitorCIEvidenceJobLogLines)
 	entry.LogTail = tail
-	if cut && !slices.Contains(entry.Truncated, repositoryMonitorEvidenceTruncatedFieldLogTail) {
+	if (logCut || tailCut) && !slices.Contains(entry.Truncated, repositoryMonitorEvidenceTruncatedFieldLogTail) {
 		entry.Truncated = append(entry.Truncated, repositoryMonitorEvidenceTruncatedFieldLogTail)
 	}
 }
 
-func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorActionsJobLog(ctx context.Context, endpoint, token string) (string, error) {
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorActionsJobLog(ctx context.Context, endpoint, token string) (string, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	repositoryMonitorSetGitHubHeaders(req, token)
 	baseClient := repositoryMonitorHTTPClient(r)
@@ -477,17 +473,48 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorActionsJobLog(ctx co
 	}
 	resp, err := clientCopy.Do(req)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer resp.Body.Close() //nolint:errcheck
-	body, err := readRepositoryMonitorGitHubResponse(resp.Body, repositoryMonitorCIEvidenceJobLogRawReadLimit)
-	if err != nil {
-		return "", err
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", &repositoryMonitorGitHubAPIError{Operation: "fetch Actions job log", StatusCode: resp.StatusCode, Body: string(body)}
+		body, err := readRepositoryMonitorGitHubResponse(resp.Body, repositoryMonitorGitHubResponseLimit)
+		if err != nil {
+			return "", false, err
+		}
+		return "", false, &repositoryMonitorGitHubAPIError{Operation: "fetch Actions job log", StatusCode: resp.StatusCode, Body: string(body)}
 	}
-	return string(body), nil
+	return readRepositoryMonitorLogTail(resp.Body, repositoryMonitorCIEvidenceJobLogTailWindow, repositoryMonitorCIEvidenceJobLogMaxRead)
+}
+
+func readRepositoryMonitorLogTail(body io.Reader, window int, maxRead int64) (string, bool, error) {
+	var tail []byte
+	total := int64(0)
+	chunk := make([]byte, 32<<10)
+	for {
+		n, err := body.Read(chunk)
+		total += int64(n)
+		if total > maxRead {
+			return "", true, nil
+		}
+		tail = append(tail, chunk[:n]...)
+		if len(tail) > 2*window {
+			tail = append(tail[:0], tail[len(tail)-window:]...)
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", false, err
+		}
+	}
+	if total <= int64(window) {
+		return string(tail), false, nil
+	}
+	if len(tail) > window {
+		tail = tail[len(tail)-window:]
+	}
+	_, lines, _ := strings.Cut(string(tail), "\n")
+	return lines, true, nil
 }
 
 func repositoryMonitorEvidenceTailText(value string, maxBytes, maxLines int) (string, bool) {

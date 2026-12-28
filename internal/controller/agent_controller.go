@@ -661,9 +661,8 @@ func (r *AgentReconciler) validateDefaultInstructions(ctx context.Context, agent
 		return nil
 	}
 	if agent.Spec.Runtime == nil && soul == nil {
-		jobBuilder := &JobBuilder{Client: r.Client}
 		task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI}}
-		return jobBuilder.validateContainerDeliveredPromptSize(ctx, task, agent)
+		return validateContainerDeliveredPromptSize(ctx, r.Client, task, agent)
 	}
 	role, err := resolveACPSystemPrompt(ctx, r.Client, agent)
 	if err != nil {
@@ -671,9 +670,8 @@ func (r *AgentReconciler) validateDefaultInstructions(ctx context.Context, agent
 	}
 	prompt := agentcontext.Compose(role, soul)
 	if agent.Spec.Runtime == nil {
-		jobBuilder := &JobBuilder{Client: r.Client}
 		task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI}}
-		return jobBuilder.validateContainerDeliveredPromptSize(ctx, task, nil, literalKubernetesPrompt(prompt))
+		return validateContainerDeliveredPromptSize(ctx, r.Client, task, nil, literalKubernetesPrompt(prompt))
 	}
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	configuration, err := buildACPAgentSessionConfiguration(task, agent, prompt)

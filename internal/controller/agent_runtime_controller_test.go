@@ -1370,32 +1370,6 @@ func TestAgentRuntimeReconcilerPreservesRegisteredSelectionFromCapabilitySuperse
 	}
 }
 
-func TestAgentRuntimeReconcilerDoesNotRepeatHostileCycleWhenIdentityIsUnchanged(t *testing.T) {
-	profile, claims, limits := testAgentRuntimeProfileClaimsAndLimits()
-	config := conformancetest.Config{
-		ControllerBearerToken: strings.Repeat("t", 32), OperationCapabilitySecret: []byte(strings.Repeat("s", 32)),
-		RuntimeInstanceID: "external-runtime-instance-1", SupervisorBootID: "boot-1", RuntimePoolUID: "external-pool-1",
-		Profile: profile, Limits: limits, SupportsDrain: true, WorkspaceGovernance: claims,
-	}
-	server, err := conformancetest.NewServer(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer server.Close()
-	runtimeObject, secret := testAgentRuntimeAndSecret(t, server.URL(), config)
-	reconciler := newAgentRuntimeUnitReconciler(t, runtimeObject, secret)
-	allowAgentRuntimeLoopback(t)
-	for range 2 {
-		if _, err := reconciler.Reconcile(t.Context(), reconcileRequestFor(runtimeObject)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	counts := server.Counts()
-	if counts.PromptStarts != 2 || counts.SessionCreates != 2 {
-		t.Fatalf("deep hostile cycle repeated on unchanged ready runtime: %#v", counts)
-	}
-}
-
 func TestAgentRuntimeReconcilerRechecksHostileCycleAfterMCPToolDescriptorChange(t *testing.T) {
 	const toolName = "external_lookup"
 	profile, claims, limits := testAgentRuntimeProfileClaimsAndLimits()

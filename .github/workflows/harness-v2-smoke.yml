@@ -69,8 +69,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  focused-go:
-    name: Focused Go tests
+  go-suite:
+    name: Harness v2 (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [recovery, client]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -92,6 +96,7 @@ jobs:
           echo "KUBEBUILDER_ASSETS=$envtest_assets" >> "$GITHUB_ENV"
 
       - name: Run v2 recovery and cleanup tests
+        if: matrix.suite == 'recovery'
         run: |
           go test \
             ./api/v1alpha1 \
@@ -104,7 +109,20 @@ jobs:
             -count=1
 
       - name: Run v2 client and supervisor tests
+        if: matrix.suite == 'client'
         run: go test ./internal/harness/v2/... ./workers/acp/... -count=1
+
+  focused-go:
+    name: Focused Go tests
+    needs: go-suite
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both Go suites to pass
+        env:
+          RESULT: ${{ needs.go-suite.result }}
+        run: '[[ "$RESULT" == success ]]'
 
   shell-syntax:
     name: Deployment scripts

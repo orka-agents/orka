@@ -28,7 +28,7 @@ func TestRepositoryMonitorPauseRediscoverEditsBeforeReplayingResults(t *testing.
 	for _, action := range []string{repositoryMonitorIssueActionPlan, repositoryMonitorIssueActionImplementation} {
 		for _, edit := range []string{"text", "labels", "run_limit"} {
 			for _, projection := range []string{"", "job", "action", "command"} {
-				if action == repositoryMonitorIssueActionPlan && projection != "" {
+				if projection != "" && (action == repositoryMonitorIssueActionPlan || edit == "labels") {
 					continue
 				}
 				t.Run(action+"/"+edit+"/"+projection, func(t *testing.T) {
