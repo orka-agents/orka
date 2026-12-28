@@ -269,10 +269,6 @@ The `Image Go Cache` workflow compiles these images on `main` and saves BuildKit
 load it first, so they recompile only the packages a pull request changed. Without a saved cache they compile from
 scratch. Pull requests never save this cache.
 
-The `Image Go Cache` workflow compiles these images on `main` and saves BuildKit's Go build cache. The E2E image builds
-load it first, so they recompile only the packages a pull request changed. Without a saved cache they compile from
-scratch. Pull requests never save this cache.
-
 `scripts/e2e-shard.sh` is the single place that assigns spec files to shards. Each shard except the two `remaining`
 ones lists its spec files; a `remaining` shard runs everything in its lane that no other shard lists, so a new spec file
 runs without an edit. Move a file between shards by editing the table in the script, and keep the shards near equal
