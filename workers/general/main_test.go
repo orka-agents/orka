@@ -526,6 +526,56 @@ func TestChangedFilesForSecurityScanFetchesMissingBaseInShallowClone(t *testing.
 	}
 }
 
+func TestChangedFilesForSecurityScanReportsExactNames(t *testing.T) {
+	names := []string{
+		"docs/r\u00e9sum\u00e9.go",
+		"plain.go",
+		"quote\".go",
+		"tab\tname.go",
+		"with space.go",
+		`back\slash.go`,
+		"\u4f60\u597d.py",
+	}
+	slices.Sort(names)
+	source := t.TempDir()
+	runGit(t, source, "init", "-b", "main")
+	runGit(t, source, "config", "user.email", "orka@example.com")
+	runGit(t, source, "config", "user.name", "Orka Test")
+	write := func(content string) string {
+		for _, name := range names {
+			file := filepath.Join(source, name)
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatalf("MkdirAll(%q) error = %v", name, err)
+			}
+			if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+				t.Fatalf("WriteFile(%q) error = %v", name, err)
+			}
+		}
+		runGit(t, source, "add", "-A")
+		runGit(t, source, "commit", "-m", "change")
+		return runGit(t, source, "rev-parse", "HEAD")
+	}
+	baseCommit := write("one\n")
+	headCommit := write("one\ntwo\n")
+
+	computed, files, lineRanges, _, message, _ := changedFilesForSecurityScan(
+		context.Background(), source, baseCommit, headCommit,
+	)
+	if !computed || message != "" {
+		t.Fatalf("computed = %v, message = %q", computed, message)
+	}
+	if !reflect.DeepEqual(files, names) {
+		t.Fatalf("changed files = %q, want %q", files, names)
+	}
+	want := make([]security.ChangedLineRange, 0, len(names))
+	for _, name := range names {
+		want = append(want, security.ChangedLineRange{Path: name, StartLine: 2, EndLine: 2})
+	}
+	if !reflect.DeepEqual(lineRanges, want) {
+		t.Fatalf("changed line ranges = %#v, want %#v", lineRanges, want)
+	}
+}
+
 func TestChangedFilesForSecurityScanFallsBackToFullReviewForDeletedFiles(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "source")
 	if err := os.Mkdir(source, 0o755); err != nil {
