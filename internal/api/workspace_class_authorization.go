@@ -129,8 +129,8 @@ func authorizeRepositoryScanDependencyBundleUse(
 		return nil
 	}
 	resolution := scan.Spec.PatchVerification.DependencyResolution
-	if previous != nil && previous.PatchVerification != nil &&
-		reflect.DeepEqual(previous.PatchVerification.DependencyResolution, resolution) {
+	if previous != nil && reflect.DeepEqual(previous.PatchVerification, scan.Spec.PatchVerification) &&
+		reflect.DeepEqual(previous.PoCExecution, scan.Spec.PoCExecution) {
 		return nil
 	}
 	claim := resolution.BundleClaimName

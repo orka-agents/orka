@@ -3062,21 +3062,21 @@ func TestValidateRepositoryScanSpecPoCExecution(t *testing.T) {
 
 	profileOnly := baseSpec()
 	profileOnly.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
-		Profile:               security.VerificationProfileGoV1,
+		Profile:               "go-v1",
 		RequireFailBeforePass: true,
 	}
 	require.NoError(t, validateRepositoryScanSpecValues(profileOnly))
 
 	profileWithImage := baseSpec()
 	profileWithImage.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
-		Profile: security.VerificationProfileGoV1,
+		Profile: "go-v1",
 		Image:   pinnedImage,
 	}
 	require.ErrorContains(t, validateRepositoryScanSpecValues(profileWithImage), "mutually exclusive")
 
 	profileDoesNotFallbackToPoC := baseSpec()
 	profileDoesNotFallbackToPoC.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
-		Profile: security.VerificationProfileGoV1,
+		Profile: "go-v1",
 	}
 	profileDoesNotFallbackToPoC.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
 		AllowedHarnesses: []string{"go-test"},
@@ -3085,7 +3085,7 @@ func TestValidateRepositoryScanSpecPoCExecution(t *testing.T) {
 
 	withDeps := baseSpec()
 	withDeps.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
-		Profile: security.VerificationProfileGoV1,
+		Profile: "go-v1",
 		DependencyResolution: &corev1alpha1.RepositoryScanDependencyResolutionSpec{
 			Ecosystem:       security.DependencyEcosystemGoMod,
 			MirrorURL:       "https://proxy.internal.example",
@@ -3097,7 +3097,7 @@ func TestValidateRepositoryScanSpecPoCExecution(t *testing.T) {
 
 	withBadDeps := baseSpec()
 	withBadDeps.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
-		Profile: security.VerificationProfileGoV1,
+		Profile: "go-v1",
 		DependencyResolution: &corev1alpha1.RepositoryScanDependencyResolutionSpec{
 			Ecosystem:       "npm",
 			MirrorURL:       "https://proxy.internal.example",

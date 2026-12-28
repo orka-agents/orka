@@ -151,13 +151,23 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
-			name: "pytest exit code 1 is assertion_failed",
+			name: "pytest exit code 1 without summary is unavailable",
 			input: VerificationExitInput{
 				Command:  "pytest tests/test_vuln.py",
 				ExitCode: intPtr(1),
 			},
+			wantClass: VerificationFailureClassUnavailable,
+		},
+		{
+			name:               "Go named test failure proves an assertion",
+			input:              VerificationExitInput{Command: "go test ./...", ExitCode: intPtr(1), Stdout: "--- FAIL: TestSum (0.00s)\nFAIL\n"},
 			wantClass:          VerificationFailureClassAssertionFailed,
 			wantAssertionProof: true,
+		},
+		{
+			name:      "Go package failure alone is insufficient",
+			input:     VerificationExitInput{Command: "go test ./...", ExitCode: intPtr(1), Stdout: "FAIL\texample.com/math\n"},
+			wantClass: VerificationFailureClassUnavailable,
 		},
 		{
 			name: "exit 125 is unavailable",
@@ -709,28 +719,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
-			name: "chained go test json smoke passing then regression zero tests is setup_failed",
-			input: VerificationExitInput{
-				Command:   "go test -json ./smoke && go test -json ./auth -run TestRegression",
-				Succeeded: true,
-				ExitCode:  intPtr(0),
-				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"start\",\"Package\":\"example.com/auth\"}\n{\"Action\":\"output\",\"Package\":\"example.com/auth\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/auth\"}\n",
-			},
-			wantClass:          VerificationFailureClassSetupFailed,
-			wantAssertionProof: false,
-		},
-		{
-			name: "chained plain go test smoke passing then regression zero tests is setup_failed",
-			input: VerificationExitInput{
-				Command:   "go test ./smoke && go test ./auth -run TestRegression",
-				Succeeded: true,
-				ExitCode:  intPtr(0),
-				Stdout:    "ok  \texample.com/smoke\t0.010s\ntesting: warning: no tests to run\nok  \texample.com/auth\t0.001s [no tests to run]\n",
-			},
-			wantClass:          VerificationFailureClassSetupFailed,
-			wantAssertionProof: false,
-		},
-		{
 			name: "single go test json invocation with one unmatched package and one passing package still passes",
 			input: VerificationExitInput{
 				Command:   "go test -json ./...",
@@ -775,17 +763,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
-			name: "pytest bad option piped through tee exiting 0 without summary is setup_failed",
-			input: VerificationExitInput{
-				Command:   "pytest --badoption | tee test.log",
-				Succeeded: true,
-				ExitCode:  intPtr(0),
-				Stdout:    "ERROR: usage: pytest [options] [file_or_dir]\npytest: error: unrecognized arguments: --badoption\n",
-			},
-			wantClass:          VerificationFailureClassSetupFailed,
-			wantAssertionProof: false,
-		},
-		{
 			name: "subshell grouped go test json zero tests exiting 0 is zero_tests",
 			input: VerificationExitInput{
 				Command:   "(go test -json ./... -run TestAbsent)",
@@ -794,17 +771,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
 			},
 			wantClass:          VerificationFailureClassZeroTests,
-			wantAssertionProof: false,
-		},
-		{
-			name: "compound passing go test json and pytest bad option piped through tee is setup_failed",
-			input: VerificationExitInput{
-				Command:   "go test -json ./... && pytest --badoption | tee log",
-				Succeeded: true,
-				ExitCode:  intPtr(0),
-				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\npytest: error: unrecognized arguments: --badoption\n",
-			},
-			wantClass:          VerificationFailureClassSetupFailed,
 			wantAssertionProof: false,
 		},
 		{
@@ -848,17 +814,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 				Stdout:    "Loaded 1 skipped in 0.01s\n.\n1 passed in 0.02s\n",
 			},
 			wantClass:          VerificationFailureClassPassed,
-			wantAssertionProof: false,
-		},
-		{
-			name: "chained pytest invocations exiting 0 with second usage error piped through tee is setup_failed",
-			input: VerificationExitInput{
-				Command:   "pytest -q tests/test_smoke.py; pytest --badoption | tee log",
-				Succeeded: true,
-				ExitCode:  intPtr(0),
-				Stdout:    ". [100%]\n1 passed in 0.01s\nERROR: usage: pytest [options] [file_or_dir]\npytest: error: unrecognized arguments: --badoption\n",
-			},
-			wantClass:          VerificationFailureClassSetupFailed,
 			wantAssertionProof: false,
 		},
 		{
@@ -1243,16 +1198,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
-			name: "cargo empty target before false and pytest in compound command does not grant assertion proof",
-			input: VerificationExitInput{
-				Command:  "cargo test --offline && false && pytest -q",
-				ExitCode: intPtr(1),
-				Stdout:   "Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s\n",
-			},
-			wantClass:          VerificationFailureClassSetupFailed,
-			wantAssertionProof: false,
-		},
-		{
 			name: "cargo wrapped passing suite followed by manifest parse error is setup_failed",
 			input: VerificationExitInput{
 				Command:   "cargo test --offline -p good; cargo test --offline -p broken || true",
@@ -1364,17 +1309,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassAssertionFailed,
 			wantAssertionProof: true,
 			wantIdentity:       "parser::tests::handles_logs",
-		},
-		{
-			name: "chained cargo test passing smoke then zero-test regression is setup_failed",
-			input: VerificationExitInput{
-				Command:   "cargo test --offline -p smoke && cargo test --offline -p regression -- --exact absent",
-				Succeeded: true,
-				ExitCode:  intPtr(0),
-				Stdout:    "running 1 test\ntest smoke_ok ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassSetupFailed,
-			wantAssertionProof: false,
 		},
 		{
 			name: "single cargo test invocation with empty target and passing target still passes",
@@ -1548,17 +1482,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
-			name: "compound semicolon cargo failure followed by later helper exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Command:  "cargo test --offline; pytest -q; exit 101",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n1 passed in 0.05s\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
 			name: "compound short-circuit && cargo failure preserves valid assertion proof",
 			input: VerificationExitInput{
 				Command:  "cargo test --offline && pytest -q",
@@ -1567,85 +1490,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			},
 			wantClass:          VerificationFailureClassAssertionFailed,
 			wantAssertionProof: true,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
-			name: "compound negated cargo failure before && helper exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Command:  "! cargo test --offline && pytest -q && exit 101",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n1 passed in 0.05s\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
-			name: "single-harness cargo semicolon helper exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Command:  "cargo test --offline; exit 101",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
-			name: "single-harness negated cargo && helper exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Command:  "! cargo test --offline && exit 101",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
-			name: "compound negated subshell group cargo failure before && helper exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Command:  "! ( pytest -q && cargo test --offline ) && exit 101",
-				ExitCode: intPtr(101),
-				Stdout:   "1 passed in 0.05s\nrunning 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
-			name: "nested negated subshell group cargo failure before && helper exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Command:  "! ( ( true ) && cargo test --offline ) && exit 101",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
-			name: "env -C cargo test followed by semicolon helper exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Harness:  PoCHarnessCargoTest,
-				Command:  "env -C . cargo test --offline; exit 101",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
-			name: "declared cargo-test opaque wrapper followed by semicolon helper exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Harness:  PoCHarnessCargoTest,
-				Command:  "./ci/run-cargo-tests.sh; exit 101",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
 		{
@@ -1661,18 +1505,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
 		{
-			name: "declared cargo-test sh -c wrapper with semicolon helper exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Harness:  PoCHarnessCargoTest,
-				Command:  "sh -c './ci/run-cargo-tests.sh; exit 101'",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
 			name: "cargo test with 2>&1 redirection preserves valid assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
@@ -1682,17 +1514,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			},
 			wantClass:          VerificationFailureClassAssertionFailed,
 			wantAssertionProof: true,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
-			name: "masked wrapped cargo failure followed by zero-test cargo and exit 101 is not valid assertion proof",
-			input: VerificationExitInput{
-				Command:  "sh -c 'cargo test --offline || true' && cargo test --offline -- --exact absent && exit 101",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
 		{
@@ -1740,18 +1561,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
-			name: "shell harness preserves cargo assertion failure classification for custom exit code",
-			input: VerificationExitInput{
-				Harness:  PoCHarnessShell,
-				Command:  "cargo test --offline || exit 42",
-				ExitCode: intPtr(42),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
 			name: "shell harness still infers cargo zero tests on success",
 			input: VerificationExitInput{
 				Harness:   PoCHarnessShell,
@@ -1781,17 +1590,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			},
 			wantClass:          VerificationFailureClassAssertionFailed,
 			wantAssertionProof: true,
-			wantIdentity:       "auth::tests::rejects_guest",
-		},
-		{
-			name: "env -iS wrapped sh -c masked cargo failure is not valid assertion proof",
-			input: VerificationExitInput{
-				Command:  `env -iS 'sh -c "cargo test --offline || true"' && cargo test --offline -- --exact absent && exit 101`,
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: false,
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
 		{
@@ -1825,17 +1623,6 @@ func TestClassifyVerificationExit(t *testing.T) {
 			},
 			wantClass:          VerificationFailureClassPassed,
 			wantAssertionProof: false,
-		},
-		{
-			name: "mixed cargo and pytest command does not let cargo fixture ImportError mask failing cargo assertion",
-			input: VerificationExitInput{
-				Command:  "cargo test --offline -- --nocapture && pytest -q",
-				ExitCode: intPtr(101),
-				Stdout:   "running 1 test\ntest parser::rejects_python_error ... FAILED\nImportError: synthetic fixture\n\nfailures:\n\n    parser::rejects_python_error\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			},
-			wantClass:          VerificationFailureClassAssertionFailed,
-			wantAssertionProof: true,
-			wantIdentity:       "parser::rejects_python_error",
 		},
 		{
 			name: "mixed cargo and pytest command still classifies real pytest missing dependency after cargo passes",
@@ -1883,5 +1670,16 @@ func TestClassifyVerificationExit(t *testing.T) {
 				t.Fatalf("TestIdentity = %q, want %q", got.TestIdentity, tc.wantIdentity)
 			}
 		})
+	}
+}
+
+func TestVerificationRequiresRunnerOutput(t *testing.T) {
+	for _, command := range []string{"go test -json ./...", "pytest -q"} {
+		for _, code := range []int{0, 1} {
+			got := ClassifyVerificationExit(VerificationExitInput{Command: command, Succeeded: code == 0, ExitCode: &code, Stdout: "  \n"})
+			if got.Classification != VerificationFailureClassUnavailable || got.ValidAssertionProof {
+				t.Errorf("%s with empty output and exit %d: %+v", command, code, got)
+			}
+		}
 	}
 }

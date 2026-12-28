@@ -9,8 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -110,6 +112,8 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 	assertOfflineVerifyJobRejectsTamperedBundleBindings(t, verifyJob, patchedTask, scan, depSpec, patchedSHA, digest)
 
 	patchedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	reconciler.ResultStore = &stubPrePushResultStore{}
+	saveVerificationOutput(t, reconciler.ResultStore, patchedTask, "{\"Action\":\"run\",\"Package\":\"pkg\",\"Test\":\"TestSum\"}\n{\"Action\":\"pass\",\"Package\":\"pkg\",\"Test\":\"TestSum\"}")
 	if err := k8sClient.Update(ctx, patchedTask); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +125,7 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 		t.Fatalf("expected dependency digest %q recorded in verification evidence, got %+v", digest, verification)
 	}
 
-	depPending, depDigest, depProblem, depErr := reconciler.ensureDependencyBundleResolved(ctx, scan, depSpec, patchVerifyPhasePatched, patchedSHA, true)
+	depPending, depDigest, depProblem, depErr := reconciler.ensureDependencyBundleResolved(ctx, scan, depSpec, patchVerifyPhasePatched, patchedSHA, true, time.Time{})
 	if depErr != nil || depPending || depProblem != "" || depDigest != digest {
 		t.Fatalf("expected shared dependency resolver task reuse without mismatch, got pending=%v digest=%q problem=%q err=%v", depPending, depDigest, depProblem, depErr)
 	}
@@ -129,6 +133,15 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 
 func assertDependencyResolverJobMount(t *testing.T, resolverJob *batchv1.Job) {
 	t.Helper()
+	foundBoundedTmp := false
+	for _, v := range resolverJob.Spec.Template.Spec.Volumes {
+		if v.Name == runtimePoolTempVolume && v.EmptyDir != nil && v.EmptyDir.SizeLimit != nil && v.EmptyDir.SizeLimit.Cmp(repositoryValidationTmpSizeLimit) == 0 {
+			foundBoundedTmp = true
+		}
+	}
+	if !foundBoundedTmp {
+		t.Fatalf("expected bounded /tmp EmptyDir (%s) on dependency resolver Job, got %+v", repositoryValidationTmpSizeLimit.String(), resolverJob.Spec.Template.Spec.Volumes)
+	}
 	for _, m := range resolverJob.Spec.Template.Spec.Containers[0].VolumeMounts {
 		if m.Name == dependencyBundleVolumeName && m.MountPath == security.DependencyBundleMountPath && !m.ReadOnly {
 			return
@@ -146,13 +159,17 @@ func assertOfflineVerifyJobBundleMount(t *testing.T, verifyJob *batchv1.Job, dig
 		}
 	}
 	foundOfflineGoMod := false
+	foundLocalFileProxy := false
 	for _, e := range verifyJob.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "GOMODCACHE" && e.Value == security.DependencyBundleMountPath+"/mod" {
+		if e.Name == "GOMODCACHE" && e.Value == "/tmp/orka-gomodcache" {
 			foundOfflineGoMod = true
 		}
+		if e.Name == "GOPROXY" && e.Value == "file://"+security.DependencyBundleMountPath+"/mod/cache/download" {
+			foundLocalFileProxy = true
+		}
 	}
-	if !foundROBundle || !foundOfflineGoMod {
-		t.Fatalf("expected read-only subPath bundle mount and offline GOMODCACHE env on verification Job")
+	if !foundROBundle || !foundOfflineGoMod || !foundLocalFileProxy {
+		t.Fatalf("expected read-only subPath bundle mount, local GOMODCACHE, and file:// GOPROXY env on verification Job")
 	}
 	for _, initC := range verifyJob.Spec.Template.Spec.InitContainers {
 		if strings.Contains(initC.Name, "deps") || strings.Contains(initC.Name, "resolver") {
@@ -325,5 +342,179 @@ func TestRequireApprovedDependencyBundleClaim(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDependencyResolverRetriesAndRefreshes(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: "tenant-a", UID: "scan-uid"},
+		Spec:       corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/orka-agents/example", Branch: "main"},
+	}
+	spec := &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+		Ecosystem: security.DependencyEcosystemGoMod, MirrorURL: "https://proxy.internal.example",
+		ResolverImage: testPatchVerificationImage, BundleClaimName: "bundles",
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	start := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	ensure := func(requestedAt time.Time) (bool, string) {
+		t.Helper()
+		pending, _, problem, err := reconciler.ensureDependencyBundleResolved(ctx, scan, spec, patchVerifyPhaseBase, strings.Repeat("a", 40), false, requestedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pending, problem
+	}
+	finish := func(want int, phase corev1alpha1.TaskPhase, at time.Time) {
+		t.Helper()
+		var tasks corev1alpha1.TaskList
+		if err := k8sClient.List(ctx, &tasks); err != nil {
+			t.Fatal(err)
+		}
+		if len(tasks.Items) != want {
+			t.Fatalf("resolver tasks = %d, want %d", len(tasks.Items), want)
+		}
+		for i := range tasks.Items {
+			if len(tasks.Items[i].Name) > patchVerifyMaxTaskNameBytes {
+				t.Fatalf("task name %q is too long", tasks.Items[i].Name)
+			}
+			if tasks.Items[i].Status.Phase.IsTerminal() {
+				continue
+			}
+			tasks.Items[i].Status = corev1alpha1.TaskStatus{Phase: phase, Message: "mirror 502", CompletionTime: new(metav1.NewTime(at))}
+			if err := k8sClient.Update(ctx, &tasks.Items[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	expect := func(requestedAt time.Time, wantPending bool, wantProblem string) {
+		t.Helper()
+		pending, problem := ensure(requestedAt)
+		if pending != wantPending || (wantProblem == "") != (problem == "") || !strings.Contains(problem, wantProblem) {
+			t.Fatalf("pending=%v problem=%q, want pending=%v problem %q", pending, problem, wantPending, wantProblem)
+		}
+	}
+
+	expect(start, true, "")
+	finish(1, corev1alpha1.TaskPhaseFailed, start.Add(time.Minute))
+	expect(start, true, "")
+	finish(2, corev1alpha1.TaskPhaseFailed, start.Add(2*time.Minute))
+	expect(start, false, "mirror 502")
+	finish(2, corev1alpha1.TaskPhaseFailed, start)
+
+	later := start.Add(time.Hour)
+	expect(later, true, "")
+	finish(3, corev1alpha1.TaskPhaseSucceeded, later.Add(time.Minute))
+	expect(later, false, "")
+	expect(start, false, "mirror 502")
+
+	nextWeek := later.Add(7 * 24 * time.Hour)
+	expect(nextWeek, true, "")
+	finish(4, corev1alpha1.TaskPhaseCancelled, nextWeek.Add(time.Minute))
+	expect(nextWeek, false, "mirror 502")
+	finish(4, corev1alpha1.TaskPhaseFailed, nextWeek)
+}
+
+func TestCargoResolverJobChecksTheWorkspaceFirst(t *testing.T) {
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: "tenant-a", UID: "scan-uid"},
+		Spec:       corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/orka-agents/example", Branch: "main", SubPath: "crates/app"},
+	}
+	for ecosystem, want := range map[string]bool{security.DependencyEcosystemCargoHome: true, security.DependencyEcosystemGoMod: false} {
+		task, _, err := buildDesiredDependencyResolverTask(scan, &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+			Ecosystem: ecosystem, MirrorURL: "https://mirror.example", ResolverImage: testPatchVerificationImage, BundleClaimName: "bundles",
+		}, patchVerifyPhaseBase, strings.Repeat("a", 40), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task.UID = "resolver-uid"
+		job, err := setupJobBuilder().Build(context.Background(), task, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mount := range job.Spec.Template.Spec.Containers[0].VolumeMounts {
+			if mount.MountPath == workspaceRootPath && !mount.ReadOnly {
+				t.Fatalf("%s: the resolver can change the checkout", ecosystem)
+			}
+		}
+		if stage := job.Spec.Template.Labels[labels.LabelSecurityStage]; stage != security.StageDependencyResolve {
+			t.Fatalf("%s: resolver Pod stage label = %q", ecosystem, stage)
+		}
+		inits := job.Spec.Template.Spec.InitContainers
+		last := inits[len(inits)-1]
+		if (last.Name == dependencyResolverCargoCheckName) != want {
+			t.Fatalf("%s: last init container = %s", ecosystem, last.Name)
+		}
+		if want && !slices.Equal(last.Args, []string{dependencyResolverCargoCheckMode, workspaceRootPath, workspaceRootPath + "/crates/app"}) {
+			t.Fatalf("unexpected check arguments %v", last.Args)
+		}
+	}
+}
+
+func TestPatchedResolverFailureKeepsBaselineEvidence(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	baseSHA, patchedSHA := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	spec := &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+		Ecosystem: security.DependencyEcosystemGoMod, MirrorURL: "https://proxy.internal.example",
+		ResolverImage: testPatchVerificationImage, BundleClaimName: "bundles",
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: "tenant-a", UID: "scan-uid"},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example", Branch: "main",
+			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
+				Image: testPatchVerificationImage, Command: "go test ./...", RequireFailBeforePass: true, DependencyResolution: spec,
+			},
+		},
+	}
+	plan, problem := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, nil)
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+	results := &stubPoCResultStore{results: map[string][]byte{}}
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: results}
+	patchTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch", Namespace: "tenant-a"}}
+	var verification *security.PatchControllerVerification
+	for range 8 {
+		var pending bool
+		var err error
+		pending, verification, problem, err = reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, &store.Finding{ID: "fnd"}, baseSHA, patchedSHA, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pending {
+			break
+		}
+		var tasks corev1alpha1.TaskList
+		if err := k8sClient.List(ctx, &tasks); err != nil {
+			t.Fatal(err)
+		}
+		for i := range tasks.Items {
+			task := &tasks.Items[i]
+			if task.Status.Phase.IsTerminal() {
+				continue
+			}
+			task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+			if !isRepositoryScanDependencyResolverTask(task) {
+				task.Status.Phase = corev1alpha1.TaskPhaseFailed
+				task.Status.Message = "job failed: container exited with code 1 (reason=Error)"
+				task.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+				results.results[task.Name] = goTestJSONRun("fail", "TestVuln")
+			} else if task.Labels[labels.LabelSecurityMode] == patchVerifyPhasePatched {
+				task.Status.Phase = corev1alpha1.TaskPhaseFailed
+				task.Status.Message = "mirror 502"
+			}
+			if err := k8sClient.Update(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !strings.Contains(problem, "mirror 502") || verification == nil || verification.BaseEvidence == nil ||
+		!verification.BaseEvidence.ValidAssertionProof || verification.BaseTaskName == "" || verification.BasePassed == nil {
+		t.Fatalf("problem = %q, verification = %+v; want the baseline evidence kept", problem, verification)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -103,19 +104,22 @@ func resolvePatchVerificationStepFromSpec(
 		if !ok {
 			return patchVerificationStep{}, fmt.Sprintf("controller patch verification policy is invalid: unknown verification profile %q", profileName)
 		}
+		harness := profile.Harness
+		if harness == security.PoCHarnessShell {
+			harness = ""
+		}
 		command := profile.Command
 		if spec.DependencyResolution != nil &&
-			security.NormalizeDependencyEcosystem(spec.DependencyResolution.Ecosystem) == security.DependencyEcosystemGoMod &&
-			strings.Contains(command, "-mod=vendor") {
-			command = strings.ReplaceAll(command, "-mod=vendor", "-mod=readonly")
+			security.NormalizeDependencyEcosystem(spec.DependencyResolution.Ecosystem) == security.DependencyEcosystemGoMod {
+			command = security.WithReadonlyGoModules(command)
 		}
 		return patchVerificationStep{
 			backend:               profile.Backend,
 			profile:               profile.Name,
-			harness:               profile.Harness,
+			harness:               harness,
 			image:                 profile.Image,
 			platform:              profile.Platform,
-			command:               command,
+			command:               security.WithGoTestJSON(command),
 			requireFailBeforePass: spec.RequireFailBeforePass,
 			timeout:               patchVerifyTimeout,
 			dependencyResolution:  spec.DependencyResolution,
@@ -124,7 +128,7 @@ func resolvePatchVerificationStepFromSpec(
 	return patchVerificationStep{
 		backend:               security.VerificationBackendConfinedK8sJob,
 		image:                 strings.TrimSpace(spec.Image),
-		command:               strings.TrimSpace(spec.Command),
+		command:               security.WithGoTestJSON(strings.TrimSpace(spec.Command)),
 		requireFailBeforePass: spec.RequireFailBeforePass,
 		timeout:               patchVerifyTimeout,
 		dependencyResolution:  spec.DependencyResolution,
@@ -174,6 +178,20 @@ func patchVerifyTaskExitCodeAndReason(task *corev1alpha1.Task) (*int, string) {
 	return &code, strings.TrimSpace(reason)
 }
 
+func (r *RepositoryScanReconciler) verificationTaskOutput(ctx context.Context, task *corev1alpha1.Task) (string, error) {
+	if r.ResultStore == nil || task == nil || task.Status.ResultRef == nil || !task.Status.ResultRef.Available {
+		return "", nil
+	}
+	raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read verification task %s result: %w", task.Name, err)
+	}
+	return string(raw), nil
+}
+
 func (r *RepositoryScanReconciler) assessPatchVerifyTaskPhase(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
@@ -191,20 +209,12 @@ func (r *RepositoryScanReconciler) assessPatchVerifyTaskPhase(
 			exitCode = &code
 		}
 	}
-	stdout := ""
-	if r.ResultStore != nil && task != nil && task.Status.ResultRef != nil && task.Status.ResultRef.Available {
-		raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
-		if err != nil {
-			return nil, security.VerificationExitAssessment{}, fmt.Errorf("read verification task %s result: %w", task.Name, err)
-		}
-		stdout = string(raw)
-	}
-	classificationHarness := strings.TrimSpace(plan.harness)
-	if strings.EqualFold(classificationHarness, security.PoCHarnessShell) {
-		classificationHarness = ""
+	stdout, err := r.verificationTaskOutput(ctx, task)
+	if err != nil {
+		return nil, security.VerificationExitAssessment{}, err
 	}
 	assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
-		Harness:           classificationHarness,
+		Harness:           plan.harness,
 		Command:           plan.command,
 		Succeeded:         task != nil && task.Status.Phase == corev1alpha1.TaskPhaseSucceeded,
 		Cancelled:         task != nil && task.Status.Phase == corev1alpha1.TaskPhaseCancelled,
@@ -212,6 +222,8 @@ func (r *RepositoryScanReconciler) assessPatchVerifyTaskPhase(
 		TerminationReason: termReason,
 		TaskMessage:       taskStatusMessage(task),
 		Stdout:            stdout,
+		RequireTestPass:   phase == patchVerifyPhasePatched && plan.requireFailBeforePass,
+		ExpectedExitCode:  plan.expectedBaseExitCode,
 	})
 	subPath := ""
 	if scan != nil {
@@ -289,6 +301,11 @@ func patchVerifyBaseCommandExitedNonZeroWithOutput(task *corev1alpha1.Task, harn
 func patchVerifyStatusForClassification(classification string) string {
 	switch classification {
 	case security.VerificationFailureClassMissingDeps,
+		security.VerificationFailureClassTimeout,
+		security.VerificationFailureClassOOMKilled,
+		security.VerificationFailureClassZeroTests,
+		security.VerificationFailureClassSetupFailed,
+		security.VerificationFailureClassInfraFailed,
 		security.VerificationFailureClassUnavailable:
 		return patchVerifyStatusUnavail
 	default:
@@ -385,7 +402,7 @@ func effectivePatchVerificationPlansWithCatalog(
 		}
 		plans = append(plans, step)
 	}
-	if pocHarness, pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommand(scan, finding); pocProblem != "" {
+	if pocHarness, pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommandWithCatalog(scan, finding, catalog); pocProblem != "" {
 		return nil, pocProblem
 	} else if ok {
 		img := effectivePoCVerificationImage(scan)
@@ -413,12 +430,23 @@ func effectivePatchVerificationPlansWithCatalog(
 		}
 		if !duplicate {
 			var depResolution *corev1alpha1.RepositoryScanDependencyResolutionSpec
-			if scan != nil && scan.Spec.PatchVerification != nil && scan.Spec.PatchVerification.DependencyResolution != nil {
-				depResolution = scan.Spec.PatchVerification.DependencyResolution.DeepCopy()
+			var pocPlatform, pocBackend string
+			if scan != nil && scan.Spec.PatchVerification != nil {
+				if scan.Spec.PatchVerification.DependencyResolution != nil {
+					depResolution = scan.Spec.PatchVerification.DependencyResolution.DeepCopy()
+				}
+				if profileName := strings.TrimSpace(scan.Spec.PatchVerification.Profile); profileName != "" && catalog != nil {
+					if profile, ok := catalog.Lookup(profileName); ok && strings.TrimSpace(profile.Image) == img {
+						pocPlatform = profile.Platform
+						pocBackend = profile.Backend
+					}
+				}
 			}
 			plans = append(plans, patchVerificationStep{
+				backend:               pocBackend,
 				harness:               pocHarness,
 				image:                 img,
+				platform:              pocPlatform,
 				command:               pocCmd,
 				controlCommand:        controlCmd,
 				requireFailBeforePass: true,
@@ -562,7 +590,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 	if plan.requireFailBeforePass {
 		basePlan := plan
 		if plan.dependencyResolution != nil {
-			depPending, depDigest, depProblem, depErr := r.ensureDependencyBundleResolved(ctx, scan, plan.dependencyResolution, patchVerifyPhaseBase, baseCommit, false)
+			depPending, depDigest, depProblem, depErr := r.ensureDependencyBundleResolved(ctx, scan, plan.dependencyResolution, patchVerifyPhaseBase, baseCommit, false, patchTask.CreationTimestamp.Time)
 			if depErr != nil {
 				return false, nil, "", depErr
 			}
@@ -588,13 +616,17 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 
 	patchedPlan := plan
 	if plan.dependencyResolution != nil {
-		depPending, depDigest, depProblem, depErr := r.ensureDependencyBundleResolved(ctx, scan, plan.dependencyResolution, patchVerifyPhasePatched, patchedCommit, true)
+		depPending, depDigest, depProblem, depErr := r.ensureDependencyBundleResolved(ctx, scan, plan.dependencyResolution, patchVerifyPhasePatched, patchedCommit, true, patchTask.CreationTimestamp.Time)
 		if depErr != nil {
 			return false, nil, "", depErr
 		}
 		if depProblem != "" {
 			failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusUnavail, baseCommit, patchedCommit)
 			failedVerification.DependencyDigest = depDigest
+			failedVerification.BaseTaskName = taskObjectName(baseTask)
+			failedVerification.BasePassed = basePassed
+			failedVerification.BaseEvidence = baseEvidence
+			failedVerification.ControlEvidence = controlEvidence
 			return false, failedVerification, depProblem, nil
 		}
 		if depPending {
@@ -694,7 +726,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationBasePhase(
 	if baseTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 		passed := baseAssessment.Classification == security.VerificationFailureClassPassed
 		basePassed := &passed
-		failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusFailed, baseCommit, patchedCommit)
+		failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusForClassification(baseAssessment.Classification), baseCommit, patchedCommit)
 		failedVerification.BaseTaskName = baseTask.Name
 		failedVerification.BasePassed = basePassed
 		failedVerification.BaseEvidence = baseEvidence
@@ -774,31 +806,12 @@ func (r *RepositoryScanReconciler) basePhaseTriggeredAssertion(
 	if baseTask.Status.Phase != corev1alpha1.TaskPhaseFailed || pocTaskMessageHasDisallowedFailureReason(baseTask) {
 		return false, nil
 	}
-	switch baseAssessment.Classification {
-	case security.VerificationFailureClassMissingDeps,
-		security.VerificationFailureClassBuildFailed,
-		security.VerificationFailureClassZeroTests,
-		security.VerificationFailureClassSetupFailed,
-		security.VerificationFailureClassUnavailable,
-		security.VerificationFailureClassOOMKilled,
-		security.VerificationFailureClassTimeout,
-		security.VerificationFailureClassCancelled,
-		security.VerificationFailureClassInfraFailed:
-		return false, nil
-	}
 	exitCode, executed, execErr := r.pocTaskWorkerPodExitCode(ctx, baseTask)
 	if execErr != nil {
 		return false, execErr
 	}
-	harness := strings.ToLower(strings.TrimSpace(plan.harness))
-	inferredHarness := harness
-	if inferredHarness == "" {
-		inferredHarness = security.InferVerificationHarnessFromCommand(plan.command)
-	}
-	if inferredHarness == security.PoCHarnessCargoTest && !baseAssessment.ValidAssertionProof {
-		return false, nil
-	}
-	return executed && pocExitCodeMatches(exitCode, harness, plan.expectedBaseExitCode), nil
+	return executed && baseAssessment.ValidAssertionProof &&
+		pocExitCodeMatches(exitCode, plan.harness, plan.expectedBaseExitCode), nil
 }
 
 func (r *RepositoryScanReconciler) verifyPatchedPoCExecution(

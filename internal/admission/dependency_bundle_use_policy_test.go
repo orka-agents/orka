@@ -13,9 +13,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/authorization/authorizer"
 	"sigs.k8s.io/yaml"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
 )
 
 type claimUseGrants map[string]bool
@@ -52,6 +56,19 @@ func TestRepositoryScanDependencyBundleUsePolicy(t *testing.T) {
 		}
 		return agentUseObject("RepositoryScan", "core.orka.ai/v1alpha1", spec)
 	}
+	edited := func(section, value string) map[string]any {
+		changed := scan("bundles", "a")
+		spec := changed["spec"].(map[string]any)
+		fields, ok := spec[section].(map[string]any)
+		if !ok {
+			fields = map[string]any{}
+			spec[section] = fields
+		}
+		fields["image"] = value
+		return changed
+	}
+	unrelated := scan("bundles", "a")
+	unrelated["spec"].(map[string]any)["branch"] = "main"
 	granted := claimUseGrants{admissionTestNamespace + "/bundles": true}
 	for name, tc := range map[string]struct {
 		grants      claimUseGrants
@@ -64,10 +81,27 @@ func TestRepositoryScanDependencyBundleUsePolicy(t *testing.T) {
 		"use on one claim does not cover store": {grants: granted, object: scan("orka-store", "a")},
 		"unchanged resolution needs no grant":   {object: scan("bundles", "a"), old: scan("bundles", "a"), want: true},
 		"new image on the same claim":           {object: scan("bundles", "b"), old: scan("bundles", "a")},
+		"new verification image":                {object: edited("patchVerification", "x"), old: scan("bundles", "a")},
+		"new proof of concept image":            {object: edited("pocExecution", "y"), old: edited("pocExecution", "x")},
+		"adding proof of concept checks":        {object: edited("pocExecution", "y"), old: scan("bundles", "a")},
+		"same proof of concept image":           {object: edited("pocExecution", "x"), old: edited("pocExecution", "x"), want: true},
+		"unrelated edit needs no grant":         {object: unrelated, old: scan("bundles", "a"), want: true},
 		"adding resolution on update":           {object: scan("bundles", "a"), old: scan("", "")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.Equal(t, tc.want, admitsAgentUse(t, policy, gvk, "repositoryscans", nil, tc.object, tc.old, tc.grants))
 		})
 	}
+}
+
+func TestBundleBoundTaskSpecCannotChange(t *testing.T) {
+	task := func(claim, command string) *corev1alpha1.Task {
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{labels.AnnotationDependencyBundleClaim: claim}},
+			Spec:       corev1alpha1.TaskSpec{Command: []string{command}},
+		}
+	}
+	require.Contains(t, changedTaskProvenanceFields(task("bundles", "a"), task("bundles", "b"), true), "spec")
+	require.NotContains(t, changedTaskProvenanceFields(task("bundles", "a"), task("bundles", "a"), true), "spec")
+	require.NotContains(t, changedTaskProvenanceFields(task("", "a"), task("", "b"), true), "spec")
 }

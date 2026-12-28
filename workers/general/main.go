@@ -24,6 +24,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/orka-agents/orka/internal/cargoworkspace"
 	"github.com/orka-agents/orka/internal/security"
 	securityslices "github.com/orka-agents/orka/internal/security/slices"
 	"github.com/orka-agents/orka/internal/store"
@@ -72,12 +73,30 @@ func generalWorkerExitCode(err error) int {
 	return 1
 }
 
-func run() (err error) {
-	if len(os.Args) > 1 && os.Args[1] == "--run-validation-network-sandbox" {
-		return runValidationNetworkSandbox(os.Args[2:])
+func contextFreeWorkerMode(args []string) (func() error, bool) {
+	if len(args) < 2 {
+		return nil, false
 	}
-	if len(os.Args) > 1 && os.Args[1] == "--run-validation-loopback-sandbox" {
-		return runValidationLoopbackSandbox(os.Args[2:])
+	switch args[1] {
+	case "--run-validation-network-sandbox":
+		return func() error { return runValidationNetworkSandbox(args[2:]) }, true
+	case "--run-validation-loopback-sandbox":
+		return func() error { return runValidationLoopbackSandbox(args[2:]) }, true
+	case "--check-cargo-workspace":
+		return func() error {
+			if len(args) != 4 {
+				return errors.New("--check-cargo-workspace requires the checkout and workspace directories")
+			}
+			return cargoworkspace.Check(args[2], args[3])
+		}, true
+	default:
+		return nil, false
+	}
+}
+
+func run() (err error) {
+	if mode, ok := contextFreeWorkerMode(os.Args); ok {
+		return mode()
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)

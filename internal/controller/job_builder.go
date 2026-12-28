@@ -43,7 +43,6 @@ import (
 	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/metrics"
-	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/taskmeta"
 	"github.com/orka-agents/orka/internal/tools"
 	"github.com/orka-agents/orka/internal/workerenv"
@@ -273,16 +272,20 @@ func agentHasFallbackProviders(agent *corev1alpha1.Agent) bool {
 }
 
 var (
-	defaultTaskResourceCPURequest      = *resource.NewMilliQuantity(100, resource.DecimalSI)
-	defaultTaskResourceMemoryRequest   = *resource.NewQuantity(512*1024*1024, resource.BinarySI)
-	defaultTaskResourceCPULimit        = *resource.NewQuantity(1, resource.DecimalSI)
-	defaultTaskResourceMemoryLimit     = *resource.NewQuantity(2*1024*1024*1024, resource.BinarySI)
-	repositoryValidationStorageRequest = resource.MustParse("256Mi")
-	repositoryValidationStorageLimit   = resource.MustParse("4Gi")
-	repositoryValidationTmpSizeLimit   = resource.MustParse("2Gi")
-	repositoryValidationHomeSizeLimit  = resource.MustParse("2Gi")
-	repositoryValidationWorkspaceLimit = resource.MustParse("4Gi")
-	repositoryValidationCommandLimit   = resource.MustParse("16Ki")
+	defaultTaskResourceCPURequest                = *resource.NewMilliQuantity(100, resource.DecimalSI)
+	defaultTaskResourceMemoryRequest             = *resource.NewQuantity(512*1024*1024, resource.BinarySI)
+	defaultTaskResourceCPULimit                  = *resource.NewQuantity(1, resource.DecimalSI)
+	defaultTaskResourceMemoryLimit               = *resource.NewQuantity(2*1024*1024*1024, resource.BinarySI)
+	defaultVerificationTaskResourceCPURequest    = *resource.NewMilliQuantity(250, resource.DecimalSI)
+	defaultVerificationTaskResourceMemoryRequest = *resource.NewQuantity(512*1024*1024, resource.BinarySI)
+	defaultVerificationTaskResourceCPULimit      = *resource.NewQuantity(2, resource.DecimalSI)
+	defaultVerificationTaskResourceMemoryLimit   = *resource.NewQuantity(4*1024*1024*1024, resource.BinarySI)
+	repositoryValidationStorageRequest           = resource.MustParse("256Mi")
+	repositoryValidationStorageLimit             = resource.MustParse("6Gi")
+	repositoryValidationTmpSizeLimit             = resource.MustParse("4Gi")
+	repositoryValidationHomeSizeLimit            = resource.MustParse("2Gi")
+	repositoryValidationWorkspaceLimit           = resource.MustParse("4Gi")
+	repositoryValidationCommandLimit             = resource.MustParse("16Ki")
 )
 
 var repositoryMonitorValidationShellWrapper = fmt.Sprintf(
@@ -395,6 +398,19 @@ func defaultTaskResourceRequirements() corev1.ResourceRequirements {
 		Limits: corev1.ResourceList{
 			corev1.ResourceCPU:    defaultTaskResourceCPULimit,
 			corev1.ResourceMemory: defaultTaskResourceMemoryLimit,
+		},
+	}
+}
+
+func defaultVerificationTaskResourceRequirements() corev1.ResourceRequirements {
+	return corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    defaultVerificationTaskResourceCPURequest,
+			corev1.ResourceMemory: defaultVerificationTaskResourceMemoryRequest,
+		},
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    defaultVerificationTaskResourceCPULimit,
+			corev1.ResourceMemory: defaultVerificationTaskResourceMemoryLimit,
 		},
 	}
 }
@@ -535,7 +551,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	validationTask := opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task)
 	patchVerifyTask := isConfinedVerificationTask(task, false)
 	confinedTask := validationTask || patchVerifyTask
-	readOnlyWorkspace := confinedTask
+	readOnlyWorkspace := confinedTask || isRepositoryScanDependencyResolverTask(task)
 	jobName := buildTaskJobName(task)
 	execution := resolveExecution(task, agent)
 
@@ -587,7 +603,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 
 	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 		Name:         runtimePoolTempVolume,
-		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(confinedTask, repositoryValidationTmpSizeLimit)},
+		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(confinedTask || isRepositoryScanDependencyResolverTask(task), repositoryValidationTmpSizeLimit)},
 	})
 
 	transactionTokenTask := task
@@ -810,17 +826,8 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {
-				sandboxMode := repositoryMonitorValidationSandboxWorkerMode
-				if isRepositoryScanPatchVerifyTask(task) &&
-					strings.TrimSpace(task.Annotations[labels.AnnotationVerificationBackend]) == security.VerificationBackendEnvtestK8sJob {
-					sandboxMode = repositoryMonitorValidationLoopbackSandboxWorkerMode
-				}
-				wrapped := make([]string, 0, 1+len(container.Command)+len(container.Args))
-				wrapped = append(wrapped, sandboxMode)
-				wrapped = append(wrapped, container.Command...)
-				wrapped = append(wrapped, container.Args...)
 				container.Command = []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
-				container.Args = wrapped
+				container.Args = verificationSandboxArgs(task)
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			}
@@ -933,6 +940,10 @@ func (b *JobBuilder) buildResources(task *corev1alpha1.Task, agent *corev1alpha1
 
 	if agent != nil && (agent.Spec.Resources.Limits != nil || agent.Spec.Resources.Requests != nil) {
 		return agent.Spec.Resources
+	}
+
+	if isRepositoryScanPoCVerifyTask(task) || isRepositoryScanPatchVerifyTask(task) {
+		return defaultVerificationTaskResourceRequirements()
 	}
 
 	return defaultTaskResourceRequirements()
@@ -2673,17 +2684,28 @@ func (b *JobBuilder) addRepositoryMonitorValidationNetworkGate(job *batchv1.Job,
 		Name:         repositoryMonitorValidationNetworkSandboxVolume,
 		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
 	})
+	gateArgs := []string{
+		repositoryMonitorValidationNetworkGateWorkerMode,
+		path.Join(repositoryMonitorValidationNetworkGateMount, repositoryMonitorValidationNetworkGateKey),
+		path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary),
+	}
+	if usesEnvtestSandbox(task) {
+		reachedAddress := path.Join(repositoryMonitorValidationNetworkSandboxMount, "reached-address")
+		gateArgs = append(gateArgs, reachedAddress)
+		probe := &job.Spec.Template.Spec.InitContainers[len(job.Spec.Template.Spec.InitContainers)-1]
+		probe.Args = append(probe.Args, reachedAddress)
+		probe.VolumeMounts = append(probe.VolumeMounts, corev1.VolumeMount{
+			Name:      repositoryMonitorValidationNetworkSandboxVolume,
+			MountPath: repositoryMonitorValidationNetworkSandboxMount,
+		})
+	}
 	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, corev1.Container{
 		Name:            repositoryMonitorValidationNetworkGateContainer,
 		Image:           b.GeneralWorkerImage,
 		ImagePullPolicy: platformImagePullPolicy(b.GeneralWorkerImage),
 		SecurityContext: b.buildContainerSecurityContext(),
 		Command:         []string{workerBinaryPath},
-		Args: []string{
-			repositoryMonitorValidationNetworkGateWorkerMode,
-			path.Join(repositoryMonitorValidationNetworkGateMount, repositoryMonitorValidationNetworkGateKey),
-			path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary),
-		},
+		Args:            gateArgs,
 		VolumeMounts: []corev1.VolumeMount{
 			{
 				Name:      repositoryMonitorValidationNetworkGateVolume,

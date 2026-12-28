@@ -5,14 +5,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
 
 const (
-	StageDependencyResolve = "dependency-resolve"
+	StageDependencyResolve  = "dependency-resolve"
+	DependencyBundleVersion = "v2"
 
 	DependencyEcosystemGoMod     = "gomod"
 	DependencyEcosystemCargoHome = "cargohome"
@@ -23,6 +22,28 @@ const (
 	schemeHTTPS           = "https"
 	dependencyEnvOffValue = "off"
 )
+
+const (
+	DependencyBundleRetentionDays = 14
+
+	dependencyRetryFunction = "retry() { attempt=1; until \"$@\"; do if [ \"$attempt\" -ge 3 ]; then return 1; fi; sleep \"$((attempt * 10))\"; attempt=\"$((attempt + 1))\"; done; }"
+)
+
+var dependencyBundlePruneFunction = strings.Join([]string{
+	"remove_tree() { chmod -R u+w \"$1\" 2>/dev/null || true; rm -rf \"$1\" || true; }",
+	"prune_bundle() {",
+	"  retired=\"$1.tmp.retired-$$\"",
+	"  touch -c \"$1\" 2>/dev/null || true",
+	"  mv -T \"$1\" \"$retired\" 2>/dev/null || return 0",
+	fmt.Sprintf("  if [ -z \"$(find \"$retired/.orka-bundle-ready\" -mtime +%d 2>/dev/null)\" ]; then mv -T \"$retired\" \"$1\" 2>/dev/null || true; return 0; fi", DependencyBundleRetentionDays-1),
+	"  remove_tree \"$retired\"",
+	"}",
+	"prune_bundles() {",
+	"  bundles=\"$(dirname \"$BUNDLE_DIR\")\"",
+	fmt.Sprintf("  find \"$bundles\" -mindepth 2 -maxdepth 2 -name .orka-bundle-ready -mtime +%d 2>/dev/null | while IFS= read -r ready; do prune_bundle \"$(dirname \"$ready\")\"; done", DependencyBundleRetentionDays-1),
+	"  find \"$bundles\" -mindepth 1 -maxdepth 1 -type d -name '*.tmp.*' -mtime +0 2>/dev/null | while IFS= read -r stale; do remove_tree \"$stale\"; done",
+	"}",
+}, "\n")
 
 var validDependencyBundleClaimRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 
@@ -83,8 +104,10 @@ func ValidateDependencyResolutionPolicy(policy DependencyResolutionPolicy) error
 	return nil
 }
 
-func ComputeDependencyBundleKey(namespace, scanName, commitSHA, subPath, ecosystem, mirrorURL string) string {
+func ComputeDependencyBundleKey(namespace, scanName, commitSHA, subPath, ecosystem, mirrorURL, resolverImage string) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{
+		DependencyBundleVersion,
+		strings.TrimSpace(resolverImage),
 		strings.TrimSpace(namespace),
 		strings.TrimSpace(scanName),
 		strings.TrimSpace(commitSHA),
@@ -101,38 +124,6 @@ func DependencyBundleSubDir(digest string) string {
 		trimmed = trimmed[:64]
 	}
 	return "bundles/" + trimmed
-}
-
-func ComputeLockfileDigest(ecosystem, repoRoot, subPath string) (string, []string, error) {
-	eco := NormalizeDependencyEcosystem(ecosystem)
-	targetRoot := filepath.Clean(repoRoot)
-	if trimmedSub := strings.Trim(strings.TrimSpace(subPath), "/"); trimmedSub != "" {
-		if !SafeRepoPath(trimmedSub) {
-			return "", nil, fmt.Errorf("invalid subPath %q", subPath)
-		}
-		targetRoot = filepath.Join(targetRoot, filepath.FromSlash(trimmedSub))
-	}
-	var required []string
-	switch eco {
-	case DependencyEcosystemGoMod:
-		required = []string{"go.mod", "go.sum"}
-	case DependencyEcosystemCargoHome:
-		required = []string{"Cargo.toml", "Cargo.lock"}
-	default:
-		return "", nil, fmt.Errorf("unsupported dependency ecosystem %q", ecosystem)
-	}
-	h := sha256.New()
-	_, _ = h.Write([]byte(eco + "\n"))
-	for _, rel := range required {
-		data, err := os.ReadFile(filepath.Join(targetRoot, rel))
-		if err != nil {
-			return "", nil, fmt.Errorf("required lockfile %s missing or unreadable for %s resolution: %w", rel, eco, err)
-		}
-		_, _ = h.Write([]byte(rel + "\n"))
-		_, _ = h.Write(data)
-		_, _ = h.Write([]byte("\n"))
-	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), required, nil
 }
 
 func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir string) (string, error) {
@@ -153,59 +144,67 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			"test -f go.mod",
 			"test -f go.sum",
 			fmt.Sprintf("BUNDLE_DIR='%s'", bundleRoot),
-			"if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then exit 0; fi",
+			dependencyBundlePruneFunction,
+			dependencyRetryFunction,
+			"if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then touch -c \"$BUNDLE_DIR/.orka-bundle-ready\" 2>/dev/null || true; prune_bundles; if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then exit 0; fi; fi",
 			"mkdir -p \"$(dirname \"$BUNDLE_DIR\")\"",
+			"prune_bundles",
+			"LOCAL_TMP=\"$(mktemp -d /tmp/orka-deps-stage.XXXXXX)\"",
 			"TMP_DIR=\"$(mktemp -d \"${BUNDLE_DIR}.tmp.XXXXXX\")\"",
-			"trap 'chmod -R u+w \"$TMP_DIR\" 2>/dev/null || true; rm -rf \"$TMP_DIR\"' EXIT",
-			"mkdir -p \"$TMP_DIR/mod\"",
+			"trap 'chmod -R u+w \"$LOCAL_TMP\" \"$TMP_DIR\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\" \"$TMP_DIR\"' EXIT",
+			"mkdir -p \"$LOCAL_TMP/mod\"",
 			"MOD_SUM_BEFORE=\"$(sha256sum go.mod go.sum)\"",
 			fmt.Sprintf("export GOPROXY='%s'", mirror),
+			"export GONOPROXY=none",
 			"export GOSUMDB=off",
 			"export GOTOOLCHAIN=local",
 			"export GOWORK=off",
-			"export GOMODCACHE=\"$TMP_DIR/mod\"",
-			"go mod download -json >/dev/null",
+			"export GOMODCACHE=\"$LOCAL_TMP/mod\"",
+			"retry go mod download",
 			"go mod verify",
 			"MOD_SUM_AFTER=\"$(sha256sum go.mod go.sum)\"",
 			"if [ \"$MOD_SUM_BEFORE\" != \"$MOD_SUM_AFTER\" ]; then echo 'go.mod or go.sum changed during dependency resolution' >&2; exit 1; fi",
-			"chmod -R a+rX \"$TMP_DIR\"",
+			"umask 022",
+			"chmod -R a+rX \"$LOCAL_TMP/mod/cache/download\" 2>/dev/null || true",
+			"chmod a+rX \"$TMP_DIR\" 2>/dev/null || true",
+			"mkdir -p \"$TMP_DIR/mod/cache/download\"",
+			"if [ -d \"$LOCAL_TMP/mod/cache/download\" ]; then cp -RP \"$LOCAL_TMP/mod/cache/download/.\" \"$TMP_DIR/mod/cache/download/\"; fi",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
-			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\"",
-			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap - EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
+			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\" 2>/dev/null || true",
+			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap 'chmod -R u+w \"$LOCAL_TMP\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\"' EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
 		}, "\n"), nil
 	case DependencyEcosystemCargoHome:
 		return strings.Join([]string{
 			"set -eu",
 			"test -f Cargo.toml",
 			"test -f Cargo.lock",
-			"cur=\"$(pwd)\"; while :; do if [ -e \"$cur/.cargo/config\" ] || [ -e \"$cur/.cargo/config.toml\" ] || [ -e \"$cur/rust-toolchain\" ] || [ -e \"$cur/rust-toolchain.toml\" ]; then echo 'repository .cargo or rust-toolchain override is disallowed in hook-free dependency resolver' >&2; exit 1; fi; [ \"$cur\" = \"/\" ] && break; cur=\"$(dirname \"$cur\")\"; done",
-			"cur=\"$(dirname \"$(pwd)\")\"; while :; do if [ -e \"$cur/Cargo.toml\" ] || [ -e \"$cur/Cargo.lock\" ]; then echo 'ancestor Cargo workspace manifest/lockfile outside subPath is disallowed in hook-free dependency resolver' >&2; exit 1; fi; [ \"$cur\" = \"/\" ] && break; cur=\"$(dirname \"$cur\")\"; done",
-			"if find . \\( -path '*/.cargo/config' -o -path '*/.cargo/config.toml' -o -name 'rust-toolchain' -o -name 'rust-toolchain.toml' \\) | grep -q .; then echo 'repository .cargo or rust-toolchain override is disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if grep -q '\\\\' Cargo.lock; then echo 'escaped characters in Cargo.lock are disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if find . -type l | while IFS= read -r link; do if [ \"$link\" = './.orka-artifacts' ] && [ \"$(readlink \"$link\")\" = '/tmp/artifacts' ]; then continue; fi; echo \"$link\"; done | grep -q .; then echo 'symlinks inside Cargo workspace are disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if find . -name Cargo.toml -exec grep -l '\\\\' {} + | grep -q .; then echo 'escaped characters in Cargo.toml are disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if find . -name Cargo.toml -exec grep -En '(\"\"\"|'\\'\\'\\'')' {} + | grep -q .; then echo 'multiline string literals in Cargo.toml are disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if find . -name Cargo.toml -exec grep -En '(^[[:space:]]*|[,\\{\\.])[[:space:]]*(\"workspace\"|'\\''workspace'\\''|workspace)[[:space:]]*=[[:space:]]*(\"\"\"|'\\'\\'\\''|\"|'\\'')' {} + | grep -q .; then echo 'explicit workspace path override in Cargo.toml is disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if find . -name Cargo.toml -exec grep -En '(^[[:space:]]*|[,\\{\\.])[[:space:]]*(\"path\"|'\\''path'\\''|path)[[:space:]]*=[[:space:]]*(\"\"\"|'\\'\\'\\''|\"|'\\'')[[:space:]]*(/|[^\"'\\'']*\\.\\.)' {} + | grep -q .; then echo 'escaping path dependency in Cargo.toml is disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if find . -name Cargo.toml -exec sh -c 'for f do grep -Ev \"^[[:space:]]*#\" \"$f\" | grep -Eq \"\\.\\./|(^|[[:space:]\\\"'\\''\\[,=])(\\.\\.([\\\"'\\''[:space:],\\]]|$)|/)\" && echo \"$f\"; done' _ {} + | grep -q .; then echo 'escaping workspace member or path reference in Cargo.toml is disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if find . -name Cargo.toml -exec grep -En '(^[[:space:]]*|[,\\{\\.])[[:space:]]*(\"git\"|'\\''git'\\''|git|\"registry\"|'\\''registry'\\''|registry|\"registry-index\"|'\\''registry-index'\\''|registry-index)[[:space:]]*=' {} + | grep -q .; then echo 'git or alternate registry dependencies in Cargo.toml are disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if grep -En '^[[:space:]]*(\"source\"|'\\''source'\\''|source)[[:space:]]*=' Cargo.lock | grep -Ev '^[0-9]+:[[:space:]]*(\"source\"|'\\''source'\\''|source)[[:space:]]*=[[:space:]]*\"registry\\+https://github\\.com/rust-lang/crates\\.io-index\"[[:space:]]*(#.*)?$' | grep -q .; then echo 'unsupported non-crates.io source in Cargo.lock' >&2; exit 1; fi",
-			"if grep -Eq '(git\\+|sparse\\+|registry\\+)' Cargo.lock && grep -En '(git\\+|sparse\\+|registry\\+)' Cargo.lock | grep -Ev '^[0-9]+:[[:space:]]*(\"source\"|'\\''source'\\''|source)[[:space:]]*=[[:space:]]*\"registry\\+https://github\\.com/rust-lang/crates\\.io-index\"[[:space:]]*(#.*)?$' | grep -q .; then echo 'unsupported external source in Cargo.lock' >&2; exit 1; fi",
 			fmt.Sprintf("BUNDLE_DIR='%s'", bundleRoot),
-			"if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then exit 0; fi",
+			dependencyBundlePruneFunction,
+			dependencyRetryFunction,
+			"if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then touch -c \"$BUNDLE_DIR/.orka-bundle-ready\" 2>/dev/null || true; prune_bundles; if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then exit 0; fi; fi",
 			"mkdir -p \"$(dirname \"$BUNDLE_DIR\")\"",
+			"prune_bundles",
+			"LOCAL_TMP=\"$(mktemp -d /tmp/orka-deps-stage.XXXXXX)\"",
 			"TMP_DIR=\"$(mktemp -d \"${BUNDLE_DIR}.tmp.XXXXXX\")\"",
-			"trap 'chmod -R u+w \"$TMP_DIR\" 2>/dev/null || true; rm -rf \"$TMP_DIR\"' EXIT",
-			"mkdir -p \"$TMP_DIR/cargo\"",
-			"export CARGO_HOME=\"$TMP_DIR/cargo\"",
+			"trap 'chmod -R u+w \"$LOCAL_TMP\" \"$TMP_DIR\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\" \"$TMP_DIR\"' EXIT",
+			"mkdir -p \"$LOCAL_TMP/cargo\"",
+			"export CARGO_HOME=\"$LOCAL_TMP/cargo\"",
 			"export CARGO_NET_OFFLINE=false",
 			fmt.Sprintf("MIRROR_URL='%s'", mirror),
-			"printf '[source.crates-io]\\nreplace-with = \"orka-mirror\"\\n[source.orka-mirror]\\nregistry = \"%s\"\\n' \"$MIRROR_URL\" > \"$TMP_DIR/cargo/config.toml\"",
-			"cargo fetch --locked",
-			"chmod -R a+rX \"$TMP_DIR\"",
+			"printf '[source.crates-io]\\nreplace-with = \"orka-mirror\"\\n[source.orka-mirror]\\nregistry = \"%s\"\\n' \"$MIRROR_URL\" > \"$LOCAL_TMP/cargo/config.toml\"",
+			"retry cargo fetch --locked",
+			"cargo vendor --locked --respect-source-config \"$LOCAL_TMP/vendor\" >/dev/null",
+			"mkdir -p \"$LOCAL_TMP/publish\" \"$LOCAL_TMP/vendor\"",
+			fmt.Sprintf("printf '[source.crates-io]\\nreplace-with = \"orka-vendored\"\\n[source.orka-vendored]\\ndirectory = \"%s/cargo/vendor\"\\n' > \"$LOCAL_TMP/publish/config.toml\"", DependencyBundleMountPath),
+			"umask 022",
+			"chmod -R a+rX \"$LOCAL_TMP/vendor\" \"$LOCAL_TMP/publish\" 2>/dev/null || true",
+			"chmod a+rX \"$TMP_DIR\" 2>/dev/null || true",
+			"mkdir -p \"$TMP_DIR/cargo\"",
+			"cp -RP \"$LOCAL_TMP/vendor\" \"$TMP_DIR/cargo/vendor\"",
+			"cp \"$LOCAL_TMP/publish/config.toml\" \"$TMP_DIR/cargo/config.toml\"",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
-			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\"",
-			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap - EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
+			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\" 2>/dev/null || true",
+			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap 'chmod -R u+w \"$LOCAL_TMP\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\"' EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
 		}, "\n"), nil
 	default:
 		return "", fmt.Errorf("unsupported dependency ecosystem %q", ecosystem)
@@ -216,8 +215,9 @@ func OfflineDependencyBundleEnv(ecosystem string) []DependencyBundleEnvVar {
 	switch NormalizeDependencyEcosystem(ecosystem) {
 	case DependencyEcosystemGoMod:
 		return []DependencyBundleEnvVar{
-			{Name: "GOMODCACHE", Value: DependencyBundleMountPath + "/mod"},
-			{Name: "GOPROXY", Value: dependencyEnvOffValue},
+			{Name: "GOMODCACHE", Value: "/tmp/orka-gomodcache"},
+			{Name: "GOPROXY", Value: "file://" + DependencyBundleMountPath + "/mod/cache/download"},
+			{Name: "GONOPROXY", Value: "none"},
 			{Name: "GOSUMDB", Value: dependencyEnvOffValue},
 			{Name: "GOTOOLCHAIN", Value: "local"},
 			{Name: "GOWORK", Value: dependencyEnvOffValue},
@@ -226,6 +226,7 @@ func OfflineDependencyBundleEnv(ecosystem string) []DependencyBundleEnvVar {
 		return []DependencyBundleEnvVar{
 			{Name: "CARGO_HOME", Value: DependencyBundleMountPath + "/cargo"},
 			{Name: "CARGO_NET_OFFLINE", Value: "true"},
+			{Name: "CARGO_TARGET_DIR", Value: "/tmp/orka-cargo-target"},
 		}
 	default:
 		return nil

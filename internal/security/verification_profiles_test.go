@@ -8,15 +8,9 @@ import (
 	"testing"
 )
 
-func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
+func TestVerificationProfileCatalog(t *testing.T) {
 	image := "ghcr.io/orka-agents/orka/verify-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	goProfile, err := BuiltinVerificationProfileTemplate(VerificationProfileGoV1, image)
-	if err != nil {
-		t.Fatalf("BuiltinVerificationProfileTemplate failed: %v", err)
-	}
-	if goProfile.Backend != VerificationBackendConfinedK8sJob || goProfile.Harness != PoCHarnessGoTest || !goProfile.SupportsCGO {
-		t.Fatalf("unexpected go-v1 profile: %+v", goProfile)
-	}
+	goProfile := verificationProfileFixture("go-v1", image)
 	catalog, err := NewVerificationProfileCatalog([]VerificationProfile{goProfile})
 	if err != nil {
 		t.Fatalf("NewVerificationProfileCatalog failed: %v", err)
@@ -25,18 +19,13 @@ func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
 	if !ok || lookedUp.Image != image {
 		t.Fatalf("expected case-insensitive lookup, got ok=%v profile=%+v", ok, lookedUp)
 	}
-	summary := catalog.CapabilitiesSummary(VerificationProfileGoV1)
-	for _, want := range []string{"profile=go-v1", "language=go", "harness=go-test", "cgo=true", "offline_deps=required"} {
-		if !strings.Contains(summary, want) {
-			t.Fatalf("expected %q in summary %q", want, summary)
+	for _, badImage := range []string{
+		"ghcr.io/orka-agents/orka/verify-go:latest",
+		"https://registry.example/repo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	} {
+		if _, err := NewVerificationProfileCatalog([]VerificationProfile{verificationProfileFixture("go-v1", badImage)}); err == nil {
+			t.Fatalf("expected image %q to be rejected", badImage)
 		}
-	}
-
-	if _, err := BuiltinVerificationProfileTemplate(VerificationProfileGoV1, "ghcr.io/orka-agents/orka/verify-go:latest"); err == nil {
-		t.Fatal("expected unpinned image tag to be rejected")
-	}
-	if _, err := BuiltinVerificationProfileTemplate(VerificationProfileGoV1, "https://registry.example/repo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"); err == nil {
-		t.Fatal("expected URL-prefixed invalid OCI reference to be rejected")
 	}
 	if _, err := NewVerificationProfileCatalog([]VerificationProfile{goProfile, goProfile}); err == nil {
 		t.Fatal("expected duplicate profile name to fail")
@@ -49,7 +38,7 @@ func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
 	}
 	unsupported := goProfile
 	unsupported.Name = "remote-v1"
-	unsupported.Backend = VerificationBackendDisposableRemote
+	unsupported.Backend = "disposable_remote_vm"
 	if _, err := NewVerificationProfileCatalog([]VerificationProfile{unsupported}); err == nil {
 		t.Fatal("expected unsupported disposable_remote_vm backend to be rejected")
 	}
@@ -68,32 +57,13 @@ func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
 		}
 	}
 
-	envtestImage := "ghcr.io/orka-agents/orka/verify-go-envtest@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-	envtestProfile, err := BuiltinVerificationProfileTemplate(VerificationProfileGoEnvtestV1, envtestImage)
-	if err != nil {
-		t.Fatalf("BuiltinVerificationProfileTemplate(go-envtest-v1) failed: %v", err)
-	}
-	if envtestProfile.Backend != VerificationBackendEnvtestK8sJob || envtestProfile.Harness != PoCHarnessGoTest || !envtestProfile.SupportsCGO {
-		t.Fatalf("unexpected go-envtest-v1 profile: %+v", envtestProfile)
-	}
-	envtestCatalog, err := NewVerificationProfileCatalog([]VerificationProfile{goProfile, envtestProfile})
-	if err != nil {
-		t.Fatalf("NewVerificationProfileCatalog(go+envtest) failed: %v", err)
-	}
-	envtestSummary := envtestCatalog.CapabilitiesSummary(VerificationProfileGoEnvtestV1)
-	for _, want := range []string{"profile=go-envtest-v1", "backend=envtest_k8s_job", "envtest", "k8s-apiserver", "etcd"} {
-		if !strings.Contains(envtestSummary, want) {
-			t.Fatalf("expected %q in go-envtest-v1 summary %q", want, envtestSummary)
-		}
-	}
-
-	rustImage := "ghcr.io/orka-agents/orka/verify-rust@sha256:1111111111111111111111111111111111111111111111111111111111111111"
-	rustProfile, err := BuiltinVerificationProfileTemplate(VerificationProfileRustV1, rustImage)
-	if err != nil {
-		t.Fatalf("BuiltinVerificationProfileTemplate(rust-v1) failed: %v", err)
-	}
-	if rustProfile.Language != "rust" || rustProfile.Harness != PoCHarnessCargoTest || rustProfile.Command != "cargo test --offline" {
-		t.Fatalf("unexpected rust-v1 profile: %+v", rustProfile)
+	otherImage := "ghcr.io/orka-agents/orka/verify@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	if _, err := NewVerificationProfileCatalog([]VerificationProfile{
+		goProfile,
+		verificationProfileFixture("go-envtest-v1", otherImage),
+		verificationProfileFixture("rust-v1", otherImage),
+	}); err != nil {
+		t.Fatalf("NewVerificationProfileCatalog(go+envtest+rust) failed: %v", err)
 	}
 }
 
@@ -104,17 +74,14 @@ func TestDefaultVerificationProfileCatalogFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultVerificationProfileCatalogFromEnv failed: %v", err)
 	}
-	if got := catalog.Names(); len(got) != 1 || got[0] != "go-v1" {
-		t.Fatalf("unexpected catalog names: %v", got)
+	if profile, ok := catalog.Lookup("go-v1"); !ok || profile.Image != image {
+		t.Fatalf("unexpected catalog profile: %+v", profile)
 	}
 }
 
 func TestVerificationProfileRejectsMismatchedHarness(t *testing.T) {
 	image := "ghcr.io/orka-agents/orka/verify-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	goProfile, err := BuiltinVerificationProfileTemplate(VerificationProfileGoV1, image)
-	if err != nil {
-		t.Fatalf("BuiltinVerificationProfileTemplate failed: %v", err)
-	}
+	goProfile := verificationProfileFixture("go-v1", image)
 	for _, harness := range []string{PoCHarnessShell, PoCHarnessPytest} {
 		mismatched := goProfile
 		mismatched.Name = "mismatched-" + harness
@@ -128,89 +95,6 @@ func TestVerificationProfileRejectsMismatchedHarness(t *testing.T) {
 	multiHarness.Command = "pytest -q; go test -json -mod=vendor ./..."
 	if _, err := NewVerificationProfileCatalog([]VerificationProfile{multiHarness}); err == nil {
 		t.Fatal("expected multi-harness profile command to be rejected")
-	}
-}
-
-func TestDetectVerificationProfileInSubPath(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "services", "api"), 0o755); err != nil {
-		t.Fatalf("mkdir failed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "services", "api", "go.mod"), []byte("module example.com/api\n\ngo 1.24\n"), 0o644); err != nil {
-		t.Fatalf("write go.mod failed: %v", err)
-	}
-	det, err := DetectVerificationProfileInSubPath(root, "services/api")
-	if err != nil {
-		t.Fatalf("DetectVerificationProfileInSubPath failed: %v", err)
-	}
-	if det.Ambiguous || det.Profile != VerificationProfileGoV1 {
-		t.Fatalf("expected unambiguous go-v1 detection, got %+v", det)
-	}
-
-	if err := os.MkdirAll(filepath.Join(root, "services", "worker"), 0o755); err != nil {
-		t.Fatalf("mkdir worker failed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "services", "worker", "go.mod"), []byte("module example.com/worker\n\ngo 1.24\n"), 0o644); err != nil {
-		t.Fatalf("write worker go.mod failed: %v", err)
-	}
-	ambiguous, err := DetectVerificationProfileInSubPath(root, "services")
-	if err != nil {
-		t.Fatalf("DetectVerificationProfileInSubPath ambiguous failed: %v", err)
-	}
-	if !ambiguous.Ambiguous || ambiguous.Profile != "" || len(ambiguous.MatchedRoots) != 2 {
-		t.Fatalf("expected multi-root ambiguity, got %+v", ambiguous)
-	}
-
-	nestedRoot := t.TempDir()
-	if err := os.WriteFile(filepath.Join(nestedRoot, "go.mod"), []byte("module example.com/root\n\ngo 1.24\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(nestedRoot, "services", "api"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(nestedRoot, "services", "api", "go.mod"), []byte("module example.com/root/services/api\n\ngo 1.24\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	nestedAmbiguous, err := DetectVerificationProfileInSubPath(nestedRoot, "")
-	if err != nil {
-		t.Fatalf("DetectVerificationProfileInSubPath nested failed: %v", err)
-	}
-	if !nestedAmbiguous.Ambiguous || nestedAmbiguous.Profile != "" || len(nestedAmbiguous.MatchedRoots) != 2 {
-		t.Fatalf("expected root + deeply nested services/api/go.mod to be marked ambiguous, got %+v", nestedAmbiguous)
-	}
-
-	emptyDir := t.TempDir()
-	none, err := DetectVerificationProfileInSubPath(emptyDir, "")
-	if err != nil {
-		t.Fatalf("DetectVerificationProfileInSubPath empty failed: %v", err)
-	}
-	if none.Profile != "" || none.Ambiguous || none.Reason == "" {
-		t.Fatalf("expected empty detection reason without sh fallback, got %+v", none)
-	}
-}
-
-func TestDetectVerificationProfileRustAndMixedManifests(t *testing.T) {
-	rustDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(rustDir, "Cargo.toml"), []byte("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rustDet, err := DetectVerificationProfileInSubPath(rustDir, "")
-	if err != nil {
-		t.Fatalf("DetectVerificationProfileInSubPath(rust) failed: %v", err)
-	}
-	if rustDet.Ambiguous || rustDet.Profile != VerificationProfileRustV1 {
-		t.Fatalf("expected rust-v1 detection, got %+v", rustDet)
-	}
-
-	if err := os.WriteFile(filepath.Join(rustDir, "go.mod"), []byte("module example.com/mixed\n\ngo 1.24\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mixedDet, err := DetectVerificationProfileInSubPath(rustDir, "")
-	if err != nil {
-		t.Fatalf("DetectVerificationProfileInSubPath(mixed) failed: %v", err)
-	}
-	if !mixedDet.Ambiguous || mixedDet.Profile != "" {
-		t.Fatalf("expected ambiguity when both Cargo.toml and go.mod exist, got %+v", mixedDet)
 	}
 }
 
@@ -275,4 +159,18 @@ func TestGoV1FixtureOfflineExecutionClassification(t *testing.T) {
 	if missing.Classification != VerificationFailureClassMissingDeps || missing.ValidAssertionProof {
 		t.Fatalf("expected missing_dependencies fixture classification, got %+v", missing)
 	}
+}
+
+func verificationProfileFixture(name, image string) VerificationProfile {
+	profile := VerificationProfile{
+		Name: name, Language: "go", Harness: PoCHarnessGoTest, Backend: VerificationBackendConfinedK8sJob,
+		Image: image, Command: "go test -json -mod=vendor ./...", Platform: "linux/amd64",
+	}
+	switch name {
+	case "go-envtest-v1":
+		profile.Backend = VerificationBackendEnvtestK8sJob
+	case "rust-v1":
+		profile.Language, profile.Harness, profile.Command = "rust", PoCHarnessCargoTest, "cargo test --offline"
+	}
+	return profile
 }

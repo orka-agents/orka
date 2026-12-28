@@ -8,6 +8,8 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +30,14 @@ import (
 )
 
 const testPatchVerificationImage = "ghcr.io/example/patch-verify@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func saveVerificationOutput(t *testing.T, results store.ResultStore, task *corev1alpha1.Task, output string) {
+	t.Helper()
+	if err := results.SaveResult(t.Context(), task.Namespace, task.Name, []byte(output)); err != nil {
+		t.Fatal(err)
+	}
+	task.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+}
 
 func TestIngestPatchTaskControllerVerificationFailBeforePass(t *testing.T) {
 	ctx := context.Background()
@@ -89,6 +99,7 @@ func TestIngestPatchTaskControllerVerificationFailBeforePass(t *testing.T) {
 
 	baseTask.Status.Phase = corev1alpha1.TaskPhaseFailed
 	baseTask.Status.Message = "job failed: container exited with code 1 (reason=Error)"
+	saveVerificationOutput(t, fixture.store, baseTask, "1 failed in 0.01s")
 	if err := fixture.reconciler.Update(ctx, baseTask); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +140,7 @@ func TestIngestPatchTaskControllerVerificationFailBeforePass(t *testing.T) {
 	}
 
 	patchedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	saveVerificationOutput(t, fixture.store, patchedTask, "1 passed in 0.01s")
 	if err := fixture.reconciler.Update(ctx, patchedTask); err != nil {
 		t.Fatal(err)
 	}
@@ -202,6 +214,7 @@ func TestIngestPatchTaskControllerVerificationRejectsBasePass(t *testing.T) {
 		t.Fatal(err)
 	}
 	baseTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	saveVerificationOutput(t, fixture.store, baseTask, "1 passed in 0.01s")
 	if err := fixture.reconciler.Update(ctx, baseTask); err != nil {
 		t.Fatal(err)
 	}
@@ -414,6 +427,85 @@ func TestRepositoryScanPatchVerifyJobAndConfinementLifecycle(t *testing.T) {
 	}
 }
 
+func TestEnvtestConflictingNetworkPolicy(t *testing.T) {
+	ctx := t.Context()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: "default", UID: "scan-uid"},
+		Spec:       corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/orka-agents/example", Branch: "main"},
+	}
+	task := buildDesiredPatchVerifyTask(scan, &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch"}}, &store.Finding{ID: "finding", ScanRunID: "run"}, patchVerifyPhasePatched, strings.Repeat("a", 40), testPatchVerificationImage, "go test ./...", patchVerifyTimeout, true)
+	task.UID = "verification-uid"
+	applyVerificationBackendAnnotation(task, security.VerificationBackendEnvtestK8sJob)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, task).Build()
+	builder := setupJobBuilder()
+	builder.Client = c
+	r := &TaskReconciler{Client: c, APIReader: c, Scheme: scheme, JobBuilder: builder}
+	if _, err := r.ensureRepositoryMonitorValidationNetworkGateForTask(ctx, task, false); err != nil {
+		t.Fatal(err)
+	}
+	job := repositoryMonitorValidationRuntimeJob(t, task, scheme, builder)
+	initContainers := job.Spec.Template.Spec.InitContainers
+	probe, gate := initContainers[len(initContainers)-2], initContainers[len(initContainers)-1]
+	reached := path.Join(repositoryMonitorValidationNetworkSandboxMount, "reached-address")
+	if mount, ok := findVolumeMount(probe.VolumeMounts, repositoryMonitorValidationNetworkSandboxVolume); !ok || mount.ReadOnly ||
+		probe.Name != repositoryMonitorValidationNetworkProbeContainer || gate.Name != repositoryMonitorValidationNetworkGateContainer ||
+		probe.Args[len(probe.Args)-1] != reached || gate.Args[len(gate.Args)-1] != reached {
+		t.Fatalf("envtest probe %q and gate %q must share the reached address", probe.Args, gate.Args)
+	}
+	task.Status.Attempts = 1
+	pod := repositoryMonitorValidationRuntimePod(job)
+	for _, name := range []string{workspacePreparationInitContainerName, repositoryMonitorValidationNetworkProbeContainer} {
+		pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, corev1.ContainerStatus{Name: name, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}})
+	}
+	if err := c.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Create(ctx, repositoryMonitorValidationNetworkPolicy(task)); err != nil {
+		t.Fatal(err)
+	}
+	policy := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "additional", Namespace: pod.Namespace},
+		Spec:       networkingv1.NetworkPolicySpec{PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}, Egress: []networkingv1.NetworkPolicyEgressRule{{}}},
+	}
+	if err := c.Create(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	check := func(wantBlocked bool, wantGate string) {
+		t.Helper()
+		err := r.reconcileRepositoryMonitorValidationConfinement(ctx, task, job)
+		if (wantBlocked && !errors.Is(err, errRepositoryMonitorValidationConfinement)) || (!wantBlocked && err != nil) {
+			t.Fatalf("blocked=%v: %v", wantBlocked, err)
+		}
+		var gate corev1.ConfigMap
+		if err := c.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, &gate); err != nil {
+			t.Fatal(err)
+		}
+		if got := gate.Data[repositoryMonitorValidationNetworkGateKey]; got != wantGate {
+			t.Fatalf("gate=%s, want %s", got, wantGate)
+		}
+	}
+	check(true, repositoryMonitorValidationNetworkGatePending)
+	policy.Spec = networkingv1.NetworkPolicySpec{
+		PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+		Ingress:     []networkingv1.NetworkPolicyIngressRule{{}},
+	}
+	if err := c.Update(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	check(true, repositoryMonitorValidationNetworkGatePending)
+	policy.Spec.PodSelector.MatchLabels = map[string]string{labels.LabelTask: "another-task"}
+	if err := c.Update(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	check(false, repositoryMonitorValidationNetworkGateReady)
+	policy.Spec.PodSelector = metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: labels.LabelTask, Operator: metav1.LabelSelectorOpExists}}}
+	if err := c.Update(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	check(true, repositoryMonitorValidationNetworkGateReady)
+}
+
 func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T) {
 	ctx := context.Background()
 	var seenToken string
@@ -470,12 +562,13 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	}
 	sourceBaselineSHA := strings.Repeat("1", 40)
 	patchedCommitSHA := strings.Repeat("b", 40)
-	opPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test ./...", patchVerifyTimeout)
+	opPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test -json ./...", patchVerifyTimeout)
 	opPatched := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: opPatchedName}, opPatched); err != nil {
 		t.Fatalf("expected operator patched verify task %s: %v", opPatchedName, err)
 	}
 	opPatched.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	saveVerificationOutput(t, fixture.store, opPatched, "ok  example.com/pkg  0.01s")
 	if err := fixture.reconciler.Update(ctx, opPatched); err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +586,7 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 		t.Fatal("expected controller verification receipt not to be saved while PoC plan is still pending")
 	}
 
-	pocBaseName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhaseBase, sourceBaselineSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
+	pocBaseName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhaseBase, sourceBaselineSHA, testPatchVerificationImage, "go test -json ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
 	pocBase := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: pocBaseName}, pocBase); err != nil {
 		t.Fatalf("expected PoC base verify task %s: %v", pocBaseName, err)
@@ -553,6 +646,7 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 		t.Fatal(err)
 	}
 	pocBase.Status.Message = "job failed: container exited with code 1 (reason=Error)"
+	saveVerificationOutput(t, fixture.store, pocBase, "--- FAIL: TestPoC (0.01s)")
 	if err := fixture.reconciler.Update(ctx, pocBase); err != nil {
 		t.Fatal(err)
 	}
@@ -561,17 +655,18 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	}
 	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
 
-	pocCtrlName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, pocVerifyPhaseControl, sourceBaselineSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestControl", pocVerifyDefaultTimeout)
+	pocCtrlName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, pocVerifyPhaseControl, sourceBaselineSHA, testPatchVerificationImage, "go test -json ./pkg/auth -run TestControl", pocVerifyDefaultTimeout)
 	completeVerifyTaskAndIngest(t, ctx, fixture, task, pocCtrlName)
 	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
 
-	pocPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
+	pocPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test -json ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
 	pocPatched := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: pocPatchedName}, pocPatched); err != nil {
 		t.Fatalf("expected PoC patched verify task %s: %v", pocPatchedName, err)
 	}
 	pocPatched.UID = types.UID("poc-patched-uid")
 	pocPatched.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	saveVerificationOutput(t, fixture.store, pocPatched, string(goTestJSONRun("pass", "TestPoC")))
 	pocPatched.Status.JobName = "poc-patched-job"
 	pocPatched.Status.JobUID = "poc-patched-job-uid"
 	if err := fixture.reconciler.Update(ctx, pocPatched); err != nil {
@@ -645,6 +740,7 @@ func completeVerifyTaskAndIngest(t *testing.T, ctx context.Context, fixture patc
 		t.Fatalf("expected verify task %s: %v", verifyTaskName, err)
 	}
 	verifyTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	saveVerificationOutput(t, fixture.store, verifyTask, "ok  example.com/pkg  0.01s")
 	if err := fixture.reconciler.Update(ctx, verifyTask); err != nil {
 		t.Fatal(err)
 	}
@@ -653,7 +749,7 @@ func completeVerifyTaskAndIngest(t *testing.T, ctx context.Context, fixture patc
 	}
 }
 
-func TestPatchTaskMatchesCurrentFindingOccurrenceAndAcceptsGenericBaseJobFailed(t *testing.T) {
+func TestPatchTaskMatchesCurrentFindingOccurrenceRejectsStaleScanRunAndRejectsMissingBaseEvidence(t *testing.T) {
 	staleTask := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "patch-old-run",
@@ -755,9 +851,9 @@ func TestPatchTaskMatchesCurrentFindingOccurrenceAndAcceptsGenericBaseJobFailed(
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, baseTask, baseJob, basePod).Build()
 	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
-	pending, _, problem, err := reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, finding, baseSHA, patchedSHA, plan)
-	if err != nil || problem != "" || !pending {
-		t.Fatalf("expected generic 'job failed' message with attested exit code 1 to advance to patched task, got pending=%v problem=%q err=%v", pending, problem, err)
+	pending, record, problem, err := reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, finding, baseSHA, patchedSHA, plan)
+	if err != nil || problem == "" || pending || record == nil || record.Status != patchVerifyStatusUnavail {
+		t.Fatalf("missing baseline output must be inconclusive, got pending=%v record=%+v problem=%q err=%v", pending, record, problem, err)
 	}
 }
 
@@ -826,10 +922,7 @@ func TestEvaluatePatchVerificationStepClassifiesBaseBuildFailureAndMissingDeps(t
 
 func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *testing.T) {
 	goImage := "ghcr.io/orka-agents/orka/verify-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	goProfile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoV1, goImage)
-	if err != nil {
-		t.Fatalf("BuiltinVerificationProfileTemplate failed: %v", err)
-	}
+	goProfile := verificationProfileFixture("go-v1", goImage)
 	catalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{goProfile})
 	if err != nil {
 		t.Fatalf("NewVerificationProfileCatalog failed: %v", err)
@@ -838,7 +931,7 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 	scan := &corev1alpha1.RepositoryScan{
 		Spec: corev1alpha1.RepositoryScanSpec{
 			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
-				Profile:               security.VerificationProfileGoV1,
+				Profile:               "go-v1",
 				RequireFailBeforePass: true,
 			},
 		},
@@ -847,7 +940,7 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 	if errMsg != "" {
 		t.Fatalf("unexpected error resolving go-v1 profile: %s", errMsg)
 	}
-	if step.profile != security.VerificationProfileGoV1 || step.image != goImage || step.harness != security.PoCHarnessGoTest || step.backend != security.VerificationBackendConfinedK8sJob {
+	if step.profile != "go-v1" || step.image != goImage || step.harness != security.PoCHarnessGoTest || step.backend != security.VerificationBackendConfinedK8sJob {
 		t.Fatalf("unexpected resolved step: %+v", step)
 	}
 	if gotPoCImage := effectivePoCVerificationImage(scan); gotPoCImage != "" {
@@ -858,29 +951,26 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 		t.Fatalf("expected missing catalog error, got %q", missingCatalogErr)
 	}
 	if conflictErr := validateRepositoryScanPatchVerificationSpecWithCatalog(&corev1alpha1.RepositoryScanPatchVerificationSpec{
-		Profile: security.VerificationProfileGoV1,
+		Profile: "go-v1",
 		Image:   goImage,
 	}, catalog); !strings.Contains(conflictErr, "mutually exclusive") {
 		t.Fatalf("expected mutual exclusivity error, got %q", conflictErr)
 	}
 
 	envtestImage := "ghcr.io/orka-agents/orka/verify-go-envtest@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-	envtestProfile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoEnvtestV1, envtestImage)
-	if err != nil {
-		t.Fatalf("BuiltinVerificationProfileTemplate(go-envtest-v1) failed: %v", err)
-	}
+	envtestProfile := verificationProfileFixture("go-envtest-v1", envtestImage)
 	envtestCatalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{goProfile, envtestProfile})
 	if err != nil {
 		t.Fatalf("NewVerificationProfileCatalog(envtest) failed: %v", err)
 	}
 	envtestStep, errMsg := resolvePatchVerificationStepFromSpec(&corev1alpha1.RepositoryScanPatchVerificationSpec{
-		Profile:               security.VerificationProfileGoEnvtestV1,
+		Profile:               "go-envtest-v1",
 		RequireFailBeforePass: true,
 	}, envtestCatalog)
 	if errMsg != "" {
 		t.Fatalf("unexpected error resolving go-envtest-v1: %s", errMsg)
 	}
-	if envtestStep.backend != security.VerificationBackendEnvtestK8sJob || envtestStep.image != envtestImage || envtestStep.profile != security.VerificationProfileGoEnvtestV1 {
+	if envtestStep.backend != security.VerificationBackendEnvtestK8sJob || envtestStep.image != envtestImage || envtestStep.profile != "go-envtest-v1" {
 		t.Fatalf("unexpected resolved envtest step: %+v", envtestStep)
 	}
 
@@ -928,10 +1018,7 @@ func TestProfilePlatformSchedulingAndTaskIdentityInPatchAndPrePushVerification(t
 
 	makeCatalog := func(platform string) *security.VerificationProfileCatalog {
 		t.Helper()
-		profile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoV1, goImage)
-		if err != nil {
-			t.Fatalf("BuiltinVerificationProfileTemplate failed: %v", err)
-		}
+		profile := verificationProfileFixture("go-v1", goImage)
 		profile.Platform = platform
 		catalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{profile})
 		if err != nil {
@@ -946,7 +1033,7 @@ func TestProfilePlatformSchedulingAndTaskIdentityInPatchAndPrePushVerification(t
 			RepoURL: "https://github.com/orka-agents/example",
 			Branch:  "main",
 			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
-				Profile: security.VerificationProfileGoV1,
+				Profile: "go-v1",
 			},
 		},
 	}
@@ -1108,6 +1195,7 @@ func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing
 	patchTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch-shell", Namespace: "default"}}
 	finding := &store.Finding{ID: "fnd-shell", ScanRunID: "run-shell"}
 	plan := patchVerificationStep{
+		harness:               security.PoCHarnessShell,
 		image:                 testPatchVerificationImage,
 		command:               "pytest test_poc.py || exit 42",
 		controlCommand:        "pytest test_benign.py",
@@ -1126,15 +1214,16 @@ func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, baseTask).Build()
 	createAttestedPoCVerifyJobAndPod(t, k8sClient, baseTask, testPoCVerifyPodSpec(baseTask), baseTask.Name+"-pod", 42, "Error")
 	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
-	assessment := security.VerificationExitAssessment{
-		Classification: security.VerificationFailureClassAssertionFailed,
+	_, assessment, err := reconciler.assessPatchVerifyTaskPhase(ctx, scan, baseTask, patchVerifyPhaseBase, baseSHA, plan)
+	if err != nil {
+		t.Fatalf("assessPatchVerifyTaskPhase() error = %v", err)
 	}
 	triggered, err := reconciler.basePhaseTriggeredAssertion(ctx, baseTask, plan, assessment)
 	if err != nil {
 		t.Fatalf("basePhaseTriggeredAssertion() error = %v", err)
 	}
 	if !triggered {
-		t.Fatal("expected shell PoC with expected exit code 42 to remain accepted when plan.harness is empty")
+		t.Fatal("expected shell PoC with expected exit code 42 to remain accepted")
 	}
 
 	cargoShellScan := scan.DeepCopy()
@@ -1252,4 +1341,27 @@ func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing
 	if goZeroTestsAssessment.Classification != security.VerificationFailureClassZeroTests {
 		t.Fatalf("go zero tests classification = %q, want %q", goZeroTestsAssessment.Classification, security.VerificationFailureClassZeroTests)
 	}
+
+	wrappedPlan := goZeroTestsPlan
+	wrappedPlan.command = "cd pkg/auth && go test . -run TestPoC"
+	wrappedPlan.requireFailBeforePass = true
+	reconciler3.ResultStore = &stubPoCResultStore{results: map[string][]byte{goZeroTestsTask.Name: []byte("ok  \texample.com/pkg/auth\t0.012s\n")}}
+	_, wrappedAssessment, err := reconciler3.assessPatchVerifyTaskPhase(ctx, cargoShellScan, goZeroTestsTask, patchVerifyPhasePatched, baseSHA, wrappedPlan)
+	if err != nil || wrappedAssessment.Classification != security.VerificationFailureClassPassed {
+		t.Fatalf("patched wrapped go test = %+v, err=%v, want %q", wrappedAssessment, err, security.VerificationFailureClassPassed)
+	}
+}
+
+func verificationProfileFixture(name, image string) security.VerificationProfile {
+	profile := security.VerificationProfile{
+		Name: name, Language: "go", Harness: security.PoCHarnessGoTest, Backend: security.VerificationBackendConfinedK8sJob,
+		Image: image, Command: "go test -json -mod=vendor ./...", Platform: "linux/amd64",
+	}
+	switch name {
+	case "go-envtest-v1":
+		profile.Backend = security.VerificationBackendEnvtestK8sJob
+	case "rust-v1":
+		profile.Language, profile.Harness, profile.Command = "rust", security.PoCHarnessCargoTest, "cargo test --offline"
+	}
+	return profile
 }

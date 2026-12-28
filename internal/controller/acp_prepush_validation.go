@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -28,8 +29,10 @@ const (
 	prePushDeltaCapabilityTTL       = artifactcap.MaxCapabilityTTL
 	prePushDeltaPollInterval        = 2 * time.Second
 	prePushDeltaWaitTimeout         = 30 * time.Minute
+	prePushDeltaWaitAllowance       = 5 * time.Minute
 	prePushValidationInvalidReason  = "PrePushPatchValidationInvalid"
 	prePushValidationConflictReason = "PrePushPatchValidationConflict"
+	prePushResolverFailedReason     = "PrePushDependencyResolutionFailed"
 	prePushValidationFailedReason   = "PrePushPatchValidationFailed"
 )
 
@@ -127,7 +130,6 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 	findingID := strings.TrimSpace(task.Labels[labels.LabelSecurityFindingID])
 	scanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
 
-	now := time.Now().UTC()
 	binding := artifactcap.OperationRequest{
 		Operation:     artifactcap.OperationDownload,
 		ObjectDigest:  delta.Artifact.Digest,
@@ -136,13 +138,11 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		MediaType:     artifactcap.MediaTypeWorkspaceDelta,
 		OperationID:   "prepush-validate-" + validationTaskName,
 	}
-	authz, err := artifactcap.Issue(d.ArtifactCapabilitySecret, binding, now, prePushDeltaCapabilityTTL)
+	authz, err := d.grantPrePushDeltaDownload(ctx, scan, capabilitySecretName, binding)
 	if err != nil {
-		return fmt.Errorf("issue pre-push delta download capability: %w", err)
+		return err
 	}
-	if err := d.ArtifactReservations.Reserve(ctx, binding, now.Add(prePushDeltaCapabilityTTL+artifactcap.MaxClockSkew)); err != nil {
-		return fmt.Errorf("reserve pre-push delta download capability: %w", err)
-	}
+	defer d.cleanupPrePushDeltaCapabilitySecret(context.WithoutCancel(ctx), scan, capabilitySecretName)
 
 	timeout := metav1.Duration{Duration: patchVerifyTimeout}
 	priority := int32(745)
@@ -183,17 +183,12 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 	applyVerificationBackendAnnotation(verifyTask, step.backend)
 
 	applyVerificationPlatformExecution(verifyTask, step.platform)
-	if err := d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability); err != nil {
-		return err
-	}
-	defer d.cleanupPrePushDeltaCapabilitySecret(context.WithoutCancel(ctx), scan, capabilitySecretName)
-
 	ensured, err := d.ensurePrePushValidationTask(ctx, scan, verifyTask)
 	if err != nil {
 		return err
 	}
 
-	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, step.harness, false)
+	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, prePushExpectation{harness: step.harness, requireTestPass: step.requireFailBeforePass, renewGrant: d.prePushDeltaGrantRenewal(scan, capabilitySecretName, binding)})
 }
 
 func (d *ACPDispatcher) runPrePushBaselineVerification(
@@ -258,7 +253,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 	if err != nil {
 		return err
 	}
-	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, step.harness, true)
+	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, prePushExpectation{harness: step.harness, expectNonZeroExit: true})
 }
 
 func applyVerificationPlatformExecution(task *corev1alpha1.Task, platform string) {
@@ -345,13 +340,38 @@ func (d *ACPDispatcher) runPrePushDependencyResolution(
 			digest,
 			spec.ResolverImage,
 			spec.BundleClaimName,
+			desired.Spec.Args[0],
 			effectiveDependencyResolverTimeout(spec),
 		)
 	}
 	desired.Spec.Workspace = workspace.DeepCopy()
+	baseName := desired.Name
+	for attempt := range dependencyResolverMaxAttempts {
+		task := desired.DeepCopy()
+		task.Name = dependencyResolverAttemptName(baseName, attempt)
+		err = d.runPrePushDependencyResolverTask(ctx, scan, patchTask, task, delta)
+		failure, ok := errors.AsType[*acpDeliveryError](err)
+		if !ok || failure.reason != prePushResolverFailedReason {
+			break
+		}
+		failure.reason = prePushValidationFailedReason
+	}
+	if err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
+func (d *ACPDispatcher) runPrePushDependencyResolverTask(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	patchTask *corev1alpha1.Task,
+	desired *corev1alpha1.Task,
+	delta *harnessv2.WorkspaceDeltaDescriptor,
+) error {
+	var renewGrant func(context.Context) error
 	if delta != nil && delta.Artifact != nil {
 		capabilitySecretName := desired.Name + "-delta-cap"
-		now := time.Now().UTC()
 		binding := artifactcap.OperationRequest{
 			Operation:     artifactcap.OperationDownload,
 			ObjectDigest:  delta.Artifact.Digest,
@@ -360,31 +380,23 @@ func (d *ACPDispatcher) runPrePushDependencyResolution(
 			MediaType:     artifactcap.MediaTypeWorkspaceDelta,
 			OperationID:   "prepush-deps-" + desired.Name,
 		}
-		authz, err := artifactcap.Issue(d.ArtifactCapabilitySecret, binding, now, prePushDeltaCapabilityTTL)
+		authz, err := d.grantPrePushDeltaDownload(ctx, scan, capabilitySecretName, binding)
 		if err != nil {
-			return "", fmt.Errorf("issue pre-push dependency resolver delta download capability: %w", err)
+			return err
 		}
-		if err := d.ArtifactReservations.Reserve(ctx, binding, now.Add(prePushDeltaCapabilityTTL+artifactcap.MaxClockSkew)); err != nil {
-			return "", fmt.Errorf("reserve pre-push dependency resolver delta download capability: %w", err)
-		}
+		defer d.cleanupPrePushDeltaCapabilitySecret(context.WithoutCancel(ctx), scan, capabilitySecretName)
+		renewGrant = d.prePushDeltaGrantRenewal(scan, capabilitySecretName, binding)
 		desired.Annotations[labels.AnnotationValidationDeltaDigest] = delta.Artifact.Digest
 		desired.Annotations[labels.AnnotationValidationDeltaSize] = strconv.FormatInt(delta.Artifact.SizeBytes, 10)
 		desired.Annotations[labels.AnnotationValidationDeltaRelativeRoot] = strings.TrimSpace(delta.RelativeRoot)
 		desired.Annotations[labels.AnnotationValidationDeltaRequestDigest] = authz.RequestDigest
 		desired.Annotations[labels.AnnotationValidationDeltaCapabilitySecret] = capabilitySecretName
-		if err := d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability); err != nil {
-			return "", err
-		}
-		defer d.cleanupPrePushDeltaCapabilitySecret(context.WithoutCancel(ctx), scan, capabilitySecretName)
 	}
 	ensured, err := d.ensurePrePushValidationTask(ctx, scan, desired)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if err := d.waitForPrePushDeltaValidation(ctx, scan, desired, ensured.UID, "", false); err != nil {
-		return "", err
-	}
-	return digest, nil
+	return d.waitForPrePushDeltaValidation(ctx, scan, desired, ensured.UID, prePushExpectation{renewGrant: renewGrant})
 }
 
 func (r *TaskReconciler) isVerifiedPrePushPatchVerifyTask(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
@@ -646,6 +658,10 @@ func (d *ACPDispatcher) ensurePrePushDeltaCapabilitySecret(
 				message: fmt.Sprintf("existing secret %s is not owned by RepositoryScan %s", name, scan.Name),
 			}
 		}
+		existing.Data = secret.Data
+		if err := d.Client.Update(ctx, existing); err != nil {
+			return fmt.Errorf("renew pre-push delta capability secret: %w", err)
+		}
 		return nil
 	}
 	return nil
@@ -665,15 +681,64 @@ func (d *ACPDispatcher) cleanupPrePushDeltaCapabilitySecret(ctx context.Context,
 	_ = d.Client.Delete(ctx, existing)
 }
 
+type prePushExpectation struct {
+	harness           string
+	expectNonZeroExit bool
+	requireTestPass   bool
+	renewGrant        func(context.Context) error
+}
+
+func (d *ACPDispatcher) grantPrePushDeltaDownload(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	secretName string,
+	binding artifactcap.OperationRequest,
+) (artifactcap.Authorization, error) {
+	now := time.Now().UTC()
+	authz, err := artifactcap.Issue(d.ArtifactCapabilitySecret, binding, now, prePushDeltaCapabilityTTL)
+	if err != nil {
+		return authz, fmt.Errorf("issue pre-push delta download capability: %w", err)
+	}
+	if err := d.ArtifactReservations.Reserve(ctx, binding, now.Add(prePushDeltaCapabilityTTL+artifactcap.MaxClockSkew)); err != nil {
+		return authz, fmt.Errorf("reserve pre-push delta download capability: %w", err)
+	}
+	return authz, d.ensurePrePushDeltaCapabilitySecret(ctx, scan, secretName, authz.Capability)
+}
+
+func (d *ACPDispatcher) prePushDeltaGrantRenewal(
+	scan *corev1alpha1.RepositoryScan,
+	secretName string,
+	binding artifactcap.OperationRequest,
+) func(context.Context) error {
+	renewAt := time.Now().Add(publicationCheckRenewInterval)
+	return func(ctx context.Context) error {
+		if time.Now().Before(renewAt) {
+			return nil
+		}
+		if _, err := d.grantPrePushDeltaDownload(ctx, scan, secretName, binding); err != nil {
+			return err
+		}
+		renewAt = time.Now().Add(publicationCheckRenewInterval)
+		return nil
+	}
+}
+
+func prePushWaitTimeout(task *corev1alpha1.Task) time.Duration {
+	if task.Spec.Timeout == nil {
+		return prePushDeltaWaitTimeout
+	}
+	return max(prePushDeltaWaitTimeout, task.Spec.Timeout.Duration+prePushDeltaWaitAllowance)
+}
+
 func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
 	desired *corev1alpha1.Task,
 	expectedUID types.UID,
-	harness string,
-	expectNonZeroExit bool,
+	expected prePushExpectation,
 ) error {
-	waitCtx, cancel := context.WithTimeout(ctx, prePushDeltaWaitTimeout)
+	waitTimeout := prePushWaitTimeout(desired)
+	waitCtx, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
 	reader := d.APIReader
 	if reader == nil {
@@ -704,10 +769,14 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 				if msg == "" {
 					msg = "pre-push dependency resolution failed before publication"
 				}
+				var reason corev1alpha1.TaskDeliveryReason = prePushResolverFailedReason
+				if current.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+					reason = prePushValidationFailedReason
+				}
 				return &acpDeliveryError{
 					state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 					outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-					reason:  prePushValidationFailedReason,
+					reason:  reason,
 					message: msg,
 				}
 			}
@@ -730,7 +799,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 								state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 								outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
 								reason:  prePushValidationFailedReason,
-								message: fmt.Sprintf("pre-push patch validation task %s did not yield a readable result within %s", desired.Name, prePushDeltaWaitTimeout),
+								message: fmt.Sprintf("pre-push patch validation task %s did not yield a readable result within %s", desired.Name, waitTimeout),
 							}
 						case <-ticker.C:
 							continue
@@ -745,8 +814,8 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 				}
 				stdout = string(raw)
 			}
-			if expectNonZeroExit {
-				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, harness, stdout) {
+			if expected.expectNonZeroExit {
+				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, expected.harness, stdout) {
 					return nil
 				}
 				return &acpDeliveryError{
@@ -759,11 +828,12 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 				exitCode := 0
 				assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
-					Harness:   harness,
-					Command:   strings.Join(current.Spec.Args, " "),
-					Succeeded: true,
-					ExitCode:  &exitCode,
-					Stdout:    stdout,
+					Harness:         expected.harness,
+					Command:         strings.Join(current.Spec.Args, " "),
+					Succeeded:       true,
+					ExitCode:        &exitCode,
+					Stdout:          stdout,
+					RequireTestPass: expected.requireTestPass,
 				})
 				if assessment.Classification != security.VerificationFailureClassPassed {
 					return &acpDeliveryError{
@@ -784,6 +854,11 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 				outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
 				reason:  prePushValidationFailedReason,
 				message: msg,
+			}
+		}
+		if expected.renewGrant != nil {
+			if permanent, ok := errors.AsType[*acpDeliveryError](expected.renewGrant(waitCtx)); ok {
+				return permanent
 			}
 		}
 		select {
