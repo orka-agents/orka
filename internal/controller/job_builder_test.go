@@ -2882,6 +2882,21 @@ func TestJobBuilderBuildFailsWhenSkillMissing(t *testing.T) {
 	}
 }
 
+func TestJobBuilderBuildRejectsEmptyTaskSkill(t *testing.T) {
+	t.Parallel()
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "empty-skill", Namespace: defaultNS},
+		Spec: corev1alpha1.TaskSpec{
+			Type: corev1alpha1.TaskTypeAI,
+			AI:   &corev1alpha1.AISpec{Prompt: "hello", Skills: []corev1alpha1.SkillReference{{}}},
+		},
+	}
+	_, err := setupJobBuilder().Build(context.Background(), task, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "skill reference must set either name or configMapRef") {
+		t.Fatalf("Build() error = %v, want invalid skill reference", err)
+	}
+}
+
 func TestJobBuilderBuildDeduplicatesSkills(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)

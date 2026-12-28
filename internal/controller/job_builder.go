@@ -2838,8 +2838,10 @@ func (b *JobBuilder) addSkillVolumes(ctx context.Context, job *batchv1.Job, task
 			key = "skill:" + ref.Name
 		case ref.ConfigMapRef != nil:
 			key = "configmap:" + ref.ConfigMapRef.Name + "/" + ref.ConfigMapRef.Key
+		default:
+			return fmt.Errorf("skill reference must set either name or configMapRef")
 		}
-		if key != "" && !seen[key] {
+		if !seen[key] {
 			seen[key] = true
 			deduped = append(deduped, ref)
 		}
@@ -2907,8 +2909,6 @@ func (b *JobBuilder) addSkillVolumes(ctx context.Context, job *batchv1.Job, task
 				Key:  inlineKey,
 				Path: path.Join(ref.ConfigMapRef.Name+"-"+ref.ConfigMapRef.Key, "SKILL.md"),
 			})
-		default:
-			return fmt.Errorf("skill reference must set either name or configMapRef")
 		}
 	}
 

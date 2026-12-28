@@ -308,18 +308,10 @@ func (r *GatewayBindingReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 				resolved = true
 				copy := gatewayObject.Status.ObservedCapabilities.Capabilities
 				capabilities = &copy
-				if rejection := gatewayruntime.CheckedBindingRejection(gatewayObject, object, agent); rejection != "" {
-					message = rejection
-				} else if problem, err := gatewayruntime.ExplicitRepliesRejection(ctx, r.Client, gatewayObject, object, agent); err != nil {
+				if problem, err := r.validateResolvedGatewayBinding(ctx, gatewayObject, object, agent); err != nil {
 					return ctrl.Result{}, err
 				} else if problem != "" {
 					message = problem
-				} else if !r.GatewayService.RoomBindingReady(ctx, gatewayObject, object, agent) {
-					message = "Teammate room authorization is unavailable"
-				} else if runtimeMessage, err := r.validateBindingAgentRuntimeDefaults(ctx, object, agent); err != nil {
-					return ctrl.Result{}, err
-				} else if runtimeMessage != "" {
-					message = runtimeMessage
 				} else if err := validateBindingCapabilities(object, copy); err != nil {
 					message = err.Error()
 				} else if conflict, err := r.findAmbiguousGatewayBinding(ctx, object, gatewayObject, copy); err != nil {
@@ -505,17 +497,26 @@ func (r *GatewayBindingReconciler) gatewayBindingCanBeProgrammed(
 		}
 		return false, err
 	}
-	if gatewayruntime.CheckedBindingRejection(gatewayObject, binding, agent) != "" {
-		return false, nil
+	message, err := r.validateResolvedGatewayBinding(ctx, gatewayObject, binding, agent)
+	return message == "" && err == nil, err
+}
+
+func (r *GatewayBindingReconciler) validateResolvedGatewayBinding(
+	ctx context.Context,
+	gatewayObject *gatewayv1alpha1.Gateway,
+	binding *gatewayv1alpha1.GatewayBinding,
+	agent *corev1alpha1.Agent,
+) (string, error) {
+	if rejection := gatewayruntime.CheckedBindingRejection(gatewayObject, binding, agent); rejection != "" {
+		return rejection, nil
 	}
-	message, err := r.validateBindingAgentRuntimeDefaults(ctx, binding, agent)
-	if err != nil {
-		return false, err
+	if problem, err := gatewayruntime.ExplicitRepliesRejection(ctx, r.Client, gatewayObject, binding, agent); err != nil || problem != "" {
+		return problem, err
 	}
-	if message != "" {
-		return false, nil
+	if !r.GatewayService.RoomBindingReady(ctx, gatewayObject, binding, agent) {
+		return "Teammate room authorization is unavailable", nil
 	}
-	return true, nil
+	return r.validateBindingAgentRuntimeDefaults(ctx, binding, agent)
 }
 
 func (r *GatewayBindingReconciler) validateBindingAgentRuntimeDefaults(

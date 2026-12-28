@@ -575,6 +575,9 @@ func (r *AgentReconciler) updateStatus(ctx context.Context, agent *corev1alpha1.
 			ttl := agent.Spec.TTLAfterLastTask.Duration
 			elapsed := time.Since(agent.Status.LastUsed.Time)
 			if remaining := ttl - elapsed; remaining > 0 {
+				if validationErr != nil {
+					remaining = min(remaining, agentValidationRecheckInterval)
+				}
 				return ctrl.Result{RequeueAfter: remaining}, nil
 			}
 		} else if activeTasks > 0 {
