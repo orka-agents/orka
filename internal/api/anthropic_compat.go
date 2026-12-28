@@ -286,9 +286,7 @@ func (h *AnthropicCompatHandler) HandleMessages(c fiber.Ctx) error {
 		Tools:         convertedTools,
 		StopSequences: req.StopSequences,
 	}
-	if req.Temperature != nil {
-		compReq.Temperature = *req.Temperature
-	}
+	compReq.SetTemperature(req.Temperature)
 
 	orkaToolsEnabled, err := prepareCompatCoordinatorTools(c, compReq, compatCoordinatorSetup{
 		Namespace:           namespace,

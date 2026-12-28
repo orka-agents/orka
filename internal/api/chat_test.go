@@ -1073,7 +1073,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, usage, toolCalls, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			nil, NewToolExecutor(fakeClient, nil, "default", "test-sess", "", false, 5, 60*time.Second, rs),
-			"test-sess", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"test-sess", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, "Hello, I'm here to help!", content)
@@ -1113,7 +1113,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, usage, toolCalls, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			exec.registry.ToLLMTools(chattools.ChatToolNames()), exec,
-			"test-sess2", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"test-sess2", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, "Done!", content)
@@ -1142,7 +1142,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, _, _, err := ch.runToolLoop(
 			ctx, provider, messages, "system prompt",
 			nil, NewToolExecutor(fakeClient, nil, "default", "test-sess3", "", false, 5, 60*time.Second, rs),
-			"test-sess3", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"test-sess3", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Empty(t, content)
@@ -1171,7 +1171,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, usage, _, err := ch.runToolLoop(
 			ctx, provider, messages, "system prompt",
 			nil, NewToolExecutor(fakeClient, nil, "default", "durability-handoff-session", "", false, 5, 60*time.Second, rs),
-			"durability-handoff-session", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"durability-handoff-session", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 		require.NoError(t, err)
@@ -1211,7 +1211,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, usage, _, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			exec2.registry.ToLLMTools(chattools.ChatToolNames()), exec2,
-			"max-iter-sess", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"max-iter-sess", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.NoError(t, err)
 		assert.NotEmpty(t, content)
@@ -1233,7 +1233,7 @@ func TestRunToolLoop(t *testing.T) {
 		_, _, _, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			nil, NewToolExecutor(fakeClient, nil, "default", "err-sess", "", false, 5, 60*time.Second, rs),
-			"err-sess", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"err-sess", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "LLM completion failed")
@@ -1267,7 +1267,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, _, _, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			exec3.registry.ToLLMTools(chattools.ChatToolNames()), exec3,
-			"sse-sess", "default", "test-model", 0.7, 4096, 0, emitSSE, turnID,
+			"sse-sess", "default", "test-model", new(0.7), 4096, 0, emitSSE, turnID,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, "All done!", content)
@@ -1352,7 +1352,7 @@ func TestRunToolLoopPreservesTranscriptAcrossTruncation(t *testing.T) {
 					exec := NewToolExecutor(fakeClient, nil, "default", sessionID, "", false, 5, time.Minute, rs)
 					content, usage, toolCalls, runErr := ch.runToolLoop(
 						ctx, provider, messages, "system prompt", exec.registry.ToLLMTools(chattools.ChatToolNames()), exec,
-						sessionID, "default", "test-model", 0.7, 4096, historyCount, nil, turnID,
+						sessionID, "default", "test-model", new(0.7), 4096, historyCount, nil, turnID,
 					)
 
 					if truncation == "context overflow" {
@@ -1447,7 +1447,7 @@ func TestRunToolLoopPreservesContinuationAndProgressAcrossTruncation(t *testing.
 	exec.tasksCreated = 1
 	content, usage, _, err := ch.runToolLoop(
 		ctx, provider, []llm.Message{{Role: "user", Content: "wait for task"}}, "system prompt", nil, exec,
-		sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+		sessionID, "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "finished", content)
@@ -1581,7 +1581,7 @@ func TestRunToolLoopHonorsNoWaitRequest(t *testing.T) {
 			exec.tasksCreated = 1
 			_, usage, _, err := ch.runToolLoop(
 				ctx, provider, []llm.Message{{Role: "user", Content: tc.msg}},
-				"system prompt", nil, exec, tc.sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+				"system prompt", nil, exec, tc.sessionID, "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 			)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantCalls, usage.LLMCalls)
@@ -1740,7 +1740,7 @@ func TestRunToolLoopKeepsTruncatedPrefixStable(t *testing.T) {
 	}
 	_, _, _, err := ch.runToolLoop(
 		ctx, provider, history, "system prompt", nil, exec,
-		sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+		sessionID, "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 	)
 	require.NoError(t, err)
 
@@ -1774,7 +1774,7 @@ func TestRunToolLoopCountsCachedPromptTokens(t *testing.T) {
 	exec := NewToolExecutor(fakeClient, nil, "default", sessionID, "", false, 5, time.Minute, newTestResultStore(t))
 	_, usage, _, err := ch.runToolLoop(
 		context.Background(), provider, []llm.Message{{Role: "user", Content: "hi"}}, "system prompt", nil, exec,
-		sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+		sessionID, "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 125, usage.InputTokens)

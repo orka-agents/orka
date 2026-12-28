@@ -76,15 +76,10 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 				sent = llm.TruncateMessages(messages, h.config.MaxSessionSize/4)
 			}
 
-			compReq := &llm.CompletionRequest{
-				Model:              model,
-				Messages:           sent,
-				SystemPrompt:       capturedReq.SystemPrompt,
-				SystemPromptStable: capturedReq.SystemPromptStable,
-				Tools:              capturedReq.Tools,
-				MaxTokens:          capturedReq.MaxTokens,
-				Temperature:        capturedReq.Temperature,
-			}
+			compReqCopy := *capturedReq
+			compReq := &compReqCopy
+			compReq.Model = model
+			compReq.Messages = sent
 
 			resp, usedStream, ok := completeAnthropicTurnOrWriteError(streamCtx, w, capturedProvider, compReq)
 			if !ok {

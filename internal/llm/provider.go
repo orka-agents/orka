@@ -42,6 +42,12 @@ func (r *CompletionRequest) HasTemperature() bool {
 	return r.TemperatureSet || r.Temperature > 0
 }
 
+func (r *CompletionRequest) SetTemperature(temperature *float64) {
+	if temperature != nil {
+		r.Temperature, r.TemperatureSet = *temperature, true
+	}
+}
+
 type ResponseFormat struct {
 	Type       string            `json:"type"`
 	JSONSchema *JSONSchemaFormat `json:"json_schema,omitempty"`
