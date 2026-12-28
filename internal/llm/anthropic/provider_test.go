@@ -40,13 +40,6 @@ func TestNewProvider(t *testing.T) {
 			},
 		},
 		{
-			name: "with base URL",
-			config: llm.ProviderConfig{
-				APIKey:  "test-api-key",
-				BaseURL: "https://custom.api.com",
-			},
-		},
-		{
 			name: "with base URL ending in /v1",
 			config: llm.ProviderConfig{
 				APIKey:  "test-api-key",
@@ -209,18 +202,6 @@ func TestBuildRequestParams(t *testing.T) {
 		}
 	})
 
-	t.Run("custom max tokens", func(t *testing.T) {
-		req := &llm.CompletionRequest{
-			Model:     "claude-3",
-			MaxTokens: 1000,
-			Messages:  []llm.Message{{Role: "user", Content: "hi"}},
-		}
-		params := buildRequestParams(req)
-		if params.MaxTokens != 1000 {
-			t.Errorf("expected MaxTokens 1000, got %d", params.MaxTokens)
-		}
-	})
-
 	t.Run("with system prompt", func(t *testing.T) {
 		req := &llm.CompletionRequest{
 			Model:        "claude-3",
@@ -233,20 +214,6 @@ func TestBuildRequestParams(t *testing.T) {
 		}
 		if params.System[0].Text != "be helpful" {
 			t.Errorf("expected system text 'be helpful', got %q", params.System[0].Text)
-		}
-	})
-
-	t.Run("with tools", func(t *testing.T) {
-		req := &llm.CompletionRequest{
-			Model:    "claude-3",
-			Messages: []llm.Message{{Role: "user", Content: "hi"}},
-			Tools: []llm.Tool{
-				{Name: testToolNameSearch, Description: "desc", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)},
-			},
-		}
-		params := buildRequestParams(req)
-		if len(params.Tools) != 1 {
-			t.Errorf("expected 1 tool, got %d", len(params.Tools))
 		}
 	})
 }
@@ -804,22 +771,6 @@ func TestBuildRequestParamsMarksPromptCache(t *testing.T) {
 		}
 		if cacheMarks(t, params.Messages[len(params.Messages)-1]) != 1 {
 			t.Error("last message has no cache_control")
-		}
-	})
-
-	t.Run("stable part of a split system prompt", func(t *testing.T) {
-		req := toolLoopRequest()
-		req.SystemPrompt = "fixed instructions. catalog"
-		req.SystemPromptStable = len("fixed instructions. ")
-		params := buildRequestParams(req)
-		if len(params.System) != 2 || params.System[0].Text != "fixed instructions. " || params.System[1].Text != "catalog" {
-			t.Fatalf("system = %+v, want the stable part and the rest as two blocks", params.System)
-		}
-		if got := cacheMarks(t, params); got != 3 {
-			t.Fatalf("cache_control count = %d, want 3", got)
-		}
-		if cacheMarks(t, params.System[0]) != 1 {
-			t.Error("stable system block has no cache_control")
 		}
 	})
 

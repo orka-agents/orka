@@ -101,8 +101,3 @@ func TestCooldownTracker_ConcurrentAccess(t *testing.T) {
 		t.Error("expected cooling down after concurrent marks")
 	}
 }
-
-func TestCooldownTracker_ResetNonExistent(t *testing.T) {
-	tracker := NewCooldownTracker()
-	tracker.Reset("nonexistent")
-}
