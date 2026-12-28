@@ -1084,7 +1084,8 @@ func TestRepositoryMonitorFetchReviewContextThreadsAuthorFilterAndCaps(t *testin
 	if len(threadsOn) != 2 || threadsOn[0].ThreadID != "T-writer" || threadsOn[1].ThreadID != "T-bot" {
 		t.Fatalf("threadsOn = %+v, want T-writer and T-bot", threadsOn)
 	}
-	prompt := renderRepositoryMonitorReviewContext(repositoryMonitorReviewContext{ExistingThreads: threadsOn})
+	source := repositoryMonitorReviewSource{threads: threadsOn}
+	prompt := renderRepositoryMonitorReviewContext(source.render("orka-agents", "orka", repositoryMonitorPullRequest{Number: 1}, false))
 	parsed, ok := repositoryMonitorReviewPromptContext("\n" + prompt + "\n")
 	if !ok || len(parsed.ExistingThreads) != 2 || parsed.ExistingThreads[0].Path != " main.go" || parsed.ExistingThreads[1].Path != "main.go" {
 		t.Fatal("review prompt did not preserve distinct thread filenames")

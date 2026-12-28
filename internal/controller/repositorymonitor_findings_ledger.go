@@ -54,6 +54,7 @@ type repositoryMonitorReviewPlan struct {
 	BaseSHA           string
 	BaseFiles         []repositoryMonitorReviewedFileKey
 	DeltaChangedLines int
+	previousPaths     map[string]struct{}
 }
 
 func (p repositoryMonitorReviewPlan) sourceID() string {
@@ -106,26 +107,31 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	if err != nil || compare.Status != repositoryMonitorGitHubCompareAhead || len(compare.Files) >= repositoryMonitorGitHubCompareMaxFiles {
 		return full, nil //nolint:nilerr // Without a provable, complete delta, a full review is the safe plan.
 	}
-	deltaChangedLines := repositoryMonitorCompareChangedLines(compare.Files)
-	delta := compare.Files
-	if prFiles != nil {
-		previousPaths := repositoryMonitorReviewDeltaPaths(baseContext)
-		delta = make([]repositoryMonitorPullRequestFileResponse, 0, len(compare.Files))
-		for _, file := range compare.Files {
-			_, current := prFiles[file.Filename]
-			_, previous := previousPaths[file.Filename]
-			_, renamed := previousPaths[file.PreviousFilename]
-			if current || previous || renamed {
-				delta = append(delta, file)
-			} else if strings.TrimSpace(monitor.Spec.Review.IncrementalContext) == repositoryMonitorIncrementalContextDeltaOnly {
-				return repositoryMonitorDeltaRescan(base, ledger), nil
-			}
+	plan := repositoryMonitorReviewPlan{
+		Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger, Delta: compare.Files,
+		MergeBaseSHA: baseContext.MergeBaseSHA, BaseRawPatches: baseContext.RawPatches, BaseSHA: baseContext.BaseSHA, BaseFiles: repositoryMonitorReviewBaseFiles(monitor, baseContext), DeltaChangedLines: repositoryMonitorCompareChangedLines(compare.Files),
+		previousPaths: repositoryMonitorReviewDeltaPaths(baseContext),
+	}
+	return plan.forPaths(monitor, prFiles), nil
+}
+
+func (plan repositoryMonitorReviewPlan) forPaths(monitor *corev1alpha1.RepositoryMonitor, prFiles map[string]struct{}) repositoryMonitorReviewPlan {
+	if plan.Mode != repositoryMonitorReviewModeIncremental || prFiles == nil {
+		return plan
+	}
+	delta := make([]repositoryMonitorPullRequestFileResponse, 0, len(plan.Delta))
+	for _, file := range plan.Delta {
+		_, current := prFiles[file.Filename]
+		_, previous := plan.previousPaths[file.Filename]
+		_, renamed := plan.previousPaths[file.PreviousFilename]
+		if current || previous || renamed {
+			delta = append(delta, file)
+		} else if strings.TrimSpace(monitor.Spec.Review.IncrementalContext) == repositoryMonitorIncrementalContextDeltaOnly {
+			return repositoryMonitorDeltaRescan(plan.Base, plan.Ledger)
 		}
 	}
-	return repositoryMonitorReviewPlan{
-		Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger, Delta: delta,
-		MergeBaseSHA: baseContext.MergeBaseSHA, BaseRawPatches: baseContext.RawPatches, BaseSHA: baseContext.BaseSHA, BaseFiles: repositoryMonitorReviewBaseFiles(monitor, baseContext), DeltaChangedLines: deltaChangedLines,
-	}, nil
+	plan.Delta = delta
+	return plan
 }
 
 func repositoryMonitorCompareChangedLines(files []repositoryMonitorPullRequestFileResponse) int {

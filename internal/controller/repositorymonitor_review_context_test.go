@@ -676,6 +676,11 @@ type repositoryMonitorReviewContextAdoptionFixture struct {
 
 func newRepositoryMonitorReviewContextAdoptionFixture(t *testing.T) *repositoryMonitorReviewContextAdoptionFixture {
 	t.Helper()
+	return newReviewAdoptionFixtureWithEvidence(t, `[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]`, `[]`)
+}
+
+func newReviewAdoptionFixtureWithEvidence(t *testing.T, files, threads string) *repositoryMonitorReviewContextAdoptionFixture {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -701,19 +706,21 @@ func newRepositoryMonitorReviewContextAdoptionFixture(t *testing.T) *repositoryM
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/repos/orka-agents/orka/compare/old...head7":
-			_, _ = w.Write([]byte(`{"status":"ahead","files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
+			_, _ = w.Write([]byte(`{"status":"ahead","files":` + files + `}`))
 		case reviewContextTestFilesPath:
 			status := int(fixture.filesStatus.Load())
 			w.WriteHeader(status)
 			if status == http.StatusOK {
-				_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"ancestor"},"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
+				_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"ancestor"},"files":` + files + `}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"message":"boom"}`))
 		case reviewContextTestPullPath:
 			_, _ = w.Write([]byte(repositoryMonitorReviewContextTestPullRequestJSON(repositoryMonitorReviewContextTestHead)))
 		case "/graphql":
-			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":` + threads + `,"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
+		case "/repos/orka-agents/orka/collaborators/maintainer/permission":
+			_, _ = w.Write([]byte(`{"permission":"write"}`))
 		default:
 			t.Errorf("unexpected GitHub request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -808,6 +815,22 @@ func TestRepositoryMonitorReviewTaskAdoptionFailsClosedWhenContextCannotBeReprod
 	fixture.filesStatus.Store(http.StatusOK)
 	if _, created, err := fixture.create(t); err != nil || created {
 		t.Fatalf("createRepositoryMonitorReviewTask() created = %v err = %v, want adoption once the context is reproducible", created, err)
+	}
+}
+
+func TestRepositoryMonitorLegacyPathBudgetKeepsPatch(t *testing.T) {
+	t.Parallel()
+	base := newRepositoryMonitorReviewContext("orka-agents", "orka", repositoryMonitorReviewContextTestPR())
+	files := []repositoryMonitorPullRequestFileResponse{repositoryMonitorReviewContextTestFile("main.go", "@@ -0,0 +1 @@\n+hello")}
+	want := base.withFiles(files, repositoryMonitorReviewDeltaMaxBytes, false)
+	budget := repositoryMonitorReviewContextEncodedSize(want)
+	files[0].Filename = "   main.go"
+	if exact := base.withFiles(files, budget, false); !exact.Truncated.Bytes {
+		t.Fatal("expected the untrimmed filename to push the patch over budget")
+	}
+	legacy := base.withFiles(files, budget, true)
+	if !legacy.Truncated.Files || legacy.Truncated.Bytes || len(legacy.Files) != 1 || legacy.Files[0].Patch != files[0].Patch {
+		t.Fatalf("expected legacy path trimming before the patch budget, got %+v", legacy)
 	}
 }
 

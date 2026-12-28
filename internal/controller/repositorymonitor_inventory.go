@@ -632,14 +632,14 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 			return "", false, nil, err
 		}
 	}
-	reviewContext, err := r.buildRepositoryMonitorReviewContext(ctx, owner, repository, token, pr)
+	source, err := r.fetchRepositoryMonitorReviewSource(ctx, owner, repository, token, pr)
 	if err != nil {
 		return "", false, nil, err
 	}
-	if threads, threadErr := r.fetchRepositoryMonitorReviewContextThreads(ctx, monitor, owner, repository, token, pr.Number); threadErr == nil && len(threads) > 0 {
-		reviewContext.ExistingThreads = threads
-		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, repositoryMonitorReviewContextMaxBytes)
+	if threads, threadErr := r.fetchRepositoryMonitorReviewContextThreads(ctx, monitor, owner, repository, token, pr.Number); threadErr == nil {
+		source.threads = threads
 	}
+	reviewContext := source.render(owner, repository, pr, false)
 	var plan repositoryMonitorReviewPlan
 	carried := false
 	if allowCarry {
@@ -651,7 +651,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		if launch != nil && launch.recoverFull {
 			plan, err = r.repositoryMonitorFullReviewPlan(ctx, monitor, pr.Number)
 		} else {
-			plan, err = r.planRepositoryMonitorReview(ctx, monitor, owner, repository, token, pr, repositoryMonitorReviewContextPaths(reviewContext))
+			plan, err = r.planRepositoryMonitorReview(ctx, monitor, owner, repository, token, pr, nil)
 		}
 		if err != nil {
 			return "", false, nil, err
@@ -660,7 +660,8 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		record, err := r.createRepositoryMonitorCarriedReview(ctx, monitor, pr, plan)
 		return "", false, record, err
 	}
-	prompt, plan := repositoryMonitorReviewTaskPrompt(monitor, owner, repository, pr, reviewContext, plan)
+	unfiltered := plan
+	prompt, plan := repositoryMonitorReviewTaskPrompt(monitor, owner, repository, pr, reviewContext, unfiltered.forPaths(monitor, repositoryMonitorReviewContextPaths(reviewContext)))
 	timeout := metav1.Duration{Duration: repositoryMonitorReviewTaskTimeout}
 	priority := repositoryMonitorReviewTaskPriority(run)
 	repoFullName := owner + "/" + repository
@@ -693,10 +694,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		}
 		annotations[labels.AnnotationRepositoryValidationSettings] = settings
 	}
-	if plan.Mode != repositoryMonitorReviewModeFull || plan.Rescan {
-		annotations[repositoryMonitorAnnotationReviewMode] = plan.Mode
-		annotations[repositoryMonitorAnnotationReviewBase] = plan.baseID()
-	}
+	plan.setReviewAnnotations(annotations)
 
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -740,9 +738,12 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 			return taskName, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing, authorized)
 		}
 		if launch != nil && launch.retryWithoutReceipt && existing.Spec.Prompt != prompt && plan.Mode != repositoryMonitorReviewModeCarriedForward {
-			legacy, recovered := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan, true)
-			if existing.Spec.Prompt == legacy && recovered.Mode == plan.Mode && recovered.Rescan == plan.Rescan {
+			legacyContext := source.render(owner, repository, pr, true)
+			legacyPlan := unfiltered.forPaths(monitor, repositoryMonitorReviewContextPaths(legacyContext))
+			legacy, recovered := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, legacyContext, legacyPlan, true)
+			if existing.Spec.Prompt == legacy {
 				task.Spec.Prompt = legacy
+				recovered.setReviewAnnotations(task.Annotations)
 			}
 		}
 		if err := validateRepositoryMonitorReviewTaskMatchesExpected(existing, task, monitor, run, owner, repository, pr, plan, reviewContext); err != nil {
@@ -781,6 +782,16 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 	}
 	launch.record(task, true)
 	return taskName, true, nil, r.retainMonitorUsageTask(ctx, task, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
+}
+
+func (plan repositoryMonitorReviewPlan) setReviewAnnotations(annotations map[string]string) {
+	if plan.Mode == repositoryMonitorReviewModeFull && !plan.Rescan {
+		delete(annotations, repositoryMonitorAnnotationReviewMode)
+		delete(annotations, repositoryMonitorAnnotationReviewBase)
+		return
+	}
+	annotations[repositoryMonitorAnnotationReviewMode] = plan.Mode
+	annotations[repositoryMonitorAnnotationReviewBase] = plan.baseID()
 }
 
 func repositoryMonitorReviewTaskPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) (string, repositoryMonitorReviewPlan) {
@@ -1104,7 +1115,6 @@ func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor,
 
 func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan, legacyTrimPaths bool) (string, repositoryMonitorReviewPlan) {
 	if legacyTrimPaths {
-		reviewContext = reviewContext.withLegacyTrimmedPaths()
 		plan.Ledger = slices.Clone(plan.Ledger)
 		for i := range plan.Ledger {
 			plan.Ledger[i].File = strings.TrimSpace(plan.Ledger[i].File)
@@ -1145,10 +1155,8 @@ func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonito
 	if plan.Mode == repositoryMonitorReviewModeIncremental && plan.Base != nil {
 		since := pr
 		since.BaseSHA = plan.Base.HeadSHA
-		delta := repositoryMonitorReviewContextBindChangedFileCount(repositoryMonitorReviewContextFromFilesWithin(owner, repository, since, plan.Delta, repositoryMonitorReviewDeltaMaxBytes), len(plan.Delta), 0)
-		if legacyTrimPaths {
-			delta = delta.withLegacyTrimmedPaths()
-		}
+		delta := newRepositoryMonitorReviewContext(owner, repository, since).withFiles(plan.Delta, repositoryMonitorReviewDeltaMaxBytes, legacyTrimPaths)
+		delta = repositoryMonitorReviewContextBindChangedFileCount(delta, len(plan.Delta), 0)
 		candidate := reviewContext
 		candidate.Files = slices.Clone(reviewContext.Files)
 		candidate, instructions := repositoryMonitorIncrementalReviewPromptContext(monitor, plan, candidate, delta)

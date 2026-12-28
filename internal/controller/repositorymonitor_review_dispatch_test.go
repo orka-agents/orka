@@ -496,59 +496,97 @@ func TestRepositoryMonitorReviewDispatchRetriesWithoutCreationReceipt(t *testing
 	}
 }
 
-func TestRepositoryMonitorReviewDispatchRecoversTrimmedPathsWithoutReceipt(t *testing.T) {
-	t.Parallel()
-	f := newRepositoryMonitorReviewContextAdoptionFixture(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch req.URL.Path {
-		case reviewContextTestFilesPath:
-			_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"ancestor"},"files":[{"filename":" main.go","previous_filename":"old.go ","status":"renamed","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
-		case reviewContextTestPullPath:
-			_, _ = w.Write([]byte(repositoryMonitorReviewContextTestPullRequestJSON(f.pr.HeadSHA)))
-		case "/graphql":
-			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"thread","path":" main.go","line":1,"comments":{"nodes":[{"id":"c1","body":"original comment","author":{"__typename":"User","login":"maintainer"}}]}}],"pageInfo":{"hasNextPage":false}}}}}}`))
-		case "/repos/orka-agents/orka/collaborators/maintainer/permission":
-			_, _ = w.Write([]byte(`{"permission":"write"}`))
-		default:
-			t.Errorf("unexpected request %s", req.URL.Path)
-			http.NotFound(w, req)
-		}
-	}))
-	defer server.Close()
-	f.reconciler.GitHubAPIBaseURL = server.URL
-	dispatch := func(id string) (string, bool, error) {
-		name, created, _, err := f.reconciler.dispatchRepositoryMonitorReview(t.Context(), f.monitor, &store.MonitorRun{ID: id}, "orka-agents", "orka", "tok", f.pr, nil, "", 0, true)
-		return name, created, err
-	}
+func (f *repositoryMonitorReviewContextAdoptionFixture) dispatch(t *testing.T, id string) (string, bool, error) {
+	t.Helper()
+	name, created, _, err := f.reconciler.dispatchRepositoryMonitorReview(t.Context(), f.monitor, &store.MonitorRun{ID: id}, "orka-agents", "orka", "tok", f.pr, nil, "", 0, true)
+	return name, created, err
+}
+
+func (f *repositoryMonitorReviewContextAdoptionFixture) loseCreationReceipt(t *testing.T) string {
+	t.Helper()
 	db := f.reconciler.Store
 	lost := errors.New("lost creation receipt")
 	f.reconciler.Store = &repositoryMonitorSelectionFailingStore{RepositoryMonitorStore: db, err: lost, eventType: repositoryMonitorReviewCreatedEvent}
-	_, created, err := dispatch("first")
+	name, created, err := f.dispatch(t, "first")
 	require.ErrorIs(t, err, lost)
 	require.True(t, created)
 	f.reconciler.Store = db
-	name := repositoryMonitorReviewTaskName(f.monitor, &store.MonitorRun{ID: "first"}, f.pr)
+	return name
+}
+
+func TestRepositoryMonitorReviewDispatchRecoversTrimmedPathsWithoutReceipt(t *testing.T) {
+	t.Parallel()
+	filePath := strings.Repeat("f", repositoryMonitorReviewContextMaxPathBytes)
+	threadPath := strings.Repeat("t", 256)
+	f := newReviewAdoptionFixtureWithEvidence(t,
+		`[{"filename":" `+filePath+`","previous_filename":"old.go ","status":"renamed","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]`,
+		`[{"id":"thread","path":" `+threadPath+`","line":1,"comments":{"nodes":[{"id":"c1","body":"original comment","author":{"__typename":"User","login":"maintainer"}}]}}]`)
+	name := f.loseCreationReceipt(t)
 	var legacy string
 	f.rewritePrompt(t, name, func(prompt string) string {
 		current, ok := repositoryMonitorReviewPromptContext(prompt)
 		require.True(t, ok)
 		require.Len(t, current.Files, 1)
 		require.Len(t, current.ExistingThreads, 1)
-		require.Equal(t, " main.go", current.Files[0].Path)
+		require.Equal(t, (" " + filePath)[:len(filePath)], current.Files[0].Path)
 		require.Equal(t, "old.go ", current.Files[0].PreviousPath)
-		require.Equal(t, " main.go", current.ExistingThreads[0].Path)
+		require.Equal(t, " "+threadPath[:255]+"…", current.ExistingThreads[0].Path)
 		original := renderRepositoryMonitorReviewContext(current)
-		current.Files[0].Path, current.Files[0].PreviousPath = "main.go", "old.go"
-		current.ExistingThreads[0].Path = "main.go"
+		current.Files[0].Path, current.Files[0].PreviousPath = filePath, "old.go"
+		current.ExistingThreads[0].Path = threadPath
 		current.Truncated.Files = true
 		legacy = strings.Replace(prompt, original, renderRepositoryMonitorReviewContext(current), 1)
 		return strings.Replace(legacy, "original comment", "edited comment", 1)
 	})
-	_, _, err = dispatch("edited")
+	_, _, err := f.dispatch(t, "edited")
 	require.ErrorContains(t, err, "controller-rendered")
 	f.rewritePrompt(t, name, func(string) string { return legacy })
-	got, created, err := dispatch("retry")
+	got, created, err := f.dispatch(t, "retry")
+	require.NoError(t, err)
+	require.False(t, created)
+	require.Equal(t, name, got)
+}
+
+func TestRepositoryMonitorReviewDispatchRecoversTrimmedIncrementalPlan(t *testing.T) {
+	t.Parallel()
+	f := newReviewAdoptionFixtureWithEvidence(t, `[{"filename":" new.bin","status":"added"}]`, `[]`)
+	ctx := t.Context()
+	old := f.pr
+	old.HeadSHA = "old"
+	prior := repositoryMonitorReviewIngestTestTask("prior", f.monitor.Name, old.Number, old.HeadSHA)
+	base := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", old, []repositoryMonitorPullRequestFileResponse{{Filename: "main.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-p\n+a"}})
+	base.MergeBaseSHA = "ancestor"
+	prior.Spec.Prompt = "review\n" + renderRepositoryMonitorReviewContext(base) + "\n"
+	require.NoError(t, f.reconciler.Create(ctx, prior))
+	db := f.reconciler.Store
+	record := &store.ReviewRecord{ID: prior.Name, TaskName: prior.Name, MonitorName: f.monitor.Name, MonitorNamespace: f.monitor.Namespace, Kind: repositoryMonitorPullRequestKind, Number: old.Number, HeadSHA: old.HeadSHA, Verdict: repositoryMonitorReviewVerdictPassed}
+	require.NoError(t, db.CreateReviewRecord(ctx, record))
+	name := f.loseCreationReceipt(t)
+	var task corev1alpha1.Task
+	require.NoError(t, f.reconciler.Get(ctx, client.ObjectKey{Namespace: f.monitor.Namespace, Name: name}, &task))
+	require.Equal(t, repositoryMonitorReviewModeFull, task.Annotations[repositoryMonitorAnnotationReviewMode])
+	current, ok := repositoryMonitorReviewPromptContext(task.Spec.Prompt)
+	require.True(t, ok)
+	require.Len(t, current.Files, 1)
+	current.Files[0].Path = "new.bin"
+	current.Truncated.Files = true
+	legacy := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: record, Delta: []repositoryMonitorPullRequestFileResponse{{Filename: " new.bin", Status: "added"}}}
+	task.Spec.Prompt, _ = renderRepositoryMonitorPlannedReview(f.monitor, "orka-agents", "orka", f.pr, current, legacy, true)
+	delta, ok := repositoryMonitorReviewPromptDelta(task.Spec.Prompt)
+	require.True(t, ok && delta.Truncated.Files)
+	require.Len(t, delta.Files, 1)
+	require.Equal(t, "new.bin", delta.Files[0].Path)
+	require.NoError(t, f.reconciler.Update(ctx, &task))
+	_, _, err := f.dispatch(t, "wrong-mode")
+	require.ErrorContains(t, err, "annotations do not match")
+	task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeIncremental
+	task.Annotations[repositoryMonitorAnnotationReviewBase] = "different"
+	require.NoError(t, f.reconciler.Update(ctx, &task))
+	_, _, err = f.dispatch(t, "wrong-base")
+	require.ErrorContains(t, err, "annotations do not match")
+	task.Annotations[repositoryMonitorAnnotationReviewBase] = record.ID
+	require.NoError(t, f.reconciler.Update(ctx, &task))
+	got, created, err := f.dispatch(t, "retry")
 	require.NoError(t, err)
 	require.False(t, created)
 	require.Equal(t, name, got)

@@ -339,7 +339,7 @@ func TestRepositoryMonitorFindingPathRedactionWithUnicodeWhitespace(t *testing.T
 	if len(listed) != 1 || listed[0].File != "[REDACTED]" {
 		t.Error("expected a redacted filename in the follow-up")
 	}
-	file := repositoryMonitorReviewContextFileIdentity(repositoryMonitorPullRequestFileResponse{Filename: path, PreviousFilename: path})
+	file := repositoryMonitorReviewContextFileIdentity(repositoryMonitorPullRequestFileResponse{Filename: path, PreviousFilename: path}, false)
 	if file.Path != "[REDACTED]" || file.PreviousPath != "[REDACTED]" {
 		t.Error("expected both filenames redacted in the diff context")
 	}

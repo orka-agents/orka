@@ -889,7 +889,7 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorReviewContextThreads
 		out = append(out, repositoryMonitorReviewContextThread{
 			ThreadID: strings.TrimSpace(raw.ID),
 			Author:   author,
-			Path:     sanitizeRepositoryMonitorReviewPath(raw.Path, 256),
+			Path:     raw.Path,
 			Line:     raw.Line,
 			Body:     body,
 			URL:      strings.TrimSpace(root.URL),
