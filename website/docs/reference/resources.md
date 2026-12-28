@@ -404,11 +404,13 @@ How fallbacks work:
 3. Each fallback provider also gets automatic retries.
 4. If all providers fail, the last error is returned.
 
-Fallbacks are only supported on Agent-based tasks; Agent-less tasks get retries only. Each
-fallback provider needs its own Provider with a valid Secret reference. Rate-limited
-providers (429 responses) are temporarily cooled down and skipped in subsequent requests.
-Streaming requests fail over only on the initial connection; mid-stream failures are not
-retried.
+Chat and native `type: ai` Tasks use the Agent's `spec.model.fallbacks`. Without an
+Agent, they get retries only. Each fallback must reference a configured Provider.
+Rate-limited providers (429 responses) are temporarily cooled down and skipped in
+subsequent requests.
+
+The OpenAI- and Anthropic-compatible endpoints do not use this retry policy or switch
+providers, even if the initial connection for a streaming request fails.
 
 ## Agent with runtime
 
@@ -585,8 +587,10 @@ origin, never following a redirect. No key or token is stored in a Secret or mou
 Pod. The `CredentialReady` condition reports whether the identity can obtain a token; it is
 checked when the Provider changes and hourly after that.
 
-Keyless Providers serve chat, the compatibility APIs, and `type: ai` Tasks, as their
-Provider or a fallback. The AI worker gets no token: the Job records which Provider each
+Keyless Providers serve chat, the compatibility APIs, and `type: ai` Tasks. Chat and
+`type: ai` Tasks can also use them as fallbacks.
+
+The AI worker gets no token: the Job records which Provider each
 keyless slot was built for, and the worker sends its model requests to the controller with
 its own ServiceAccount token. The controller relays only Azure OpenAI chat completions and
 Responses requests, and only while the Task is running, its Job is the one it was built
