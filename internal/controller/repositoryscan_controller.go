@@ -190,7 +190,17 @@ func (r *RepositoryScanReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 	if done, err := r.reconcileScanRunIdentity(ctx, scan); err != nil || done {
-		return ctrl.Result{RequeueAfter: time.Second}, err
+		if err != nil || !scan.DeletionTimestamp.IsZero() {
+			return ctrl.Result{RequeueAfter: time.Second}, err
+		}
+		ingested, err := r.ingestFindingActionTasks(ctx, scan)
+		if err != nil {
+			logger.Error(err, "failed to ingest finding action tasks while retiring scan run")
+		}
+		if ingested || err != nil {
+			return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+		}
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	if scan.Status.Phase == "" {
@@ -2219,6 +2229,78 @@ func failedFirstReviewAttempt(task *corev1alpha1.Task) bool {
 	attempt, ok := securityReviewAttempt(task)
 	return ok && attempt == securityReviewInitialAttempt &&
 		task.Status.Phase == corev1alpha1.TaskPhaseFailed && taskSecurityStage(task) == security.StageReview
+}
+
+func (r *RepositoryScanReconciler) ingestFindingActionTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan) (bool, error) {
+	if r.SecurityStore == nil {
+		return false, nil
+	}
+
+	tasks, err := r.listCurrentScanTasks(ctx, scan, "")
+	if err != nil {
+		return false, err
+	}
+
+	slices.SortFunc(tasks.Items, compareScanTasksForIngestion)
+
+	ingested := false
+	var failures []error
+	blocked := map[string]struct{}{}
+	for i := range tasks.Items {
+		task := &tasks.Items[i]
+		stage := taskSecurityStage(task)
+		if !task.Status.Phase.IsTerminal() || (task.Status.Phase == corev1alpha1.TaskPhaseCancelled && stage != security.StagePatch) {
+			continue
+		}
+		var ingest func(context.Context, *corev1alpha1.RepositoryScan, *corev1alpha1.Task) error
+		switch stage {
+		case security.StagePatch:
+			ingest = r.ingestPatchTask
+		case security.StageValidation:
+			ingest = r.ingestValidationTask
+		default:
+			continue
+		}
+		if len(blocked) > 0 {
+			findingID, err := r.canonicalFindingIDForTask(ctx, scan, task)
+			if err != nil {
+				failures = append(failures, err)
+				break
+			}
+			if _, ok := blocked[findingID]; ok {
+				continue
+			}
+		}
+		if err := ingest(ctx, scan, task); err != nil {
+			failures = append(failures, fmt.Errorf("ingest finding action Task %s: %w", task.Name, err))
+			findingID, err := r.canonicalFindingIDForTask(ctx, scan, task)
+			if err != nil {
+				failures = append(failures, err)
+				break
+			}
+			blocked[findingID] = struct{}{}
+			continue
+		}
+		ingested = true
+	}
+
+	return ingested, errors.Join(failures...)
+}
+
+func (r *RepositoryScanReconciler) canonicalFindingIDForTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task) (string, error) {
+	findingID := task.Labels[labels.LabelSecurityFindingID]
+	finding, err := r.SecurityStore.GetFinding(ctx, scan.Namespace, findingID)
+	if errors.Is(err, store.ErrNotFound) {
+		return findingID, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("resolve finding for Task %s: %w", task.Name, err)
+	}
+	canonical, err := r.canonicalFindingForUpdate(ctx, scan, finding)
+	if err != nil {
+		return "", fmt.Errorf("resolve finding for Task %s: %w", task.Name, err)
+	}
+	return canonical.ID, nil
 }
 
 func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan) error {
