@@ -1,0 +1,52 @@
+name: Image Go Cache
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/Dockerfile"
+      - ".github/workflows/image-go-cache.yml"
+      - "scripts/e2e-build-images.sh"
+      - "scripts/image-go-cache.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-go-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  save:
+    name: Save the image Go build cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compile the images the E2E lanes share
+        run: |
+          set -Eeuo pipefail
+          for suite in gateway standard; do
+            export E2E_IMAGE_SUITE="${suite}"
+            while IFS= read -r group; do
+              bash scripts/e2e-build-images.sh build "${group}"
+            done < <(bash scripts/e2e-build-images.sh groups)
+          done
+
+      - name: Export the Go build cache
+        run: bash scripts/image-go-cache.sh export "${RUNNER_TEMP}/image-go-cache"
+
+      - name: Save the image Go build cache
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/image-go-cache
+          key: image-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'pkg/storage/go.sum') }}-${{ github.sha }}
