@@ -138,18 +138,18 @@ type AnthropicUsage struct {
 }
 
 type AnthropicStreamEvent struct {
-	Type         string                 `json:"type"`
-	Message      *AnthropicResponse     `json:"message,omitempty"`
-	Index        int                    `json:"index,omitempty"`
-	ContentBlock *AnthropicContentBlock `json:"content_block,omitempty"`
-	Delta        *AnthropicDelta        `json:"delta,omitempty"`
-	Usage        *AnthropicUsage        `json:"usage,omitempty"`
+	Type         string             `json:"type"`
+	Message      *AnthropicResponse `json:"message,omitempty"`
+	Index        *int               `json:"index,omitempty"`
+	ContentBlock any                `json:"content_block,omitempty"`
+	Delta        *AnthropicDelta    `json:"delta,omitempty"`
+	Usage        *AnthropicUsage    `json:"usage,omitempty"`
 }
 
 type AnthropicDelta struct {
 	Type         string  `json:"type,omitempty"`
 	Text         string  `json:"text,omitempty"`
-	PartialJSON  string  `json:"partial_json,omitempty"`
+	PartialJSON  *string `json:"partial_json,omitempty"`
 	Thinking     string  `json:"thinking,omitempty"`
 	StopReason   *string `json:"stop_reason,omitempty"`
 	StopSequence *string `json:"stop_sequence,omitempty"`

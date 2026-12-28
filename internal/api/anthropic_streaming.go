@@ -370,10 +370,10 @@ func (h *AnthropicCompatHandler) handleStreamingProxy(
 
 				tc := chunk.ToolCall
 				if err := writeContentBlockStart(w, blockIndex, AnthropicContentBlock{
-					Type: "tool_use", ID: tc.ID, Name: tc.Name, Input: json.RawMessage(""),
+					Type: "tool_use", ID: tc.ID, Name: tc.Name, Input: json.RawMessage("{}"),
 				}); err == nil {
 					_ = writeContentBlockDelta(w, blockIndex, AnthropicDelta{
-						Type: "input_json_delta", PartialJSON: string(tc.Arguments),
+						Type: "input_json_delta", PartialJSON: new(string(tc.Arguments)),
 					})
 					_ = writeContentBlockStop(w, blockIndex)
 					blockIndex++
@@ -497,14 +497,14 @@ func (h *AnthropicCompatHandler) handleStreamingFallback(
 			Type:  "tool_use",
 			ID:    tc.ID,
 			Name:  tc.Name,
-			Input: json.RawMessage(""),
+			Input: json.RawMessage("{}"),
 		}); err != nil {
 			anthropicLog.Error(err, "fallback: failed to write tool content_block_start")
 			return
 		}
 		if err := writeContentBlockDelta(w, blockIndex, AnthropicDelta{
 			Type:        "input_json_delta",
-			PartialJSON: string(tc.Arguments),
+			PartialJSON: new(string(tc.Arguments)),
 		}); err != nil {
 			anthropicLog.Error(err, "fallback: failed to write tool content_block_delta")
 			return
@@ -697,18 +697,27 @@ func writeMessageStop(w *bufio.Writer) error {
 	})
 }
 
+type anthropicTextBlockStart struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
 func writeContentBlockStart(w *bufio.Writer, index int, block AnthropicContentBlock) error {
+	var content any = block
+	if block.Type == oaiContentTypeText {
+		content = anthropicTextBlockStart{Type: block.Type, Text: block.Text}
+	}
 	return writeAnthropicSSE(w, "content_block_start", AnthropicStreamEvent{
 		Type:         "content_block_start",
-		Index:        index,
-		ContentBlock: &block,
+		Index:        &index,
+		ContentBlock: content,
 	})
 }
 
 func writeContentBlockDelta(w *bufio.Writer, index int, delta AnthropicDelta) error {
 	return writeAnthropicSSE(w, "content_block_delta", AnthropicStreamEvent{
 		Type:  "content_block_delta",
-		Index: index,
+		Index: &index,
 		Delta: &delta,
 	})
 }
@@ -716,7 +725,7 @@ func writeContentBlockDelta(w *bufio.Writer, index int, delta AnthropicDelta) er
 func writeContentBlockStop(w *bufio.Writer, index int) error {
 	return writeAnthropicSSE(w, "content_block_stop", AnthropicStreamEvent{
 		Type:  "content_block_stop",
-		Index: index,
+		Index: &index,
 	})
 }
 
