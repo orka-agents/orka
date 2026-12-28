@@ -537,25 +537,30 @@ func TestRepositoryMonitorCIRepairRecoversPreEvidenceTask(t *testing.T) {
 		_, baseScoped := decoded["baseFailingChecks"]
 		return repositoryMonitorLegacyRepairPromptPreamble(repositoryMonitorCommandIntentFixCI, baseScoped) + "\n\nInput:\n" + string(encoded) + "\n"
 	}
-	setPrompt := func(prompt string) {
+	setLegacyTask := func(prompt, message string) {
 		var task corev1alpha1.Task
 		if err := cl.Get(ctx, key, &task); err != nil {
 			t.Fatal(err)
 		}
 		task.Spec.Prompt = prompt
+		task.Spec.Workspace.CommitMessage = message
 		if err := cl.Update(ctx, &task); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	stale := legacyPrompt("an-earlier-head")
-	setPrompt(stale)
+	setLegacyTask(stale, "")
 	if _, _, err := reconciler.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, monitorRun, command, "orka-agents", "orka", pr, item, 1, 1); err == nil {
 		t.Fatal("a pre-evidence prompt for another head was adopted")
 	}
 
 	legacy := legacyPrompt(pr.HeadSHA)
-	setPrompt(legacy)
+	setLegacyTask(legacy, "different message")
+	if _, _, err := reconciler.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, monitorRun, command, "orka-agents", "orka", pr, item, 1, 1); err == nil {
+		t.Fatal("a different commit message was adopted")
+	}
+	setLegacyTask(legacy, "")
 	created, input, err := reconciler.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, monitorRun, command, "orka-agents", "orka", pr, item, 1, 1)
 	if err != nil || created != 0 {
 		t.Fatalf("recovered handoff = (%d, %v), want the pre-evidence Task recovered", created, err)

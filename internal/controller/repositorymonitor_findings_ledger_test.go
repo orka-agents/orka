@@ -37,7 +37,7 @@ func TestRepositoryMonitorMergeFindingLedger(t *testing.T) {
 		PreviousFindings: []repositoryMonitorReviewPreviousFinding{{ID: "f-fixed", Status: "fixed"}, {ID: "f-open", Status: "open"}, {ID: "f-unknown", Status: "fixed"}},
 		Findings: []repositoryMonitorReviewFinding{
 			{Priority: "P2", File: "b.go", Line: 31, Title: "Missing error-check!", ID: "f-forged", Status: repositoryMonitorFindingStatusFixed},
-			{Priority: "P1", File: "d.go", Line: 7, Title: "Race", OutsideChanges: true},
+			{Priority: "P1", File: "./d.go", Line: 7, Title: "Race", OutsideChanges: true},
 			{Priority: "P2", File: "e.go", Line: 99, Title: "Unrelated nit"},
 		},
 	}
