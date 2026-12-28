@@ -83,10 +83,8 @@ grouped by package and ordered by source position as of round 2.
 
 ### `ui/src/components/dashboard`
 
-- **Authorization failures replace cached query data** (`NeedsYouCard`): React Query keeps the last successful data when a refetch fails, so Orka UI pages treat a 403 (and a 404 or 501 where that is terminal) as replacing cached data rather than rendering it, and other failures replace the page only when nothing was loaded. Otherwise a token that lost access would keep seeing resource names and stale decision controls.
-- **Phase distribution uses the full phase enum** (`Overview.PHASES`): Overview drives the phase distribution from taskPhaseSchema.options so every task the Total card counts appears in a segment and the segments always sum to the total.
-- **Failed lists never render as zero** (`Overview loadProblem`): When a list request fails, React Query leaves data undefined; Overview and StatsCards surface a per-resource load problem instead of rendering the missing collection as a fabricated 0.
-- **Sparklines share one time window** (`StatsCards taskWindow`): StatsCards computes one taskWindow over all tasks and passes it to every cumulativeSeries call, so each status's sparkline uses the same time axis and stays comparable, and each card plots only its own status (Failed stays flat with no failures instead of echoing the total trend).
+- **Authorization failures replace cached query data** (`loadProblem`): React Query keeps the last successful data when a refetch fails, so Orka UI pages treat a 403 (and a 404 or 501 where that is terminal) as replacing cached data rather than rendering it, and other failures replace the page only when nothing was loaded. Otherwise a token that lost access would keep seeing resource names and stale decision controls.
+- **Failed lists never render as zero** (`loadProblem`): When a list request fails, React Query leaves data undefined; TideOverview and OperationsOverview surface a per-resource load problem instead of rendering the missing collection as a fabricated 0.
 - **Concurrency charts read a six-hour window** (`useChartedTasks`): Home and Operations take counts from the server and load only Tasks that are running or ended in the last six hours for the chart, up to four pages. When more exist the page says the chart covers the newest ones.
 
 ### `ui/src/components/events`

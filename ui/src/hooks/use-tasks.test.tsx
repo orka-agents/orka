@@ -17,7 +17,6 @@ import {
   useActiveTasks,
   useChartedTasks,
   useTaskCounts,
-  useTaskListAll,
   useTaskPage,
   useTask,
   useTaskResult,
@@ -185,36 +184,6 @@ describe('useTaskCounts', () => {
       total: 4, active: 2, phases: { Succeeded: 1, Failed: 1, Running: 1, Pending: 1 }, groups: { finished: 1, needsYou: 1, inProgress: 2 },
     })
     expect(requests.map((params) => Object.fromEntries(params))).toEqual([{ namespace: 'default', view: 'counts' }])
-  })
-})
-
-describe('useTaskListAll', () => {
-  it('rejects a repeated continuation cursor', async () => {
-    server.use(http.get('/api/v1/tasks', () =>
-      HttpResponse.json({ items: [], metadata: { continue: 'same-page' } }),
-    ))
-
-    const { result } = renderHook(() => useTaskListAll('100', false), { wrapper: createWrapper() })
-    await waitFor(() => expect(result.current.isError).toBe(true))
-    expect(result.current.error).toEqual(new Error('task list pagination repeated continuation cursor'))
-  })
-
-  it('reports when the bounded list walk stops before the collection ends', async () => {
-    let calls = 0
-    server.use(http.get('/api/v1/tasks', () => {
-      calls += 1
-      return HttpResponse.json({
-        items: [{ metadata: { name: `task-${calls}`, namespace: 'default', uid: `uid-${calls}` }, spec: { type: 'agent' } }],
-        metadata: { continue: `page-${calls}` },
-      })
-    }))
-
-    const { result } = renderHook(() => useTaskListAll('100', false), { wrapper: createWrapper() })
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(calls).toBe(maxListWalkPages)
-    expect(result.current.data?.items).toHaveLength(maxListWalkPages)
-    expect(result.current.data?.truncated).toBe(true)
-    expect(result.current.data?.metadata.continue).toBe(`page-${maxListWalkPages}`)
   })
 })
 
