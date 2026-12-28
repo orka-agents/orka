@@ -441,7 +441,7 @@ func buildCanonicalMCPToolDescriptors(
 		}
 		descriptor, descriptorErr := customACPMCPToolDescriptor(custom)
 		if descriptorErr != nil {
-			return nil, descriptorErr
+			return nil, permanentACPAgentConfiguration(descriptorErr)
 		}
 		if resource != name {
 			if descriptor, descriptorErr = forwardingWriteDescriptor(custom, descriptor); descriptorErr != nil {

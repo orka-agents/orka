@@ -527,7 +527,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	if opts.AISoul != nil {
 		promptOverride = []string{literalKubernetesPrompt(opts.AISoul.Prompt)}
 	}
-	if err := b.validateContainerDeliveredPromptSize(ctx, task, agent, promptOverride...); err != nil {
+	if err := validateContainerDeliveredPromptSize(ctx, b.connectorReader(opts), task, agent, promptOverride...); err != nil {
 		return nil, err
 	}
 
@@ -1341,7 +1341,10 @@ func (b *JobBuilder) addCoordinationEnvVars(envVars []corev1.EnvVar, task *corev
 
 const workerContainerName = "worker"
 
-var ErrConnectorToolResolution = errors.New("connector tool resolution failed")
+var (
+	ErrConnectorToolResolution      = errors.New("connector tool resolution failed")
+	errAgentSystemPromptUnavailable = errors.New("agent system prompt could not be read")
+)
 
 func (b *JobBuilder) addAIEnvVars(ctx context.Context, //nolint:gocyclo
 	envVars []corev1.EnvVar, task *corev1alpha1.Task, agent *corev1alpha1.Agent, providerCRD *corev1alpha1.Provider, opts JobBuildOptions) ([]corev1.EnvVar, error) {
@@ -1351,7 +1354,11 @@ func (b *JobBuilder) addAIEnvVars(ctx context.Context, //nolint:gocyclo
 	}
 
 	if cfg.systemPrompt == "" && agent != nil && agent.Spec.SystemPrompt != nil && agent.Spec.SystemPrompt.ConfigMapRef != nil {
-		cfg.systemPrompt = b.resolveConfigMapValue(ctx, agent.Namespace, agent.Spec.SystemPrompt.ConfigMapRef)
+		systemPrompt, err := resolveAIAgentSystemPrompt(ctx, b.connectorReader(opts), agent)
+		if err != nil {
+			return nil, err
+		}
+		cfg.systemPrompt = systemPrompt
 	}
 
 	for _, envVar := range (workerenv.AIWorkerEnv{
@@ -2219,14 +2226,12 @@ func envVarExists(envVars []corev1.EnvVar, name string) bool {
 	return false
 }
 
-func (b *JobBuilder) resolveConfigMapValue(ctx context.Context, namespace string, ref *corev1alpha1.ConfigMapKeySelector) string {
-	cm := &corev1.ConfigMap{}
-	if err := b.Get(ctx, client.ObjectKey{Name: ref.Name, Namespace: namespace}, cm); err != nil {
-		log.FromContext(ctx).Error(err, "failed to resolve ConfigMap for system prompt",
-			"configMap", ref.Name, "namespace", namespace, "key", ref.Key)
-		return ""
+func resolveAIAgentSystemPrompt(ctx context.Context, reader client.Reader, agent *corev1alpha1.Agent) (string, error) {
+	prompt, err := resolveACPSystemPrompt(ctx, reader, agent)
+	if err != nil && !isPermanentACPAgentConfigurationError(err) {
+		return "", fmt.Errorf("%w: %w", errAgentSystemPromptUnavailable, err)
 	}
-	return cm.Data[ref.Key]
+	return prompt, err
 }
 
 func (b *JobBuilder) addWorkspaceEnvVars(
@@ -2961,7 +2966,7 @@ func (b *JobBuilder) addSkillVolumes(ctx context.Context, job *batchv1.Job, task
 
 const maxContainerDeliveredPromptBytes = 110 * 1024
 
-func (b *JobBuilder) validateContainerDeliveredPromptSize(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, promptOverride ...string) error {
+func validateContainerDeliveredPromptSize(ctx context.Context, reader client.Reader, task *corev1alpha1.Task, agent *corev1alpha1.Agent, promptOverride ...string) error {
 	if task == nil || task.Spec.Type != corev1alpha1.TaskTypeAI {
 		return nil
 	}
@@ -2982,7 +2987,11 @@ func (b *JobBuilder) validateContainerDeliveredPromptSize(ctx context.Context, t
 	if systemPrompt == "" && agent != nil && agent.Spec.SystemPrompt != nil {
 		systemPrompt = agent.Spec.SystemPrompt.Inline
 		if systemPrompt == "" && agent.Spec.SystemPrompt.ConfigMapRef != nil {
-			systemPrompt = b.resolveConfigMapValue(ctx, agent.Namespace, agent.Spec.SystemPrompt.ConfigMapRef)
+			resolved, err := resolveAIAgentSystemPrompt(ctx, reader, agent)
+			if err != nil {
+				return err
+			}
+			systemPrompt = resolved
 		}
 	}
 	for name, value := range map[string]string{"prompt": prompt, "system prompt": systemPrompt} {

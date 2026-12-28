@@ -667,7 +667,7 @@ func TestApprovalWebhooksParkedSignOffNotifiesAfterTheTurnSucceeded(t *testing.T
 		t.Fatalf("parked Task recorded a terminal notice: %+v", stored.Status.WebhookDelivery)
 	}
 
-	h.decide(parked, "approval-1", events.ExecutionEventTypeApprovalApproved, "alice", "ship it")
+	h.decide(parked, events.ExecutionEventTypeApprovalApproved, "alice", "ship it")
 	h.settle("parked")
 	if state := h.task("parked").Status.Wait.State; state != corev1alpha1.TaskWaitStateResumed {
 		t.Fatalf("wait state = %s, want Resumed", state)
