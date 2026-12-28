@@ -9,8 +9,6 @@ package v1alpha1
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
-	goruntime "runtime"
 	"strings"
 	"testing"
 )
@@ -63,21 +61,11 @@ func TestAgentRuntimeTypeConstants(t *testing.T) {
 
 func readTaskTypesSource(t *testing.T) []byte {
 	t.Helper()
-	_, testFile, _, ok := goruntime.Caller(0)
-	if !ok {
-		t.Fatal("resolve test source path")
+	source, err := os.ReadFile("task_types.go")
+	if err != nil {
+		t.Fatal(err)
 	}
-	paths := []string{filepath.Join(filepath.Dir(testFile), "task_types.go"), "task_types.go"}
-	var lastErr error
-	for _, path := range paths {
-		source, err := os.ReadFile(path)
-		if err == nil {
-			return source
-		}
-		lastErr = err
-	}
-	t.Fatalf("read task_types.go: %v", lastErr)
-	return nil
+	return source
 }
 
 func TestAgentRuntimeTypeKubebuilderEnumIncludesSupportedBuiltIns(t *testing.T) {

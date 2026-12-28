@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -64,10 +65,14 @@ type testOIDCTokenOptions struct {
 	Claims     map[string]any
 }
 
+var testOIDCSigningKey = sync.OnceValues(func() (*rsa.PrivateKey, error) {
+	return rsa.GenerateKey(rand.Reader, 2048)
+})
+
 func newTestOIDCProvider(t *testing.T) *testOIDCProvider {
 	t.Helper()
 
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := testOIDCSigningKey()
 	if err != nil {
 		t.Fatalf("failed to generate RSA key: %v", err)
 	}
