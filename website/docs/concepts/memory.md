@@ -205,6 +205,8 @@ All public endpoints require a ServiceAccount bearer token and are under `/api/v
 | `/api/v1/memories/:id/disable` | POST | Disable memory for normal recall |
 | `/api/v1/memories/:id/enable` | POST | Re-enable memory for normal recall |
 
+An update cannot delete a memory: a `PUT` body that sets `deleted` to `true` returns `400 Bad Request`. Use `DELETE`.
+
 Supported list query parameters:
 
 | Parameter | Description |
