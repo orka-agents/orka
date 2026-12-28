@@ -1134,11 +1134,26 @@ func repositoryMonitorPriorityRank(priority string) (int, bool) {
 }
 
 func sanitizeRepositoryMonitorReviewText(value string, maxRunes int) string {
-	return sanitizeRepositoryMonitorReviewField(strings.TrimSpace(value), maxRunes)
+	return neutralizeRepositoryMonitorReviewField(redactRepositoryMonitorReviewText(strings.TrimSpace(value)), maxRunes)
 }
 
-func sanitizeRepositoryMonitorReviewField(value string, maxRunes int) string {
-	value = redactRepositoryMonitorReviewText(value)
+func sanitizeRepositoryMonitorReviewPath(path string, maxRunes int) string {
+	return neutralizeRepositoryMonitorReviewField(redactRepositoryMonitorReviewPath(path), maxRunes)
+}
+
+func repositoryMonitorSensitiveAfterWhitespaceFolding(path string) bool {
+	normalized := repositoryMonitorOneLine(path)
+	return normalized != path && redactRepositoryMonitorReviewText(normalized) != normalized
+}
+
+func redactRepositoryMonitorReviewPath(path string) string {
+	if repositoryMonitorSensitiveAfterWhitespaceFolding(path) {
+		return repositoryMonitorEvidenceRedactedLine
+	}
+	return redactRepositoryMonitorReviewText(path)
+}
+
+func neutralizeRepositoryMonitorReviewField(value string, maxRunes int) string {
 	return neutralizeRepositoryMonitorActiveText(neutralizeRepositoryMonitorMentions(boundedString(value, maxRunes)))
 }
 
@@ -1170,7 +1185,7 @@ func repositoryMonitorFilePermalink(blob, path string, line int64) string {
 func repositoryMonitorReviewFindingLocation(finding repositoryMonitorReviewFinding, blob string) string {
 	label := repositoryMonitorFindingLocation(finding)
 	path := finding.File
-	if path == redactRepositoryMonitorReviewText(path) {
+	if path == redactRepositoryMonitorReviewPath(path) {
 		if href := repositoryMonitorFilePermalink(blob, path, finding.Line); href != "" {
 			return repositoryMonitorMarkdownLink(label, href)
 		}

@@ -363,6 +363,9 @@ func repositoryMonitorReviewContextBoundedField(value string, maxBytes int) stri
 		value = repositoryMonitorReviewContextSanitize(value)
 	}
 	value = strings.ReplaceAll(strings.ReplaceAll(value, "\n", " "), "\t", " ")
+	if repositoryMonitorSensitiveAfterWhitespaceFolding(value) {
+		value = repositoryMonitorEvidenceRedactedLine
+	}
 	if len(value) <= maxBytes {
 		return value
 	}

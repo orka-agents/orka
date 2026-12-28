@@ -313,7 +313,7 @@ func assertRepositoryMonitorUnfinishedReviewPlan(t *testing.T, monitor *corev1al
 func TestRepositoryMonitorFindingPathsInLinksAndFollowUps(t *testing.T) {
 	t.Parallel()
 	const blob = "https://github.com/orka-agents/orka/blob/abc"
-	for _, path := range []string{"./main.go", "./main.go ", " main.go", "./two  spaces.go"} {
+	for _, path := range []string{"./main.go", "./main.go ", " main.go", "./two  spaces.go", "./two\u00a0spaces.go"} {
 		finding := ledgerFinding("f-open", "P1", path, 10, "Missing check")
 		want := "[`" + path + ":10`](" + blob + "/" + url.PathEscape(strings.TrimPrefix(path, "./")) + "#L10)"
 		if got := repositoryMonitorReviewFindingLocation(finding, blob); got != want {
@@ -324,6 +324,24 @@ func TestRepositoryMonitorFindingPathsInLinksAndFollowUps(t *testing.T) {
 		if err := json.Unmarshal([]byte(prompt), &listed); err != nil || omitted != 0 || len(listed) != 1 || listed[0].File != path {
 			t.Errorf("follow-up for %q = %s, omitted %d, error %v", path, prompt, omitted, err)
 		}
+	}
+}
+
+func TestRepositoryMonitorFindingPathRedactionWithUnicodeWhitespace(t *testing.T) {
+	t.Parallel()
+	path := "api_key\u00a0=\u00a0" + strings.Repeat("x", 24)
+	finding := ledgerFinding("f-open", "P1", path, 10, "Missing check")
+	location := repositoryMonitorReviewFindingLocation(finding, "https://github.com/orka-agents/orka/blob/abc")
+	if location != "`[REDACTED]:10`" {
+		t.Error("expected a redacted location without a permalink")
+	}
+	listed, _ := repositoryMonitorListOpenFindings([]repositoryMonitorReviewFinding{finding})
+	if len(listed) != 1 || listed[0].File != "[REDACTED]" {
+		t.Error("expected a redacted filename in the follow-up")
+	}
+	file := repositoryMonitorReviewContextFileIdentity(repositoryMonitorPullRequestFileResponse{Filename: path, PreviousFilename: path})
+	if file.Path != "[REDACTED]" || file.PreviousPath != "[REDACTED]" {
+		t.Error("expected both filenames redacted in the diff context")
 	}
 }
 
