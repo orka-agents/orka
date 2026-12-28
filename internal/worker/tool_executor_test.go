@@ -1878,6 +1878,44 @@ func TestToolExecutor_getSecretKey_K8sAPISecret(t *testing.T) {
 	}
 }
 
+func TestToolExecutor_getSecretKey_UsesOnlyTheNamedSecret(t *testing.T) {
+	previous := readToolSecretFile
+	t.Cleanup(func() { readToolSecretFile = previous })
+	mounted := map[string]string{
+		"/secrets/task/token":  "task-value",
+		"/secrets/agent/token": "agent-value",
+	}
+	readToolSecretFile = func(path string) ([]byte, error) {
+		if value, ok := mounted[path]; ok {
+			return []byte(value), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "tool-auth", Namespace: "default"},
+		Data:       map[string][]byte{"token": []byte("tool-value")},
+	}
+	executor := &ToolExecutor{
+		secretPath: "/secrets/tools",
+		namespace:  "default",
+		k8sClient:  fake.NewSimpleClientset(secret), //nolint:staticcheck // NewClientset requires apply configs
+	}
+
+	value, err := executor.getSecretKey(t.Context(), "tool-auth", "token")
+	if err != nil || value != "tool-value" {
+		t.Fatalf("getSecretKey() = %q, %v, want %q", value, err, "tool-value")
+	}
+	if value, err := executor.getSecretKey(t.Context(), "missing", "token"); err == nil {
+		t.Fatalf("getSecretKey() = %q for a missing Secret, want an error", value)
+	}
+
+	mounted["/secrets/tools/tool-auth/token"] = "mounted-tool-value"
+	value, err = executor.getSecretKey(t.Context(), "tool-auth", "token")
+	if err != nil || value != "mounted-tool-value" {
+		t.Fatalf("getSecretKey() = %q, %v, want %q", value, err, "mounted-tool-value")
+	}
+}
+
 func TestToolExecutor_getSecretKey_NotFound(t *testing.T) {
 	fakeClient := fake.NewSimpleClientset() //nolint:staticcheck // NewClientset requires apply configs
 

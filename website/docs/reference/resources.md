@@ -675,7 +675,7 @@ spec:
 | `spec.http.method` | string | default `POST`; allowed `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | HTTP method for plain HTTP tools. MCP tools use `POST`. |
 | `spec.http.headers` | map | empty | Static headers sent with the request. Reserved token propagation headers cannot be overridden when outbound TxToken propagation is enabled. |
 | `spec.http.timeout` | duration | default `30s` | Per-call request timeout. |
-| `spec.http.authSecretRef` | Secret key selector | empty | Secret value used as the auth token. Cannot coexist with a direct OutboundAccessPolicy. |
+| `spec.http.authSecretRef` | Secret key selector | empty | Secret value used as the auth token. Only this Secret and key are used, never a key of the same name in the Task's or Agent's `secretRef`. Cannot coexist with a direct OutboundAccessPolicy. |
 | `spec.http.outboundAccessPolicyRef.name` | string | empty | Same-namespace [OutboundAccessPolicy](#outboundaccesspolicy) required to be Accepted with ResolvedRefs. |
 | `spec.http.authInject` | string | default `header`; allowed `header`, `body` | `header` sends `Authorization: Bearer <token>`. `body` injects the token into the JSON request body and is invalid for MCP tools. |
 | `spec.http.authBodyKey` | string | empty | JSON key used when `authInject: body`. |
