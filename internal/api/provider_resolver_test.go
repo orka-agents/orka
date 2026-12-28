@@ -304,6 +304,43 @@ func TestProviderResolver_Resolve(t *testing.T) {
 			wantPType: openaiProviderName,
 		},
 		{
+			name:    "model without a provider uses config default provider",
+			objects: []runtime.Object{openaiProvider, openaiSecret},
+			config: func() ChatConfig {
+				c := DefaultChatConfig()
+				c.Provider = openaiProviderName
+				return c
+			}(),
+			opts: ResolveOpts{
+				Model:     "gpt-4o",
+				Namespace: ns,
+			},
+			wantModel: "gpt-4o",
+			wantPType: openaiProviderName,
+		},
+		{
+			name:    "model without a provider uses default provider CRD",
+			objects: []runtime.Object{defaultProvider, defaultSecret},
+			config:  DefaultChatConfig(),
+			opts: ResolveOpts{
+				Model:     "some-model",
+				Namespace: ns,
+			},
+			wantModel: "some-model",
+			wantPType: openaiProviderName,
+		},
+		{
+			name:    "model without a provider uses the sole ready provider",
+			objects: []runtime.Object{readyProvider(anthropicProvider), anthropicSecret},
+			config:  DefaultChatConfig(),
+			opts: ResolveOpts{
+				Model:     "some-model",
+				Namespace: ns,
+			},
+			wantModel: "some-model",
+			wantPType: "anthropic",
+		},
+		{
 			name:    "model str falls through to default provider CRD",
 			objects: []runtime.Object{defaultProvider, defaultSecret},
 			config:  DefaultChatConfig(),
