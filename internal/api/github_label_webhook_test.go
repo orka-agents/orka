@@ -39,6 +39,29 @@ const (
 	githubWebhookTestVekilCloneURL = "https://github.com/sozercan/vekil.git"
 )
 
+func TestRepositoryMonitorWebhookMatchesBaseBranchExactly(t *testing.T) {
+	monitor := githubWebhookRepositoryMonitor("repo-monitor", true)
+	monitor.Spec.Repair.Enabled = true
+	monitor.Spec.Repair.ExternalComments.Enabled = true
+	repo := githubWebhookRepository{FullName: "sozercan/vekil"}
+	for _, tc := range []struct {
+		base string
+		want bool
+	}{
+		{"main", true},
+		{"Main", false},
+		{"", true},
+	} {
+		target := githubLabelTarget{IsPR: true, BaseBranch: tc.base}
+		if got := repositoryMonitorAcceptsPullRequestEvent(monitor, repo, target, ""); got != tc.want {
+			t.Errorf("pull request with base %q: accepted = %t, want %t", tc.base, got, tc.want)
+		}
+		if got := repositoryMonitorAcceptsExternalReviewCommentEvent(monitor, repo, target); got != tc.want {
+			t.Errorf("review comment with base %q: accepted = %t, want %t", tc.base, got, tc.want)
+		}
+	}
+}
+
 func TestGitHubWebhook_PullRequestEventQueuesRepositoryMonitorRun(t *testing.T) {
 	secret := configureGitHubWebhookTest(t, nil)
 	monitorStore := setupGitHubWebhookMonitorStore(t)

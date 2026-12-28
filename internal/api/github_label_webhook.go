@@ -368,7 +368,7 @@ func repositoryMonitorAcceptsExternalReviewCommentEvent(monitor *corev1alpha1.Re
 	if monitor == nil || repositoryMonitorWebhookSuspended(monitor) || !monitor.Spec.Repair.Enabled || !monitor.Spec.Repair.ExternalComments.Enabled || !repositoryMonitorPullRequestsEnabled(monitor.Spec) {
 		return false
 	}
-	if target.BaseBranch != "" && !strings.EqualFold(target.BaseBranch, effectiveRepositoryMonitorBranch(monitor)) {
+	if target.BaseBranch != "" && strings.TrimSpace(target.BaseBranch) != effectiveRepositoryMonitorBranch(monitor) {
 		return false
 	}
 	if !repositoryMonitorWebhookAuthorAdmitted(monitor.Spec, target) {
@@ -534,7 +534,7 @@ func repositoryMonitorAcceptsPullRequestEvent(monitor *corev1alpha1.RepositoryMo
 	if monitor == nil || repositoryMonitorWebhookSuspended(monitor) || !monitor.Spec.Review.ExactEventEnabled || !repositoryMonitorPullRequestsEnabled(monitor.Spec) {
 		return false
 	}
-	if target.BaseBranch != "" && !strings.EqualFold(target.BaseBranch, effectiveRepositoryMonitorBranch(monitor)) {
+	if target.BaseBranch != "" && strings.TrimSpace(target.BaseBranch) != effectiveRepositoryMonitorBranch(monitor) {
 		return false
 	}
 	if !repositoryMonitorWebhookAuthorAdmitted(monitor.Spec, target) {
