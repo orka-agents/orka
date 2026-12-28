@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,16 +11,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -125,7 +129,11 @@ func savePortForwardCache(cache *portForwardCache) {
 }
 
 func clearPortForwardCache(cmd *cobra.Command) {
-	if path := portForwardCachePath(commandKubeTarget(cmd, loadConfig()).cacheKey()); path != "" {
+	cfg, err := loadConfig()
+	if err != nil {
+		return
+	}
+	if path := portForwardCachePath(commandKubeTarget(cmd, cfg).cacheKey()); path != "" {
 		os.Remove(path) //nolint:errcheck
 	}
 }
@@ -163,7 +171,10 @@ func resolveClient(cmd *cobra.Command, server string) (*client.Client, error) {
 
 func resolveClientWithTunnel(cmd *cobra.Command, server string, ownTunnel bool) (*client.Client, func(), error) {
 	closeTunnel := func() {}
-	cfg := loadConfig()
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, closeTunnel, err
+	}
 	if server == "" {
 		server = configuredServer(cmd, cfg)
 	}
@@ -215,13 +226,13 @@ func commandKubeTarget(cmd *cobra.Command, cfg orkaConfig) kubeTarget {
 }
 
 func configuredServer(cmd *cobra.Command, cfg orkaConfig) string {
-	if server, _ := cmd.Flags().GetString("server"); server != "" {
-		return server
+	flag, _ := cmd.Flags().GetString("server")
+	for _, server := range []string{flag, os.Getenv(envServer), cfg.Server} {
+		if server = strings.TrimSpace(server); server != "" {
+			return cmp.Or(strings.TrimRight(server, "/"), server)
+		}
 	}
-	if server := strings.TrimSpace(os.Getenv(envServer)); server != "" {
-		return server
-	}
-	return cfg.Server
+	return ""
 }
 
 func configuredNamespace(cmd *cobra.Command, cfg orkaConfig) string {
@@ -890,18 +901,30 @@ func configPath() string {
 	return filepath.Join(home, configDir, configFile)
 }
 
-func loadConfig() orkaConfig {
-	var cfg orkaConfig
+var yamlErrorLine = regexp.MustCompile(`^yaml: (?:unmarshal errors:\s+)?line (\d+):`)
+
+func loadConfig() (orkaConfig, error) {
 	path := configPath()
 	if path == "" {
-		return cfg
+		return orkaConfig{}, nil
 	}
+	const recovery = "fix the file, or rename it to start with an empty config"
 	data, err := os.ReadFile(path)
-	if err != nil {
-		return cfg
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return orkaConfig{}, nil
 	}
-	_ = yaml.Unmarshal(data, &cfg)
-	return cfg
+	if err != nil {
+		return orkaConfig{}, fmt.Errorf("read the Orka config: %w; %s", err, recovery)
+	}
+	var cfg orkaConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		where := ""
+		if line := yamlErrorLine.FindStringSubmatch(err.Error()); line != nil {
+			where = " near line " + line[1]
+		}
+		return orkaConfig{}, fmt.Errorf("the Orka config %s is not valid%s; %s", path, where, recovery)
+	}
+	return cfg, nil
 }
 
 func saveConfig(cfg orkaConfig) error {

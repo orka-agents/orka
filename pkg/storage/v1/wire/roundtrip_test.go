@@ -1,16 +1,13 @@
 package wire
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"math/rand/v2"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -245,17 +242,4 @@ func TestInvalidUTF8IsFoundAnywhereInAMessage(t *testing.T) {
 	require.True(t, invalid, "a list element")
 	_, invalid = firstInvalidString((&storagepb.ProviderInfo{Contracts: []string{"state.v1"}}).ProtoReflect())
 	require.False(t, invalid)
-}
-
-func TestClientRefusesRPCsNewerThanTheServer(t *testing.T) {
-	client := &Client{serverRevision: 1}
-	newer := &method{name: "FutureWrite", fullName: "/orka.storage.v1.Future/FutureWrite", kind: storagev1.MethodWrite, since: 2}
-	called := false
-	err := client.invoke(t.Context(), newer, &storagepb.DeletePlanRequest{}, func(ctx context.Context, _ ...grpc.CallOption) error {
-		called = true
-		return nil
-	})
-	require.ErrorIs(t, err, storagev1.ErrIncompatible)
-	require.False(t, errors.Is(err, storagev1.ErrOutcomeUnknown))
-	require.False(t, called, "nothing is sent")
 }

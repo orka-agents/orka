@@ -15,11 +15,13 @@ on:
       - "go.sum"
       - "hack/**"
       - "internal/**"
+      - "!internal/**/*_test.go"
       - "pkg/**"
       - "scripts/lib/deployment-rollout.sh"
       - "scripts/lib/e2e-admission-tls.sh"
       - "scripts/lib/ensure-static-mode-namespace.sh"
       - "scripts/lib/kind-local-registry.sh"
+      - "scripts/lib/run-parallel.sh"
       - "scripts/fixtures/security-scan-fake-acp/**"
       - "scripts/security-scan-e2e.sh"
       - "scripts/tests/security-scan-e2e-test.sh"
@@ -44,6 +46,7 @@ on:
       - "scripts/lib/e2e-admission-tls.sh"
       - "scripts/lib/ensure-static-mode-namespace.sh"
       - "scripts/lib/kind-local-registry.sh"
+      - "scripts/lib/run-parallel.sh"
       - "scripts/fixtures/security-scan-fake-acp/**"
       - "scripts/security-scan-e2e.sh"
       - "scripts/tests/security-scan-e2e-test.sh"
@@ -68,10 +71,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          check-latest: true
+        uses: ./.github/actions/setup-go
 
       - name: Install kind
         uses: ./.github/actions/setup-kind
@@ -80,6 +80,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y jq
+
+      - name: Seed the image Go build cache
+        uses: ./.github/actions/seed-image-go-cache
 
       - name: Verify toolchain
         run: |

@@ -362,6 +362,7 @@ The default `DEMO_CLAUDE_SETTING_SOURCES=""` is deliberate: the generated Claude
 - `10-chat-pr.sh` discovers the Task created through the Anthropic proxy by the generated `sessionRef` and the `orka.ai/source=anthropic-proxy` label, then shows the prepared Agents, child Tasks, and final result through `kubectl` and the Orka HTTP API.
 - `20-manual-workflow.sh` streams task logs with `kubectl logs` against the Pod created for the Task; it no longer depends on the Orka CLI.
 - `30-cron-workflow.sh` intentionally waits for at least one scheduled child run before it starts presenting commands, and labels this as accelerated demo pacing.
+- `30-cron-workflow.sh` reads public GitHub pages through the brokered `web_fetch` tool and uses no GitHub token for them. To report on another public repository, set `DEMO_CRON_REQUEST`.
 - `40-security-scanning.sh` intentionally seeds the repository scan if needed before the presenter view. The very first run can take a while.
 - The security demo is one-shot by default. Set `DEMO_SECURITY_SCHEDULE` if you want the `RepositoryScan` to recur.
 - Security scan history is stored in SQLite. Deleting the `RepositoryScan` CR cleans up Kubernetes resources, but historical findings and scan runs may still exist. If you want a visually clean slate for that demo, use a fresh `DEMO_SECURITY_SCAN_NAME`.

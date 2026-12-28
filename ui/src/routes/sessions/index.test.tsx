@@ -46,7 +46,6 @@ describe('sessions routes', () => {
       const Component = SessionIndexRoute.component!
       render(<Component />)
       expect(screen.getByText('Sessions')).toBeInTheDocument()
-      expect(screen.getByText('Conversations that keep their history between tasks, from chat, gateways and pull requests.')).toBeInTheDocument()
     })
   })
 

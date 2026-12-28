@@ -56,6 +56,10 @@ export function useNotifications() {
     markAllRead: () => markAllReadInStore(namespace, items.map((item) => item.id)),
     unreadCount,
     loaded: Boolean(data),
+    error: query.error,
+    sources: data?.sources,
+    incomplete: Boolean(data?.incomplete),
+    incompleteReasons: data?.incompleteReasons,
   }
 }
 

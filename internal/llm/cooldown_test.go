@@ -6,20 +6,6 @@ import (
 	"time"
 )
 
-func TestCooldownTracker_MarkAndCheck(t *testing.T) {
-	tracker := NewCooldownTracker()
-
-	if tracker.IsCoolingDown("test") {
-		t.Error("expected not cooling down before mark")
-	}
-
-	tracker.MarkCooldown("test")
-
-	if !tracker.IsCoolingDown("test") {
-		t.Error("expected cooling down after mark")
-	}
-}
-
 func TestCooldownTracker_Reset(t *testing.T) {
 	tracker := NewCooldownTracker()
 

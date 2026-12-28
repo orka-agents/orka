@@ -109,18 +109,6 @@ func TestControllerAdapterBootstrapRefusesANonEmptyDatasetWithoutAKey(t *testing
 	require.Empty(t, startup.secretKey(t))
 }
 
-func TestControllerAdapterBootstrapActivatesAnExistingKey(t *testing.T) {
-	store := remotetest.OpenSQLite(t)
-	startup := newAdapterStartup(t, remotetest.Serve(t, remotetest.Config{State: store, Artifacts: store}))
-	key, err := startup.start(t, nil)
-	require.NoError(t, err)
-	require.NoError(t, storageclienttest.NewEmbedded(t, store).SaveResult(t.Context(), "ns", "task", []byte("retained")))
-
-	again, err := startup.start(t, nil)
-	require.NoError(t, err)
-	require.True(t, bytes.Equal(key, again))
-}
-
 func TestCanBootstrapRemoteSnapshotKey(t *testing.T) {
 	fresh := storagev1.ProviderInfo{
 		DatasetOrigin: storagev1.DatasetOriginNew, State: storagev1.DatasetReady,

@@ -11,7 +11,6 @@ import (
 )
 
 type replayRequest struct {
-	PreviousGap      bool
 	Input            PullRequestReviewEvalInput
 	PreviousBaseSHA  string
 	PreviousFiles    []PullRequestReviewEvalFile
@@ -63,7 +62,7 @@ func (r replayRequest) render(t *testing.T) map[string]any {
 	plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull, Ledger: r.Ledger}
 	if r.PreviousSHA != "" {
 		plan.Base = &store.ReviewRecord{ID: "review-1", HeadSHA: r.PreviousSHA}
-		if !r.PreviousGap && len(r.Delta) < repositoryMonitorGitHubCompareMaxFiles {
+		if len(r.Delta) < repositoryMonitorGitHubCompareMaxFiles {
 			plan.Mode = repositoryMonitorReviewModeIncremental
 		}
 		if r.PreviousSHA == pr.HeadSHA {

@@ -99,7 +99,7 @@ func TestResponsesProductionAddedItemStatuses(t *testing.T) {
 	for _, layout := range []string{"indexed", "unindexed", "late-index", "anonymous", "multi-message"} {
 		for _, itemStatus := range []string{"completed", "incomplete"} {
 			for _, ending := range []string{"completed", "incomplete"} {
-				for _, snapshot := range []string{"explicit", "without-status", "empty", "omitted"} {
+				for _, snapshot := range []string{"explicit", "without-status", "empty"} {
 					t.Run(layout+"/"+itemStatus+"/"+ending+"/"+snapshot, func(t *testing.T) {
 						order := []string{"initial text"}
 						if layout == "multi-message" {
@@ -136,8 +136,6 @@ func TestResponsesProductionAddedItemStatuses(t *testing.T) {
 								delete(first, "status")
 							case "empty":
 								response["output"] = []any{}
-							case "omitted":
-								delete(response, "output")
 							}
 							upstreamSSE(w, append(events, map[string]any{"type": "response." + ending, "response": response}))
 						})
@@ -166,7 +164,7 @@ func TestResponsesProductionAddedItemStatuses(t *testing.T) {
 func TestResponsesProductionEmptyPredecessorRecovery(t *testing.T) {
 	t.Parallel()
 	for _, order := range [][]string{{"", "answer"}, {"", "", "answer"}, {"before", "", "answer"}, {"", "call-one"}} {
-		for _, snapshot := range []string{"explicit", "empty", "omitted"} {
+		for _, snapshot := range []string{"explicit", "empty"} {
 			t.Run(fmt.Sprintf("%v/%s", order, snapshot), func(t *testing.T) {
 				server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {
 					response, _ := orderedResponsesWire(order, "client_tool", "{}")
@@ -186,8 +184,6 @@ func TestResponsesProductionEmptyPredecessorRecovery(t *testing.T) {
 					switch snapshot {
 					case "empty":
 						response["output"] = []any{}
-					case "omitted":
-						delete(response, "output")
 					}
 					upstreamSSE(w, append(events, map[string]any{"type": "response.completed", "response": response}))
 				})

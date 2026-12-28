@@ -78,12 +78,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          check-latest: true
+        uses: ./.github/actions/setup-go
+
+      - name: Install kind
+        uses: ./.github/actions/setup-kind
 
       - name: Verify generated chart and package
+        id: chart
         run: |
           set -euo pipefail
 
@@ -93,7 +94,17 @@ jobs:
           bash -n scripts/apply-helm-crds.sh
           bash -n scripts/tests/apply-helm-crds-test.sh
           bash scripts/tests/apply-helm-crds-test.sh
-          make manifests
+
+          kind create cluster \
+            --name "${KIND_CLUSTER}" \
+            --image "${KIND_IMAGE}" \
+            --wait 90s &
+          kind_pid=$!
+          status=0
+          make manifests || status=$?
+          wait "${kind_pid}" || status=$?
+          if (( status != 0 )); then exit "${status}"; fi
+
           if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
             echo "Generated staging manifests are stale." >&2
             git status --short --untracked-files=all >&2
@@ -321,22 +332,9 @@ jobs:
             exit 1
           fi
 
-      - name: Install kind
-        uses: ./.github/actions/setup-kind
-
       - name: Verify install, apply, and uninstall CRD behavior
         run: |
           set -euo pipefail
-
-          cleanup() {
-            kind delete cluster --name "${KIND_CLUSTER}" || true
-          }
-          trap cleanup EXIT
-
-          kind create cluster \
-            --name "${KIND_CLUSTER}" \
-            --image "${KIND_IMAGE}" \
-            --wait 90s
 
           shopt -s nullglob
           chart_packages=(cr-release-packages/orka-*.tgz)
@@ -449,3 +447,7 @@ jobs:
 
           helm uninstall orka --namespace "${NAMESPACE}"
           assert_all_orka_crds "after helm uninstall"
+
+      - name: Delete the lifecycle cluster
+        if: always() && steps.chart.outcome != 'skipped'
+        run: kind delete cluster --name "${KIND_CLUSTER}" || true

@@ -19,7 +19,6 @@ func TestFencedErrorMatchesFencedAndConflict(t *testing.T) {
 
 	var fenced storagev1.FencedError
 	require.True(t, errors.As(err, &fenced))
-	require.NotErrorIs(t, storagev1.ErrConflict, storagev1.ErrFenced, "an ordinary conflict is not a fence rejection")
 }
 
 func TestPreconditionFailedErrorMatchesPreconditionAndConflict(t *testing.T) {

@@ -52,7 +52,10 @@ func updateConfig(change func(*orkaConfig) error) error {
 		return fmt.Errorf("wait for the config: %w", err)
 	}
 	defer unlock()
-	cfg := loadConfig()
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
 	if err := change(&cfg); err != nil {
 		return err
 	}

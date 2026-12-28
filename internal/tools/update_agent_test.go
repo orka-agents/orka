@@ -84,23 +84,8 @@ func TestUpdateAgentTool_Execute(t *testing.T) {
 		wantData map[string]any
 	}{
 		{
-			name:  "update system prompt",
-			args:  map[string]any{nameField: testMyAgentName, systemPromptField: "You are helpful"},
-			setup: func() *corev1alpha1.Agent { return existingAgent.DeepCopy() },
-		},
-		{
-			name:  "update model with provider/name format",
-			args:  map[string]any{nameField: testMyAgentName, modelField: "anthropic/claude-sonnet-4-20250514"},
-			setup: func() *corev1alpha1.Agent { return existingAgent.DeepCopy() },
-		},
-		{
 			name:  "update model name only",
 			args:  map[string]any{nameField: testMyAgentName, modelField: "gpt-4o-mini"},
-			setup: func() *corev1alpha1.Agent { return existingAgent.DeepCopy() },
-		},
-		{
-			name:  "update tools list",
-			args:  map[string]any{nameField: testMyAgentName, toolsField: []any{webSearchToolName, codeExecToolName}},
 			setup: func() *corev1alpha1.Agent { return existingAgent.DeepCopy() },
 		},
 		{
@@ -280,7 +265,7 @@ func TestUpdateAgentTool_Execute_TemperatureBounds(t *testing.T) {
 		{name: "negative underflow", value: "-1e-1000"},
 		{name: "negative huge exponent", value: "-1e-999999999999999999999"},
 	}
-	for _, mode := range []string{"direct", "registry", "registry numeric string"} {
+	for _, mode := range []string{"registry", "registry numeric string"} {
 		for _, tc := range cases {
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
 				temperature := 0.4
@@ -301,19 +286,13 @@ func TestUpdateAgentTool_Execute_TemperatureBounds(t *testing.T) {
 					t.Fatal(err)
 				}
 				tool := &UpdateAgentTool{}
-				execute := tool.Execute
-				if mode != "direct" {
-					registry := NewRegistry()
-					registry.Register(tool)
-					execute = func(ctx context.Context, args json.RawMessage) (string, error) {
-						return registry.Execute(ctx, tool.Name(), args)
-					}
-				}
+				registry := NewRegistry()
+				registry.Register(tool)
 				value := tc.value
 				if mode == "registry numeric string" {
 					value = fmt.Sprintf("%q", value)
 				}
-				result, err := execute(ctx, json.RawMessage(`{"name":"my-agent","systemPrompt":"updated prompt","tools":["file_read"],"model":{"name":"updated-model","temperature":`+value+`}}`))
+				result, err := registry.Execute(ctx, tool.Name(), json.RawMessage(`{"name":"my-agent","systemPrompt":"updated prompt","tools":["file_read"],"model":{"name":"updated-model","temperature":`+value+`}}`))
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
 				}

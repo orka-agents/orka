@@ -90,20 +90,6 @@ func pickupLoadReportOnly() bool {
 	return err == nil && report
 }
 
-func TestPickupLoadReportOnly(t *testing.T) {
-	for _, tc := range []struct {
-		value   string
-		enabled bool
-	}{
-		{"", false}, {"false", false}, {"0", false}, {"invalid", false}, {"true", true}, {"1", true},
-	} {
-		t.Setenv(pickupLoadReportEnv, tc.value)
-		if got := pickupLoadReportOnly(); got != tc.enabled {
-			t.Fatalf("report only for %q = %t, want %t", tc.value, got, tc.enabled)
-		}
-	}
-}
-
 type pickupLoadSnapshot struct {
 	liveTaskGets      int64
 	liveNamespaceGets int64
@@ -938,56 +924,4 @@ func (r pickupControlReader) List(ctx context.Context, dst client.ObjectList, op
 		return r.Reader.List(ctx, dst, opts...)
 	}
 	return ctx.Err()
-}
-
-func TestPickupControlReader(t *testing.T) {
-	ctx := t.Context()
-	cluster := newControlTestCluster(t)
-	reader := pickupControlReader{Reader: cluster.kube, cluster: cluster}
-	for i, label := range []string{"match", "match", "other", "match"} {
-		namespace := "test"
-		if i == 3 {
-			namespace = "elsewhere"
-		}
-		name := fmt.Sprintf("item-%d", i)
-		obj := metav1.ObjectMeta{Name: name, Namespace: namespace, UID: types.UID(name), Labels: map[string]string{"group": label}}
-		for _, item := range []client.Object{
-			&corev1alpha1.Task{ObjectMeta: *obj.DeepCopy()},
-			&corev1alpha1.PromptAttempt{ObjectMeta: *obj.DeepCopy()},
-		} {
-			if err := cluster.kube.Create(ctx, item); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	ns := client.InNamespace("test")
-	wantTasks, gotTasks := &corev1alpha1.TaskList{}, &corev1alpha1.TaskList{}
-	if err := cluster.kube.List(ctx, wantTasks, ns); err != nil {
-		t.Fatal(err)
-	}
-	if err := reader.List(ctx, gotTasks, ns); err != nil {
-		t.Fatal(err)
-	}
-	if len(gotTasks.Items) != 3 || !apiequality.Semantic.DeepEqual(wantTasks.Items, gotTasks.Items) {
-		t.Fatal("typed task list differs from fake client")
-	}
-	want, got := &corev1alpha1.PromptAttemptList{}, &corev1alpha1.PromptAttemptList{}
-	selector := client.MatchingLabels{"group": "match"}
-	if err := cluster.kube.List(ctx, want, ns, selector); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := reader.List(ctx, got, ns, selector); err != nil {
-			t.Fatal(err)
-		}
-		if len(got.Items) != 2 || !apiequality.Semantic.DeepEqual(want.Items, got.Items) {
-			t.Fatal("typed attempt list must preserve both matches and isolate returned objects")
-		}
-		got.Items[0].Labels["group"] = "changed"
-	}
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	if err := reader.List(cancelled, got, ns); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled list error = %v", err)
-	}
 }

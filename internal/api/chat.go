@@ -213,7 +213,7 @@ type chatStreamRequest struct {
 	sessionID      string
 	namespace      string
 	model          string
-	temperature    float64
+	temperature    *float64
 	maxTokens      int
 	persistedCount int
 	turnID         string
@@ -391,10 +391,6 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 	}
 	executor.SetAllowedTools(tools)
 
-	var temperature float64
-	if req.Temperature != nil {
-		temperature = *req.Temperature
-	}
 	maxTokens := 4096
 	if req.MaxTokens != nil {
 		maxTokens = int(*req.MaxTokens)
@@ -404,7 +400,7 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 	if accept == "application/json" {
 		content, usage, toolCalls, err := ch.runToolLoop(
 			ctx, provider, messages, systemPrompt, tools, executor,
-			sessionID, namespace, model, temperature, maxTokens, persistedCount, nil, turnID,
+			sessionID, namespace, model, req.Temperature, maxTokens, persistedCount, nil, turnID,
 		)
 		if err != nil {
 			chatLog.Error(err, "tool loop error")
@@ -433,7 +429,7 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 		sessionID:      sessionID,
 		namespace:      namespace,
 		model:          model,
-		temperature:    temperature,
+		temperature:    req.Temperature,
 		maxTokens:      maxTokens,
 		persistedCount: persistedCount,
 		turnID:         turnID,
@@ -970,7 +966,7 @@ func (ch *ChatHandler) runToolLoop(
 	tools []llm.Tool,
 	executor *ToolExecutor,
 	sessionID, namespace, model string,
-	temperature float64,
+	temperature *float64,
 	maxTokens int,
 	persistedCount int,
 	emitSSE func(event, data string),
@@ -1086,7 +1082,7 @@ func (ch *ChatHandler) handleIterationLimit(
 	messages, turnMessages []llm.Message,
 	systemPrompt, model, namespace, sessionID string,
 	maxTokens, persistedCount int,
-	temperature float64,
+	temperature *float64,
 	emitSSE func(event, data string),
 	executor *ToolExecutor,
 	usage *ChatUsage,
@@ -1104,14 +1100,15 @@ func (ch *ChatHandler) handleIterationLimit(
 	messages = append(messages, terminationPrompt)
 	turnMessages = append(turnMessages, terminationPrompt)
 
-	resp, err := provider.Complete(ctx, &llm.CompletionRequest{
+	finalReq := &llm.CompletionRequest{
 		Model:              model,
 		SystemPrompt:       systemPrompt,
 		SystemPromptStable: chatPromptStable(systemPrompt),
 		Messages:           ch.sessionView(messages),
 		MaxTokens:          maxTokens,
-		Temperature:        temperature,
-	})
+	}
+	finalReq.SetTemperature(temperature)
+	resp, err := provider.Complete(ctx, finalReq)
 	if err != nil {
 		usage.Duration = time.Since(start).Round(time.Millisecond).String()
 		return "", true, fmt.Errorf("final LLM completion after iteration limit failed: %w", err)
@@ -1151,32 +1148,27 @@ func (ch *ChatHandler) callLLMWithRetry(
 	systemPrompt, model string,
 	tools []llm.Tool,
 	maxTokens int,
-	temperature float64,
+	temperature *float64,
 ) (*llm.CompletionResponse, []llm.Message, bool, error) {
-	resp, err := provider.Complete(ctx, &llm.CompletionRequest{
+	req := &llm.CompletionRequest{
 		Model:              model,
 		SystemPrompt:       systemPrompt,
 		SystemPromptStable: chatPromptStable(systemPrompt),
 		Messages:           messages,
 		Tools:              tools,
 		MaxTokens:          maxTokens,
-		Temperature:        temperature,
-	})
+	}
+	req.SetTemperature(temperature)
+	resp, err := provider.Complete(ctx, req)
 	if err != nil && llm.IsContextTooLongErr(err) {
 		tokenEstimate := 0
 		for _, m := range messages {
 			tokenEstimate += len(m.Content) / 4
 		}
 		messages = llm.TruncateMessages(messages, tokenEstimate/2)
-		resp, err = provider.Complete(ctx, &llm.CompletionRequest{
-			Model:              model,
-			SystemPrompt:       systemPrompt,
-			SystemPromptStable: chatPromptStable(systemPrompt),
-			Messages:           messages,
-			Tools:              tools,
-			MaxTokens:          maxTokens,
-			Temperature:        temperature,
-		})
+		shortened := *req
+		shortened.Messages = messages
+		resp, err = provider.Complete(ctx, &shortened)
 		return resp, messages, true, err
 	}
 	return resp, messages, false, err

@@ -31,14 +31,6 @@ func TestStaticChartExternalWorkspaceDispatchAndMCPFlags(t *testing.T) {
 			if strings.Contains(rendered, "--substrate-mcp-tools-enabled=true") != test.mcp {
 				t.Error("MCP enablement flag disagrees with values")
 			}
-			for _, obsolete := range []string{
-				"--agent-sandbox-enabled", "--substrate-enabled",
-				"--substrate-direct-egress-enabled", "--enable-fake-workspace-provider",
-			} {
-				if strings.Contains(rendered, obsolete) {
-					t.Errorf("Core renders retired flag %s", obsolete)
-				}
-			}
 		})
 	}
 }

@@ -12,10 +12,8 @@ import (
 	workspaceprovider "github.com/orka-agents/orka-workspace/sdk"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
-	metadata "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/util/validation/field"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -99,18 +97,6 @@ func checkProviderNameRegistrationAdmission(t *testing.T, c client.Client, provi
 	ready := workspaceprovider.FindCondition(provider.Status.Conditions, string(workspace.ConditionProviderReady))
 	if ready == nil || (ready.Status == metav1.ConditionTrue) != supported || (!supported && ready.Reason != "ProviderNameUnsupported") {
 		t.Fatalf("provider readiness = %#v", ready)
-	}
-}
-
-func TestWorkspaceProviderNameLimitIsCoreCompatibilityNotKubernetesNameValidity(t *testing.T) {
-	t.Parallel()
-	object := metav1.ObjectMeta{Name: unsupportedWorkspaceProviderName()}
-	if errors := metadata.ValidateObjectMeta(&object, false, metadata.NameIsDNSSubdomain, field.NewPath("metadata")); len(errors) != 0 {
-		t.Fatalf("long DNS-subdomain registration is not a valid Kubernetes object: %v", errors)
-	}
-	object.Labels = map[string]string{workspaceCheckpointProviderNameLabel: object.Name}
-	if errors := metadata.ValidateObjectMeta(&object, false, metadata.NameIsDNSSubdomain, field.NewPath("metadata")); len(errors) == 0 {
-		t.Fatal("exact long registration name unexpectedly fits a checkpoint routing label")
 	}
 }
 

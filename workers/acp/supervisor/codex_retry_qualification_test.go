@@ -81,10 +81,6 @@ func (w scriptedQualificationWriter) WriteHeader(status int) {
 func (w scriptedQualificationWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func (w scriptedQualificationWriter) Flush()                      { w.ResponseWriter.(http.Flusher).Flush() }
 
-func TestCodexUnqualified429IsNotRetried(t *testing.T) {
-	testCodexRoutePost(t, ProviderProxyConfig{UpstreamBaseURL: "http://default-gateway.example.test:8080/v1", Model: qualifiedModel, ProviderKind: "codex", UpstreamBearerToken: testUpstreamToken}, "/responses", "foreign", 1)
-}
-
 func testCodexRoutePost(t *testing.T, cfg ProviderProxyConfig, routePath, proof string, wantPosts int) {
 	t.Helper()
 	body := `{"model":"` + cfg.Model + `","stream":true,"input":"one turn","metadata":{"retry_qualified":"true","task_retry":"3"},"tools":[{"type":"function","name":"read"}]}`

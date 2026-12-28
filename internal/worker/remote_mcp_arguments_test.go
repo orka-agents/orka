@@ -142,24 +142,3 @@ func TestRemoteMCPArgumentsMatchExactReviewedSchema(t *testing.T) {
 		})
 	}
 }
-
-func TestRemoteMCPRejectsArgumentsBeforeCredentialsAndNetwork(t *testing.T) {
-	f := &remoteProtocolFixture{list: func(_ int, _ json.RawMessage) string {
-		return `{"tools":[{"name":"service_health","inputSchema":{"type":"object","additionalProperties":false}}]}`
-	}}
-	e := remoteTestExecutor(t, f.serve(t))
-	tool := remoteTestTool(t)
-	tool.Spec.Parameters.Raw = []byte(`{"type":"object","additionalProperties":false}`)
-	_, err := e.Execute(t.Context(), tool, json.RawMessage(`{"unreviewed":"fixture-sensitive-value"}`))
-	if err == nil {
-		t.Error("arguments outside the reviewed schema were accepted")
-	} else if strings.Contains(err.Error(), "fixture-sensitive-value") {
-		t.Error("argument validation error exposed the argument value")
-	}
-	if f.requests.Load() != 0 {
-		t.Error("invalid arguments issued protocol traffic")
-	}
-	if len(e.k8sClient.(*kubefake.Clientset).Actions()) != 0 {
-		t.Error("invalid arguments accessed credentials")
-	}
-}

@@ -188,10 +188,11 @@ export function useSendMessage() {
             const result = tr.result as Record<string, unknown> | undefined
             const lowerName = tr.name.toLowerCase()
             const isCreateTaskTool = lowerName.includes('create') && lowerName.includes('task')
-            if (isCreateTaskTool && result && result.success === true) {
+            const isCreateAgentTool = lowerName === 'create_agent'
+            if ((isCreateTaskTool || isCreateAgentTool) && result && result.success === true) {
               const payload = (result.data ?? result) as Record<string, unknown>
               const name =
-                (typeof payload.name === 'string' && payload.name) ||
+                (isCreateTaskTool && typeof payload.name === 'string' && payload.name) ||
                 (typeof payload.taskName === 'string' && payload.taskName) ||
                 (typeof (payload.task as Record<string, unknown>)?.name === 'string' &&
                   ((payload.task as Record<string, unknown>).name as string)) ||

@@ -413,8 +413,12 @@ func (r *RepositoryScanReconciler) fetchRepositoryScanPublishedDiff(ctx context.
 	}
 	body, err := readRepositoryMonitorGitHubResponse(resp.Body, repositoryMonitorGitHubResponseLimit)
 	_ = resp.Body.Close()
-	if err != nil {
+	if errors.Is(err, errRepositoryMonitorGitHubResponseTooLarge) {
 		return "", nil, "published patch diff response exceeded the read limit", nil
+	}
+	if err != nil {
+		log.FromContext(ctx).Error(err, "published patch diff response could not be read", "owner", owner, "repository", repository, "sha", sha)
+		return "", nil, "", errRepositoryScanPublishedCommitTransient
 	}
 	if repositoryScanGitHubStatusTransient(resp.StatusCode) {
 		return "", nil, "", fmt.Errorf("%w (HTTP %d)", errRepositoryScanPublishedCommitTransient, resp.StatusCode)
@@ -464,8 +468,12 @@ func (r *RepositoryScanReconciler) fetchRepositoryScanPublishedCommit(ctx contex
 		}
 		body, err := readRepositoryMonitorGitHubResponse(resp.Body, repositoryMonitorGitHubResponseLimit)
 		_ = resp.Body.Close()
-		if err != nil {
+		if errors.Is(err, errRepositoryMonitorGitHubResponseTooLarge) {
 			return nil, "published patch commit response exceeded the read limit", nil
+		}
+		if err != nil {
+			log.FromContext(ctx).Error(err, "published patch commit response could not be read", "owner", owner, "repository", repository, "sha", sha)
+			return nil, "", errRepositoryScanPublishedCommitTransient
 		}
 		if repositoryScanGitHubStatusTransient(resp.StatusCode) {
 			log.FromContext(ctx).Info("published patch commit request returned a transient status", "status", resp.StatusCode, "owner", owner, "repository", repository, "sha", sha)
