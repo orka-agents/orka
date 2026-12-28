@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	DefaultStderrLimit       = 256 << 10
 	DefaultStopGrace         = 10 * time.Second
 	DefaultExecHelperCommand = "/usr/local/bin/orka-acp-exec-helper"
 
@@ -32,7 +31,6 @@ type ProcessConfig struct {
 	Paths             SessionPaths
 	UID               int
 	GID               int
-	StderrLimit       int
 	ClientOptions     Options
 	ExecHelperCommand string
 }
@@ -40,7 +38,6 @@ type ProcessConfig struct {
 type Process struct {
 	cmd    *exec.Cmd
 	client *Client
-	stderr *boundedBuffer
 	uid    int
 
 	done     chan struct{}
@@ -68,9 +65,6 @@ func StartProcess(cfg ProcessConfig) (*Process, error) {
 	if os.Geteuid() != 0 && (cfg.UID != os.Getuid() || cfg.GID != os.Getgid()) {
 		return nil, fmt.Errorf("non-root supervisor can only launch the adapter as its own identity")
 	}
-	if cfg.StderrLimit <= 0 {
-		cfg.StderrLimit = DefaultStderrLimit
-	}
 	cmd, err := newChildCommand(cfg)
 	if err != nil {
 		return nil, err
@@ -78,16 +72,17 @@ func StartProcess(cfg ProcessConfig) (*Process, error) {
 	cmd.Dir = cfg.Paths.Workspace
 	cmd.Env = append([]string(nil), cfg.Environment...)
 
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, fmt.Errorf("create ACP adapter stdin: %w", err)
-	}
-	stdout, err := cmd.StdoutPipe()
+	stdout, childStdout, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("create ACP adapter stdout: %w", err)
 	}
-	stderr := newBoundedBuffer(cfg.StderrLimit)
-	cmd.Stderr = stderr
+	defer func() { _ = childStdout.Close() }()
+	cmd.Stdout = childStdout
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		_ = stdout.Close()
+		return nil, fmt.Errorf("create ACP adapter stdin: %w", err)
+	}
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
@@ -96,12 +91,19 @@ func StartProcess(cfg ProcessConfig) (*Process, error) {
 	process := &Process{
 		cmd:    cmd,
 		client: NewClient(stdout, stdin, cfg.ClientOptions),
-		stderr: stderr,
 		uid:    cfg.UID,
 		done:   make(chan struct{}),
 	}
 	go func() {
+		<-process.client.Done()
+		_ = stdout.Close()
+	}()
+	go func() {
 		err := cmd.Wait()
+		_ = stdout.SetReadDeadline(time.Now().Add(DefaultStopGrace))
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			slog.Info("ACP adapter exited", "pid", process.PID(), "exitCode", exitErr.ExitCode())
+		}
 		process.waitMu.Lock()
 		process.waitErr = err
 		process.waitMu.Unlock()
@@ -258,73 +260,6 @@ func proveProcessCleanup(
 	return CleanupStatus{
 		Proven:        len(remaining) == 0,
 		RemainingPIDs: append([]int(nil), remaining...),
-	}
-}
-
-func (p *Process) Diagnostics() string {
-	if p == nil || p.stderr == nil {
-		return ""
-	}
-	return p.stderr.String()
-}
-
-type boundedBuffer struct {
-	mu        sync.Mutex
-	data      []byte
-	limit     int
-	truncated bool
-}
-
-func newBoundedBuffer(limit int) *boundedBuffer {
-	return &boundedBuffer{limit: limit}
-}
-
-func (b *boundedBuffer) Write(data []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	original := len(data)
-	if b.limit <= 0 {
-		b.truncated = b.truncated || original > 0
-		return original, nil
-	}
-	if len(data) >= b.limit {
-		b.data = append(b.data[:0], data[len(data)-b.limit:]...)
-		b.truncated = true
-		return original, nil
-	}
-	if overflow := len(b.data) + len(data) - b.limit; overflow > 0 {
-		copy(b.data, b.data[overflow:])
-		b.data = b.data[:len(b.data)-overflow]
-		b.truncated = true
-	}
-	b.data = append(b.data, data...)
-	return original, nil
-}
-
-func (b *boundedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.truncated {
-		return string(b.data)
-	}
-	return "[truncated]\n" + string(b.data)
-}
-
-func (b *boundedBuffer) ReadFrom(reader io.Reader) (int64, error) {
-	buffer := make([]byte, 32<<10)
-	var total int64
-	for {
-		n, err := reader.Read(buffer)
-		if n > 0 {
-			_, _ = b.Write(buffer[:n])
-			total += int64(n)
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return total, nil
-			}
-			return total, err
-		}
 	}
 }
 

@@ -1,7 +1,9 @@
 package acp
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -10,22 +12,21 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("GO_WANT_ACP_DRAIN_HELPER") == "1" {
+		fmt.Println(`{"jsonrpc":"2.0","method":"ready"}`)
+		if !bufio.NewScanner(os.Stdin).Scan() {
+			os.Exit(1)
+		}
+		fmt.Println(`{"jsonrpc":"2.0","method":"final"}`)
+		os.Exit(0)
+	}
+	if os.Getenv("GO_WANT_ACP_EXIT_HELPER") == "1" {
+		fmt.Fprintln(os.Stderr, "diagnostic marker")
+		os.Exit(37)
+	}
 	code := m.Run()
 	cleanupTestExecHelper()
 	os.Exit(code)
-}
-
-func TestBoundedBufferKeepsTail(t *testing.T) {
-	buffer := newBoundedBuffer(5)
-	if _, err := buffer.Write([]byte("abc")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := buffer.Write([]byte("defg")); err != nil {
-		t.Fatal(err)
-	}
-	if got := buffer.String(); got != "[truncated]\ncdefg" {
-		t.Fatalf("buffer = %q", got)
-	}
 }
 
 func TestStartProcessRequiresStrictIdentityAndPaths(t *testing.T) {
