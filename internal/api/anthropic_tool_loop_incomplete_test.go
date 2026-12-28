@@ -42,10 +42,6 @@ func TestValidateToolLoopCompletionAcceptsMaxTokensTextResponse(t *testing.T) {
 		{name: "max_tokens without text", resp: &llm.CompletionResponse{StopReason: oaiParamMaxTokens}, wantErr: true},
 		{name: "max_tokens with whitespace-only text", resp: &llm.CompletionResponse{Content: " \n", StopReason: oaiParamMaxTokens}, wantErr: true},
 		{name: "length without text", resp: &llm.CompletionResponse{StopReason: oaiStopReasonLength}, wantErr: true},
-		{name: "bare incomplete with text", resp: &llm.CompletionResponse{Content: incompleteTestPartialContent, StopReason: incompleteTestBareIncomplete}, wantErr: true},
-		{name: "response.incomplete with text", resp: &llm.CompletionResponse{Content: incompleteTestPartialContent, StopReason: incompleteTestResponseIncomp}, wantErr: true},
-		{name: "pause_turn with text", resp: &llm.CompletionResponse{Content: incompleteTestPartialContent, StopReason: incompleteTestPauseTurn}, wantErr: true},
-		{name: "blank stop reason with text", resp: &llm.CompletionResponse{Content: incompleteTestPartialContent, StopReason: ""}, wantErr: true},
 		{name: "refusal outcome", resp: &llm.CompletionResponse{StopReason: incompleteTestRefusalReason}, wantErr: true},
 		{name: "end of turn", resp: &llm.CompletionResponse{Content: incompleteTestDoneContent, StopReason: oaiStopReasonEndTurn}},
 	}

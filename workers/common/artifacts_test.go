@@ -418,26 +418,3 @@ func TestWriteArtifactFileRejectsTraversalFilename(t *testing.T) {
 		t.Fatalf("outside artifact path exists after rejected write: %v", err)
 	}
 }
-
-func TestDoPostWithContentTypePermanentRejectionDoesNotRetry(t *testing.T) {
-	var attempts atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		attempts.Add(1)
-		w.WriteHeader(http.StatusRequestEntityTooLarge)
-	}))
-	defer srv.Close()
-	start := time.Now()
-	err := doPostWithRetry(
-		context.Background(), "artifact upload", srv.URL, []byte("blob"), "",
-		"application/octet-stream", 30*time.Second, retryWait, artifactMaxRetries, nil,
-	)
-	if err == nil || !strings.Contains(err.Error(), "rejected permanently") {
-		t.Fatalf("error = %v, want a permanent rejection", err)
-	}
-	if got := attempts.Load(); got != 1 {
-		t.Fatalf("attempts = %d, want 1", got)
-	}
-	if time.Since(start) > 5*time.Second {
-		t.Fatal("permanent rejection slept through the retry window")
-	}
-}

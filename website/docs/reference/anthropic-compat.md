@@ -160,7 +160,7 @@ curl https://orka.example.com/anthropic/v1/models \
 | System messages (content block array format) | Same |
 | `max_tokens` | Yes |
 | `temperature` | Yes, except that an `anthropic` Provider doesn't send it to Claude Opus 4.7 and later models, which reject it |
-| `stop_sequences` | Yes |
+| `stop_sequences` | Yes, except when an `openai` or `azure-openai` Provider is reached through [OpenAI's Responses API](openai-compat.md#supported-features) |
 | Extended thinking (`thinking` with `budget_tokens`) | **No.** The field is accepted and ignored — see below |
 | Image inputs | Not yet |
 | PDF inputs | Not supported |

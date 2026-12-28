@@ -314,6 +314,13 @@ returns `{"merged": false, "checks_passed": false, "message": "CI checks have no
 without failing. `auto_merge_pull_request` instead polls checks every 30 seconds until they
 pass, fail, or the pull request closes, and tolerates transient GitHub errors (429 and 5xx).
 
+Both tools read every page of check runs, and count `success`, `neutral`, and `skipped` as
+passed. Both merge only the commit whose checks they read. If the pull request gets a new
+commit in between, `merge_pull_request` returns `"merged": false` and asks for another call,
+and `auto_merge_pull_request` goes on polling with the new commit. When no checks are
+registered, `merge_pull_request` does not merge, and `auto_merge_pull_request` keeps waiting
+for them until `timeout`.
+
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `task_name` | string | yes | Name of the child task whose workspace config has the repo and git credentials |
@@ -324,7 +331,8 @@ pass, fail, or the pull request closes, and tolerates transient GitHub errors (4
 | `timeout` | string | no | `auto_merge_pull_request` only: maximum wait, e.g. `30m` or `1h` (defaults to `30m`) |
 
 `auto_merge_pull_request` reports an `outcome`: `merged`, `ci_failed` (returned at once with
-`checks_details`), `closed`, `already_merged`, or `timeout`.
+`checks_details`), `closed`, `already_merged`, or `timeout` (`message` says what it was still
+waiting for).
 
 ### `list_pull_requests` and `list_issues`
 

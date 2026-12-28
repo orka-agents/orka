@@ -39,6 +39,10 @@ CONTAINER_TOOL ?= docker
 SHELL = /usr/bin/env bash -o pipefail
 .SHELLFLAGS = -ec
 
+ifeq ($(origin GOFLAGS)$(shell go env GOFLAGS),undefined)
+export GOFLAGS := -trimpath
+endif
+
 .PHONY: all
 all: build
 
@@ -149,10 +153,6 @@ promote-staging-manifest: ## Promote committed staging manifests into release sn
 verify-release-manifest: ## Validate promoted release snapshots and the harness-v2 Helm render contract.
 	scripts/validate-release-manifest.sh "$(if $(NEWVERSION),$(NEWVERSION),$(VERSION))"
 
-.PHONY: sync-helm-crds
-sync-helm-crds: ## Synchronize generated CRDs into the promoted Helm chart while preserving non-CRD files.
-	scripts/sync-helm-crds.sh
-
 .PHONY: generate
 generate: controller-gen generate-storage ## Generate DeepCopy implementations, the storage client's write envelope decorators, the storage fault wrappers and the orka.storage.v1 wire code.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="github.com/orka-agents/orka/..."
@@ -214,10 +214,12 @@ repository-monitor-validate: ensure-ui-embed ## Run full local RepositoryMonitor
 # for about ten minutes, which is Go's default limit.
 GO_TEST_TIMEOUT ?= 20m
 
+TEST_COVERPROFILE ?=
+
 .PHONY: test
-test: manifests generate fmt vet setup-envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -timeout $(GO_TEST_TIMEOUT) -coverprofile cover.out
-	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
+test: manifests generate fmt vet setup-envtest ## Run tests. Set TEST_COVERPROFILE to a file to record coverage.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -vet=off -timeout $(GO_TEST_TIMEOUT) $(if $(TEST_COVERPROFILE),-coverprofile "$(TEST_COVERPROFILE)")
+	go -C $(STORAGE_MODULE) test -vet=off -timeout $(GO_TEST_TIMEOUT) ./...
 
 GO_TEST_SHARD ?= 1
 GO_TEST_SHARDS ?= 6

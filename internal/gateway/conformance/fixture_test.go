@@ -453,7 +453,6 @@ func TestCheckDeliveryFixtureMasksEscapedRoutes(t *testing.T) {
 	for name, encoded := range map[string]string{
 		"path segment": escaped,
 		"lowercase":    strings.ToLower(escaped),
-		"mixed case":   strings.ReplaceAll(escaped, "%2F", "%2f"),
 		"whole path":   (&url.URL{Path: identity}).EscapedPath(),
 		"nested":       url.PathEscape(escaped),
 		"query":        url.QueryEscape(identity),

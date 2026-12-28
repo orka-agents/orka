@@ -53,7 +53,10 @@ func newDashboardCmd() *cobra.Command {
 				return err
 			}
 
-			cfg := loadConfig()
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
 			server := configuredServer(cmd, cfg)
 			if server == "" {
 				server = defaultServer

@@ -1114,9 +1114,14 @@ func (r *TaskReconciler) handleScheduledTask(ctx context.Context, task *corev1al
 
 	now := time.Now()
 	if task.Spec.TimeZone != nil {
-		if loc, err := time.LoadLocation(*task.Spec.TimeZone); err == nil {
-			now = now.In(loc)
+		loc, err := time.LoadLocation(*task.Spec.TimeZone)
+		if err == nil && loc == time.Local {
+			err = fmt.Errorf("%q is not an IANA time zone", *task.Spec.TimeZone)
 		}
+		if err != nil {
+			return r.failTask(ctx, task, fmt.Sprintf("invalid time zone: %v", err))
+		}
+		now = now.In(loc)
 	}
 	next := sched.Next(now)
 
@@ -2082,6 +2087,10 @@ func (r *TaskReconciler) handleTaskJobBuildError(ctx context.Context, task *core
 		log.Error(err, "failed to read the Agent code_exec settings; retrying dispatch")
 		return ctrl.Result{}, err
 	}
+	if errors.Is(err, errAgentSystemPromptUnavailable) {
+		log.Error(err, "failed to read the Agent system prompt; retrying dispatch")
+		return ctrl.Result{}, err
+	}
 	if errors.Is(err, errWorkspaceCredentialMissing) && time.Since(task.CreationTimestamp.Time) < missingWorkspaceCredentialGrace {
 		log.Info("the workspace credential does not exist yet; retrying dispatch", "error", err.Error())
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
@@ -2091,7 +2100,20 @@ func (r *TaskReconciler) handleTaskJobBuildError(ctx context.Context, task *core
 		return ctrl.Result{}, err
 	}
 	log.Error(err, "failed to build Job")
-	return r.failTask(ctx, task, fmt.Sprintf("failed to build job: %v", err))
+	message := fmt.Sprintf("failed to build job: %v", err)
+	if isPermanentACPAgentConfigurationError(err) {
+		retired, retirementErr := r.retireAISoulTaskJob(ctx, task, message)
+		if errors.Is(retirementErr, errTaskJobIdentity) {
+			return r.failTask(ctx, task, fmt.Sprintf("%s; %v", message, retirementErr))
+		}
+		if retirementErr != nil {
+			return ctrl.Result{}, retirementErr
+		}
+		if retired {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+	}
+	return r.failTask(ctx, task, message)
 }
 
 func (r *TaskReconciler) adoptExistingTaskJob(
@@ -4337,6 +4359,8 @@ func (r *TaskReconciler) handleScheduled(ctx context.Context, task *corev1alpha1
 		if l, err := time.LoadLocation(*task.Spec.TimeZone); err == nil {
 			loc = l
 			now = now.In(loc)
+		} else if r.Recorder != nil {
+			r.Recorder.Eventf(task, corev1.EventTypeWarning, "InvalidTimeZone", "spec.timeZone is ignored: %v", err)
 		}
 	}
 

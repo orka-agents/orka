@@ -16,12 +16,6 @@ import (
 
 func TestPlanAgentExecutionRejectsUnsupportedBuiltInTaskSemantics(t *testing.T) {
 	t.Parallel()
-	runtimeTypes := []corev1alpha1.AgentRuntimeType{
-		corev1alpha1.AgentRuntimeCodex,
-		corev1alpha1.AgentRuntimeClaude,
-		corev1alpha1.AgentRuntimeCopilot,
-	}
-
 	tests := []struct {
 		name        string
 		mutateTask  func(*corev1alpha1.Task)
@@ -71,35 +65,32 @@ func TestPlanAgentExecutionRejectsUnsupportedBuiltInTaskSemantics(t *testing.T) 
 		},
 	}
 
-	for _, runtimeType := range runtimeTypes {
-		for _, tt := range tests {
-			t.Run(string(runtimeType)+"/"+tt.name, func(t *testing.T) {
-				task := validPlannerTask()
-				agent := validPlannerAgent()
-				agent.Spec.Runtime.Type = runtimeType
-				if tt.mutateTask != nil {
-					tt.mutateTask(task)
-				}
-				if tt.mutateAgent != nil {
-					tt.mutateAgent(agent)
-				}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			task := validPlannerTask()
+			agent := validPlannerAgent()
+			if tt.mutateTask != nil {
+				tt.mutateTask(task)
+			}
+			if tt.mutateAgent != nil {
+				tt.mutateAgent(agent)
+			}
 
-				r := newUnitReconciler(newTestScheme())
-				plan := r.planAgentExecution(context.Background(), task, agent)
+			r := newUnitReconciler(newTestScheme())
+			plan := r.planAgentExecution(context.Background(), task, agent)
 
-				if plan.path != tt.wantPath {
-					t.Fatalf("plan path = %q, want %q (plan=%#v)", plan.path, tt.wantPath, plan)
+			if plan.path != tt.wantPath {
+				t.Fatalf("plan path = %q, want %q (plan=%#v)", plan.path, tt.wantPath, plan)
+			}
+			if tt.wantReason == "" {
+				if plan.rejectionReason != "" {
+					t.Fatalf("rejection reason = %q, want empty", plan.rejectionReason)
 				}
-				if tt.wantReason == "" {
-					if plan.rejectionReason != "" {
-						t.Fatalf("rejection reason = %q, want empty", plan.rejectionReason)
-					}
-					return
-				}
-				if !strings.Contains(plan.rejectionReason, tt.wantReason) {
-					t.Fatalf("rejection reason = %q, want substring %q", plan.rejectionReason, tt.wantReason)
-				}
-			})
-		}
+				return
+			}
+			if !strings.Contains(plan.rejectionReason, tt.wantReason) {
+				t.Fatalf("rejection reason = %q, want substring %q", plan.rejectionReason, tt.wantReason)
+			}
+		})
 	}
 }

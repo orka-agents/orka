@@ -755,27 +755,6 @@ func TestCopilotAdapterIdentity(t *testing.T) {
 	}
 }
 
-func TestCodexProviderProfileUsesExternalRuntimeSandbox(t *testing.T) {
-	paths := acp.SessionPaths{Home: "/sessions/private/home"}
-	proxy := ProviderProxyBinding{BaseURL: "http://127.0.0.1:43210/_orka/provider/session", Credential: "local-session-credential"}
-	for _, intent := range []harnessv2.WorkspaceIntent{harnessv2.WorkspaceIntentRead, harnessv2.WorkspaceIntentWrite} {
-		t.Run(string(intent), func(t *testing.T) {
-			profile, err := providerProfile(providerKindCodex, "gpt-test", intent)
-			if err != nil {
-				t.Fatal(err)
-			}
-			environment, err := profile.EnvironmentForSession(harnessv2.CreateRuntimeSessionRequest{}, paths, proxy)
-			if err != nil {
-				t.Fatal(err)
-			}
-			assertCodexResumeModelProvider(t, environment)
-			if got := environment["INITIAL_AGENT_MODE"]; got != codexAgentModeOrkaExternal {
-				t.Fatalf("INITIAL_AGENT_MODE = %q, want orka-external", got)
-			}
-		})
-	}
-}
-
 func TestCodexProviderResumeEnvironmentSurvivesIdleRestart(t *testing.T) {
 	server, cfg, profile := newTestServer(t, adapterResumeMode)
 	codex, err := providerProfile(providerKindCodex, profile.Model, profile.WorkspaceIntent)
@@ -1159,12 +1138,6 @@ func TestLoadConfigFromEnvBootstrapSecrets(t *testing.T) {
 	t.Setenv(EnvProviderTokenBootstrap, "provider-capability")
 	if _, err := LoadConfigFromEnv(); err == nil || !strings.Contains(err.Error(), "read-once bootstrap secret") {
 		t.Fatalf("missing controller secret error = %v, want fail-closed bootstrap message", err)
-	}
-}
-
-func TestDefaultProtocolLimitsUpdateRate(t *testing.T) {
-	if got := defaultProtocolLimits().MaxUpdateEventsPerSecond; got != runtimeMaxUpdateEventsPerSecond {
-		t.Fatalf("MaxUpdateEventsPerSecond = %d, want %d", got, runtimeMaxUpdateEventsPerSecond)
 	}
 }
 

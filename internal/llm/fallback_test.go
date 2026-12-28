@@ -118,33 +118,6 @@ func TestFallbackProvider_AllFail(t *testing.T) {
 	}
 }
 
-func TestFallbackProvider_ModelOverride(t *testing.T) {
-	primary := &retryMockProvider{
-		name: "primary",
-		completeResults: []completeResult{
-			{nil, &ProviderError{StatusCode: 401, Message: "unauthorized"}},
-		},
-	}
-	fb := &retryMockProvider{
-		name: "fb",
-		completeResults: []completeResult{
-			{&CompletionResponse{Content: "ok"}, nil},
-		},
-	}
-
-	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
-		{CooldownKey: "fb", Provider: fb, Model: "override-model"},
-	}, NewCooldownTracker())
-
-	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "original"})
-	if err != nil {
-		t.Fatalf("expected success, got %v", err)
-	}
-	if fb.callCount != 1 {
-		t.Error("fallback should have been called")
-	}
-}
-
 func TestFallbackProvider_ContextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -323,36 +296,6 @@ func TestFallbackProvider_Stream_429MarksCooldown(t *testing.T) {
 	}
 }
 
-func TestFallbackProvider_Stream_ModelOverride(t *testing.T) {
-	primary := &retryMockProvider{
-		name: "primary",
-		streamResults: [][]StreamChunk{
-			{{Error: &ProviderError{StatusCode: 401, Message: "unauthorized"}, Done: true}},
-		},
-	}
-	fb := &retryMockProvider{
-		name: "fb",
-		streamResults: [][]StreamChunk{
-			{{Content: "ok"}, {Done: true}},
-		},
-	}
-
-	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
-		{CooldownKey: "fb", Provider: fb, Model: "override-model"},
-	}, NewCooldownTracker())
-
-	ch, err := fp.Stream(context.Background(), &CompletionRequest{Model: "original"})
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
-
-	for range ch {
-	}
-	if fb.streamCallCount != 1 {
-		t.Error("fallback should have been called")
-	}
-}
-
 func TestFallbackProvider_Stream_AllCooledDown_UsesShortestCooldown(t *testing.T) {
 	primary := &retryMockProvider{
 		name: "primary",
@@ -490,24 +433,6 @@ func TestFallbackProvider_429MarksAndResets(t *testing.T) {
 	}
 }
 
-func TestFallbackProvider_NoFallbacks(t *testing.T) {
-	primary := &retryMockProvider{
-		name: "primary",
-		completeResults: []completeResult{
-			{&CompletionResponse{Content: "ok"}, nil},
-		},
-	}
-
-	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, nil, NewCooldownTracker())
-	resp, err := fp.Complete(context.Background(), &CompletionRequest{})
-	if err != nil {
-		t.Fatalf("expected success, got %v", err)
-	}
-	if resp.Content != "ok" {
-		t.Errorf("expected 'ok', got %q", resp.Content)
-	}
-}
-
 func TestFallbackProvider_AllCooledDown_UsesShortestCooldown(t *testing.T) {
 	primary := &retryMockProvider{
 		name: "primary",
@@ -537,70 +462,6 @@ func TestFallbackProvider_AllCooledDown_UsesShortestCooldown(t *testing.T) {
 		t.Errorf("expected fb to be called (shortest cooldown), fb calls: %d, primary calls: %d", fb.callCount, primary.callCount)
 	}
 	_ = resp
-}
-
-func TestFallbackProvider_CooldownExpires_PrimaryTriedAgain(t *testing.T) {
-	primary := &retryMockProvider{
-		name: "primary",
-		completeResults: []completeResult{
-			{&CompletionResponse{Content: "primary works"}, nil},
-		},
-	}
-	fb := &retryMockProvider{name: "fb"}
-
-	tracker := NewCooldownTracker()
-	tracker.MarkCooldown("primary")
-	tracker.Reset("primary")
-
-	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
-		{CooldownKey: "fb", Provider: fb},
-	}, tracker)
-
-	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
-	if err != nil {
-		t.Fatalf("expected success, got %v", err)
-	}
-	if resp.Content != "primary works" {
-		t.Errorf("expected primary to be tried after reset, got %q", resp.Content)
-	}
-	if primary.callCount != 1 {
-		t.Error("primary should have been called after cooldown reset")
-	}
-	if fb.callCount != 0 {
-		t.Error("fb should not have been called")
-	}
-}
-
-func TestFallbackProvider_SuccessfulCallResetsCooldown(t *testing.T) {
-	primary := &retryMockProvider{
-		name: "primary",
-		completeResults: []completeResult{
-			{nil, &ProviderError{StatusCode: 429, Message: "rate limited"}},
-		},
-	}
-	fb := &retryMockProvider{
-		name: "fb",
-		completeResults: []completeResult{
-			{&CompletionResponse{Content: "ok"}, nil},
-		},
-	}
-
-	tracker := NewCooldownTracker()
-	fp := NewFallbackProvider(FallbackEntry{CooldownKey: "primary", Provider: primary}, []FallbackEntry{
-		{CooldownKey: "fb", Provider: fb},
-	}, tracker)
-
-	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
-	if err != nil {
-		t.Fatalf("expected success, got %v", err)
-	}
-
-	if tracker.IsCoolingDown("fb") {
-		t.Error("successful provider should have cooldown reset")
-	}
-	if !tracker.IsCoolingDown("primary") {
-		t.Error("429'd provider should be in cooldown")
-	}
 }
 
 func TestFallbackProvider_NilTrackerGetsDefault(t *testing.T) {

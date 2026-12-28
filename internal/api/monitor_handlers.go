@@ -28,7 +28,6 @@ const (
 )
 
 const (
-	monitorRoleReviewer              = "reviewer"
 	readCredentialRefPath            = "spec.readCredentialRef"
 	publicationReadCredentialRefPath = "spec.publicationReadCredentialRef"
 	publicationCredentialRefPath     = "spec.publicationCredentialRef"
@@ -304,7 +303,7 @@ func (h *Handlers) validateRepositoryMonitorReadOnlyAgents(c fiber.Ctx, namespac
 		ref     *corev1alpha1.AgentReference
 		enabled bool
 	}{
-		{role: monitorRoleReviewer, ref: spec.Agents.Reviewer, enabled: repositoryMonitorPullRequestsEnabled(spec)},
+		{role: "reviewer", ref: spec.Agents.Reviewer, enabled: repositoryMonitorPullRequestsEnabled(spec)},
 		{role: "triager", ref: spec.Agents.Triager, enabled: spec.Targets.Issues.Enabled && (spec.IssueWorkflow.Triage.Enabled == nil || *spec.IssueWorkflow.Triage.Enabled)},
 		{role: "researcher", ref: spec.Agents.Researcher, enabled: spec.Targets.Issues.Enabled && (spec.IssueWorkflow.Research.Enabled == nil || *spec.IssueWorkflow.Research.Enabled)},
 		{role: "planner", ref: spec.Agents.Planner, enabled: spec.Targets.Issues.Enabled && (spec.IssueWorkflow.Planning.Enabled == nil || *spec.IssueWorkflow.Planning.Enabled)},
@@ -355,10 +354,7 @@ func (h *Handlers) validateRepositoryMonitorReadOnlyAgent(c fiber.Ctx, namespace
 		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get %s agent %q: %v", role, ref.Name, err))
 	}
-	allowedRuntimes := "claude or opencode"
-	if role == monitorRoleReviewer {
-		allowedRuntimes = "claude, codex, or opencode"
-	}
+	const allowedRuntimes = "claude, codex, or opencode"
 	if agent.Spec.Runtime == nil {
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q must use a built-in %s runtime for read-only repository monitor tasks", field, ref.Name, allowedRuntimes))
 	}
@@ -370,11 +366,7 @@ func (h *Handlers) validateRepositoryMonitorReadOnlyAgent(c fiber.Ctx, namespace
 		if err := controller.ValidateOpenCodeAgentSpec(&agent); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q has an invalid OpenCode configuration: %v", field, ref.Name, err))
 		}
-	case corev1alpha1.AgentRuntimeClaude:
-	case corev1alpha1.AgentRuntimeCodex:
-		if role != monitorRoleReviewer {
-			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use %s", field, ref.Name, agent.Spec.Runtime.Type, allowedRuntimes))
-		}
+	case corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCodex:
 	case corev1alpha1.AgentRuntimeCopilot:
 		fallthrough
 	default:

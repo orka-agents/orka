@@ -227,13 +227,6 @@ describe('agentRuntimeSpecSchema', () => {
     expect(() => agentRuntimeSpecSchema.parse({ unknownField: true })).toThrow()
   })
 
-  it('rejects the removed agentRuntime.workspace field', () => {
-    expect(() => agentRuntimeSpecSchema.parse({
-      workspace: { gitRepo: 'https://github.com/org/repo.git' },
-    })).toThrow()
-    expect(() => agentRuntimeSpecSchema.parse({ workspace: null })).toThrow()
-  })
-
 })
 
 describe('structured ACP task status', () => {

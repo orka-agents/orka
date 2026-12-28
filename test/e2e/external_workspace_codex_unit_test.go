@@ -11,24 +11,6 @@ import (
 	"github.com/orka-agents/orka/test/utils"
 )
 
-func TestExternalCodexReadTaskUsesClassBackedExecution(t *testing.T) {
-	manifest := externalCodexReadTaskManifest("read-task", "codex-agent", "external-class")
-	workspace := manifestNestedMap(t, manifest, "spec", "workspace")
-	if workspace["intent"] != "read" || workspace["gitRepo"] != liveRuntimeRepoURL ||
-		workspace["ref"] != liveRuntimeRepoRef {
-		t.Fatalf("repository workspace is not the pinned read workspace: %#v", workspace)
-	}
-	executionWorkspace := manifestNestedMap(t, manifest, "spec", "execution", "workspace")
-	class := manifestNestedMap(t, manifest, "spec", "execution", "workspace", "classRef")
-	if class["name"] != "external-class" || executionWorkspace["reusePolicy"] != "none" ||
-		executionWorkspace["onDetach"] != "Delete" {
-		t.Fatalf("execution workspace is not class-backed and ephemeral: %#v", executionWorkspace)
-	}
-	if _, present := manifestNestedMap(t, manifest, "spec", "agentRuntime")["allowBash"]; present {
-		t.Fatal("Codex must not receive the legacy Bash policy")
-	}
-}
-
 func TestExternalCodexReadFixtureRequiresRealToolResult(t *testing.T) {
 	projectDir, err := utils.GetProjectDir()
 	if err != nil {

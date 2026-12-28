@@ -1251,6 +1251,7 @@ func (p *Provider) completeChatCompletions(ctx context.Context, req *llm.Complet
 	if req.ResponseFormat != nil {
 		params.ResponseFormat = convertChatResponseFormat(req.ResponseFormat)
 	}
+	params.Stop = chatStopSequences(req)
 
 	resp, err := p.client.Chat.Completions.New(ctx, params)
 	if err != nil {
@@ -1286,6 +1287,9 @@ func (p *Provider) completeChatCompletions(ctx context.Context, req *llm.Complet
 				Name:      legacyName,
 				Arguments: legacyFunctionCallArguments(legacyArguments),
 			})
+		}
+		if stoppedBeforeText(req, result.StopReason, strings.TrimSpace(result.Content) != "", len(result.ToolCalls) > 0) {
+			result.StopReason = stopReasonStopSequence
 		}
 	}
 	return result, nil
@@ -1336,6 +1340,7 @@ func (p *Provider) streamChatCompletionsWithUsage(ctx context.Context, req *llm.
 		if req.HasTemperature() {
 			params.Temperature = openai.Float(req.Temperature)
 		}
+		params.Stop = chatStopSequences(req)
 
 		stream := p.client.Chat.Completions.NewStreaming(ctx, params)
 		defer func() { _ = stream.Close() }()
@@ -1464,6 +1469,9 @@ func (p *Provider) streamChatCompletionsWithUsage(ctx context.Context, req *llm.
 				})
 			}
 			hasToolCalls = len(pendingCalls) > 0
+		}
+		if stoppedBeforeText(req, finishReason, hasContent, hasToolCalls) {
+			finishReason = stopReasonStopSequence
 		}
 		finishReason = normalizeChatStreamStopReason(finishReason, hasContent, hasRefusal, hasToolCalls)
 		terminal := llm.StreamChunk{

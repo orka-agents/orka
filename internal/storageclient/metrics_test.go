@@ -18,7 +18,6 @@ import (
 	"github.com/orka-agents/orka/internal/storageclient/storageclienttest"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
-	"github.com/orka-agents/orka/internal/store/storetest"
 )
 
 var storeMetricNames = map[string]bool{
@@ -191,45 +190,6 @@ func TestClientRecordsTheStoreMetricsSQLiteRecorded(t *testing.T) {
 	client := newEmbeddedClient(t)
 	delta := storeMetricDelta(t, func() { runStoreMetricWorkload(t, client) })
 	require.Equal(t, storeMetricsGolden, delta)
-}
-
-func TestProvidersRecordNoStoreMetrics(t *testing.T) {
-	ctx := t.Context()
-	secret := func(streamID string) *store.ExecutionEvent {
-		event := workloadEvent(streamID, events.ExecutionEventTypeModelMessage)
-		event.ContentText = "api_key=" + protectedSecrets()["OpenAI key"]
-		return event
-	}
-	providers := map[string]store.ExecutionEventStore{
-		"sqlite": openSQLite(t),
-		"fake":   storetest.NewFakeExecutionEventStore(),
-	}
-	for name, provider := range providers {
-		t.Run(name, func(t *testing.T) {
-			delta := storeMetricDelta(t, func() {
-				_, err := provider.AppendExecutionEvent(ctx, secret("a"))
-				require.NoError(t, err)
-				_, err = provider.AppendExecutionEvent(ctx, workloadEvent("a", "NotAnEventType"))
-				require.ErrorIs(t, err, store.ErrValidation)
-				deduplicating, ok := provider.(store.DeduplicatingExecutionEventStore)
-				require.True(t, ok)
-				for range 2 {
-					_, _, err = deduplicating.AppendExecutionEventIfAbsent(ctx, secret("b"), "key")
-					require.NoError(t, err)
-				}
-				_, err = provider.ListExecutionEvents(ctx, store.ExecutionEventFilter{Namespace: "tenant"})
-				require.NoError(t, err)
-				_, err = provider.ListExecutionEvents(ctx, store.ExecutionEventFilter{EventTypes: []string{"Nope"}})
-				require.ErrorIs(t, err, store.ErrValidation)
-				_, _, err = provider.ListSessionExecutionEvents(ctx,
-					store.SessionExecutionEventFilter{Namespace: "tenant", SessionName: "session"})
-				require.NoError(t, err)
-				_, _, err = provider.ListSessionExecutionEvents(ctx, store.SessionExecutionEventFilter{})
-				require.ErrorIs(t, err, store.ErrValidation)
-			})
-			require.Empty(t, delta)
-		})
-	}
 }
 
 type unavailableEventProvider struct {

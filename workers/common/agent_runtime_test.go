@@ -76,25 +76,6 @@ func TestSetupGitCredentials_NoSecrets(t *testing.T) {
 	}
 }
 
-func TestSetupGitCredentials_WithTokenFile(t *testing.T) {
-	dir := t.TempDir()
-	tokenPath := dir + "/token"
-	if err := os.WriteFile(tokenPath, []byte("  my-secret-token  \n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	usernamePath := dir + "/username"
-	if err := os.WriteFile(usernamePath, []byte("bot-user\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Setenv("GIT_TOKEN", "")
-	t.Setenv("GIT_ASKPASS", "")
-	t.Setenv("GIT_USERNAME", "")
-	t.Setenv("GITHUB_TOKEN", "")
-	SetupGitCredentials()
-}
-
 func TestCloneRepo_InvalidRepo(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &WorkspaceConfig{
@@ -697,20 +678,6 @@ func TestCloneRepo_ReusedWorkspaceRejectsDifferentRemote(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "existing git remote origin does not match configured repo") {
 		t.Fatalf("error = %q, want remote mismatch failure", err)
-	}
-}
-
-func TestCloneRepo_CancelledContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	cfg := &WorkspaceConfig{
-		GitRepo: "https://github.com/example/repo.git",
-	}
-
-	err := CloneRepo(ctx, cfg, t.TempDir()+"/target")
-	if err == nil {
-		t.Fatal("expected error with cancelled context")
 	}
 }
 

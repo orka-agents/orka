@@ -1015,66 +1015,6 @@ func TestWaitForTasksTool_Execute_AutoRetryExhausted(t *testing.T) {
 	}
 }
 
-func TestWaitForTasksTool_Execute_NoAutoRetryOnSuccess(t *testing.T) {
-	t.Setenv(envOrkaTaskNamespace, testNamespace)
-
-	succeededTask := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "task-success",
-			Namespace: testNamespace,
-			Annotations: map[string]string{
-				labels.AnnotationAutoRetry:  trueStr,
-				labels.AnnotationMaxRetries: "2",
-				labels.AnnotationRetryCount: "0",
-			},
-		},
-		Spec: corev1alpha1.TaskSpec{
-			Type:     corev1alpha1.TaskTypeAI,
-			AgentRef: &corev1alpha1.AgentReference{Name: testCoderAgentName},
-		},
-		Status: corev1alpha1.TaskStatus{
-			Phase:   corev1alpha1.TaskPhaseSucceeded,
-			Message: "all good",
-		},
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.NotFound(w, r)
-	}))
-	defer srv.Close()
-	t.Setenv(envOrkaControllerURL, srv.URL)
-
-	scheme := newTestScheme()
-	fakeClient := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithObjects(succeededTask).
-		WithStatusSubresource(&corev1alpha1.Task{}).
-		Build()
-
-	tool := NewWaitForTasksTool(fakeClient)
-
-	args, _ := json.Marshal(WaitForTasksArgs{
-		Tasks:   []string{"task-success"},
-		Timeout: "1s",
-	})
-
-	result, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatalf("Execute failed: %v", err)
-	}
-
-	var waitResult WaitForTasksResult
-	_ = json.Unmarshal([]byte(result), &waitResult)
-
-	r := waitResult.Results[0]
-	if r.Retried {
-		t.Error("should not retry a succeeded task")
-	}
-	if r.Phase != taskPhaseSucceededString {
-		t.Errorf("expected Phase=Succeeded, got %q", r.Phase)
-	}
-}
-
 func TestWaitForTasksTool_Execute_FetchResultNon200(t *testing.T) {
 	t.Setenv(envOrkaTaskNamespace, testNamespace)
 

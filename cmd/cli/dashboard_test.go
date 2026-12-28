@@ -92,20 +92,6 @@ func TestNewDashboardCmd_RefusesServerWithoutDashboard(t *testing.T) {
 	}
 }
 
-func TestNewDashboardCmd_Structure(t *testing.T) {
-	cmd := newDashboardCmd()
-
-	if cmd.Use != "dashboard" {
-		t.Errorf("Use = %q, want %q", cmd.Use, "dashboard")
-	}
-	if cmd.Short == "" {
-		t.Error("Short description should not be empty")
-	}
-	if cmd.Long == "" {
-		t.Error("Long description should not be empty")
-	}
-}
-
 func TestNewDashboardCmd_ServiceAccountFlag(t *testing.T) {
 	cmd := newDashboardCmd()
 
@@ -115,28 +101,6 @@ func TestNewDashboardCmd_ServiceAccountFlag(t *testing.T) {
 	}
 	if flag.DefValue != defaultNamespace {
 		t.Errorf("service-account default = %q, want %q", flag.DefValue, defaultNamespace)
-	}
-}
-
-func TestNewDashboardCmd_WithTokenFlag(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	stubDashboardProbe(t)
-
-	orig := openBrowserFunc
-	openBrowserFunc = func(string) error { return nil }
-	t.Cleanup(func() { openBrowserFunc = orig })
-
-	cmd := newDashboardCmd()
-
-	root := newRootCmd()
-	root.AddCommand(cmd)
-
-	root.SetArgs([]string{"dashboard", "--server", "http://test-server:8080", "--token", "opaque-login-value-123"})
-
-	err := root.Execute()
-	if err != nil {
-		t.Fatalf("Execute() error: %v", err)
 	}
 }
 

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,5 +180,58 @@ func TestAnthropicStreamClosesEveryBlockAndTheMessage(t *testing.T) {
 			require.NotEmpty(t, text)
 			require.Contains(t, text, tt.wantText)
 		})
+	}
+}
+
+func TestAnthropicStreamEventsCarryRequiredBlockFields(t *testing.T) {
+	t.Parallel()
+	calls := []llm.ToolCall{
+		{ID: "tool-1", Name: "search", Arguments: json.RawMessage(`{"q":"x"}`)},
+		{ID: "tool-2", Name: "refresh"},
+	}
+	text := []string{
+		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`,
+		`{"type":"content_block_stop","index":0}`,
+	}
+	tools := func(first int) []string {
+		return []string{
+			fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"tool-1","name":"search","input":{}}}`, first),
+			fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":"{\"q\":\"x\"}"}}`, first),
+			fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, first),
+			fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"tool-2","name":"refresh","input":{}}}`, first+1),
+			fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"input_json_delta","partial_json":""}}`, first+1),
+			fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, first+1),
+		}
+	}
+	for _, tt := range []struct {
+		name, content string
+		want          []string
+	}{
+		{name: "text then tools", content: "hello", want: append(slices.Clone(text), tools(1)...)},
+		{name: "tools only", want: tools(0)},
+	} {
+		chunks := []llm.StreamChunk{{Content: tt.content}, {ToolCall: &calls[0]}, {ToolCall: &calls[1]}, {Done: true, StopReason: oaiStopReasonToolUse}}
+		for source, provider := range map[string]*mockAnthropicProvider{
+			"live": {streamChunks: chunks},
+			"fallback": {streamErr: errors.New("stream unavailable"), responses: []*llm.CompletionResponse{
+				{Content: tt.content, ToolCalls: calls, StopReason: oaiStopReasonToolUse},
+			}},
+		} {
+			t.Run(tt.name+"/"+source, func(t *testing.T) {
+				t.Parallel()
+				handler, _ := setupTestAnthropicHandler()
+				data := streamedData(t, func(c fiber.Ctx) error {
+					return handler.handleStreamingProxy(c, context.Background(), provider, &llm.CompletionRequest{Model: "test-model"}, "test-model")
+				})
+				require.Len(t, data, len(tt.want)+3)
+				require.Contains(t, data[0], `"type":"message_start"`)
+				for i, want := range tt.want {
+					require.JSONEq(t, want, data[i+1])
+				}
+				require.JSONEq(t, `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":0}}`, data[len(data)-2])
+				require.JSONEq(t, `{"type":"message_stop"}`, data[len(data)-1])
+			})
+		}
 	}
 }

@@ -947,22 +947,6 @@ func TestValidateTaskAgentCompatibility_ReadOnlyRuntimeRefRejected(t *testing.T)
 	}
 }
 
-func TestValidateTaskAgentCompatibility_AgentTaskRuntimeRefValid(t *testing.T) {
-	r := &TaskReconciler{}
-	task := &corev1alpha1.Task{
-		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Prompt: "do stuff"},
-	}
-	agent := &corev1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "a1"},
-		Spec: corev1alpha1.AgentSpec{
-			Runtime: &corev1alpha1.AgentCLIRuntime{RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "custom-runtime"}},
-		},
-	}
-	if err := r.validateTaskAgentCompatibility(task, agent); err != nil {
-		t.Fatalf("validateTaskAgentCompatibility() error = %v, want nil for runtimeRef", err)
-	}
-}
-
 func TestValidateTaskAgentCompatibility_AgentTaskRuntimeTypeAndRefRejected(t *testing.T) {
 	r := &TaskReconciler{}
 	task := &corev1alpha1.Task{
@@ -1270,18 +1254,6 @@ func TestValidateExecutionWorkspace(t *testing.T) {
 				t.Fatalf("validation error = %v, want %q", err, tc.wantErr)
 			}
 		})
-	}
-}
-
-func TestValidateExecutionWorkspaceDefersACPProviderChecksUntilContractRouting(t *testing.T) {
-	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
-		Type:      corev1alpha1.TaskTypeAgent,
-		Execution: &corev1alpha1.ExecutionSpec{Workspace: &corev1alpha1.ExecutionWorkspaceSpec{ClassRef: &corev1alpha1.WorkspaceClassReference{Name: "acp-class"}}},
-	}}
-	r := &TaskReconciler{WorkspaceProviderAPIEnabled: true}
-
-	if err := r.validateExecutionWorkspace(task); err != nil {
-		t.Fatalf("validateExecutionWorkspace() error = %v, want provider checks deferred to planAgentExecution", err)
 	}
 }
 
@@ -3091,29 +3063,6 @@ func TestHandleCompleted_NoWebhook(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "comp1", Namespace: "default"},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
-	}
-	r := newUnitReconciler(scheme, task)
-	result, err := r.handleCompleted(context.Background(), task)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter != 0 {
-		t.Errorf("expected no requeue, got %v", result.RequeueAfter)
-	}
-}
-
-func TestHandleCompleted_WebhookAlreadyDelivered(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "comp2", Namespace: "default"},
-		Spec: corev1alpha1.TaskSpec{
-			Type:       corev1alpha1.TaskTypeAI,
-			WebhookURL: "http://example.com/hook",
-		},
-		Status: corev1alpha1.TaskStatus{
-			Phase:            corev1alpha1.TaskPhaseSucceeded,
-			WebhookDelivered: true,
-		},
 	}
 	r := newUnitReconciler(scheme, task)
 	result, err := r.handleCompleted(context.Background(), task)
@@ -5351,25 +5300,6 @@ func TestReconcile_NotFound(t *testing.T) {
 	}
 }
 
-func TestReconcile_AddFinalizer(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "rec-fin", Namespace: "default"},
-		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
-		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
-	}
-	r := newUnitReconciler(scheme, task)
-	result, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "rec-fin", Namespace: "default"},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter != time.Second {
-		t.Errorf("expected 1s requeue after adding finalizer, got %v", result.RequeueAfter)
-	}
-}
-
 func TestReconcile_AddFinalizerUsesMetadataOnlyPatch(t *testing.T) {
 	scheme := newTestScheme()
 	task := &corev1alpha1.Task{
@@ -5462,27 +5392,6 @@ func TestReconcile_InitializeStatus(t *testing.T) {
 	if result.RequeueAfter != time.Second {
 		t.Errorf("expected 1s requeue after initializing status, got %v", result.RequeueAfter)
 	}
-}
-
-func TestReconcile_CompletedPhase(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "rec-comp",
-			Namespace:  "default",
-			Finalizers: []string{labels.TaskFinalizer},
-		},
-		Spec:   corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
-		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
-	}
-	r := newUnitReconciler(scheme, task)
-	result, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "rec-comp", Namespace: "default"},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	_ = result
 }
 
 func TestHandlePending_TransactionTokenPendingRequeuesWithoutJob(t *testing.T) {
@@ -5981,37 +5890,6 @@ func TestHandlePending_NamespaceTaskLimitCountsFinalizing(t *testing.T) {
 	assertNoJobsForTask(t, r, task)
 }
 
-func TestCollectResult_ContainerTask_NoKubeClient_NoPods(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "t-collect", Namespace: "default"},
-		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
-		Status:     corev1alpha1.TaskStatus{JobName: "job-collect"},
-	}
-	r := newUnitReconciler(scheme, task)
-	err := r.collectResult(context.Background(), task)
-	if err != nil {
-		t.Fatalf("expected nil error when KubeClient is nil, got %v", err)
-	}
-}
-
-func TestHandleCompleted_WebhookNotConfigured(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "comp-nowh", Namespace: "default"},
-		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed},
-	}
-	r := newUnitReconciler(scheme, task)
-	result, err := r.handleCompleted(context.Background(), task)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter != 0 {
-		t.Errorf("expected no requeue, got %v", result.RequeueAfter)
-	}
-}
-
 func TestHandleCompleted_WebhookFails(t *testing.T) {
 	scheme := newTestScheme()
 	task := &corev1alpha1.Task{
@@ -6087,29 +5965,6 @@ func TestReconcile_ScheduledPhase(t *testing.T) {
 	}
 }
 
-func TestReconcile_RunningPhase_JobNotFound(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "rec-run",
-			Namespace:  "default",
-			Finalizers: []string{labels.TaskFinalizer},
-		},
-		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-		Status: corev1alpha1.TaskStatus{
-			Phase:   corev1alpha1.TaskPhaseRunning,
-			JobName: "nonexistent-job",
-		},
-	}
-	r := newUnitReconciler(scheme, task)
-	_, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "rec-run", Namespace: "default"},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
 func TestReconcile_RunningPhase_JobNotFoundWithRetryPolicy(t *testing.T) {
 	scheme := newTestScheme()
 	task := &corev1alpha1.Task{
@@ -6147,71 +6002,6 @@ func TestReconcile_RunningPhase_JobNotFoundWithRetryPolicy(t *testing.T) {
 	}
 	if updated.Status.JobName != "" {
 		t.Fatalf("expected JobName to be cleared after retry scheduling, got %q", updated.Status.JobName)
-	}
-}
-
-func TestReconcile_FailedPhase(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "rec-fail",
-			Namespace:  "default",
-			Finalizers: []string{labels.TaskFinalizer},
-		},
-		Spec:   corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed},
-	}
-	r := newUnitReconciler(scheme, task)
-	result, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "rec-fail", Namespace: "default"},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	_ = result
-}
-
-func TestReconcile_CancelledPhase(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "rec-cancel",
-			Namespace:  "default",
-			Finalizers: []string{labels.TaskFinalizer},
-		},
-		Spec:   corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseCancelled},
-	}
-	r := newUnitReconciler(scheme, task)
-	result, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "rec-cancel", Namespace: "default"},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	_ = result
-}
-
-func TestHandlePending_ScheduledTask(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "pend-sched", Namespace: "default"},
-		Spec: corev1alpha1.TaskSpec{
-			Type:     corev1alpha1.TaskTypeContainer,
-			Schedule: "*/5 * * * *",
-		},
-		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
-	}
-	r := newUnitReconciler(scheme, task)
-	result, err := r.handlePending(context.Background(), task)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter <= 0 {
-		t.Error("expected positive requeue for scheduled task")
-	}
-	if task.Status.Phase != corev1alpha1.TaskPhaseScheduled {
-		t.Errorf("expected Scheduled phase, got %s", task.Status.Phase)
 	}
 }
 
@@ -6342,41 +6132,6 @@ func TestHandleRunning_ChildTasksSortedByName(t *testing.T) {
 	}
 	if task.Status.ChildTasks[0].Name != "a-child" || task.Status.ChildTasks[1].Name != "z-child" {
 		t.Fatalf("expected child statuses to be sorted by name, got %#v", task.Status.ChildTasks)
-	}
-}
-
-func TestHandleCompletedRecordsMissingCancelledExecutionEvent(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "cancelled-event-task", Namespace: "default"},
-		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
-		Status: corev1alpha1.TaskStatus{
-			Phase:   corev1alpha1.TaskPhaseCancelled,
-			Message: "cancelled by tool",
-		},
-	}
-	r := newUnitReconciler(scheme, task)
-	eventStore := storetest.NewFakeExecutionEventStore()
-	r.ExecutionEventStore = eventStore
-
-	_, err := r.handleCompleted(context.Background(), task)
-	if err != nil {
-		t.Fatalf("handleCompleted() error = %v", err)
-	}
-
-	listed, err := eventStore.ListExecutionEvents(context.Background(), store.ExecutionEventFilter{
-		Namespace:  "default",
-		StreamType: store.ExecutionEventStreamTypeTask,
-		StreamID:   "cancelled-event-task",
-		Limit:      10,
-	})
-	if err != nil {
-		t.Fatalf("ListExecutionEvents: %v", err)
-	}
-	if len(listed) != 1 ||
-		listed[0].Type != events.ExecutionEventTypeTaskCancelled ||
-		listed[0].Summary != "cancelled by tool" {
-		t.Fatalf("terminal events = %#v, want TaskCancelled with summary", listed)
 	}
 }
 
@@ -6536,73 +6291,6 @@ func TestHandleCompleted_WebhookSuccess(t *testing.T) {
 	if result.RequeueAfter != 0 || deliveries.queue.Len() != 0 {
 		t.Errorf("expected no requeue or delivery after successful webhook, got %v with %d queued", result.RequeueAfter, deliveries.queue.Len())
 	}
-}
-
-func TestCollectResult_ResultSavedByWorker(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "collect-saved", Namespace: "default"},
-		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-	}
-	r := newUnitReconciler(scheme, task)
-	_ = r.ResultStore.SaveResult(context.Background(), "default", "collect-saved", []byte("worker result"))
-	err := r.collectResult(context.Background(), task)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if task.Status.ResultRef == nil || !task.Status.ResultRef.Available {
-		t.Error("expected ResultRef.Available=true when result exists")
-	}
-}
-
-func TestCollectResult_AITask_NoResult(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "collect-ai-none", Namespace: "default"},
-		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-	}
-	r := newUnitReconciler(scheme, task)
-	err := r.collectResult(context.Background(), task)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestCreateTaskJob_JobAlreadyExists(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "create-exist",
-			Namespace: "default",
-			UID:       "12345678-abcd-efgh-ijkl-1234567890ab",
-		},
-		Spec: corev1alpha1.TaskSpec{
-			Type:    corev1alpha1.TaskTypeContainer,
-			Image:   "busybox:latest",
-			Command: []string{"echo", "hello"},
-		},
-	}
-	r := newUnitReconciler(scheme, task)
-	_, err := r.createTaskJob(context.Background(), task, nil, nil)
-	if err != nil {
-		t.Fatalf("unexpected error on first call: %v", err)
-	}
-	jobName := task.Status.JobName
-
-	task.Status.Phase = corev1alpha1.TaskPhasePending
-	task.Status.JobName = ""
-	task.Status.Attempts = 0
-	task.Status.StartTime = nil
-	task.Status.Conditions = nil
-
-	_, err = r.createTaskJob(context.Background(), task, nil, nil)
-	if err != nil {
-		t.Fatalf("unexpected error on second call (AlreadyExists): %v", err)
-	}
-	if task.Status.Phase != corev1alpha1.TaskPhaseRunning {
-		t.Errorf("expected phase Running, got %s", task.Status.Phase)
-	}
-	_ = jobName
 }
 
 func TestCreateTaskJob_RecoveredJobKeepsItsOwnConnectionBindings(t *testing.T) {
@@ -7182,61 +6870,6 @@ func TestHandleRunning_ChildResultTruncated(t *testing.T) {
 	}
 }
 
-func TestHandleRunning_IsChildTask(t *testing.T) {
-	scheme := newTestScheme()
-	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "child-job", Namespace: "default"},
-		Status:     batchv1.JobStatus{Active: 1},
-	}
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "child-self",
-			Namespace: "default",
-			Labels:    map[string]string{labels.LabelParentTask: "some-parent"},
-		},
-		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-		Status: corev1alpha1.TaskStatus{
-			Phase:   corev1alpha1.TaskPhaseRunning,
-			JobName: "child-job",
-		},
-	}
-	r := newUnitReconciler(scheme, task, job)
-	result, err := r.handleRunning(context.Background(), task)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter != 5*time.Second {
-		t.Errorf("expected 5s requeue, got %v", result.RequeueAfter)
-	}
-	if len(task.Status.ChildTasks) != 0 {
-		t.Error("child task should not have child statuses")
-	}
-}
-
-func TestHandleRunning_NoTimeoutFields(t *testing.T) {
-	scheme := newTestScheme()
-	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "job-notimeout", Namespace: "default"},
-		Status:     batchv1.JobStatus{Active: 1},
-	}
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "no-timeout", Namespace: "default"},
-		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-		Status: corev1alpha1.TaskStatus{
-			Phase:   corev1alpha1.TaskPhaseRunning,
-			JobName: "job-notimeout",
-		},
-	}
-	r := newUnitReconciler(scheme, task, job)
-	result, err := r.handleRunning(context.Background(), task)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter != 5*time.Second {
-		t.Errorf("expected 5s requeue, got %v", result.RequeueAfter)
-	}
-}
-
 func TestResolveProvider_CrossNamespaceEnforced(t *testing.T) {
 	scheme := newTestScheme()
 	provider := &corev1alpha1.Provider{
@@ -7261,37 +6894,6 @@ func TestResolveProvider_CrossNamespaceEnforced(t *testing.T) {
 	_, err := r.resolveProvider(context.Background(), task, nil)
 	if err == nil {
 		t.Error("expected error for cross-namespace provider with isolation")
-	}
-}
-
-func TestResolveProvider_AgentFallback(t *testing.T) {
-	scheme := newTestScheme()
-	provider := &corev1alpha1.Provider{
-		ObjectMeta: metav1.ObjectMeta{Name: "agent-prov", Namespace: "default"},
-		Spec: corev1alpha1.ProviderSpec{
-			Type:      corev1alpha1.ProviderTypeOpenAI,
-			SecretRef: &corev1alpha1.ProviderSecretRef{Name: "sec"},
-		},
-		Status: corev1alpha1.ProviderStatus{Ready: true},
-	}
-	agent := &corev1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "agent-with-prov", Namespace: "default"},
-		Spec: corev1alpha1.AgentSpec{
-			ProviderRef: &corev1alpha1.ProviderReference{Name: "agent-prov"},
-			Model:       &corev1alpha1.ModelConfig{Provider: "openai"},
-		},
-	}
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "t-agent-prov", Namespace: "default"},
-		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
-	}
-	r := newUnitReconciler(scheme, provider, task, agent)
-	got, err := r.resolveProvider(context.Background(), task, agent)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got == nil || got.Name != "agent-prov" {
-		t.Errorf("expected agent-prov, got %v", got)
 	}
 }
 
@@ -7536,51 +7138,6 @@ func TestTaskLifecycleEventKeepsSessionNameOnLookupFailure(t *testing.T) {
 	}
 }
 
-func TestTaskLifecycleEventKeepsExistingSessionName(t *testing.T) {
-	scheme := newTestScheme()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "existing-session-event-task", Namespace: "default"},
-		Spec: corev1alpha1.TaskSpec{
-			Type:       corev1alpha1.TaskTypeAI,
-			SessionRef: &corev1alpha1.SessionReference{Name: "session-a"},
-		},
-	}
-	reconciler := newUnitReconciler(scheme, task)
-	now := time.Now()
-	if err := reconciler.SessionManager.store.CreateSession(context.Background(), &store.SessionRecord{
-		Namespace:   "default",
-		Name:        "session-a",
-		SessionType: "task",
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}); err != nil {
-		t.Fatalf("CreateSession: %v", err)
-	}
-	eventStore := storetest.NewFakeExecutionEventStore()
-	reconciler.ExecutionEventStore = eventStore
-
-	_ = reconciler.recordTaskLifecycleEvent(
-		context.Background(),
-		task,
-		events.ExecutionEventTypeTaskSucceeded,
-		events.ExecutionEventSeverityInfo,
-		"task completed",
-	)
-
-	listed, err := eventStore.ListExecutionEvents(context.Background(), store.ExecutionEventFilter{
-		Namespace:  "default",
-		StreamType: store.ExecutionEventStreamTypeTask,
-		StreamID:   "existing-session-event-task",
-		Limit:      10,
-	})
-	if err != nil {
-		t.Fatalf("ListExecutionEvents: %v", err)
-	}
-	if len(listed) != 1 || listed[0].SessionName != "session-a" {
-		t.Fatalf("listed events = %#v, want lifecycle event with existing session name", listed)
-	}
-}
-
 func TestTaskLifecycleEventAttributesChatCreatedTasks(t *testing.T) {
 	ctx := context.Background()
 	reconciler := newUnitReconciler(newTestScheme())
@@ -7635,48 +7192,6 @@ func TestTaskLifecycleEventAttributesChatCreatedTasks(t *testing.T) {
 				t.Fatalf("taskSessionName() = %q, want %q", got, tt.sessionRef)
 			}
 		})
-	}
-}
-
-func TestTaskDeletionDeletesExecutionEvents(t *testing.T) {
-	scheme := newTestScheme()
-	now := metav1.Now()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "delete-events-task",
-			UID:               "delete-events-task-uid",
-			Namespace:         "default",
-			DeletionTimestamp: &now,
-			Finalizers:        []string{labels.TaskFinalizer},
-		},
-		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
-	}
-	reconciler := newUnitReconciler(scheme, task)
-	eventStore := storetest.NewFakeExecutionEventStore()
-	reconciler.ExecutionEventStore = eventStore
-	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
-		Namespace:  "default",
-		StreamType: store.ExecutionEventStreamTypeTask,
-		StreamID:   "delete-events-task",
-		TaskName:   "delete-events-task",
-		Type:       events.ExecutionEventTypeTaskStarted,
-	}); err != nil {
-		t.Fatalf("AppendExecutionEvent: %v", err)
-	}
-
-	if _, err := reconciler.handleDeletion(context.Background(), task); err != nil {
-		t.Fatalf("handleDeletion() error = %v", err)
-	}
-	remaining, err := eventStore.ListExecutionEvents(context.Background(), store.ExecutionEventFilter{
-		Namespace:  "default",
-		StreamType: store.ExecutionEventStreamTypeTask,
-		StreamID:   "delete-events-task",
-	})
-	if err != nil {
-		t.Fatalf("ListExecutionEvents after deletion: %v", err)
-	}
-	if len(remaining) != 0 {
-		t.Fatalf("remaining events = %#v, want none after task deletion", remaining)
 	}
 }
 

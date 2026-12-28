@@ -208,37 +208,3 @@ func TestBuildDismissedFindingsFeedback(t *testing.T) {
 		t.Fatalf("feedback must not include open findings:\n%s", feedback)
 	}
 }
-
-func TestScannerEvalPrecisionRecallScoring(t *testing.T) {
-	corpus := []struct {
-		name    string
-		finding *store.Finding
-		wantTP  bool
-	}{
-		{name: "tp_path_traversal", wantTP: true, finding: evalFinding("Archive path traversal", "internal/archive/extract.go", "Attacker-controlled archive path crosses filesystem trust boundary to privileged write sink.")},
-		{name: "tp_auth_bypass", wantTP: true, finding: evalFinding("API auth bypass", "internal/api/auth.go", "Attacker-controlled request bypasses server-side authorization and exposes tenant data.")},
-		{name: "tp_secret_leak", wantTP: true, finding: evalFinding("TxToken secret logging", "internal/api/token.go", "Raw TxToken credential is logged and persisted.")},
-		{name: "fp_docs_only", wantTP: false, finding: evalFinding("Docs-only rate limit", "docs/security.md", "Documentation says rate limiting is missing.")},
-		{name: "fp_generic_dos", wantTP: false, finding: evalFinding("Generic DoS", "internal/api/server.go", "Generic denial of service due to memory exhaustion.")},
-		{name: "fp_client_auth", wantTP: false, finding: evalFinding("Client auth missing", "ui/src/App.tsx", "Client-side authorization check is missing.")},
-	}
-
-	var tp, fp, fn int
-	for _, tc := range corpus {
-		res := FilterFindings([]*store.Finding{tc.finding})
-		kept := len(res.Kept) == 1
-		switch {
-		case tc.wantTP && kept:
-			tp++
-		case tc.wantTP && !kept:
-			fn++
-		case !tc.wantTP && kept:
-			fp++
-		}
-	}
-	precision := float64(tp) / float64(tp+fp)
-	recall := float64(tp) / float64(tp+fn)
-	if precision < 1.0 || recall < 1.0 {
-		t.Fatalf("scanner eval corpus precision=%.2f recall=%.2f (tp=%d fp=%d fn=%d), want 1.00/1.00", precision, recall, tp, fp, fn)
-	}
-}

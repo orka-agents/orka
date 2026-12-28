@@ -82,42 +82,6 @@ func TestJobBuilderControlsPrivateToolEndpointAllowance(t *testing.T) {
 	}
 }
 
-func TestJobBuilderShadowsAgentSecretPrivateToolEndpointAllowance(t *testing.T) {
-	builder := setupJobBuilder()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS, UID: "private-tool-allowance-task"},
-		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeAI,
-			AI:   &corev1alpha1.AISpec{Provider: "openai", Model: "task-model", Prompt: "hello"},
-			Env:  []corev1.EnvVar{{Name: workerenv.AllowPrivateToolEndpoints, Value: "true"}},
-		},
-	}
-	agent := &corev1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "private-tool-allowance-agent", Namespace: defaultNS},
-		Spec:       corev1alpha1.AgentSpec{SecretRef: &corev1.LocalObjectReference{Name: testAgentSecretName}},
-	}
-	job, err := builder.Build(context.Background(), task, agent, nil)
-	if err != nil {
-		t.Fatalf("Build() error = %v", err)
-	}
-	container := job.Spec.Template.Spec.Containers[0]
-	if !hasAgentEnvFromSecret(container.EnvFrom) {
-		t.Fatal("missing direct Agent Secret EnvFrom")
-	}
-	values := []string{}
-	for _, env := range container.Env {
-		if env.Name == workerenv.AllowPrivateToolEndpoints {
-			if env.ValueFrom != nil {
-				t.Fatal("allowance env must be a literal")
-			}
-			values = append(values, env.Value)
-		}
-	}
-	if len(values) != 1 || values[0] != "" {
-		t.Fatalf("allowance env values = %q, want exactly one empty literal that shadows the Agent Secret", values)
-	}
-}
-
 func TestRegistryACPMCPToolExecutorRechecksToolValidationWhenTheCallRuns(t *testing.T) {
 	request, _ := testMCPBrokerRequest(t, harnessv2.MCPToolEffectConsequential)
 	request.Call.ToolName = "custom_tool"

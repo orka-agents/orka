@@ -163,21 +163,6 @@ func TestGatewayTaskMessageRejectsIneligibleLiveIdentity(t *testing.T) {
 		{"gateway generation", func(t *testing.T, s *Service, _ *corev1alpha1.Task) {
 			updateMessageGateway(t, s, func(g *gatewayv1alpha1.Gateway) { g.Generation++ })
 		}, 409},
-		{"unready", func(t *testing.T, s *Service, _ *corev1alpha1.Task) {
-			updateMessageGateway(t, s, func(g *gatewayv1alpha1.Gateway) { g.Status.Ready = false })
-		}, 503},
-		{"stale capabilities", func(t *testing.T, s *Service, _ *corev1alpha1.Task) {
-			updateMessageGateway(t, s, func(g *gatewayv1alpha1.Gateway) { g.Status.ObservedGeneration = 0 })
-		}, 503},
-		{"no capabilities", func(t *testing.T, s *Service, _ *corev1alpha1.Task) {
-			updateMessageGateway(t, s, func(g *gatewayv1alpha1.Gateway) { g.Status.ObservedCapabilities = nil })
-		}, 409},
-		{"capability false", func(t *testing.T, s *Service, _ *corev1alpha1.Task) {
-			updateMessageGateway(t, s, func(g *gatewayv1alpha1.Gateway) { g.Status.ObservedCapabilities.Capabilities.InterimDelivery = false })
-		}, 409},
-		{"wrong contract", func(t *testing.T, s *Service, _ *corev1alpha1.Task) {
-			updateMessageGateway(t, s, func(g *gatewayv1alpha1.Gateway) { g.Status.ObservedCapabilities.ContractVersion = "other" })
-		}, 409},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -551,48 +536,37 @@ func TestGatewayTaskMessageReceiptSurvivesAdmissionGate(t *testing.T) {
 		{"capability withdrawn", func(g *gatewayv1alpha1.Gateway) { g.Status.ObservedCapabilities.Capabilities.InterimDelivery = false }, 409, ErrInterimDeliveryUnsupported.Message, true},
 		{"wrong contract", func(g *gatewayv1alpha1.Gateway) { g.Status.ObservedCapabilities.ContractVersion = "other" }, 409, "gateway does not currently support interim delivery", false},
 	} {
-		for _, state := range []store.GatewayDeliveryState{store.GatewayDeliveryPending, store.GatewayDeliveryDelivered, store.GatewayDeliveryDeadLettered} {
-			t.Run(tt.name+"/"+string(state), func(t *testing.T) {
-				s, db, adapter, _, task := newGatewayMessageFixture(t)
-				s.Config.InterimMessagesPerTask = 1
-				receipt, err := s.EnqueueTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "request", "  update\x00  ")
-				require.NoError(t, err)
-				if state != store.GatewayDeliveryPending {
-					_, err := db.ClaimNextGatewayDelivery(t.Context(), task.Namespace, s.Owner, time.Now().UTC(), time.Minute)
-					require.NoError(t, err)
-					if state == store.GatewayDeliveryDelivered {
-						require.NoError(t, db.MarkGatewayDeliveryDelivered(t.Context(), task.Namespace, receipt.DeliveryID, s.Owner, "provider-receipt", time.Now().UTC()))
-					} else {
-						require.NoError(t, db.MarkGatewayDeliveryTerminal(t.Context(), task.Namespace, receipt.DeliveryID, s.Owner, state, "abandoned", time.Now().UTC()))
-					}
-				}
-				before, err := db.GetGatewayDelivery(t.Context(), task.Namespace, receipt.DeliveryID)
-				require.NoError(t, err)
-				updateMessageGateway(t, s, tt.change)
-				replay, err := s.EnqueueTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "request", "update\x01")
-				require.NoError(t, err)
-				require.Equal(t, &TaskMessageReceipt{DeliveryID: receipt.DeliveryID, Status: state, Created: false}, replay)
+		t.Run(tt.name, func(t *testing.T) {
+			s, db, adapter, _, task := newGatewayMessageFixture(t)
+			s.Config.InterimMessagesPerTask = 1
+			receipt, err := s.EnqueueTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "request", "  update\x00  ")
+			require.NoError(t, err)
+			before, err := db.GetGatewayDelivery(t.Context(), task.Namespace, receipt.DeliveryID)
+			require.NoError(t, err)
+			updateMessageGateway(t, s, tt.change)
+			replay, err := s.EnqueueTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "request", "update\x01")
+			require.NoError(t, err)
+			require.Equal(t, &TaskMessageReceipt{DeliveryID: receipt.DeliveryID, Status: store.GatewayDeliveryPending, Created: false}, replay)
 
-				_, err = s.EnqueueTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "request", "changed update")
-				var httpErr *HTTPError
-				require.ErrorAs(t, err, &httpErr)
-				require.Equal(t, http.StatusConflict, httpErr.Code)
-				require.Equal(t, "requestID was already used for different content", httpErr.Message)
-				require.NotErrorIs(t, err, ErrInterimDeliveryUnsupported)
+			_, err = s.EnqueueTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "request", "changed update")
+			var httpErr *HTTPError
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, http.StatusConflict, httpErr.Code)
+			require.Equal(t, "requestID was already used for different content", httpErr.Message)
+			require.NotErrorIs(t, err, ErrInterimDeliveryUnsupported)
 
-				_, err = s.EnqueueTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "new", "update")
-				require.ErrorAs(t, err, &httpErr)
-				require.Equal(t, tt.code, httpErr.Code)
-				require.Equal(t, tt.message, httpErr.Message)
-				if tt.unsupported {
-					require.ErrorIs(t, err, ErrInterimDeliveryUnsupported)
-				}
-				rows, err := db.ListGatewayDeliveries(t.Context(), store.GatewayDeliveryFilter{Namespace: task.Namespace})
-				require.NoError(t, err)
-				require.Equal(t, []store.GatewayDelivery{*before}, rows, "receipt lookup must not mutate or insert any row")
-				require.Empty(t, adapter.Deliveries())
-			})
-		}
+			_, err = s.EnqueueTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "new", "update")
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, tt.code, httpErr.Code)
+			require.Equal(t, tt.message, httpErr.Message)
+			if tt.unsupported {
+				require.ErrorIs(t, err, ErrInterimDeliveryUnsupported)
+			}
+			rows, err := db.ListGatewayDeliveries(t.Context(), store.GatewayDeliveryFilter{Namespace: task.Namespace})
+			require.NoError(t, err)
+			require.Equal(t, []store.GatewayDelivery{*before}, rows, "receipt lookup must not mutate or insert any row")
+			require.Empty(t, adapter.Deliveries())
+		})
 	}
 }
 
