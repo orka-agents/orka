@@ -43,7 +43,7 @@ func assertDefaultInstructionsMatchExecution(t *testing.T, agent *corev1alpha1.A
 		if agent.Spec.Soul != nil {
 			_, executionErr = resolveAISoul(ctx, r.Client, task, agent)
 		} else {
-			executionErr = NewJobBuilder(r.Client).validateContainerDeliveredPromptSize(ctx, task, agent)
+			executionErr = validateContainerDeliveredPromptSize(ctx, r.Client, task, agent)
 		}
 	} else {
 		task.Spec.Type = corev1alpha1.TaskTypeAgent

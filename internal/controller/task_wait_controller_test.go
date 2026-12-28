@@ -116,12 +116,13 @@ func (h *taskWaitHarness) parkedApprovals() []approvals.Approval {
 	return approvals.Derive(listed, time.Time{})
 }
 
-func (h *taskWaitHarness) decide(task *corev1alpha1.Task, approvalID, eventType, actor, reason string) {
+func (h *taskWaitHarness) decide(task *corev1alpha1.Task, eventType, actor, reason string) {
 	h.t.Helper()
-	content, _ := json.Marshal(map[string]string{"approvalID": approvalID, "actor": actor, "reason": reason, "taskUID": string(task.UID)})
+	content, _ := json.Marshal(map[string]string{"approvalID": "approval-1", "actor": actor, "reason": reason, "taskUID": string(task.UID)})
 	if _, err := h.events.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
 		Namespace: task.Namespace, StreamType: events.ExecutionEventStreamTypeTask, StreamID: task.Name, TaskName: task.Name,
-		Type: eventType, Severity: events.ExecutionEventSeverityInfo, ToolCallID: approvalID, Content: content,
+		Type: eventType, Severity: events.ExecutionEventSeverityInfo, ToolCallID: "approval-1",
+		Summary: "approval approve", Content: content,
 	}); err != nil {
 		h.t.Fatal(err)
 	}
@@ -240,7 +241,7 @@ func TestTaskWaitResumesOnApprovalWithANewPromptAndExactlyOneContinuation(t *tes
 		t.Fatal("nothing resumes while the approval is pending")
 	}
 
-	h.decide(parked, "approval-1", events.ExecutionEventTypeApprovalApproved, "alice", "ship it")
+	h.decide(parked, events.ExecutionEventTypeApprovalApproved, "alice", "ship it")
 	h.settle("parked")
 	parked = h.task("parked")
 	wait := parked.Status.Wait
@@ -486,7 +487,7 @@ func TestTaskWaitDecisionBeforeTimeoutWins(t *testing.T) {
 	task.Status.Wait.Deadline = metav1.NewTime(taskWaitTestNow.Add(5 * time.Minute))
 	h := newTaskWaitHarness(t, task)
 	h.settle("parked")
-	h.decide(h.task("parked"), "approval-1", events.ExecutionEventTypeApprovalDeclined, "carol", "not today")
+	h.decide(h.task("parked"), events.ExecutionEventTypeApprovalDeclined, "carol", "not today")
 	h.r.Now = func() time.Time { return taskWaitTestNow.Add(6 * time.Minute) }
 	h.settle("parked")
 	wait := h.task("parked").Status.Wait

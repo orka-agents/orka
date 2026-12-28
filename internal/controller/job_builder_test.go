@@ -3971,28 +3971,28 @@ func TestValidateReadOnlyBuiltInAgentRuntimeAllowsCodexReadOnlyAgentMode(t *test
 func TestValidateContainerDeliveredPromptSize(t *testing.T) {
 	ctx := context.Background()
 	oversized := strings.Repeat("x", maxContainerDeliveredPromptBytes+1)
-	builder := func(objects ...client.Object) *JobBuilder {
+	reader := func(objects ...client.Object) client.Reader {
 		scheme := runtime.NewScheme()
 		if err := corev1.AddToScheme(scheme); err != nil {
 			t.Fatal(err)
 		}
-		return &JobBuilder{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()}
+		return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 	}
 	small := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, Prompt: "hello"}}
-	if err := builder().validateContainerDeliveredPromptSize(ctx, small, nil); err != nil {
+	if err := validateContainerDeliveredPromptSize(ctx, reader(), small, nil); err != nil {
 		t.Fatalf("small prompt rejected: %v", err)
 	}
 	big := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, AI: &corev1alpha1.AISpec{Prompt: oversized}}}
-	err := builder().validateContainerDeliveredPromptSize(ctx, big, nil)
+	err := validateContainerDeliveredPromptSize(ctx, reader(), big, nil)
 	if err == nil || !strings.Contains(err.Error(), "MAX_ARG_STRLEN") {
 		t.Fatalf("oversized prompt error = %v, want actionable env-limit message", err)
 	}
 	masked := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, Prompt: "short", AI: &corev1alpha1.AISpec{Prompt: oversized}}}
-	if err := builder().validateContainerDeliveredPromptSize(ctx, masked, nil); err == nil {
+	if err := validateContainerDeliveredPromptSize(ctx, reader(), masked, nil); err == nil {
 		t.Fatal("oversized spec.ai.prompt was masked by a short spec.prompt")
 	}
 	bigSystem := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, AI: &corev1alpha1.AISpec{Prompt: "ok", SystemPrompt: oversized}}}
-	if err := builder().validateContainerDeliveredPromptSize(ctx, bigSystem, nil); err == nil {
+	if err := validateContainerDeliveredPromptSize(ctx, reader(), bigSystem, nil); err == nil {
 		t.Fatal("oversized system prompt was accepted")
 	}
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "sys", Namespace: "default"}, Data: map[string]string{"prompt": oversized}}
@@ -4003,11 +4003,11 @@ func TestValidateContainerDeliveredPromptSize(t *testing.T) {
 		}},
 	}
 	fromConfigMap := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}, Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, Prompt: "ok"}}
-	if err := builder(cm).validateContainerDeliveredPromptSize(ctx, fromConfigMap, agent); err == nil {
+	if err := validateContainerDeliveredPromptSize(ctx, reader(cm), fromConfigMap, agent); err == nil {
 		t.Fatal("oversized ConfigMap-backed system prompt was accepted")
 	}
 	containerTask := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Image: "alpine", Prompt: oversized}}
-	if err := builder().validateContainerDeliveredPromptSize(ctx, containerTask, nil); err != nil {
+	if err := validateContainerDeliveredPromptSize(ctx, reader(), containerTask, nil); err != nil {
 		t.Fatalf("container task rejected on unused prompt field: %v", err)
 	}
 }
