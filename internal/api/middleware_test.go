@@ -163,25 +163,6 @@ func TestNewTracingMiddleware(t *testing.T) {
 	}
 }
 
-func TestNewTracingMiddleware_WithRequestID(t *testing.T) {
-	app := fiber.New()
-	app.Use(requestid.New())
-	app.Use(NewTracingMiddleware())
-	app.Get("/traced", func(c fiber.Ctx) error {
-		return c.SendString("traced")
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/traced", nil)
-	req.Header.Set("X-Request-Id", "custom-req-id")
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-}
-
 func TestNewTracingMiddleware_ErrorStatus(t *testing.T) {
 	app := fiber.New(fiber.Config{
 		ErrorHandler: func(c fiber.Ctx, err error) error {
@@ -221,23 +202,6 @@ func TestNewTracingMiddleware_ErrorStatus(t *testing.T) {
 				t.Errorf("StatusCode = %d, want %d", resp.StatusCode, tt.status)
 			}
 		})
-	}
-}
-
-func TestNewTracingMiddleware_WithoutRequestID(t *testing.T) {
-	app := fiber.New()
-	app.Use(NewTracingMiddleware())
-	app.Get("/no-reqid", func(c fiber.Ctx) error {
-		return c.SendString("OK")
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/no-reqid", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
 }
 

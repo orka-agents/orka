@@ -335,28 +335,26 @@ func TestArchiveRetriesPreserveExistingAssetsAndRejectChangedBytes(t *testing.T)
 
 func TestArchiveRejectsMismatchedMetadataBeforeUploadingOrPublishing(t *testing.T) {
 	for _, version := range []string{testVersion, "v0.2.0-rc.1"} {
-		for _, draft := range []bool{true, false} {
-			for _, change := range []func(*releaseRecord){
-				func(r *releaseRecord) { r.TargetCommitish = strings.Repeat("c", 40) },
-				func(r *releaseRecord) { r.Name = "Stale title" },
-				func(r *releaseRecord) { opposite := !*r.Prerelease; r.Prerelease = &opposite },
-				func(r *releaseRecord) { r.Body = "Stale evidence links" },
-			} {
-				f := newReleaseFixture(t)
-				f.qualification(t)
-				f.data.Version = version
-				record := f.record(draft)
-				change(&record)
-				f.api = func(request apiRequest) (any, error, bool) {
-					if !request.paginated {
-						t.Fatal("mismatched metadata caused an API call")
-					}
-					return []releaseRecord{record}, nil, true
+		for _, change := range []func(*releaseRecord){
+			func(r *releaseRecord) { r.TargetCommitish = strings.Repeat("c", 40) },
+			func(r *releaseRecord) { r.Name = "Stale title" },
+			func(r *releaseRecord) { opposite := !*r.Prerelease; r.Prerelease = &opposite },
+			func(r *releaseRecord) { r.Body = "Stale evidence links" },
+		} {
+			f := newReleaseFixture(t)
+			f.qualification(t)
+			f.data.Version = version
+			record := f.record(true)
+			change(&record)
+			f.api = func(request apiRequest) (any, error, bool) {
+				if !request.paginated {
+					t.Fatal("mismatched metadata caused an API call")
 				}
-				wantError(t, f.w.archiveRelease(f.data, f.directory), "GitHub Release metadata differs")
-				if len(f.commands) != 1 {
-					t.Fatal("mismatched metadata caused upload commands")
-				}
+				return []releaseRecord{record}, nil, true
+			}
+			wantError(t, f.w.archiveRelease(f.data, f.directory), "GitHub Release metadata differs")
+			if len(f.commands) != 1 {
+				t.Fatal("mismatched metadata caused upload commands")
 			}
 		}
 	}

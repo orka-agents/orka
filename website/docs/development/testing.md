@@ -232,6 +232,11 @@ workflow. A UI change is covered by `UI Lint`, `UI Tests`, and the `Website` wor
 example and docs changes are covered by `Docs Check` and `Go Tests`. `Go Tests` and `Lint` still run on UI changes
 because they are also the release gates, and one Go test reads `ui/src/routes`.
 
+On pull requests, changes to `internal/**/*_test.go` do not trigger `E2E Tests`, `Gateway Live E2E`,
+`Agent Substrate MCP E2E`, `Human approval v2 E2E`, `Live Connectors E2E`, `Security Scan E2E`, or
+`Storage Adapter E2E`. Those unit tests run in `Go Tests` and are excluded from the Docker build context.
+Other matching files in the same pull request still trigger each lane. Push and manual triggers are unchanged.
+
 `E2E Tests` builds each image once and runs the specs in parallel shards. Seven `Build images` jobs each build a group
 of the 13 suite images (`scripts/e2e-build-images.sh`, whose plan a unit test compares with the suite's own build list),
 save them with `docker save`, and upload them as run artifacts. Seven spec jobs start at the same time, each on its own

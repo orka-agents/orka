@@ -155,61 +155,6 @@ func TestChatRegistry_RequiredFields(t *testing.T) {
 	}
 }
 
-func TestChatRegistry_NoOverlapBetweenCoreAndManagement(t *testing.T) {
-	t.Parallel()
-	coreNames := map[string]bool{
-		"create_ai_task":        true,
-		"create_pr_monitor":     true,
-		"create_container_task": true,
-		"create_agent_task":     true,
-		"check_task_progress":   true,
-		"fetch_task_output":     true,
-		"wait_for_task":         true,
-		"cancel_task":           true,
-		"list_agents":           true,
-		"list_tools":            true,
-		"list_tasks":            true,
-	}
-
-	managementNames := []string{
-		"create_agent",
-		"update_agent",
-		"delete_agent",
-		"create_tool",
-		"delete_tool",
-		"delete_session",
-	}
-
-	for _, name := range managementNames {
-		if coreNames[name] {
-			t.Errorf("tool %q appears in both core and management tool sets", name)
-		}
-	}
-}
-
-func TestChatToolNames_Idempotent(t *testing.T) {
-	t.Parallel()
-	names1 := tools.ChatToolNames()
-	names2 := tools.ChatToolNames()
-
-	if len(names1) != len(names2) {
-		t.Fatalf("ChatToolNames() not idempotent: %d vs %d", len(names1), len(names2))
-	}
-	for i := range names1 {
-		if names1[i] != names2[i] {
-			t.Errorf("ChatToolNames()[%d] = %q, want %q", i, names2[i], names1[i])
-		}
-	}
-}
-
-func TestChatToolNames_Count(t *testing.T) {
-	t.Parallel()
-	names := tools.ChatToolNames()
-	if len(names) != 18 {
-		t.Errorf("ChatToolNames() returned %d tools, want 18", len(names))
-	}
-}
-
 func TestChatRegistry_ToLLMTools(t *testing.T) {
 	t.Parallel()
 	reg := tools.NewRegistry()

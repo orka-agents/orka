@@ -552,20 +552,6 @@ func TestRuntimeSessionDeleteSkipsCloseWithoutCapability(t *testing.T) {
 	}
 }
 
-func TestAgentCapabilitiesSessionCapability(t *testing.T) {
-	capabilities := AgentCapabilities{SessionCapabilities: map[string]any{
-		"resume": map[string]any{}, "close": true, "fork": nil, "list": false, "delete": "yes",
-	}}
-	for name, want := range map[string]bool{"resume": true, "close": true, "fork": false, "list": false, "delete": false, "missing": false} {
-		if got := capabilities.SessionCapability(name); got != want {
-			t.Errorf("SessionCapability(%q) = %v, want %v", name, got, want)
-		}
-	}
-	if (AgentCapabilities{}).SessionCapability("resume") {
-		t.Error("nil capabilities reported resume support")
-	}
-}
-
 func TestRuntimeSessionRejectsLeaseExpiredWhileResumeWaitsForAdmissionLock(t *testing.T) {
 	session, stateDir := newTestRuntimeSessionWithOptions(t, helperModeResume, nil, map[string]string{
 		helperExitAfterPromptEnv: "1", helperBlockFirstResumeEnv: "1", helperSkipResumeUpdateEnv: "1",

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apitypes "k8s.io/apimachinery/pkg/types"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/executionmode"
@@ -39,6 +40,56 @@ func TestCreateAgentInheritsTheParentAgentsProvider(t *testing.T) {
 	}
 	if len(agents.Items) != 2 {
 		t.Fatalf("Agents = %d, want the parent and its child", len(agents.Items))
+	}
+}
+
+func TestCreateAgentProviderFallbacks(t *testing.T) {
+	taskRef := &corev1alpha1.ProviderReference{Name: "team-llm", Namespace: "shared"}
+	agentRef := &corev1alpha1.ProviderReference{Name: "lead-provider", Namespace: "shared"}
+	for _, tc := range []struct {
+		name      string
+		agentRef  *corev1alpha1.ProviderReference
+		taskRef   *corev1alpha1.ProviderReference
+		requested string
+		workerEnv string
+		want      corev1alpha1.ProviderReference
+	}{
+		{name: "Task Provider", taskRef: taskRef, workerEnv: providerOpenAI, want: *taskRef},
+		{name: "parent Agent Provider with its namespace", agentRef: agentRef, requested: "fast-llm", workerEnv: providerOpenAI, want: *agentRef},
+		{name: "Task Provider overrides the parent Agent Provider", agentRef: agentRef, taskRef: taskRef, workerEnv: providerOpenAI, want: *taskRef},
+		{name: "requested Provider before the Task Provider", taskRef: taskRef, requested: "fast-llm", workerEnv: providerOpenAI, want: corev1alpha1.ProviderReference{Name: "fast-llm"}},
+		{name: "Provider named after its type", workerEnv: providerOpenAI, want: corev1alpha1.ProviderReference{Name: providerOpenAI}},
+		{name: "default Provider", want: corev1alpha1.ProviderReference{Name: defaultNamespace}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envOrkaTaskName, parentTaskName)
+			t.Setenv(envOrkaTaskNamespace, defaultNamespace)
+			t.Setenv(workerenv.AIProvider, tc.workerEnv)
+			lead := &corev1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "lead", Namespace: defaultNamespace},
+				Spec:       corev1alpha1.AgentSpec{ProviderRef: tc.agentRef},
+			}
+			task := parentTask()
+			task.Spec.AgentRef = &corev1alpha1.AgentReference{Name: lead.Name}
+			task.Spec.AI = &corev1alpha1.AISpec{ProviderRef: tc.taskRef}
+			k8sClient := newFakeClient(task, lead)
+			args, _ := json.Marshal(CreateAgentArgs{Role: "coder", SystemPrompt: "p", ProviderRef: tc.requested})
+			output, err := NewCreateAgentTool(k8sClient, executionmode.HarnessV2).Execute(t.Context(), args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var created CreateAgentResult
+			if err := json.Unmarshal([]byte(output), &created); err != nil {
+				t.Fatal(err)
+			}
+			child := &corev1alpha1.Agent{}
+			if err := k8sClient.Get(t.Context(), apitypes.NamespacedName{Name: created.AgentName, Namespace: created.Namespace}, child); err != nil {
+				t.Fatal(err)
+			}
+			if child.Spec.ProviderRef == nil || *child.Spec.ProviderRef != tc.want {
+				t.Errorf("providerRef = %+v, want %+v", child.Spec.ProviderRef, tc.want)
+			}
+		})
 	}
 }
 

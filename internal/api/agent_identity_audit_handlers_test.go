@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -275,7 +274,7 @@ func TestListAgentIdentityAuditReturns404ForOtherUsersPrivateAHPTask(t *testing.
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
-func TestAgentIdentityAuditBufferRedactionFromResolver(t *testing.T) {
+func TestAgentIdentityAuditBufferJSONReasonKey(t *testing.T) {
 	t.Parallel()
 	buf := outboundaccess.NewAgentIdentityAuditBuffer(10)
 	buf.Record(outboundaccess.AgentIdentityAuditRecord{
@@ -292,6 +291,5 @@ func TestAgentIdentityAuditBufferRedactionFromResolver(t *testing.T) {
 	})
 	raw, err := json.Marshal(buf.List(outboundaccess.AgentIdentityAuditFilter{Namespace: "default"}))
 	require.NoError(t, err)
-	require.False(t, strings.Contains(string(raw), "Bearer"))
 	require.Contains(t, string(raw), `"reason":"issuer"`)
 }

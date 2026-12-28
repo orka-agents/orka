@@ -121,25 +121,6 @@ func TestAgentKitSessionProjectionRejectsPerTaskOverrides(t *testing.T) {
 	}
 }
 
-func TestAgentKitSessionProjectionAcceptsBrokeredApprovalRequiredTools(t *testing.T) {
-	t.Setenv(EnvAgentKitAdapterDigest, testAgentKitAdapterDigest)
-	profile, err := providerProfile(providerKindAgentKit, "gpt-test", harnessv2.WorkspaceIntentRead)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := agentKitBrokeredProjectionRequest(t)
-	request.MCPConfiguration.ApprovalPolicy.RequiredTools = []string{"lookup"}
-	approvalDigest, err := harnessv2.CanonicalMCPApprovalPolicyDigest(request.MCPConfiguration.ApprovalPolicy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.MCPConfiguration.ApprovalPolicyDigest = approvalDigest
-	request.Profile.ApprovalPolicyDigest = approvalDigest
-	if _, err := profile.ProjectSession(request, acp.SessionPaths{}, ProviderProxyBinding{}); err != nil {
-		t.Fatalf("AgentKit approval-required tool error = %v", err)
-	}
-}
-
 func newTestAgentKitServer(t *testing.T) (*Server, Config, harnessv2.RuntimeProfile) {
 	t.Helper()
 	cfg, profile := newTestConfigWithUpstream(

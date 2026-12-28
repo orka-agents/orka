@@ -68,40 +68,6 @@ describe('ExecutionGraph', () => {
     }
   })
 
-  it('renders GenAI telemetry from model events', () => {
-    const task = makeTask()
-    const events: ExecutionEvent[] = [{
-      id: 'event-1',
-      namespace: 'default',
-      streamType: 'task',
-      streamID: 'parent-task',
-      seq: 1,
-      type: 'ModelRequestCompleted',
-      severity: 'info',
-      provider: 'anthropic',
-      model: 'claude-sonnet-4',
-      createdAt: '2026-01-01T00:00:00Z',
-    }]
-
-    render(<ExecutionGraph task={task} events={events} />)
-
-    expect(screen.getByText('claude-sonnet-4 · anthropic')).toBeInTheDocument()
-  })
-
-  it('each node shows a phase dot sourced from the shared status module', () => {
-    const task = makeTask({
-      status: {
-        phase: 'Running',
-        childTasks: [{ name: 'child-a', agent: 'reviewer', phase: 'Succeeded' }],
-      },
-    })
-    render(<ExecutionGraph task={task} />)
-    const dots = screen.getAllByTestId('status-dot')
-    expect(dots).toHaveLength(2)
-    const root = screen.getByRole('treeitem', { name: /parent-task \(Running\)/i })
-    expect(within(root).getAllByTestId('status-dot')[0].className).toContain('bg-status-running')
-  })
-
   it('running node carries the pulse class; terminal nodes do not', () => {
     const task = makeTask({
       status: {
@@ -114,22 +80,6 @@ describe('ExecutionGraph', () => {
     const done = screen.getByRole('treeitem', { name: /done-child \(Succeeded\)/i })
     expect(within(running).getAllByTestId('status-dot')[0].className).toContain('animate-pulse-live')
     expect(within(done).getAllByTestId('status-dot')[0].className).not.toContain('animate-pulse-live')
-  })
-
-  it('clicking a child node navigates to that task', async () => {
-    navigateMock.mockClear()
-    const task = makeTask({
-      status: {
-        phase: 'Running',
-        childTasks: [{ name: 'child-a', agent: 'reviewer', phase: 'Succeeded' }],
-      },
-    })
-    render(<ExecutionGraph task={task} />)
-    await userEvent.click(screen.getByText('child-a'))
-    expect(navigateMock).toHaveBeenCalledWith({
-      to: '/tasks/$taskId',
-      params: { taskId: 'child-a' },
-    })
   })
 
   it('uses an onSelect override when provided', async () => {

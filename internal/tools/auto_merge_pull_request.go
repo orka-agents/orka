@@ -170,7 +170,7 @@ func (t *AutoMergePullRequestTool) Execute(ctx context.Context, argsJSON json.Ra
 				}), nil
 			case <-deadline:
 				return marshalResult(AutoMergePullRequestResult{
-					Message: fmt.Sprintf("timed out after %s waiting for CI checks to pass", args.Timeout),
+					Message: pc.timeoutMessage(args.Timeout),
 					Outcome: timeoutField,
 				}), nil
 			case <-ticker.C:
@@ -193,6 +193,21 @@ type pollContext struct {
 	mergeMethod, commitTitle, commitMessage string
 	baseURL                                 string
 	logger                                  logr.Logger
+	waitingFor                              string
+}
+
+func (pc *pollContext) timeoutMessage(timeout string) string {
+	message := fmt.Sprintf("timed out after %s waiting for CI checks to pass", timeout)
+	if pc.waitingFor != "" {
+		message += ": " + pc.waitingFor
+	}
+	return message
+}
+
+func (pc *pollContext) keepWaiting(reason string) (*AutoMergePullRequestResult, bool, error) {
+	pc.waitingFor = reason
+	pc.logger.Info("pull request is not ready to merge, will retry", "pr", pc.prNumber, "details", reason)
+	return nil, false, nil
 }
 
 func (pc *pollContext) pollOnce(ctx context.Context) (*AutoMergePullRequestResult, bool, error) {
@@ -219,6 +234,9 @@ func (pc *pollContext) pollOnce(ctx context.Context) (*AutoMergePullRequestResul
 	}
 
 	ciResult, err := checkCIStatusDetailed(ctx, pc.token, pc.owner, pc.repo, headSHA, pc.baseURL)
+	if errors.Is(err, errNoCIChecksConfigured) {
+		return pc.keepWaiting("no CI checks have been registered for this pull request")
+	}
 	if err != nil {
 		if isTransientHTTPError(err) {
 			pc.logger.Info("transient GitHub API error, will retry", "error", err)
@@ -236,7 +254,10 @@ func (pc *pollContext) pollOnce(ctx context.Context) (*AutoMergePullRequestResul
 	}
 
 	if ciResult.Passed {
-		sha, err := mergeGitHubPR(ctx, pc.token, pc.owner, pc.repo, pc.prNumber, pc.mergeMethod, pc.commitTitle, pc.commitMessage, pc.baseURL)
+		sha, err := mergeGitHubPR(ctx, pc.token, pc.owner, pc.repo, pc.prNumber, headSHA, pc.mergeMethod, pc.commitTitle, pc.commitMessage, pc.baseURL)
+		if errors.Is(err, errPullRequestHeadChanged) {
+			return pc.keepWaiting(err.Error())
+		}
 		if err != nil {
 			return nil, false, fmt.Errorf("failed to merge pull request: %w", err)
 		}
@@ -246,8 +267,7 @@ func (pc *pollContext) pollOnce(ctx context.Context) (*AutoMergePullRequestResul
 		}, true, nil
 	}
 
-	pc.logger.Info("CI checks still pending, will retry", "pr", pc.prNumber, "details", ciResult.Details)
-	return nil, false, nil
+	return pc.keepWaiting(ciResult.Details)
 }
 
 func marshalResult(r AutoMergePullRequestResult) string {

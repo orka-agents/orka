@@ -83,30 +83,24 @@ func TestDeliveryFixtureDuplicateRoutingKeysRejectedBeforeNetwork(t *testing.T) 
 	const valid = `{"accountId":"fixture-account","contextId":"fixture-context",` +
 		`"threadId":"fixture-thread","replyTarget":"fixture-reply","originatingEventId":"fixture-event"}`
 	type testCase struct{ name, body string }
-	var cases []testCase
-	for _, field := range []string{"accountId", "contextId", "threadId", "replyTarget", "originatingEventId"} {
-		key := `"` + field + `":`
-		for _, alias := range []string{field, strings.ToUpper(field)} {
-			cases = append(cases, testCase{
-				name: field + " after " + alias,
-				body: strings.Replace(valid, key, `"`+alias+`":"private\nroute",`+key, 1),
-			})
-		}
-	}
-	cases = append(cases,
-		testCase{
+	cases := []testCase{
+		{
+			name: "exact duplicate with a different value",
+			body: strings.Replace(valid, `"accountId":`, `"accountId":"private\nroute","accountId":`, 1),
+		},
+		{
 			name: "case-insensitive overwrite",
 			body: strings.Replace(valid, `"contextId":`, `"contextId":"private\nroute","ContextID":`, 1),
 		},
-		testCase{
+		{
 			name: "escaped key overwrite",
 			body: strings.Replace(valid, `"contextId":`, `"context\u0049d":"private\nroute","contextId":`, 1),
 		},
-		testCase{
+		{
 			name: "identical duplicate values",
 			body: strings.Replace(valid, `"contextId":`, `"contextId":"fixture-context","contextId":`, 1),
 		},
-	)
+	}
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)

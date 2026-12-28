@@ -289,6 +289,46 @@ func TestValidateFindingRequiredFieldsUsesDeterministicOrder(t *testing.T) {
 	}
 }
 
+func TestValidateFindingsV2CleansDroppedDiagnostics(t *testing.T) {
+	marker := "AK" + "IA" + strings.Repeat("Q", 16)
+	long := strings.Repeat("long text ", 100)
+	base := FindingsV2Finding{
+		Title:       marker + "\n" + long,
+		Category:    long + marker,
+		Severity:    "high",
+		Confidence:  "high",
+		Summary:     "summary",
+		Remediation: "remediation",
+		Evidence:    []FindingsV2EvidenceRef{{Path: "a.go", StartLine: 1, EndLine: 1}},
+	}
+	badSeverity := base
+	badSeverity.Severity = marker + " " + long
+	badConfidence := base
+	badConfidence.Confidence = marker + " " + long
+	badPath := base
+	badPath.Evidence = []FindingsV2EvidenceRef{{Path: "../" + marker + long, StartLine: 1, EndLine: 1}}
+	result := ValidateFindingsV2(
+		FindingsV2Artifact{Findings: []FindingsV2Finding{base, badSeverity, badConfidence, badPath}},
+		ReviewContextManifest{},
+		FindingValidationOptions{},
+	)
+	if len(result.Accepted) != 0 || len(result.Dropped) != 4 {
+		t.Fatalf("accepted %d and dropped %d, want 0 and 4", len(result.Accepted), len(result.Dropped))
+	}
+	for _, dropped := range result.Dropped {
+		if strings.Contains(dropped.Reason, marker) || len(dropped.Reason) > 2*maxDroppedSampleValueBytes {
+			t.Errorf("reason was not cleaned: %q", dropped.Reason)
+		}
+		sample, _ := dropped.Sample.(map[string]string)
+		for _, key := range []string{"title", "category", "severity"} {
+			value := sample[key]
+			if value == "" || strings.Contains(value, marker) || strings.Contains(value, "\n") || len(value) > maxDroppedSampleValueBytes+len("\u2026") {
+				t.Errorf("sample %s was not cleaned: %q", key, value)
+			}
+		}
+	}
+}
+
 func TestValidateFindingsV2RejectsMissingEvidenceStaleRangesAndQuoteMismatch(t *testing.T) {
 	badQuote := "not in file"
 	compactedQuote := "package main func main() {}"

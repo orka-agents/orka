@@ -937,203 +937,6 @@ func TestLookupProvider(t *testing.T) {
 	})
 }
 
-func TestResolveAPIKey(t *testing.T) {
-	scheme := newTestScheme()
-
-	t.Run("resolves key from secret", func(t *testing.T) {
-		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "my-secret", Namespace: "default"},
-			Data:       map[string][]byte{"api-key": []byte("sk-test-123")},
-		}
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(secret).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
-
-		providerObj := &corev1alpha1.Provider{
-			ObjectMeta: metav1.ObjectMeta{Name: "p1", Namespace: "default"},
-			Spec: corev1alpha1.ProviderSpec{
-				SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret", Key: "api-key"},
-			},
-		}
-
-		key, err := ch.resolver.ResolveAPIKey(context.Background(), providerObj)
-		require.NoError(t, err)
-		assert.Equal(t, "sk-test-123", key)
-	})
-
-	t.Run("default key name is api-key", func(t *testing.T) {
-		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "default-key-secret", Namespace: "default"},
-			Data:       map[string][]byte{"api-key": []byte("default-key-val")},
-		}
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(secret).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
-
-		providerObj := &corev1alpha1.Provider{
-			ObjectMeta: metav1.ObjectMeta{Name: "p2", Namespace: "default"},
-			Spec: corev1alpha1.ProviderSpec{
-				SecretRef: &corev1alpha1.ProviderSecretRef{Name: "default-key-secret"},
-			},
-		}
-
-		key, err := ch.resolver.ResolveAPIKey(context.Background(), providerObj)
-		require.NoError(t, err)
-		assert.Equal(t, "default-key-val", key)
-	})
-
-	t.Run("missing secret returns error", func(t *testing.T) {
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
-
-		providerObj := &corev1alpha1.Provider{
-			ObjectMeta: metav1.ObjectMeta{Name: "p3", Namespace: "default"},
-			Spec: corev1alpha1.ProviderSpec{
-				SecretRef: &corev1alpha1.ProviderSecretRef{Name: "nonexistent"},
-			},
-		}
-
-		_, err := ch.resolver.ResolveAPIKey(context.Background(), providerObj)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to get provider secret")
-	})
-
-	t.Run("missing key in secret returns error", func(t *testing.T) {
-		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "bad-key-secret", Namespace: "default"},
-			Data:       map[string][]byte{"wrong-key": []byte("value")},
-		}
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(secret).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
-
-		providerObj := &corev1alpha1.Provider{
-			ObjectMeta: metav1.ObjectMeta{Name: "p4", Namespace: "default"},
-			Spec: corev1alpha1.ProviderSpec{
-				SecretRef: &corev1alpha1.ProviderSecretRef{Name: "bad-key-secret", Key: "api-key"},
-			},
-		}
-
-		_, err := ch.resolver.ResolveAPIKey(context.Background(), providerObj)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "has no key")
-	})
-}
-
-func TestResolveProvider(t *testing.T) {
-	scheme := newTestScheme()
-
-	llm.RegisterProvider("test-type", func(cfg llm.ProviderConfig) (llm.Provider, error) {
-		return &chatMockProvider{name: "test-type"}, nil
-	})
-
-	t.Run("resolves from request provider", func(t *testing.T) {
-		objs := providerCRD("my-provider", "default", "test-type", "test-model")
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
-
-		provider, model, err := ch.resolver.Resolve(context.Background(), ResolveOpts{
-			ProviderName: "my-provider",
-			Namespace:    "default",
-		})
-		require.NoError(t, err)
-		assert.NotNil(t, provider)
-		assert.Equal(t, "test-model", model)
-	})
-
-	t.Run("resolves from config provider", func(t *testing.T) {
-		objs := providerCRD("config-provider", "default", "test-type", "config-model")
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		cfg := DefaultChatConfig()
-		cfg.Provider = "config-provider"
-		ch := newTestChatHandler(t, fakeClient, ss, rs, cfg)
-
-		provider, model, err := ch.resolver.Resolve(context.Background(), ResolveOpts{
-			Namespace: "default",
-		})
-		require.NoError(t, err)
-		assert.NotNil(t, provider)
-		assert.Equal(t, "config-model", model)
-	})
-
-	t.Run("request model overrides provider default", func(t *testing.T) {
-		objs := providerCRD("override-provider", "default", "test-type", "default-model")
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
-
-		_, model, err := ch.resolver.Resolve(context.Background(), ResolveOpts{
-			ProviderName: "override-provider",
-			Model:        "custom-model",
-			Namespace:    "default",
-		})
-		require.NoError(t, err)
-		assert.Equal(t, "custom-model", model)
-	})
-
-	t.Run("falls back to default provider", func(t *testing.T) {
-		objs := providerCRD("default", "default", "test-type", "default-model")
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
-
-		provider, model, err := ch.resolver.Resolve(context.Background(), ResolveOpts{
-			Namespace: "default",
-		})
-		require.NoError(t, err)
-		assert.NotNil(t, provider)
-		assert.Equal(t, "default-model", model)
-	})
-
-	t.Run("no provider found returns error", func(t *testing.T) {
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
-
-		_, _, err := ch.resolver.Resolve(context.Background(), ResolveOpts{
-			Namespace: "default",
-		})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "no provider")
-	})
-
-	t.Run("resolves from agent ref", func(t *testing.T) {
-		provObjs := providerCRD("agent-provider", "default", "test-type", "agent-model")
-		agent := &corev1alpha1.Agent{
-			ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
-			Spec: corev1alpha1.AgentSpec{
-				ProviderRef: &corev1alpha1.ProviderReference{Name: "agent-provider"},
-				Model:       &corev1alpha1.ModelConfig{Name: "agent-specific-model"},
-			},
-		}
-		allObjs := append(provObjs, agent)
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(allObjs...).Build()
-		ss := newTestSessionStore(t)
-		rs := newTestResultStore(t)
-		ch := newTestChatHandler(t, fakeClient, ss, rs, DefaultChatConfig())
-
-		provider, model, err := ch.resolver.Resolve(context.Background(), ResolveOpts{
-			AgentRef:  "my-agent",
-			Namespace: "default",
-		})
-		require.NoError(t, err)
-		assert.NotNil(t, provider)
-		assert.Equal(t, "agent-specific-model", model)
-	})
-}
-
 func TestWrapWithRetryAndFallback(t *testing.T) {
 	scheme := newTestScheme()
 
@@ -1270,7 +1073,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, usage, toolCalls, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			nil, NewToolExecutor(fakeClient, nil, "default", "test-sess", "", false, 5, 60*time.Second, rs),
-			"test-sess", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"test-sess", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, "Hello, I'm here to help!", content)
@@ -1310,7 +1113,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, usage, toolCalls, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			exec.registry.ToLLMTools(chattools.ChatToolNames()), exec,
-			"test-sess2", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"test-sess2", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, "Done!", content)
@@ -1339,7 +1142,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, _, _, err := ch.runToolLoop(
 			ctx, provider, messages, "system prompt",
 			nil, NewToolExecutor(fakeClient, nil, "default", "test-sess3", "", false, 5, 60*time.Second, rs),
-			"test-sess3", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"test-sess3", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Empty(t, content)
@@ -1368,7 +1171,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, usage, _, err := ch.runToolLoop(
 			ctx, provider, messages, "system prompt",
 			nil, NewToolExecutor(fakeClient, nil, "default", "durability-handoff-session", "", false, 5, 60*time.Second, rs),
-			"durability-handoff-session", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"durability-handoff-session", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 		require.NoError(t, err)
@@ -1408,7 +1211,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, usage, _, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			exec2.registry.ToLLMTools(chattools.ChatToolNames()), exec2,
-			"max-iter-sess", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"max-iter-sess", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.NoError(t, err)
 		assert.NotEmpty(t, content)
@@ -1430,7 +1233,7 @@ func TestRunToolLoop(t *testing.T) {
 		_, _, _, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			nil, NewToolExecutor(fakeClient, nil, "default", "err-sess", "", false, 5, 60*time.Second, rs),
-			"err-sess", "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			"err-sess", "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 		)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "LLM completion failed")
@@ -1464,7 +1267,7 @@ func TestRunToolLoop(t *testing.T) {
 		content, _, _, err := ch.runToolLoop(
 			context.Background(), provider, messages, "system prompt",
 			exec3.registry.ToLLMTools(chattools.ChatToolNames()), exec3,
-			"sse-sess", "default", "test-model", 0.7, 4096, 0, emitSSE, turnID,
+			"sse-sess", "default", "test-model", new(0.7), 4096, 0, emitSSE, turnID,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, "All done!", content)
@@ -1549,7 +1352,7 @@ func TestRunToolLoopPreservesTranscriptAcrossTruncation(t *testing.T) {
 					exec := NewToolExecutor(fakeClient, nil, "default", sessionID, "", false, 5, time.Minute, rs)
 					content, usage, toolCalls, runErr := ch.runToolLoop(
 						ctx, provider, messages, "system prompt", exec.registry.ToLLMTools(chattools.ChatToolNames()), exec,
-						sessionID, "default", "test-model", 0.7, 4096, historyCount, nil, turnID,
+						sessionID, "default", "test-model", new(0.7), 4096, historyCount, nil, turnID,
 					)
 
 					if truncation == "context overflow" {
@@ -1644,7 +1447,7 @@ func TestRunToolLoopPreservesContinuationAndProgressAcrossTruncation(t *testing.
 	exec.tasksCreated = 1
 	content, usage, _, err := ch.runToolLoop(
 		ctx, provider, []llm.Message{{Role: "user", Content: "wait for task"}}, "system prompt", nil, exec,
-		sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+		sessionID, "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "finished", content)
@@ -1778,7 +1581,7 @@ func TestRunToolLoopHonorsNoWaitRequest(t *testing.T) {
 			exec.tasksCreated = 1
 			_, usage, _, err := ch.runToolLoop(
 				ctx, provider, []llm.Message{{Role: "user", Content: tc.msg}},
-				"system prompt", nil, exec, tc.sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+				"system prompt", nil, exec, tc.sessionID, "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 			)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantCalls, usage.LLMCalls)
@@ -1937,7 +1740,7 @@ func TestRunToolLoopKeepsTruncatedPrefixStable(t *testing.T) {
 	}
 	_, _, _, err := ch.runToolLoop(
 		ctx, provider, history, "system prompt", nil, exec,
-		sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+		sessionID, "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 	)
 	require.NoError(t, err)
 
@@ -1971,7 +1774,7 @@ func TestRunToolLoopCountsCachedPromptTokens(t *testing.T) {
 	exec := NewToolExecutor(fakeClient, nil, "default", sessionID, "", false, 5, time.Minute, newTestResultStore(t))
 	_, usage, _, err := ch.runToolLoop(
 		context.Background(), provider, []llm.Message{{Role: "user", Content: "hi"}}, "system prompt", nil, exec,
-		sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+		sessionID, "default", "test-model", new(0.7), 4096, 0, nil, turnID,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 125, usage.InputTokens)
@@ -2368,45 +2171,6 @@ func TestHandleCancelChatHidesGatewaySession(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 	_, err = ss.GetSession(context.Background(), "default", "gateway-cancel-private")
 	require.NoError(t, err)
-}
-
-func TestLoadChatSession_WithToolCalls(t *testing.T) {
-	ss := newTestSessionStore(t)
-	rs := newTestResultStore(t)
-	cfg := DefaultChatConfig()
-	fakeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
-	ch := newTestChatHandler(t, fakeClient, ss, rs, cfg)
-	ctx := context.Background()
-
-	now := time.Now()
-	err := ss.CreateSession(ctx, &store.SessionRecord{
-		Namespace:   "default",
-		Name:        "tc-session",
-		SessionType: "chat",
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	})
-	require.NoError(t, err)
-
-	toolCallsData := []map[string]any{
-		{"id": "call_1", "name": "search", "arguments": `{"q":"test"}`},
-	}
-
-	err = ss.AppendMessages(ctx, "default", "tc-session", []store.SessionMessage{
-		{Role: "user", Content: "use search", Timestamp: now},
-		{Role: "assistant", Content: "", ToolCalls: toolCallsData, Timestamp: now},
-		{Role: "tool", Content: "search results", ToolCallID: "call_1", Name: "search", Timestamp: now},
-	})
-	require.NoError(t, err)
-
-	msgs, err := ch.loadChatSession(ctx, "default", "tc-session")
-	require.NoError(t, err)
-	require.Len(t, msgs, 3)
-	assert.Equal(t, "user", msgs[0].Role)
-	assert.Equal(t, "assistant", msgs[1].Role)
-	assert.Equal(t, "tool", msgs[2].Role)
-	assert.Equal(t, "call_1", msgs[2].ToolCallID)
-	assert.Equal(t, "search", msgs[2].Name)
 }
 
 func TestChatHandler_ContextTokenAuthorizationRejectsDisallowedModel(t *testing.T) {

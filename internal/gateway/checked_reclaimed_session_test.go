@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -120,14 +119,4 @@ func TestCheckedRouteRejectsUnprovenSessionContinuations(t *testing.T) {
 			requireCheckedRouteCode(t, err, tt.code)
 		})
 	}
-}
-
-func TestSessionSuccessorNamesFitOneLabelAndKeepRooms(t *testing.T) {
-	digest := "sha256:" + strings.Repeat("a", 64)
-	room := store.GatewaySessionSuccessorName("default", store.GatewayRoomSessionPrefix+"one", digest)
-	require.Len(t, room, 63)
-	require.True(t, strings.HasPrefix(room, store.GatewayRoomSessionPrefix))
-	thread := store.GatewaySessionSuccessorName("default", "gateway-session-one", digest)
-	require.Len(t, thread, 60)
-	require.False(t, strings.HasPrefix(thread, store.GatewayRoomSessionPrefix))
 }

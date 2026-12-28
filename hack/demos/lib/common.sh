@@ -124,23 +124,21 @@ esac
 : "${DEMO_MANUAL_REQUEST:=${__DEMO_PRESET_REQUEST}}"
 : "${DEMO_CRON_REQUEST:=Triage stale pull requests on github.com/sozercan/vekil.
 
-Use curl against api.github.com (no gh CLI is installed). The GitHub token is
-available in the GH_TOKEN environment variable; reference it inside your curl
-commands as the value of an 'Authorization: Bearer ...' header. Never print,
-echo, or include the token value in your output. Also send
-'Accept: application/vnd.github+json' on every request.
+Read the public GitHub pages with the web_fetch tool. Shell commands in this
+environment have no internet access and there is no GitHub credential.
 
 Steps:
-1. List open PRs: GET /repos/sozercan/vekil/pulls?state=open&per_page=20
-2. For each PR idle more than 3 days (computed from updated_at vs the current
-   UTC time), fetch its check-runs status and its last review comments so you
-   can understand WHY it is stuck.
+1. List open PRs, least recently updated first, by fetching
+   https://github.com/sozercan/vekil/pulls?q=is%3Apr+is%3Aopen+sort%3Aupdated-asc
+   Each entry shows its title, number, and last updated date.
+2. For up to 10 PRs idle more than 3 days (computed from the updated date vs
+   today's date), fetch https://github.com/sozercan/vekil/pull/<number> and read
+   the conversation so you can understand WHY it is stuck.
 3. Classify each into exactly one blocker bucket from this set:
-   awaiting-review | ci-broken | merge-conflict | author-needs-respond |
-   discussion-stalled | dependabot
+   awaiting-review | author-needs-respond | discussion-stalled | dependabot
 4. Produce a markdown report in this exact shape (no other commentary):
 
-## Stale PR triage — <current UTC timestamp>
+## Stale PR triage — <today's date>
 Open: N  |  Idle >3 days: M
 
 | #   | Title (truncated to 50 chars) | Days idle | Blocker | Suggested next action |
@@ -841,12 +839,13 @@ orka_api() {
       args+=(-H "Content-Type: application/json" --data-binary "@${body_file}")
     fi
 
-    if curl "${args[@]}" "${ORKA_API_BASE}${path}"; then
+    status=0
+    curl "${args[@]}" "${ORKA_API_BASE}${path}" || status="$?"
+    if [[ "${status}" == "0" ]]; then
       return 0
     fi
-    status="$?"
 
-    if [[ "${status}" == "22" && "${attempt}" -lt 3 && "${ORKA_TOKEN_MANAGED:-0}" == "1" ]]; then
+    if [[ "${status}" == "22" && "${method}" == "GET" && "${attempt}" -lt 3 && "${ORKA_TOKEN_MANAGED:-0}" == "1" ]]; then
       refresh_orka_token
       continue
     fi
@@ -1739,7 +1738,6 @@ require_cron_demo_env() {
   require_vars \
     DEMO_RUNTIME_TYPE \
     DEMO_RUNTIME_MODEL \
-    DEMO_RUNTIME_SECRET_REF \
     DEMO_GIT_REPO \
     DEMO_GIT_BRANCH
 }

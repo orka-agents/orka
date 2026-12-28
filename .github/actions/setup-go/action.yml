@@ -1,0 +1,60 @@
+name: Set up Go
+description: >-
+  Install Go and restore the module and build caches that the Go Cache
+  workflow saves on main. Nothing is saved here, so pull requests cannot fill
+  the repository's cache quota or replace a full cache with a partial one.
+inputs:
+  go-version:
+    description: Go version to install. Empty uses go-version-file.
+    required: false
+    default: "1.27"
+  go-version-file:
+    description: File to read the Go version from when go-version is empty.
+    required: false
+    default: go.mod
+  cache:
+    description: Restore the shared caches. Turn it off in jobs that compile little.
+    required: false
+    default: "true"
+outputs:
+  go-version:
+    description: The installed Go version.
+    value: ${{ steps.go.outputs.go-version }}
+  cache-key:
+    description: The key the Go Cache workflow saves this commit's caches under.
+    value: ${{ steps.key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - name: Install Go
+      id: go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        go-version-file: ${{ inputs.go-version == '' && inputs.go-version-file || '' }}
+        check-latest: true
+        cache: false
+    - name: Compute the cache key
+      id: key
+      shell: bash
+      env:
+        GO_VERSION: ${{ steps.go.outputs.go-version }}
+        SUMS: ${{ hashFiles('go.sum', 'pkg/storage/go.sum') }}
+      run: |
+        prefix="go-ci-${RUNNER_OS}-${RUNNER_ARCH}-${GO_VERSION}"
+        {
+          echo "prefix=${prefix}"
+          echo "sums=${prefix}-${SUMS}"
+          echo "key=${prefix}-${SUMS}-${GITHUB_SHA}"
+        } >> "${GITHUB_OUTPUT}"
+    - name: Restore the Go module and build caches
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: |
+          ${{ steps.key.outputs.sums }}-
+          ${{ steps.key.outputs.prefix }}-

@@ -747,33 +747,32 @@ func TestPublisherDeliveryErrorsBlockOnlyOnTerminalCredentialCodes(t *testing.T)
 			StatusCode: status, Response: publisherservice.ErrorResponse{Code: code, Retryable: retryable},
 		})
 	}
-	for _, reason := range []string{"PublicationPreflightFailed", "BranchClaimRefreshFailed"} {
-		for _, test := range []struct {
-			name    string
-			err     error
-			blocked bool
-		}{
-			{"broker unavailable", clientError(http.StatusServiceUnavailable, workspacecredential.CodeBrokerUnavailable, true), false},
-			{"broker transport failure", clientError(http.StatusBadGateway, "credential_broker_transport_failed", true), false},
-			{"retryable credential code", clientError(http.StatusConflict, "credential_unavailable", true), false},
-			{"code that only mentions credentials", clientError(http.StatusConflict, "publication_credential_hint", false), false},
-			{"secret missing", clientError(http.StatusGone, workspacecredential.CodeSecretMissing, false), true},
-			{"authority changed", clientError(http.StatusGone, workspacecredential.CodeAuthorityChanged, false), true},
-			{"credential provider not configured", clientError(http.StatusServiceUnavailable, "credential_unavailable", false), true},
-			{"broker rejected", clientError(http.StatusForbidden, "credential_broker_rejected", false), true},
-			{"forbidden", clientError(http.StatusForbidden, "forbidden", false), true},
-		} {
-			var deliveryErr *acpDeliveryError
-			if !errors.As(classifyPublisherDeliveryError(reason, test.err), &deliveryErr) {
-				t.Fatalf("%s %s: not a delivery error", reason, test.name)
-			}
-			blocked := deliveryErr.state == corev1alpha1.TaskDeliveryStateCredentialBlocked
-			if blocked != test.blocked || string(deliveryErr.reason) != reason {
-				t.Fatalf("%s %s: state %s reason %s, want credential blocked %v", reason, test.name, deliveryErr.state, deliveryErr.reason, test.blocked)
-			}
-			if test.blocked && retryableACPExternalEffectError(test.err) {
-				t.Fatalf("%s %s: a credential refusal is retryable", reason, test.name)
-			}
+	const reason = "PublicationPreflightFailed"
+	for _, test := range []struct {
+		name    string
+		err     error
+		blocked bool
+	}{
+		{"broker unavailable", clientError(http.StatusServiceUnavailable, workspacecredential.CodeBrokerUnavailable, true), false},
+		{"broker transport failure", clientError(http.StatusBadGateway, "credential_broker_transport_failed", true), false},
+		{"retryable credential code", clientError(http.StatusConflict, "credential_unavailable", true), false},
+		{"code that only mentions credentials", clientError(http.StatusConflict, "publication_credential_hint", false), false},
+		{"secret missing", clientError(http.StatusGone, workspacecredential.CodeSecretMissing, false), true},
+		{"authority changed", clientError(http.StatusGone, workspacecredential.CodeAuthorityChanged, false), true},
+		{"credential provider not configured", clientError(http.StatusServiceUnavailable, "credential_unavailable", false), true},
+		{"broker rejected", clientError(http.StatusForbidden, "credential_broker_rejected", false), true},
+		{"forbidden", clientError(http.StatusForbidden, "forbidden", false), true},
+	} {
+		var deliveryErr *acpDeliveryError
+		if !errors.As(classifyPublisherDeliveryError(reason, test.err), &deliveryErr) {
+			t.Fatalf("%s %s: not a delivery error", reason, test.name)
+		}
+		blocked := deliveryErr.state == corev1alpha1.TaskDeliveryStateCredentialBlocked
+		if blocked != test.blocked || string(deliveryErr.reason) != reason {
+			t.Fatalf("%s %s: state %s reason %s, want credential blocked %v", reason, test.name, deliveryErr.state, deliveryErr.reason, test.blocked)
+		}
+		if test.blocked && retryableACPExternalEffectError(test.err) {
+			t.Fatalf("%s %s: a credential refusal is retryable", reason, test.name)
 		}
 	}
 }

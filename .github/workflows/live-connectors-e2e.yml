@@ -36,6 +36,7 @@ on:
       - "go.mod"
       - "go.sum"
       - "internal/**"
+      - "!internal/**/*_test.go"
       - "scripts/live-connectors-e2e.sh"
       - "scripts/render-worker-images.sh"
       - "scripts/render-acp-runtime-images.sh"
@@ -64,9 +65,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       - name: Install kind
         uses: ./.github/actions/setup-kind
       - name: Verify kind installation

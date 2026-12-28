@@ -47,6 +47,10 @@ history at a glance.
 | `failedRunsHistoryLimit` | `1` | Failed children retained before cleanup |
 | `suspend` | `false` | Pauses new runs without deleting the schedule |
 
+A new Task with a `timeZone` that is not a known IANA name fails with a message
+that names it. A Task that was already scheduled keeps running as if `timeZone`
+were not set, and gets an `InvalidTimeZone` warning event until you correct it.
+
 ## Missed runs and the starting deadline
 
 A tick can be missed — the controller was restarting, or the schedule was

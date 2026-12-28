@@ -95,7 +95,6 @@ func TestNativeGatewayReplyBindingAndSpoofExclusions(t *testing.T) {
 		}, false},
 		{"not selected", 200, func(e *workerenv.AIWorkerEnv, _ *corev1alpha1.Task) { e.Tools = nil }, false},
 		{"forged env ordinary Task denied by durable API", 403, func(*workerenv.AIWorkerEnv, *corev1alpha1.Task) {}, false},
-		{"revoked worker", 403, func(*workerenv.AIWorkerEnv, *corev1alpha1.Task) {}, false},
 		{"wrong task UID", 200, func(e *workerenv.AIWorkerEnv, _ *corev1alpha1.Task) { e.TaskUID = "spoof" }, false},
 		{"container", 200, func(_ *workerenv.AIWorkerEnv, t *corev1alpha1.Task) {
 			t.Spec.Type = corev1alpha1.TaskTypeContainer

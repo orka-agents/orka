@@ -122,11 +122,13 @@ func TestSCMEgressProxyStandaloneNetworkPolicyRetainsDirectPrivateAddressDefense
 			cidr: "::/0",
 			required: []string{
 				"100:0:0:1::/64",
+				"2001::/23",
 				"2001:2::/48",
 				"2001:10::/28",
 				"2001:20::/28",
 				"3fff::/20",
 				"5f00::/16",
+				"fec0::/10",
 			},
 		},
 	} {
@@ -159,11 +161,13 @@ func TestStaticChartSCMEgressProxyNetworkPolicyRejectsSpecialUseRanges(t *testin
 	for _, required := range []string{
 		"192.88.99.0/24",
 		"100:0:0:1::/64",
+		"2001::/23",
 		"2001:2::/48",
 		"2001:10::/28",
 		"2001:20::/28",
 		"3fff::/20",
 		"5f00::/16",
+		"fec0::/10",
 	} {
 		if !strings.Contains(rendered, required) {
 			t.Fatalf("SCM proxy chart NetworkPolicy is missing special-use exclusion %q:\n%s", required, rendered)

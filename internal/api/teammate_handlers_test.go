@@ -367,35 +367,6 @@ func TestTeammateStatusBeforeTheFirstReconcile(t *testing.T) {
 	f.requireInboxUntouched(t)
 }
 
-func TestTeammateStatusMatchesThroughMCP(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		clear bool
-		want  string
-	}{
-		"reconciled":                 {want: testTeammateStatus},
-		"before the first reconcile": {clear: true, want: testTeammateEmptyStatus},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newMCPTeammateFixture(t)
-			if tc.clear {
-				current := &corev1alpha1.Teammate{}
-				require.NoError(t, f.kube.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: testTeammateName}, current))
-				current.Status = corev1alpha1.TeammateStatus{}
-				require.NoError(t, f.kube.Update(t.Context(), current))
-			}
-			result := f.call(t, testTeammateSubject, mcpToolGetTeammate, mcpTeammateArguments(nil))
-			require.False(t, result.IsError, result.Content)
-			structured, err := json.Marshal(result.StructuredContent)
-			require.NoError(t, err)
-			require.JSONEq(t, tc.want, string(structured))
-			require.Empty(t, f.inbox.claims)
-			require.Empty(t, f.inbox.pages)
-		})
-	}
-}
-
 func TestTeammateSuspendChangesOnlySuspend(t *testing.T) {
 	t.Parallel()
 	f := newTeammateAPIFixture(t)

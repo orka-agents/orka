@@ -42,15 +42,11 @@ def blocks(prompt):
         yield _block(prompt, DELTA)
 
 
-def compact(prompt, html=True):
+def compact(prompt):
     for start, stop, data in reversed(list(blocks(prompt))):
         body = json.dumps(
             data, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-        )
-        if html:
-            body = body.translate(ESCAPES)
-        else:
-            body = body.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+        ).translate(ESCAPES)
         _require(_loads(body) == data, "payload")
         prompt = prompt[:start] + body + prompt[stop:]
     return prompt

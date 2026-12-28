@@ -336,8 +336,8 @@ func (t *CreateAgentTool) Execute(ctx context.Context, args json.RawMessage) (st
 	}
 
 	model := createdAgentModel(effectiveModel, requestedModel)
-	providerRefName := t.createdAgentProviderRef(ctx, parentTask, ns, a.ProviderRef)
-	agent := newCreatedAgent(a, agentName, ns, parentName, providerRefName, model)
+	providerRef := t.createdAgentProviderRef(ctx, parentTask, ns, a.ProviderRef)
+	agent := newCreatedAgent(a, agentName, ns, parentName, providerRef, model)
 	agent.Spec.Coordination, err = createdAgentCoordination(a.Coordination)
 	if err != nil {
 		return "", err
@@ -450,8 +450,12 @@ func (t *CreateAgentTool) createdAgentProviderRef(
 	ctx context.Context,
 	parentTask *corev1alpha1.Task,
 	ns, requested string,
-) string {
-	providerRefName := ""
+) corev1alpha1.ProviderReference {
+	var providerRef corev1alpha1.ProviderReference
+	var taskProviderRef *corev1alpha1.ProviderReference
+	if parentTask.Spec.AI != nil {
+		taskProviderRef = parentTask.Spec.AI.ProviderRef
+	}
 	if parentTask.Spec.AgentRef != nil {
 		parentAgent := &corev1alpha1.Agent{}
 		agentNS := parentTask.Spec.AgentRef.Namespace
@@ -460,25 +464,32 @@ func (t *CreateAgentTool) createdAgentProviderRef(
 		}
 		if err := t.k8sClient.Get(ctx, types.NamespacedName{Name: parentTask.Spec.AgentRef.Name, Namespace: agentNS}, parentAgent); err == nil {
 			if parentAgent.Spec.ProviderRef != nil {
-				providerRefName = parentAgent.Spec.ProviderRef.Name
+				providerRef = *parentAgent.Spec.ProviderRef
+				if taskProviderRef != nil {
+					providerRef = *taskProviderRef
+				}
 			}
 		}
 	}
-	if providerRefName == "" {
-		providerRefName = requested
+	if providerRef.Name == "" {
+		providerRef.Name = requested
 	}
-	if providerRefName == "" {
-		providerRefName = os.Getenv(workerenv.AIProvider)
+	if providerRef.Name == "" && taskProviderRef != nil {
+		providerRef = *taskProviderRef
 	}
-	if providerRefName == "" {
-		providerRefName = defaultNamespace
+	if providerRef.Name == "" {
+		providerRef.Name = os.Getenv(workerenv.AIProvider)
 	}
-	return providerRefName
+	if providerRef.Name == "" {
+		providerRef.Name = defaultNamespace
+	}
+	return providerRef
 }
 
 func newCreatedAgent(
 	a CreateAgentArgs,
-	agentName, ns, parentName, providerRefName string,
+	agentName, ns, parentName string,
+	providerRef corev1alpha1.ProviderReference,
 	model *corev1alpha1.ModelConfig,
 ) *corev1alpha1.Agent {
 	toolRefs := make([]corev1alpha1.ToolReference, 0, len(a.Tools))
@@ -507,7 +518,7 @@ func newCreatedAgent(
 			},
 		},
 		Spec: corev1alpha1.AgentSpec{
-			ProviderRef: &corev1alpha1.ProviderReference{Name: providerRefName},
+			ProviderRef: &providerRef,
 			Model:       model,
 			Tools:       toolRefs,
 			Skills:      skillRefs,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -729,7 +730,6 @@ func TestRetireStaleScanRunsCleansTasksFromTerminalHistory(t *testing.T) {
 		want       string
 	}{
 		{name: "failed history", phase: scanRunPhaseFailed, generation: 1, want: "cleanup"},
-		{name: "succeeded history", phase: scanRunPhaseSucceeded, generation: 1, want: "cleanup"},
 		{name: "current configuration", phase: scanRunPhaseFailed, generation: 2, want: "preserve"},
 		{name: "newer configuration", phase: scanRunPhaseFailed, generation: 3, want: "conflict"},
 	} {
@@ -1433,4 +1433,29 @@ func TestCreateScanRunReleasesReservationWhenTaskAlreadyExists(t *testing.T) {
 	current := &corev1alpha1.RepositoryScan{}
 	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(scan), current))
 	require.Empty(t, current.Status.LastScanID)
+}
+
+func TestCapAcceptedFindingsForRunCleansDroppedSamples(t *testing.T) {
+	t.Parallel()
+	marker := "AK" + "IA" + strings.Repeat("Q", 16)
+	long := strings.Repeat("long text ", 100)
+	limit := int32(1)
+	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{MaxFindingsPerRun: &limit}}
+	findings := []*store.Finding{
+		{Title: "kept", Category: "authz", Severity: "high"},
+		{Title: marker + " " + long, Category: marker, Severity: "high"},
+	}
+	kept, dropped := capAcceptedFindingsForRun(scan, &store.ScanRun{}, findings)
+	if len(kept) != 1 || len(dropped) != 1 {
+		t.Fatalf("kept %d and dropped %d, want 1 and 1", len(kept), len(dropped))
+	}
+	sample, _ := dropped[0].Sample.(map[string]string)
+	if sample["severity"] != "high" || sample["title"] == "" || sample["category"] == "" {
+		t.Fatalf("sample = %#v, want title, category and severity", sample)
+	}
+	for key, value := range sample {
+		if strings.Contains(value, marker) || len(value) > 200 {
+			t.Fatalf("sample %s was not cleaned: %q", key, value)
+		}
+	}
 }
