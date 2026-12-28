@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/events"
@@ -28,7 +29,7 @@ func TestUnusableCustomToolFailsTheAgentTaskWithItsReason(t *testing.T) {
 		"no brokered class": {func(spec *corev1alpha1.ToolSpec) { spec.BrokeredToolClass = "" }, "does not declare brokeredToolClass"},
 		"remote MCP": {func(spec *corev1alpha1.ToolSpec) {
 			spec.HTTP, spec.MCP = nil, &corev1alpha1.MCPToolServer{Remote: &corev1alpha1.RemoteMCPServer{URL: "https://mcp.example"}}
-		}, "remote MCP tools are supported only by native AI Tasks"},
+		}, `tool "custom_tool": remote MCP tools are supported only by native AI Tasks`},
 		"timeout too long": {func(spec *corev1alpha1.ToolSpec) {
 			spec.HTTP.Timeout = &metav1.Duration{Duration: maxACPExternalEffectCallDuration + time.Second}
 		}, "exceeds the maximum brokered consequential call duration"},
@@ -166,56 +167,82 @@ func invalidTimeZoneTask(phase corev1alpha1.TaskPhase) *corev1alpha1.Task {
 
 func TestNewScheduledTaskFailsOnAnInvalidTimeZone(t *testing.T) {
 	t.Parallel()
-	task := invalidTimeZoneTask(corev1alpha1.TaskPhasePending)
-	r := newUnitReconciler(newTestScheme(), task)
-	if _, err := r.handleScheduledTask(context.Background(), task); err != nil {
-		t.Fatal(err)
-	}
-	stored := &corev1alpha1.Task{}
-	if err := r.Get(context.Background(), client.ObjectKeyFromObject(task), stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.Status.Phase != corev1alpha1.TaskPhaseFailed ||
-		!strings.Contains(stored.Status.Message, "invalid time zone: unknown time zone America/New_Yrok") {
-		t.Fatalf("status = %s %q, want Failed with the time zone", stored.Status.Phase, stored.Status.Message)
+	for zone, want := range map[string]string{
+		"America/New_Yrok": "invalid time zone: unknown time zone America/New_Yrok",
+		"Local":            `invalid time zone: "Local" is not an IANA time zone`,
+	} {
+		task := invalidTimeZoneTask(corev1alpha1.TaskPhasePending)
+		task.Spec.TimeZone = &zone
+		r := newUnitReconciler(newTestScheme(), task)
+		if _, err := r.handleScheduledTask(context.Background(), task); err != nil {
+			t.Fatal(err)
+		}
+		stored := &corev1alpha1.Task{}
+		if err := r.Get(context.Background(), client.ObjectKeyFromObject(task), stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored.Status.Phase != corev1alpha1.TaskPhaseFailed || !strings.Contains(stored.Status.Message, want) {
+			t.Fatalf("status = %s %q, want Failed with %q", stored.Status.Phase, stored.Status.Message, want)
+		}
 	}
 }
 
-func TestExistingScheduleWithAnInvalidTimeZoneKeepsRunningAndSaysSo(t *testing.T) {
+func TestExistingScheduleWithAnInvalidTimeZoneKeepsRunningAndWarns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	task := invalidTimeZoneTask(corev1alpha1.TaskPhaseScheduled)
 	r := newUnitReconciler(newTestScheme(), task)
 	recorder := r.Recorder.(*record.FakeRecorder)
-	for range 2 {
-		if result, err := r.handleScheduled(ctx, task); err != nil || result.RequeueAfter <= 0 {
-			t.Fatalf("handleScheduled() = %v, %v", result, err)
-		}
+	if result, err := r.handleScheduled(ctx, task); err != nil || result.RequeueAfter <= 0 {
+		t.Fatalf("handleScheduled() = %v, %v", result, err)
 	}
 	stored := &corev1alpha1.Task{}
 	if err := r.Get(ctx, client.ObjectKeyFromObject(task), stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored.Status.Phase != corev1alpha1.TaskPhaseScheduled || !strings.Contains(stored.Status.Message, "runs in UTC") ||
-		!strings.Contains(stored.Status.Message, "America/New_Yrok") {
-		t.Fatalf("status = %s %q, want a Scheduled Task that names the time zone", stored.Status.Phase, stored.Status.Message)
+	if next := stored.Status.NextScheduleTime; stored.Status.Phase != corev1alpha1.TaskPhaseScheduled || next == nil || next.UTC().Hour() != 9 {
+		t.Fatalf("status = %s next %v, want Scheduled for 09:00 UTC", stored.Status.Phase, stored.Status.NextScheduleTime)
 	}
-	if next := stored.Status.NextScheduleTime; next == nil || next.UTC().Hour() != 9 {
-		t.Fatalf("next run = %v, want 09:00 UTC", next)
+	if len(recorder.Events) != 1 {
+		t.Fatalf("events = %d, want one warning", len(recorder.Events))
 	}
-	if len(recorder.Events) != 1 || !strings.Contains(<-recorder.Events, "InvalidTimeZone") {
-		t.Fatal("want exactly one InvalidTimeZone event")
+	if got := <-recorder.Events; !strings.Contains(got, "InvalidTimeZone") || !strings.Contains(got, "America/New_Yrok") {
+		t.Fatalf("event = %q", got)
 	}
-
 	stored.Spec.TimeZone = new("America/New_York")
-	if err := r.Update(ctx, stored); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := r.handleScheduled(ctx, stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored.Status.Message != "Scheduled with cron: 0 9 1 1 *" || stored.Status.NextScheduleTime.UTC().Hour() != 14 {
-		t.Fatalf("status after the fix = %q next %v", stored.Status.Message, stored.Status.NextScheduleTime)
+	if len(recorder.Events) != 0 || stored.Status.NextScheduleTime.UTC().Hour() != 14 {
+		t.Fatalf("after the fix: events = %d next %v", len(recorder.Events), stored.Status.NextScheduleTime)
+	}
+}
+
+func TestMissingSystemPromptRetiresAnUnrecordedJob(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default", UID: "task-uid", Generation: 1},
+		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, Prompt: "test prompt"},
+		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
+	}
+	agent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default", UID: "agent-uid", Generation: 1},
+		Spec: corev1alpha1.AgentSpec{SystemPrompt: &corev1alpha1.PromptSource{
+			ConfigMapRef: &corev1alpha1.ConfigMapKeySelector{Name: "role", Key: "prompt"},
+		}},
+	}
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: buildTaskJobName(task), Namespace: task.Namespace, UID: "job-uid"}}
+	if err := controllerutil.SetControllerReference(task, job, newTestScheme()); err != nil {
+		t.Fatal(err)
+	}
+	r := newUnitReconciler(newTestScheme(), task, agent, job)
+	r.APIReader = r.Client
+	if _, err := r.createTaskJob(ctx, task, agent, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(job), &batchv1.Job{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("the unrecorded Job is still there: %v", err)
 	}
 }
 

@@ -526,6 +526,8 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	var promptOverride []string
 	if opts.AISoul != nil {
 		promptOverride = []string{literalKubernetesPrompt(opts.AISoul.Prompt)}
+	} else if agent, err = agentWithResolvedSystemPrompt(ctx, b.connectorReader(opts), task, agent); err != nil {
+		return nil, err
 	}
 	if err := validateContainerDeliveredPromptSize(ctx, b.connectorReader(opts), task, agent, promptOverride...); err != nil {
 		return nil, err
@@ -1351,14 +1353,6 @@ func (b *JobBuilder) addAIEnvVars(ctx context.Context, //nolint:gocyclo
 	cfg := resolveAIConfig(task, agent, providerCRD)
 	if opts.AISoul != nil {
 		cfg.systemPrompt = opts.AISoul.Prompt
-	}
-
-	if cfg.systemPrompt == "" && agent != nil && agent.Spec.SystemPrompt != nil && agent.Spec.SystemPrompt.ConfigMapRef != nil {
-		systemPrompt, err := resolveAIAgentSystemPrompt(ctx, b.connectorReader(opts), agent)
-		if err != nil {
-			return nil, err
-		}
-		cfg.systemPrompt = systemPrompt
 	}
 
 	for _, envVar := range (workerenv.AIWorkerEnv{
@@ -2224,6 +2218,20 @@ func envVarExists(envVars []corev1.EnvVar, name string) bool {
 		}
 	}
 	return false
+}
+
+func agentWithResolvedSystemPrompt(ctx context.Context, reader client.Reader, task *corev1alpha1.Task, agent *corev1alpha1.Agent) (*corev1alpha1.Agent, error) {
+	if task.Spec.Type != corev1alpha1.TaskTypeAI || (task.Spec.AI != nil && task.Spec.AI.SystemPrompt != "") ||
+		agent == nil || agent.Spec.SystemPrompt == nil || agent.Spec.SystemPrompt.Inline != "" || agent.Spec.SystemPrompt.ConfigMapRef == nil {
+		return agent, nil
+	}
+	prompt, err := resolveAIAgentSystemPrompt(ctx, reader, agent)
+	if err != nil {
+		return nil, err
+	}
+	resolved := agent.DeepCopy()
+	resolved.Spec.SystemPrompt = &corev1alpha1.PromptSource{Inline: prompt}
+	return resolved, nil
 }
 
 func resolveAIAgentSystemPrompt(ctx context.Context, reader client.Reader, agent *corev1alpha1.Agent) (string, error) {

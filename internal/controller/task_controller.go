@@ -1115,6 +1115,9 @@ func (r *TaskReconciler) handleScheduledTask(ctx context.Context, task *corev1al
 	now := time.Now()
 	if task.Spec.TimeZone != nil {
 		loc, err := time.LoadLocation(*task.Spec.TimeZone)
+		if err == nil && loc == time.Local {
+			err = fmt.Errorf("%q is not an IANA time zone", *task.Spec.TimeZone)
+		}
 		if err != nil {
 			return r.failTask(ctx, task, fmt.Sprintf("invalid time zone: %v", err))
 		}
@@ -1124,36 +1127,13 @@ func (r *TaskReconciler) handleScheduledTask(ctx context.Context, task *corev1al
 
 	task.Status.Phase = corev1alpha1.TaskPhaseScheduled
 	task.Status.NextScheduleTime = &metav1.Time{Time: next}
-	task.Status.Message = scheduledTaskMessage(task)
+	task.Status.Message = fmt.Sprintf("Scheduled with cron: %s", task.Spec.Schedule)
 	if err := r.Status().Update(ctx, task); err != nil {
 		return ctrl.Result{}, err
 	}
 
 	log.Info("Task scheduled", "schedule", task.Spec.Schedule, "nextRun", next)
 	return ctrl.Result{RequeueAfter: time.Until(next)}, nil
-}
-
-func scheduledTaskMessage(task *corev1alpha1.Task) string {
-	return fmt.Sprintf("Scheduled with cron: %s", task.Spec.Schedule)
-}
-
-const invalidTimeZoneNotice = "the schedule runs in UTC because its time zone is invalid"
-
-func (r *TaskReconciler) recordScheduleWarning(ctx context.Context, task *corev1alpha1.Task, warning string) error {
-	message := scheduledTaskMessage(task)
-	if warning != "" {
-		message += "; " + warning
-	}
-	if task.Status.Message == message || (warning == "" && !strings.Contains(task.Status.Message, invalidTimeZoneNotice)) {
-		return nil
-	}
-	if err := r.updateStatusWithRetry(ctx, task, func(t *corev1alpha1.Task) { t.Status.Message = message }); err != nil {
-		return fmt.Errorf("recording the schedule warning: %w", err)
-	}
-	if warning != "" {
-		r.Recorder.Event(task, corev1.EventTypeWarning, "InvalidTimeZone", warning)
-	}
-	return nil
 }
 
 func (r *TaskReconciler) acquireSessionLock(ctx context.Context, task *corev1alpha1.Task) (ctrl.Result, error, bool) {
@@ -2120,7 +2100,17 @@ func (r *TaskReconciler) handleTaskJobBuildError(ctx context.Context, task *core
 		return ctrl.Result{}, err
 	}
 	log.Error(err, "failed to build Job")
-	return r.failTask(ctx, task, fmt.Sprintf("failed to build job: %v", err))
+	message := fmt.Sprintf("failed to build job: %v", err)
+	if isPermanentACPAgentConfigurationError(err) {
+		retired, retirementErr := r.retireAISoulTaskJob(ctx, task, message)
+		if retirementErr != nil {
+			return ctrl.Result{}, retirementErr
+		}
+		if retired {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+	}
+	return r.failTask(ctx, task, message)
 }
 
 func (r *TaskReconciler) adoptExistingTaskJob(
@@ -4362,17 +4352,13 @@ func (r *TaskReconciler) handleScheduled(ctx context.Context, task *corev1alpha1
 
 	now := time.Now().UTC()
 	loc := time.UTC
-	warning := ""
 	if task.Spec.TimeZone != nil {
 		if l, err := time.LoadLocation(*task.Spec.TimeZone); err == nil {
 			loc = l
 			now = now.In(loc)
-		} else {
-			warning = fmt.Sprintf("%s: %v", invalidTimeZoneNotice, err)
+		} else if r.Recorder != nil {
+			r.Recorder.Eventf(task, corev1.EventTypeWarning, "InvalidTimeZone", "spec.timeZone is ignored: %v", err)
 		}
-	}
-	if err := r.recordScheduleWarning(ctx, task, warning); err != nil {
-		return ctrl.Result{}, err
 	}
 
 	var scheduledTime time.Time
