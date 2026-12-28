@@ -20,6 +20,7 @@ on:
       - go.mod
       - go.sum
       - internal/**
+      - "!internal/**/*_test.go"
       - pkg/**
       - workers/**
       - examples/human-approval-v2/**
