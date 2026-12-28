@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Testing | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/testing"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Testing | Orka"><meta data-rh="true" name="description" content="The test suites Orka runs, what each one covers, and how to run them."><meta data-rh="true" property="og:description" content="The test suites Orka runs, what each one covers, and how to run them."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/testing"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/testing" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/testing" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Testing","item":"https://orka-agents.github.io/orka/docs/testing"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.823ff57d.css">
-<script src="/orka/assets/js/runtime~main.8b221e93.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.11b5cac4.js" defer="defer"></script>
 <script src="/orka/assets/js/main.6abe14f3.js" defer="defer"></script>
 </head>
 <body>
@@ -132,7 +132,7 @@ because they are also the release gates, and one Go test reads <code>ui/src/rout
 <code>Agent Substrate MCP E2E</code>, <code>Human approval v2 E2E</code>, <code>Live Connectors E2E</code>, <code>Security Scan E2E</code>, or
 <code>Storage Adapter E2E</code>. Those unit tests run in <code>Go Tests</code> and are excluded from the Docker build context.
 Other matching files in the same pull request still trigger each lane. Push and manual triggers are unchanged.</p>
-<p><code>E2E Tests</code> builds each image once and runs the specs in parallel shards. Six <code>Build images</code> jobs each build a group
+<p><code>E2E Tests</code> builds each image once and runs the specs in parallel shards. Seven <code>Build images</code> jobs each build a group
 of the 13 suite images (<code>scripts/e2e-build-images.sh</code>, whose plan a unit test compares with the suite&#x27;s own build list),
 save them with <code>docker save</code>, and upload them as run artifacts. Seven spec jobs start at the same time, each on its own
 Kind cluster. They create the cluster and warm the Go and tool builds while the images build, then
@@ -145,6 +145,9 @@ workflow sets <code>E2E_IMAGE_SUITE</code> (<code>gateway</code>, <code>substrat
 images that lane uses, and its <code>Build images</code> jobs run beside the lane&#x27;s own cluster setup instead of before it. The Human
 approval v2 lane starts the real 600-second approval expiry during the 125-second approval hold, and the recovery check still
 runs only after the expiry passes.</p>
+<p>The <code>Image Go Cache</code> workflow compiles these images on <code>main</code> and saves BuildKit&#x27;s Go build cache. The E2E image builds
+load it first, so they recompile only the packages a pull request changed. Without a saved cache they compile from
+scratch. Pull requests never save this cache.</p>
 <p><code>scripts/e2e-shard.sh</code> is the single place that assigns spec files to shards. Each shard except the two <code>remaining</code>
 ones lists its spec files; a <code>remaining</code> shard runs everything in its lane that no other shard lists, so a new spec file
 runs without an edit. Move a file between shards by editing the table in the script, and keep the shards near equal
