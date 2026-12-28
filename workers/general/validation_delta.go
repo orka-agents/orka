@@ -43,16 +43,16 @@ var (
 	}
 )
 
-func validationArtifactMediaType(relativeRoot string) (string, bool, error) {
+func validationArtifactMediaType(relativeRoot string) (string, error) {
 	mediaType := os.Getenv(applyDeltaMediaTypeEnv)
 	if mediaType == "" {
-		return artifactcap.MediaTypeWorkspaceDelta, false, nil
+		return artifactcap.MediaTypeWorkspaceDelta, nil
 	}
 	if mediaType != artifactcap.MediaTypeWorkspaceDelta &&
 		(mediaType != artifactcap.MediaTypeWorkspaceTar || relativeRoot != "") {
-		return "", false, fmt.Errorf("%w: invalid validation artifact type", errValidationDeltaUnavailable)
+		return "", fmt.Errorf("%w: invalid validation artifact type", errValidationDeltaUnavailable)
 	}
-	return mediaType, true, nil
+	return mediaType, nil
 }
 
 func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
@@ -74,7 +74,7 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	if err != nil || contentLength < 0 {
 		return fmt.Errorf("%w: workspace delta content length %q is invalid", errValidationDeltaUnavailable, lengthText)
 	}
-	mediaType, projected, err := validationArtifactMediaType(relativeRoot)
+	mediaType, err := validationArtifactMediaType(relativeRoot)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	req.Header.Set(artifactcap.ContentLengthHeader, strconv.FormatInt(contentLength, 10))
 	req.Header.Set(artifactcap.MediaTypeHeader, mediaType)
 
-	resp, err := validationArtifactResponse(req, capabilityFile, projected)
+	resp, err := validationArtifactResponse(req, capabilityFile)
 	if err != nil {
 		return fmt.Errorf("%w: download workspace delta: %w", errValidationDeltaUnavailable, err)
 	}
@@ -155,9 +155,9 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	return nil
 }
 
-func validationArtifactResponse(req *http.Request, file string, projected bool) (*http.Response, error) {
+func validationArtifactResponse(req *http.Request, file string) (*http.Response, error) {
 	response, err := deltaHTTPClient.Do(req)
-	if err != nil || !projected ||
+	if err != nil ||
 		(response.StatusCode != http.StatusUnauthorized && response.StatusCode != http.StatusForbidden) {
 		return response, err
 	}
