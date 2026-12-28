@@ -77,6 +77,21 @@ func TestSCMEgressProxyRejectsPrivateAndRebindingAnswers(t *testing.T) {
 		"segment-routing-srv6": {
 			netip.MustParseAddr("5f00::1"),
 		},
+		"site-local": {
+			netip.MustParseAddr("fec0::1"),
+		},
+		"protocol-assignments-v6": {
+			netip.MustParseAddr("2001:5::1"),
+		},
+		"zoned-unique-local": {
+			netip.MustParseAddr("fd00::1%eth0"),
+		},
+		"zoned-special-use": {
+			netip.MustParseAddr("64:ff9b::a00:1%eth0"),
+		},
+		"zoned-global": {
+			netip.MustParseAddr("2606:4700:4700::1111%eth0"),
+		},
 		"mixed-public-private": {
 			netip.MustParseAddr("1.1.1.1"),
 			netip.MustParseAddr("192.168.1.7"),
