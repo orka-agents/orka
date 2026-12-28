@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -1017,6 +1018,8 @@ func parseRepositoryMonitorReviewResult(raw []byte) (*repositoryMonitorReviewRes
 	return &result, nil
 }
 
+var unclosedObjectPattern = regexp.MustCompile(`^\{\s*(?:["']|[\w$-]+\s*:)`)
+
 func repositoryMonitorReviewJSONPayload(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -1034,11 +1037,14 @@ func repositoryMonitorReviewJSONPayload(raw string) (string, error) {
 		}
 		payload, ok := firstJSONObject(raw)
 		if !ok {
-			unclosedBraces++
-			if unclosedBraces > repositoryMonitorIssueJSONDecodeAttempts {
+			if unclosedObjectPattern.MatchString(raw[start:]) {
 				break
 			}
-			raw = raw[start+jsonPrefixLength(raw[start:]):]
+			unclosedBraces++
+			if unclosedBraces > repositoryMonitorIssueJSONDecodeAttempts {
+				return "", fmt.Errorf("review result contains too many unclosed braces")
+			}
+			raw = raw[start+1:]
 			continue
 		}
 		raw = raw[start+len(payload):]
@@ -1057,15 +1063,6 @@ func repositoryMonitorReviewJSONPayload(raw string) (string, error) {
 		return "", fmt.Errorf("review result does not contain a JSON review object")
 	}
 	return reviewPayload, nil
-}
-
-func jsonPrefixLength(raw string) int {
-	var value json.RawMessage
-	var syntaxErr *json.SyntaxError
-	if err := json.Unmarshal([]byte(raw), &value); errors.As(err, &syntaxErr) {
-		return max(int(syntaxErr.Offset)-1, 1)
-	}
-	return len(raw)
 }
 
 func firstJSONObject(raw string) (string, bool) {
