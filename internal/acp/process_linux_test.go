@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,12 +47,11 @@ func testExecHelperCommand(t *testing.T) string {
 			return
 		}
 		testExecHelperState.path = filepath.Join(testExecHelperState.dir, "orka-acp-exec-helper")
-		_, sourceFile, _, ok := runtime.Caller(0)
-		if !ok {
-			testExecHelperState.err = fmt.Errorf("resolve process test source path")
+		repositoryRoot, err := filepath.Abs(filepath.Join("..", ".."))
+		if err != nil {
+			testExecHelperState.err = fmt.Errorf("resolve repository root: %w", err)
 			return
 		}
-		repositoryRoot := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "..", ".."))
 		command := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", testExecHelperState.path, "./cmd/orka-acp-exec-helper")
 		command.Dir = repositoryRoot
 		command.Env = append(os.Environ(), "CGO_ENABLED=0")
