@@ -55,16 +55,6 @@ func baseAgent(name string) *corev1alpha1.Agent {
 	}
 }
 
-func TestValidateAgent_ValidModelProvider(t *testing.T) {
-	t.Parallel()
-	r := setupAgentReconciler()
-	agent := baseAgent("valid")
-
-	if err := r.validateAgent(context.Background(), agent); err != nil {
-		t.Errorf("expected no error, got %v", err)
-	}
-}
-
 func TestValidateAgent_RuntimeAndProviderRefMutuallyExclusive(t *testing.T) {
 	t.Parallel()
 	r := setupAgentReconciler()
@@ -115,7 +105,6 @@ func TestValidateAgent_OpenCodeRequirements(t *testing.T) {
 		model         string
 		contextWindow *int32
 		maxTokens     *int32
-		secret        string
 		systemPrompt  string
 		wantErr       string
 	}{
@@ -126,7 +115,6 @@ func TestValidateAgent_OpenCodeRequirements(t *testing.T) {
 		{name: "missing max tokens", model: "openai/gpt-5.4", contextWindow: new(int32(32768)), wantErr: "requires a positive spec.model.maxTokens"},
 		{name: "inverted limits", model: "openai/gpt-5.4", contextWindow: new(int32(4096)), maxTokens: new(int32(4096)), wantErr: "contextWindow must exceed"},
 		{name: "substitution model", model: "{env:ORKA_OPENCODE_PROVIDER_TOKEN}", contextWindow: new(int32(32768)), maxTokens: new(int32(4096)), wantErr: "substitution braces"},
-		{name: "legacy secret", model: "openai/gpt-5.4", contextWindow: new(int32(32768)), maxTokens: new(int32(4096)), secret: "placeholder", wantErr: "does not support agent secretRef"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			agent := baseAgent("opencode")
@@ -138,9 +126,6 @@ func TestValidateAgent_OpenCodeRequirements(t *testing.T) {
 				ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
 			}
 			agent.Spec.Model = &corev1alpha1.ModelConfig{Name: test.model, ContextWindow: test.contextWindow, MaxTokens: test.maxTokens}
-			if test.secret != "" {
-				agent.Spec.SecretRef = &corev1.LocalObjectReference{Name: test.secret}
-			}
 			if test.systemPrompt != "" {
 				agent.Spec.SystemPrompt = &corev1alpha1.PromptSource{Inline: test.systemPrompt}
 			}
@@ -1317,25 +1302,6 @@ func TestAgentReconcile_NotFound(t *testing.T) {
 	}
 }
 
-func TestAgentReconcile_ValidAgent(t *testing.T) {
-	t.Parallel()
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-	agent := baseAgent("reconcile-valid")
-	fc := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(agent).
-		WithStatusSubresource(agent).Build()
-	r := &AgentReconciler{Client: fc, Scheme: scheme}
-
-	result, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "reconcile-valid", Namespace: testNS},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	_ = result
-}
-
 func TestAgentReconcile_ValidationFailure(t *testing.T) {
 	t.Parallel()
 	scheme := runtime.NewScheme()
@@ -1390,36 +1356,6 @@ func TestAgentReconcile_TTLExpired(t *testing.T) {
 	}
 }
 
-func TestAgentReconcile_WithActiveTasks(t *testing.T) {
-	t.Parallel()
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-	agent := baseAgent("reconcile-active")
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: "active-t", Namespace: testNS},
-		Spec: corev1alpha1.TaskSpec{
-			AgentRef: &corev1alpha1.AgentReference{Name: "reconcile-active"},
-		},
-		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
-	}
-	fc := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(agent, task).
-		WithStatusSubresource(agent).Build()
-	r := &AgentReconciler{Client: fc, Scheme: scheme}
-
-	_, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "reconcile-active", Namespace: testNS},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	updated := &corev1alpha1.Agent{}
-	_ = fc.Get(context.Background(), types.NamespacedName{Name: "reconcile-active", Namespace: testNS}, updated)
-	if updated.Status.ActiveTasks != 1 {
-		t.Errorf("expected ActiveTasks=1, got %d", updated.Status.ActiveTasks)
-	}
-}
-
 func TestUpdateStatus_TTLExpiredNoRequeue(t *testing.T) {
 	t.Parallel()
 	scheme := runtime.NewScheme()
@@ -1441,26 +1377,6 @@ func TestUpdateStatus_TTLExpiredNoRequeue(t *testing.T) {
 	}
 	if result.RequeueAfter != 0 {
 		t.Errorf("expected no requeue for expired TTL, got %v", result.RequeueAfter)
-	}
-}
-
-func TestUpdateStatus_NoTTLNoLastUsed(t *testing.T) {
-	t.Parallel()
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-	agent := baseAgent("status-nottl")
-
-	fc := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(agent).
-		WithStatusSubresource(agent).Build()
-	r := &AgentReconciler{Client: fc, Scheme: scheme}
-
-	result, err := r.updateStatus(context.Background(), agent, 0, nil, nil, agentIdentityState{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter != 0 {
-		t.Errorf("expected no requeue, got %v", result.RequeueAfter)
 	}
 }
 

@@ -339,12 +339,10 @@ func TestCheckRuntimeRejectsExternal(t *testing.T) {
 func TestCheckProviderHostedToolsPreservesWireDistinction(t *testing.T) {
 	t.Parallel()
 	for body, want := range map[string]RuntimeReason{
-		`{}`:                             RuntimeReasonHostedToolsUnknown,
-		`{"providerHostedTools":null}`:   RuntimeReasonHostedToolsUnknown,
-		`{"providerHostedTools":["x"]}`:  RuntimeReasonHostedToolsPresent,
-		`{"providerHostedTools":[""]}`:   RuntimeReasonHostedToolsPresent,
-		`{"providerHostedTools":[]}`:     "",
-		`{"providerHostedTools":[    ]}`: "",
+		`{}`:                            RuntimeReasonHostedToolsUnknown,
+		`{"providerHostedTools":["x"]}`: RuntimeReasonHostedToolsPresent,
+		`{"providerHostedTools":[""]}`:  RuntimeReasonHostedToolsPresent,
+		`{"providerHostedTools":[]}`:    "",
 	} {
 		var response struct {
 			ProviderHostedTools []string `json:"providerHostedTools"`

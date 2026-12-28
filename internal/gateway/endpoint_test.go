@@ -133,7 +133,10 @@ func TestIsPublicGatewayAddress(t *testing.T) {
 		"127.0.0.1": false, "10.0.0.1": false, "100.64.0.1": false,
 		"169.254.169.254": false, "::1": false, "fc00::1": false,
 		"64:ff9b:1::1": false, "64:ff9b::a00:1": false, "fec0::1": false,
-		"2002:a00:1::1": false,
+		"2002:a00:1::1": false, "192.88.99.1": false, "100:0:0:1::1": false,
+		"2001:2::1": false, "2001:5::1": false, "3fff::1": false, "5f00::1": false,
+		"64:ff9b::a00:1%eth0": false, "fec0::1%eth0": false, "2002:a00:1::1%eth0": false,
+		"fd00::1%eth0": false, "2606:4700:4700::1111%eth0": false,
 	} {
 		address := netip.MustParseAddr(raw)
 		if got := isPublicGatewayAddress(address); got != want {

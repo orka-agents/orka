@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -45,7 +44,11 @@ func runAuthToken(cmd *cobra.Command, format string) error {
 	if format != authTokenFormatToken && format != authTokenFormatHeaderJSON {
 		return fmt.Errorf("--format must be %s or %s", authTokenFormatToken, authTokenFormatHeaderJSON)
 	}
-	token, err := authTokenFromConfig(cmd, loadConfig())
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	token, err := authTokenFromConfig(cmd, cfg)
 	if err != nil {
 		return err
 	}
@@ -64,7 +67,7 @@ func runAuthToken(cmd *cobra.Command, format string) error {
 }
 
 func authTokenFromConfig(cmd *cobra.Command, cfg orkaConfig) (string, error) {
-	server := strings.TrimRight(strings.TrimSpace(configuredServer(cmd, cfg)), "/")
+	server := configuredServer(cmd, cfg)
 	if server == "" {
 		return "", errors.New("no Orka server is set; pass --server, set " + envServer +
 			", or sign in with 'orka auth login --server <url>'")

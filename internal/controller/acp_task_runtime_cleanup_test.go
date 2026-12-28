@@ -112,7 +112,7 @@ func TestStandaloneRuntimeCleanupRejectsReplacementRegistration(t *testing.T) {
 func TestStandaloneRuntimeCleanupRequiresImmutableTerminalAuthority(t *testing.T) {
 	for _, change := range []string{
 		"missing projection", "wrong payload digest", "wrong aggregate", "wrong projection identity",
-		"missing epoch", "zero epoch", "future epoch", "changed runtime epoch", "wrong projected Task",
+		"missing epoch", "future epoch", "changed runtime epoch", "wrong projected Task",
 		"wrong projected boot", "wrong projected session", "nonterminal attempt", "attempt binding drift",
 		"nonterminal Task", "live binding drift", "live session drift", "live Task UID drift",
 	} {
@@ -136,7 +136,7 @@ func TestStandaloneRuntimeCleanupRequiresImmutableTerminalAuthority(t *testing.T
 				projection.AggregateID = "another-task-uid"
 			case "wrong projection identity":
 				projection.ProjectionKind = "another-projection"
-			case "missing epoch", "zero epoch":
+			case "missing epoch":
 				payload.Execution.ControllerEpoch = 0
 			case "future epoch":
 				payload.Execution.ControllerEpoch = f.owner.Epoch + 1

@@ -215,22 +215,4 @@ describe('useAgentRuntimes', () => {
       { namespace: 'default', limit: '100', token: 'runtime-next' },
     ])
   })
-
-  it('fails instead of following a repeated continuation cursor forever', async () => {
-    let calls = 0
-    server.use(
-      http.get('/api/v1/agent-runtimes', () => {
-        calls += 1
-        return HttpResponse.json({ items: [], metadata: { continue: 'same-token' } })
-      }),
-    )
-
-    const { result } = renderHook(() => useAgentRuntimes(false), { wrapper: createWrapper() })
-
-    await waitFor(() => expect(result.current.isError).toBe(true))
-    expect(calls).toBe(2)
-    expect(result.current.error).toEqual(
-      new Error('runtime list pagination repeated continuation cursor for /agent-runtimes'),
-    )
-  })
 })

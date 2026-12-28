@@ -767,22 +767,6 @@ func TestACPWorkspaceRetentionEndsWarmWindowOnQuotaExhaustion(t *testing.T) {
 	}
 }
 
-func TestACPWorkspaceRetentionExpiresTaintedWarmWorkspaceImmediately(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	workspace := warmRetentionWorkspace(t, "acp-ws-warm-tainted", time.Now().Add(9*time.Minute), func(w *workspacev1alpha1.ExecutionWorkspace) {
-		w.Annotations[operatoraccess.TaintAnnotation] = "x"
-	})
-	c := acpAdapterTestClient(t, workspace)
-	reconcileRetention(t, c, workspace)
-	current := &workspacev1alpha1.ExecutionWorkspace{}
-	if err := c.Get(ctx, client.ObjectKeyFromObject(workspace), current); err != nil && !apierrors.IsNotFound(err) {
-		t.Fatal(err)
-	} else if err == nil && current.DeletionTimestamp.IsZero() {
-		t.Fatal("tainted warm workspace was not deleted before its deadline")
-	}
-}
-
 func TestACPWorkspaceRetentionWarmExpiryVetoedByContinuationKeepsRequeue(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

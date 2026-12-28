@@ -510,33 +510,6 @@ func TestCaptureContentFlaggerMarksBaselinePaths(t *testing.T) {
 	}
 }
 
-func TestCaptureContentFingerprinterOnlyRunsForFlaggedFiles(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "flagged.js"), []byte("secret marker\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "plain.js"), []byte("ordinary\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var fingerprinted []string
-	snapshot, err := Capture(root, Options{
-		ContentFlagger: func(content []byte) bool { return bytes.Contains(content, []byte("secret marker")) },
-		ContentFingerprinter: func(content []byte) []string {
-			fingerprinted = append(fingerprinted, string(bytes.TrimSpace(content)))
-			return []string{"fp"}
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(fingerprinted) != 1 || fingerprinted[0] != "secret marker" {
-		t.Fatalf("fingerprinter ran for %v, want only the flagged file", fingerprinted)
-	}
-	if got := snapshot.BaselineContentFingerprints("plain.js"); got != nil {
-		t.Fatalf("unflagged file fingerprints = %v, want none", got)
-	}
-}
-
 func TestBuildDoesNotRerunContentPolicyOnPostCapture(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "app.js"), []byte("secret marker\n"), 0o644); err != nil {

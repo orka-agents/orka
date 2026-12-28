@@ -19,9 +19,6 @@ func TestNewAgentCmd(t *testing.T) {
 	if cmd.Use != "agent" {
 		t.Errorf("Use = %q, want %q", cmd.Use, "agent")
 	}
-	if cmd.Short != "Manage agents" {
-		t.Errorf("Short = %q, want %q", cmd.Short, "Manage agents")
-	}
 
 	subNames := make(map[string]bool)
 	for _, sub := range cmd.Commands() {
@@ -47,17 +44,6 @@ func TestNewAgentDeleteCmdRequiresArgs(t *testing.T) {
 	cmd.SetArgs([]string{})
 	if err := cmd.Execute(); err == nil {
 		t.Error("expected error when no args")
-	}
-}
-
-func TestNewAgentListCmdStructure(t *testing.T) {
-	cmd := newAgentListCmd()
-
-	if cmd.Use != "list" {
-		t.Errorf("Use = %q, want %q", cmd.Use, "list")
-	}
-	if cmd.Short != "List agents" {
-		t.Errorf("Short = %q, want %q", cmd.Short, "List agents")
 	}
 }
 

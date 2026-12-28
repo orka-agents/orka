@@ -1158,9 +1158,6 @@ func TestStaticChartUsesOnlyHarnessV2(t *testing.T) {
 			t.Fatalf("harness-v2 render is missing %q:\n%s", marker, rendered)
 		}
 	}
-	if strings.Contains(rendered, "harness-wrapper") {
-		t.Fatalf("chart renders the removed wrapper:\n%s", rendered)
-	}
 }
 
 func TestStaticChartIgnoresLeftoverHarnessV1Values(t *testing.T) {

@@ -288,7 +288,7 @@ func (r *TaskWaitReconciler) evaluateApproval(ctx context.Context, task *corev1a
 				text += " by " + boundTaskWaitText(redact.SensitiveText(actor), 128)
 			}
 			text += "."
-			if note := strings.TrimSpace(approval.DecisionReason); note != "" && !strings.HasPrefix(note, "approval ") {
+			if note := strings.TrimSpace(approval.DecisionNote); note != "" {
 				text += " Reviewer note: " + boundTaskWaitText(redact.SensitiveText(note), 512)
 			}
 			return text, true, 0, nil

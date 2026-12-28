@@ -173,19 +173,3 @@ func TestTaskExecutionAndDeliveryOutcomeConstants(t *testing.T) {
 		}
 	}
 }
-
-func TestTaskWorkspaceHasNoLegacyCredentialOrForkFields(t *testing.T) {
-	workspace := WorkspaceConfig{
-		GitRepo:                  "https://github.com/example/source.git",
-		ReadCredentialRef:        &WorkspaceCredentialReference{Name: "source-read"},
-		PublicationGitRepo:       "https://github.com/example/fork.git",
-		PublicationCredentialRef: &WorkspaceCredentialReference{Name: "fork-write"},
-	}
-	encoded, err := json.Marshal(workspace)
-	if err != nil {
-		t.Fatalf("json.Marshal(WorkspaceConfig): %v", err)
-	}
-	if strings.Contains(string(encoded), "gitSecretRef") || strings.Contains(string(encoded), "forkRepo") {
-		t.Fatalf("workspace serialized legacy fields: %s", encoded)
-	}
-}

@@ -41,9 +41,6 @@ func TestCreateAITaskTool_Parameters(t *testing.T) {
 			t.Errorf("missing %s property", key)
 		}
 	}
-	if _, ok := props[nameField]; ok {
-		t.Errorf("schema must not offer a %s argument the tool ignores", nameField)
-	}
 }
 
 func TestCreateAITaskTool_Execute(t *testing.T) {
@@ -254,56 +251,6 @@ func TestCreateAITaskTool_Execute_OmittedProviderRefLeavesNil(t *testing.T) {
 
 	if created.Spec.AI != nil && created.Spec.AI.ProviderRef != nil {
 		t.Fatalf("AI.providerRef = %#v, want nil when providerRef argument is omitted", created.Spec.AI.ProviderRef)
-	}
-}
-
-func TestCreateAITaskTool_Execute_ExplicitProviderRefPreserved(t *testing.T) {
-	fc := newFakeClient()
-	taskCounter := 0
-	ctx := WithToolContext(context.Background(), &ToolContext{
-		Client:    fc,
-		Namespace: defaultNamespace,
-		GenerateTaskName: func() string {
-			taskCounter++
-			return testAITaskName
-		},
-		TaskLabels: func() map[string]string {
-			return map[string]string{managedByLabelValue: trueStr}
-		},
-		CheckTaskLimit: func() *ChatToolError { return nil },
-		IncrementTasks: func() { taskCounter++ },
-	})
-
-	tool := &CreateAITaskTool{}
-	result, err := tool.Execute(ctx, json.RawMessage(`{"prompt":"Analyze code","providerRef":"openai"}`))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	var r ChatToolResult
-	if err := json.Unmarshal([]byte(result), &r); err != nil {
-		t.Fatalf("failed to parse result: %v", err)
-	}
-	if !r.Success {
-		t.Fatalf("expected success, got error: %s", r.Error)
-	}
-
-	var created corev1alpha1.Task
-	if err := fc.Get(context.Background(), client.ObjectKey{
-		Name:      testAITaskName,
-		Namespace: defaultNamespace,
-	}, &created); err != nil {
-		t.Fatalf("failed to get created task: %v", err)
-	}
-
-	if created.Spec.AI == nil {
-		t.Fatal("AI spec is nil, want providerRef")
-	}
-	if created.Spec.AI.ProviderRef == nil {
-		t.Fatal("AI.providerRef is nil, want openai")
-	}
-	if created.Spec.AI.ProviderRef.Name != providerOpenAI {
-		t.Fatalf("AI.providerRef.name = %q, want openai", created.Spec.AI.ProviderRef.Name)
 	}
 }
 

@@ -400,3 +400,41 @@ func TestMemoryUpdateCannotLinkAPendingProposal(t *testing.T) {
 		})
 	}
 }
+
+func TestMemoryUpdateLeavesDeletionToDelete(t *testing.T) {
+	t.Parallel()
+	for _, route := range memoryUpdateRoutes {
+		t.Run(route, func(t *testing.T) {
+			f := newExternalAuthorizationFixture(t)
+			f.allowOnly(t, memoryPermission("update", "memories", "protected"))
+			before := f.changes(t)
+			status, body := f.request(t, http.MethodPut, route+"protected", `{"content":"edited","deleted":true}`)
+			require.Equal(t, http.StatusBadRequest, status, body)
+			require.Contains(t, body, "use DELETE to delete a memory")
+			require.Equal(t, before, f.changes(t))
+
+			read, err := f.store.GetMemory(t.Context(), "default", "protected")
+			require.NoError(t, err)
+			require.False(t, read.Deleted)
+			read.Content = "edited"
+			update, err := json.Marshal(read)
+			require.NoError(t, err)
+			status, body = f.request(t, http.MethodPut, route+"protected", string(update))
+			require.Equal(t, http.StatusOK, status, body)
+
+			require.NoError(t, f.store.DeleteMemory(t.Context(), "default", "protected"))
+			deleted, err := f.store.GetMemory(t.Context(), "default", "protected")
+			require.NoError(t, err)
+			require.True(t, deleted.Deleted)
+			deleted.Content = "edited again"
+			update, err = json.Marshal(deleted)
+			require.NoError(t, err)
+			status, body = f.request(t, http.MethodPut, route+"protected", string(update))
+			require.Equal(t, http.StatusOK, status, body)
+			stored, err := f.store.GetMemory(t.Context(), "default", "protected")
+			require.NoError(t, err)
+			require.True(t, stored.Deleted)
+			require.Equal(t, "edited again", stored.Content)
+		})
+	}
+}

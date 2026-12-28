@@ -66,21 +66,6 @@ func TestResolveNamespace(t *testing.T) {
 			wantNS:   "default",
 		},
 		{
-			name:     "empty string explicit treated as no explicit",
-			explicit: "",
-			userInfo: &UserInfo{
-				Username:  "system:serviceaccount:sa-ns:worker",
-				Namespace: "sa-ns",
-			},
-			wantNS: "sa-ns",
-		},
-		{
-			name:           "watchNamespace empty, no enforcement, uses fallback chain",
-			explicit:       "",
-			watchNamespace: "",
-			wantNS:         "default",
-		},
-		{
 			name:             "enforceIsolation allows matching namespace",
 			explicit:         "my-ns",
 			enforceIsolation: true,

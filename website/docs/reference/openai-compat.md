@@ -303,15 +303,25 @@ curl https://orka.example.com/openai/v1/models \
 | Chat completions | Yes |
 | Streaming (SSE) | Yes |
 | Tool/function calling | Server-side only by default — see [Coordinator mode](#coordinator-mode) |
-| System messages | Yes, but Orka's own prompt is prepended in coordinator mode |
+| System and developer messages | Yes. Several are joined in order into one system prompt, and Orka's own prompt is prepended in coordinator mode |
+| Message roles | `system`, `developer`, `user`, `assistant` and `tool`. The legacy `function` role is accepted but its messages are ignored; any other role returns HTTP 400 |
 | Multi-part content | Yes (text parts extracted) |
 | `max_tokens` / `max_completion_tokens` | Yes |
 | `temperature` | Yes, except that an `anthropic` Provider doesn't send it to Claude Opus 4.7 and later models, which reject it |
-| `stop` sequences | Yes |
+| `stop` sequences | Yes, except when an `openai` or `azure-openai` Provider is reached through OpenAI's Responses API — see below |
 | `stream_options.include_usage` | Yes |
 | Image inputs | Not yet (text extracted from multi-part) |
 | Embeddings | Not supported |
 | Audio / Vision | Not supported |
+
+:::note[`stop` has no effect through OpenAI's Responses API]
+`openai` and `azure-openai` Providers call the upstream Responses API first and use the
+upstream Chat Completions API only when the first one isn't available. The Responses API has
+no stop parameter, so Orka accepts `stop` there but can't apply it, and the model may write
+past the stop text. Trim the output in your client if you depend on it.
+Stop sequences are sent to `anthropic` Providers and to upstream Chat Completions APIs. In
+coordinator mode they apply to each model turn.
+:::
 
 ## Coordinator mode
 

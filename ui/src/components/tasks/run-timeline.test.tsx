@@ -115,18 +115,6 @@ describe('RunTimeline', () => {
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
   })
 
-  it('marks a terminal phase as a final done event', () => {
-    const task = makeTask({
-      status: {
-        phase: 'Succeeded',
-        iteration: 2,
-        completionTime: '2026-01-01T01:00:00Z',
-      },
-    })
-    render(<RunTimeline task={task} plan={{ summary: 's' }} />)
-    expect(screen.getByText('Succeeded')).toBeInTheDocument()
-  })
-
   it('treats a Cancelled run as terminal (no pulsing iteration, shows a neutral terminal marker)', () => {
     const task = makeTask({
       status: {

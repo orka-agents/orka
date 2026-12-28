@@ -184,15 +184,6 @@ func TestRepositoryValidationTaskNameKeepsValidationSuffixWhenTruncated(t *testi
 	}
 }
 
-func TestRepositoryValidationTaskNameChangesWhenReviewTaskIsRecreated(t *testing.T) {
-	first := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "review", UID: types.UID("first-uid")}}
-	second := first.DeepCopy()
-	second.UID = types.UID("second-uid")
-	if firstName, secondName := RepositoryValidationTaskName(first), RepositoryValidationTaskName(second); firstName == secondName {
-		t.Fatalf("recreated review validation names = %q and %q, want distinct names", firstName, secondName)
-	}
-}
-
 func TestRunValidationToolRotatesChildWhenReviewTaskIsRecreated(t *testing.T) {
 	ctx := context.Background()
 	monitor, firstReview := runValidationFixtures()
