@@ -983,7 +983,7 @@ func repositoryMonitorEligibleInlineFindings(findings []repositoryMonitorReviewF
 	minPriority := effectiveRepositoryMonitorInlineMinPriority(publish)
 	eligible := make([]repositoryMonitorReviewFinding, 0, len(findings))
 	for _, finding := range findings {
-		path := strings.TrimSpace(finding.File)
+		path := repositoryMonitorDiffPath(finding.File)
 		if path == "" || finding.Line <= 0 || !repositoryMonitorPriorityAtOrAbove(finding.Priority, minPriority) {
 			continue
 		}
@@ -1007,7 +1007,7 @@ func repositoryMonitorInlineCommentsForFindings(art repositoryMonitorCommentArt,
 		if len(comments) >= maxComments {
 			break
 		}
-		path := strings.TrimSpace(finding.File)
+		path := repositoryMonitorDiffPath(finding.File)
 		if path == "" || finding.Line <= 0 || !repositoryMonitorPriorityAtOrAbove(finding.Priority, minPriority) || (finding.SecuritySensitive && !publish.PostSecuritySensitive) {
 			continue
 		}

@@ -422,7 +422,6 @@ func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, revie
 		ledger = append(ledger, finding)
 	}
 	for i, finding := range review.Findings {
-		finding.File = strings.TrimPrefix(strings.TrimSpace(finding.File), "./")
 		finding.ID, finding.Status, finding.FirstHead, finding.FirstReview, finding.ResolvedHead, finding.OutsideChanges = "", "", "", "", "", false
 		finding.SecuritySensitive = sensitive
 		if id, repeats := repositoryMonitorRepeatedFindingID(finding, open); repeats {
@@ -565,8 +564,12 @@ func repositoryMonitorDerivedReviewVerdict(spec corev1alpha1.RepositoryMonitorSp
 
 type repositoryMonitorChangedLines map[string][][2]int64
 
+func repositoryMonitorDiffPath(path string) string {
+	return strings.TrimPrefix(strings.TrimSpace(path), "./")
+}
+
 func (c repositoryMonitorChangedLines) covers(path string, line int64) bool {
-	ranges, ok := c[strings.TrimSpace(path)]
+	ranges, ok := c[repositoryMonitorDiffPath(path)]
 	if !ok {
 		return false
 	}
