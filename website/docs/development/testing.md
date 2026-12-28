@@ -75,6 +75,14 @@ deployments accept it.
 
 ### Local environment notes
 
+- **Share compiled packages between worktrees.** Without `-trimpath`, Go keys every
+  package of this module by its absolute directory, so each worktree compiles all of
+  them again and adds its own copy to the build cache. The Makefile sets
+  `GOFLAGS=-trimpath` unless you set `GOFLAGS` yourself. Run
+  `go env -w GOFLAGS=-trimpath` once so that bare `go build`, `go vet`, and `go test`
+  commands reuse the same packages. Tests must find repository files relative to their
+  package directory, not through `runtime.Caller`, which has no absolute path in these
+  builds.
 - **Script test suites need bash >= 4.** The suites under `scripts/tests/`
   rely on `set -e` stopping on failed `(( ))` arithmetic, which macOS's stock
   bash 3.2 does not honor — failures would pass silently. The suites refuse to

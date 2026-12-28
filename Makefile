@@ -39,6 +39,10 @@ CONTAINER_TOOL ?= docker
 SHELL = /usr/bin/env bash -o pipefail
 .SHELLFLAGS = -ec
 
+ifeq ($(origin GOFLAGS)$(shell go env GOFLAGS),undefined)
+export GOFLAGS := -trimpath
+endif
+
 .PHONY: all
 all: build
 
