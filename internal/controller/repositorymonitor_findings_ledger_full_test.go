@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,7 +55,7 @@ func (f *fullReviewLedgerFixture) ingestEdited(taskName, head, mode, baseID stri
 	f.t.Helper()
 	task := repositoryMonitorReviewIngestTestTask(taskName, f.monitor.Name, 5, head)
 	if mode != "" {
-		setRepositoryMonitorTestReviewPlan(task, mode, baseID)
+		setRepositoryMonitorTestFollowUp(f.t, f.db, task, mode, baseID)
 	}
 	if edit != nil {
 		edit(task)
@@ -80,6 +81,28 @@ func (f *fullReviewLedgerFixture) ingestEdited(taskName, head, mode, baseID stri
 		f.t.Fatal(err)
 	}
 	return record, stored, r
+}
+
+func setRepositoryMonitorTestFollowUp(t *testing.T, db *storageclient.Client, task *corev1alpha1.Task, mode, baseID string) {
+	t.Helper()
+	setRepositoryMonitorTestReviewPlan(task, mode, baseID)
+	base, err := db.GetReviewRecord(t.Context(), task.Namespace, baseID)
+	if errors.Is(err, store.ErrNotFound) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := repositoryMonitorReviewPlan{Mode: mode, Base: base}
+	if mode == repositoryMonitorReviewModeFull {
+		plan = repositoryMonitorFullReviewPlanFromBase(base)
+	} else {
+		plan.Ledger, err = repositoryMonitorPlanLedgerFromRecord(base)
+		if err != nil {
+			return
+		}
+	}
+	task.Spec.Prompt += renderRepositoryMonitorFollowUpInstructions(plan, "", false)
 }
 
 func setRepositoryMonitorTestReviewPlan(task *corev1alpha1.Task, mode, baseID string) {

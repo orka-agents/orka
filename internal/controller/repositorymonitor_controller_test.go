@@ -1780,7 +1780,7 @@ func TestRepositoryMonitorNormalizesEmptyReviewerEscalation(t *testing.T) {
 				if err := state.CreateReviewRecord(ctx, prior); err != nil {
 					t.Fatal(err)
 				}
-				task.Spec.Prompt += renderRepositoryMonitorReviewPlanLine(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: prior}) + "\n"
+				setRepositoryMonitorTestFollowUp(t, state, task, repositoryMonitorReviewModeIncremental, prior.ID)
 			}
 			scheme := runtime.NewScheme()
 			if err := corev1alpha1.AddToScheme(scheme); err != nil {
