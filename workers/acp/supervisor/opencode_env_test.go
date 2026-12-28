@@ -113,6 +113,10 @@ func TestOpenCodeProviderProfileIsImmutableAndGoverned(t *testing.T) {
 			if config["lsp"] != false || config["formatter"] != false || config["snapshot"] != false {
 				t.Fatalf("OpenCode local discovery/state features are not disabled: %#v", config)
 			}
+			compaction, ok := config["compaction"].(map[string]any)
+			if !ok || compaction["auto"] != false {
+				t.Fatalf("OpenCode auto-compaction is not disabled: %#v", config["compaction"])
+			}
 			agents := config["agent"].(map[string]any)
 			if agents["title"].(map[string]any)["disable"] != true {
 				t.Fatal("OpenCode can issue background title inference outside ACP prompt settlement")
