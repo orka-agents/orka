@@ -239,7 +239,7 @@ func effectivePoCVerificationImage(scan *corev1alpha1.RepositoryScan) string {
 	if img := strings.TrimSpace(scan.Spec.PoCExecution.Image); img != "" {
 		return img
 	}
-	if scan.Spec.PatchVerification != nil {
+	if scan.Spec.PatchVerification != nil && strings.TrimSpace(scan.Spec.PatchVerification.Profile) == "" {
 		return strings.TrimSpace(scan.Spec.PatchVerification.Image)
 	}
 	return ""

@@ -118,6 +118,7 @@ type RepositoryScanReconciler struct {
 	client.Client
 	Scheme                        *runtime.Scheme
 	SecurityStore                 store.SecurityStore
+	VerificationProfileCatalog    *security.VerificationProfileCatalog
 	ArtifactStore                 store.ArtifactStore
 	ResultStore                   store.ResultStore
 	PublicationStore              store.PublicationStore

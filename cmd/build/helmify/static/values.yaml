@@ -80,6 +80,10 @@ controller:
   # Max active tasks per namespace (0 = unlimited)
   maxTasksPerNamespace: 0
 
+  # Optional offline verification profile catalog injected into the controller
+  # as ORKA_VERIFICATION_PROFILE_CATALOG JSON.
+  verificationProfileCatalog: []
+
   # Different Tasks the Task controller reconciles at once (1-64). A Task is
   # never reconciled concurrently with itself. Raise it when many Tasks are
   # active at once and their reconciles queue behind each other.
