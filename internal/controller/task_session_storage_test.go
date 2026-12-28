@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -137,4 +138,72 @@ func TestSessionAppendOfATaskTurnCanBeRepeated(t *testing.T) {
 		t.Fatalf("append once the result is available: %v", err)
 	}
 	requireTranscript("user", "assistant")
+}
+
+type sessionResultReadFailure struct {
+	store.ResultStore
+	reads int
+	err   error
+}
+
+func (s *sessionResultReadFailure) GetResult(ctx context.Context, namespace, name string) ([]byte, error) {
+	s.reads++
+	if s.reads == 2 {
+		return nil, s.err
+	}
+	return s.ResultStore.GetResult(ctx, namespace, name)
+}
+
+func TestCompleteTaskRetriesSessionResultRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		err            error
+		promptIncluded bool
+	}{
+		{name: "unavailable", err: store.ErrUnavailable},
+		{name: "read failure with existing prompt", err: errors.New("read failed"), promptIncluded: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Name: "result-task", Namespace: "default", UID: "result-task-uid"},
+				Spec: corev1alpha1.TaskSpec{
+					Type: corev1alpha1.TaskTypeAI, Prompt: "question",
+					SessionRef: &corev1alpha1.SessionReference{Name: "result-session", Create: true, Append: true, PromptIncluded: tc.promptIncluded},
+				},
+				Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
+			}
+			r := newUnitReconciler(newTestScheme(), task)
+			backend := r.SessionManager.store.(*sqlite.Store)
+			require.NoError(t, r.SessionManager.AcquireLock(ctx, task))
+			initialCount := 0
+			if tc.promptIncluded {
+				require.NoError(t, backend.AppendMessages(ctx, task.Namespace, task.Spec.SessionRef.Name, []store.SessionMessage{
+					{Role: sessionTestRoleUser, Content: task.Spec.Prompt},
+				}))
+				initialCount = 1
+			}
+			require.NoError(t, r.ResultStore.SaveResult(ctx, task.Namespace, task.Name, []byte("answer")))
+			r.ResultStore = &sessionResultReadFailure{ResultStore: r.ResultStore, err: tc.err}
+			_, err := r.completeTask(ctx, task.DeepCopy(), corev1alpha1.TaskPhaseSucceeded, "done")
+			require.True(t, store.IsTemporaryStorageError(err))
+			session, err := backend.GetSession(ctx, task.Namespace, task.Spec.SessionRef.Name)
+			require.NoError(t, err)
+			require.Equal(t, task.Name, session.ActiveTask)
+			require.EqualValues(t, initialCount, session.MessageCount)
+
+			_, err = r.completeTask(ctx, task.DeepCopy(), corev1alpha1.TaskPhaseSucceeded, "done")
+			require.NoError(t, err)
+			session, err = backend.GetSession(ctx, task.Namespace, task.Spec.SessionRef.Name)
+			require.NoError(t, err)
+			require.Empty(t, session.ActiveTask)
+			messages, err := backend.LoadTranscript(ctx, task.Namespace, task.Spec.SessionRef.Name, 0)
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			require.Equal(t, task.Spec.Prompt, messages[0].Content)
+			require.Equal(t, sessionTestRoleAssistant, messages[1].Role)
+			require.Equal(t, "answer", messages[1].Content)
+		})
+	}
 }
