@@ -186,6 +186,7 @@ func (a *completionAccumulator) usage() *llm.CompletionResponse {
 		ID:                    a.message.ID,
 		Model:                 a.message.Model,
 		StopReason:            string(a.message.StopReason),
+		StopSequence:          a.message.StopSequence,
 		InputTokens:           int(a.message.Usage.InputTokens),
 		OutputTokens:          int(a.message.Usage.OutputTokens),
 		InputExcludesCache:    true,
@@ -432,6 +433,7 @@ func handleStreamEvent(
 		if !send(llm.StreamChunk{
 			Done:                  true,
 			StopReason:            stopReason,
+			StopSequence:          e.Delta.StopSequence,
 			InputTokens:           inputTokens,
 			OutputTokens:          int(e.Usage.OutputTokens),
 			CachedInputTokens:     cached,

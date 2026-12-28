@@ -103,6 +103,7 @@ func completeViaStream(ctx context.Context, provider llm.Provider, req *llm.Comp
 		if chunk.Done {
 			terminalSeen = true
 			resp.StopReason = chunk.StopReason
+			resp.StopSequence = chunk.StopSequence
 			break
 		}
 	}

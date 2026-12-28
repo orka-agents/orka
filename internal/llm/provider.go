@@ -71,6 +71,7 @@ type CompletionResponse struct {
 	Content               string                `json:"content"`
 	ToolCalls             []ToolCall            `json:"tool_calls,omitempty"`
 	StopReason            string                `json:"stop_reason"`
+	StopSequence          string                `json:"stop_sequence,omitempty"`
 	InputTokens           int                   `json:"input_tokens"`
 	OutputTokens          int                   `json:"output_tokens"`
 	CachedInputTokens     *int64                `json:"cached_input_tokens,omitempty"`
@@ -171,6 +172,7 @@ type StreamChunk struct {
 	ToolCall              *ToolCall `json:"tool_call,omitempty"`
 	Done                  bool      `json:"done"`
 	StopReason            string    `json:"stop_reason,omitempty"`
+	StopSequence          string    `json:"stop_sequence,omitempty"`
 	Provider              string    `json:"provider,omitempty"`
 	Model                 string    `json:"model,omitempty"`
 	InputTokens           int       `json:"input_tokens,omitempty"`

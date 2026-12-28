@@ -175,7 +175,7 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 				for {
 					select {
 					case <-streamCtx.Done():
-						_ = writeMessageDelta(w, oaiStopReasonEndTurn, totalUsage)
+						_ = writeMessageDelta(w, oaiStopReasonEndTurn, "", totalUsage)
 						_ = writeMessageStop(w)
 						return
 					default:
@@ -217,7 +217,7 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 			}
 		}
 
-		_ = writeMessageDelta(w, oaiStopReasonEndTurn, totalUsage)
+		_ = writeMessageDelta(w, oaiStopReasonEndTurn, "", totalUsage)
 		_ = writeMessageStop(w)
 	})
 }
@@ -227,7 +227,7 @@ func writeAnthropicLoopTimeout(w *bufio.Writer, blockIndex int, totalUsage anthr
 		_ = writeContentBlockDelta(w, blockIndex, AnthropicDelta{Type: anthropicTextDelta, Text: "Request timed out during tool execution."})
 		_ = writeContentBlockStop(w, blockIndex)
 	}
-	_ = writeMessageDelta(w, oaiStopReasonEndTurn, totalUsage)
+	_ = writeMessageDelta(w, oaiStopReasonEndTurn, "", totalUsage)
 	_ = writeMessageStop(w)
 }
 
@@ -267,7 +267,7 @@ func completeAnthropicTurnOrWriteError(
 
 func finishAnthropicTextStream(w *bufio.Writer, blockIndex *int, textContent, stopReason string, totalUsage anthropicStreamingUsage) {
 	writeAnthropicTextProgress(w, blockIndex, stripGoalStateSentinel(textContent))
-	_ = writeMessageDelta(w, stopReason, totalUsage)
+	_ = writeMessageDelta(w, stopReason, "", totalUsage)
 	_ = writeMessageStop(w)
 }
 
@@ -331,6 +331,7 @@ func (h *AnthropicCompatHandler) handleStreamingProxy(
 		hasToolCalls := false
 		usageResponse := &llm.CompletionResponse{}
 		terminalStopReason := ""
+		terminalStopSequence := ""
 
 		for chunk := range streamCh {
 			if chunk.Error != nil {
@@ -379,6 +380,7 @@ func (h *AnthropicCompatHandler) handleStreamingProxy(
 
 			if chunk.Done {
 				terminalStopReason = chunk.StopReason
+				terminalStopSequence = chunk.StopSequence
 				if inTextBlock {
 					_ = writeContentBlockStop(w, blockIndex)
 					inTextBlock = false
@@ -402,7 +404,7 @@ func (h *AnthropicCompatHandler) handleStreamingProxy(
 			_ = writeAnthropicStreamError(w, anthropicUsageOutOfRange)
 			return
 		}
-		_ = writeMessageDelta(w, stopReason, usage)
+		_ = writeMessageDelta(w, stopReason, terminalStopSequence, usage)
 		_ = writeMessageStop(w)
 	})
 }
@@ -517,7 +519,7 @@ func (h *AnthropicCompatHandler) handleStreamingFallback(
 		_ = writeAnthropicStreamError(w, anthropicUsageOutOfRange)
 		return
 	}
-	_ = writeMessageDelta(w, stopReason, usage)
+	_ = writeMessageDelta(w, stopReason, resp.StopSequence, usage)
 	_ = writeMessageStop(w)
 }
 
@@ -672,7 +674,7 @@ func retainStreamUsage(resp *llm.CompletionResponse, chunk llm.StreamChunk) {
 	resp.UsageReported = resp.UsageReported || chunk.UsageReported
 }
 
-func writeMessageDelta(w *bufio.Writer, stopReason string, usage anthropicStreamingUsage) error {
+func writeMessageDelta(w *bufio.Writer, stopReason, stopSequence string, usage anthropicStreamingUsage) error {
 	return writeAnthropicSSE(w, "message_delta", struct {
 		Type  string                  `json:"type"`
 		Delta *AnthropicDelta         `json:"delta"`
@@ -680,7 +682,8 @@ func writeMessageDelta(w *bufio.Writer, stopReason string, usage anthropicStream
 	}{
 		Type: "message_delta",
 		Delta: &AnthropicDelta{
-			StopReason: &stopReason,
+			StopReason:   &stopReason,
+			StopSequence: anthropicMatchedStopSequence(stopReason, stopSequence),
 		},
 		Usage: usage,
 	})
