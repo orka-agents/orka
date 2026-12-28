@@ -210,6 +210,9 @@ func (r *ProviderResolver) resolveFromModelStr(ctx context.Context, opts Resolve
 	}
 
 	if model == "" {
+		model = opts.Model
+	}
+	if model == "" {
 		model = providerCRD.Spec.DefaultModel
 	}
 	if model == "" {
