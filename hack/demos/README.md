@@ -44,7 +44,10 @@ export DEMO_RUNTIME_SECRET_REF="<runtime-secret-name>"
 
 export DEMO_GIT_REPO="https://github.com/sozercan/vekil.git"
 export DEMO_GIT_BRANCH="main"
-export DEMO_GIT_SECRET_REF="<git-secret-name>"
+export DEMO_GIT_SECRET_REF="repository-read"
+export DEMO_PUBLICATION_READ_SECRET_REF="publication-read"
+export DEMO_PUBLICATION_SECRET_REF="repository-publish"
+export DEMO_FORGE_SECRET_REF="repository-forge"
 ```
 
 `DEMO_PROVIDER_REF` is an exact Kubernetes resource name, not a display label. The preflight checks `providers.core.orka.ai/$DEMO_PROVIDER_REF` in `$DEMO_NAMESPACE`; if the name does not exist, the scripts now print the visible Providers and non-secret setup hints. The name `copilot-proxy-openai` is only valid after you create a Provider with that exact `metadata.name`.
@@ -55,7 +58,6 @@ For the current shared demo cluster, the immediate fix is usually:
 kubectl get provider -n "$DEMO_NAMESPACE"
 export DEMO_PROVIDER_REF="copilot"
 export DEMO_RUNTIME_SECRET_REF="codex-runtime-copilot"
-export DEMO_GIT_SECRET_REF="github-credentials"
 ```
 
 If you want to keep `DEMO_PROVIDER_REF="copilot-proxy-openai"`, create an alias Provider in `$DEMO_NAMESPACE` instead:
@@ -132,15 +134,23 @@ kubectl -n "$DEMO_NAMESPACE" create secret generic "$DEMO_RUNTIME_SECRET_REF" \
 #   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-For current ACP manifests, create separate repository credentials. The clean-room workspace boundary uses the read Secret; the Workspace/Publisher alone uses the publication Secret:
+Demos 10 and 20 use the controller's provider proxy, not `DEMO_RUNTIME_SECRET_REF`. Supply four repository Secret names: source read, publication target read, publication target write, and forge API access. The target defaults to the source repository. If using `DEMO_GIT_FORK_REPO`, scope the publication credentials to that repository. The demo environment script does not provision these separate credentials.
 
 ```bash
 kubectl -n "$DEMO_NAMESPACE" create secret generic repository-read \
   --from-literal=token='<read-only-repository-token>' \
   --dry-run=client -o yaml | kubectl apply -f -
 
+kubectl -n "$DEMO_NAMESPACE" create secret generic publication-read \
+  --from-literal=token='<target-read-token>' \
+  --dry-run=client -o yaml | kubectl apply -f -
+
 kubectl -n "$DEMO_NAMESPACE" create secret generic repository-publish \
-  --from-literal=token='<branch-and-pr-publication-token>' \
+  --from-literal=token='<target-write-token>' \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl -n "$DEMO_NAMESPACE" create secret generic repository-forge \
+  --from-literal=token='<forge-api-token>' \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
@@ -182,9 +192,6 @@ export DEMO_AUTO_PORT_FORWARD="1"
 export DEMO_AGENT_MEMORY_REQUEST="512Mi"
 export DEMO_AGENT_MEMORY_LIMIT="2Gi"
 export DEMO_PR_WORKFLOW_TIMEOUT="300m"
-export DEMO_VALIDATION_REPAIR_LIMIT="6"
-export DEMO_REVIEW_REPAIR_LIMIT="8"
-export DEMO_CI_REPAIR_LIMIT="3"
 
 # Claude Code knobs used by 10-chat-pr.sh.
 export DEMO_CLAUDE_PERMISSION_MODE="dontAsk"
@@ -348,9 +355,11 @@ The scenarios are:
 - `30-cron-workflow.sh`: a scheduled parent Task triages stale GitHub PRs every tick and produces a paste-ready markdown report — the same Task primitive as demos 10/20 with a `schedule:` field added.
 - `40-security-scanning.sh`: an open finding becomes a patch proposal and human-reviewable PR.
 
+Demo 20 validates and reviews the commit verified by the publisher. It stops on a failed gate rather than dispatching another write to the same branch: the delegation tool cannot set `expectedRemoteSHA` for that update. Use a fresh branch for the next run. The former `DEMO_VALIDATION_REPAIR_LIMIT`, `DEMO_REVIEW_REPAIR_LIMIT`, and `DEMO_CI_REPAIR_LIMIT` settings no longer apply.
+
 ## How the Claude Code Scenario Works
 
-`10-chat-pr.sh` intentionally uses Claude Code only as a local Anthropic client. The script applies the prepared coordinator/coder/reviewer Agents, renders the exact operational prompt to `${DEMO_WORKDIR}/chat-request.txt`, prints it by default for transparency, sends it to Orka, and saves the raw Claude Code JSON response to `${DEMO_WORKDIR}/chat-client-result.json` for debugging. Set `DEMO_SHOW_FULL_PROMPT=0` if you want the presenter view to show only the story and file path.
+`10-chat-pr.sh` intentionally uses Claude Code only as a local Anthropic client. The script requests specialist Agents through chat, renders the exact operational prompt to `${DEMO_WORKDIR}/chat-request.txt`, prints it by default for transparency, sends it to Orka, and saves the raw Claude Code JSON response to `${DEMO_WORKDIR}/chat-client-result.json` for debugging. Set `DEMO_SHOW_FULL_PROMPT=0` if you want the presenter view to show only the story and file path.
 
 Use a fully qualified Anthropic model name for this path, such as `copilot-proxy-openai/gpt-5.5`. If `DEMO_CLAUDE_MODEL` is empty, the helper computes it from `DEMO_PROVIDER_REF` and `DEMO_AI_MODEL`.
 
@@ -359,8 +368,8 @@ The default `DEMO_CLAUDE_SETTING_SOURCES=""` is deliberate: the generated Claude
 ## Notes
 
 - The scripts render working files into `DEMO_WORKDIR`, which defaults to `/tmp/orka-demo`.
-- `10-chat-pr.sh` discovers the Task created through the Anthropic proxy by the generated `sessionRef` and the `orka.ai/source=anthropic-proxy` label, then shows the prepared Agents, child Tasks, and final result through `kubectl` and the Orka HTTP API.
-- `20-manual-workflow.sh` streams task logs with `kubectl logs` against the Pod created for the Task; it no longer depends on the Orka CLI.
+- `10-chat-pr.sh` reads the final PR handoff from the saved chat result and shows child Tasks with the `orka.ai/source=anthropic-proxy` label.
+- `20-manual-workflow.sh` follows the coordinator Task through `kubectl` and reads the PR handoff from the Task result API.
 - `30-cron-workflow.sh` intentionally waits for at least one scheduled child run before it starts presenting commands, and labels this as accelerated demo pacing.
 - `30-cron-workflow.sh` reads public GitHub pages through the brokered `web_fetch` tool and uses no GitHub token for them. To report on another public repository, set `DEMO_CRON_REQUEST`.
 - `40-security-scanning.sh` intentionally seeds the repository scan if needed before the presenter view. The very first run can take a while.

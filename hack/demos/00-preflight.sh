@@ -27,8 +27,10 @@ pe "kubectl -n ${ORKA_NAMESPACE} get svc,pods"
 
 p "Show: the provider and Secret references exist. Only resource names are printed."
 pe "require_demo_provider \"${DEMO_PROVIDER_REF}\" \"${DEMO_NAMESPACE}\""
-pe "require_demo_secret \"${DEMO_RUNTIME_SECRET_REF}\" \"runtime credential\" \"${DEMO_NAMESPACE}\""
 pe "require_demo_secret \"${DEMO_GIT_SECRET_REF}\" \"git credential\" \"${DEMO_NAMESPACE}\""
+pe "require_demo_secret \"${DEMO_PUBLICATION_READ_SECRET_REF}\" \"publication read credential\" \"${DEMO_NAMESPACE}\""
+pe "require_demo_secret \"${DEMO_PUBLICATION_SECRET_REF}\" \"publication credential\" \"${DEMO_NAMESPACE}\""
+pe "require_demo_secret \"${DEMO_FORGE_SECRET_REF}\" \"forge credential\" \"${DEMO_NAMESPACE}\""
 
 p "Tell: the local API tunnel must be reachable before chat clients can connect."
 pe "require_orka_api_reachable"

@@ -86,7 +86,7 @@ narrate "kubectl apply creates the coordinator Task — Orka reconciles it."
 chapter "Create the coordinator Task" "🚀"
 demo_event "📤" "kubectl apply — the controller picks it up, schedules a Job, and the agent loop begins."
 demo_pe "kubectl apply -f ${DEMO_WORKDIR}/manual-task.yaml"
-demo_event "🤖" "Coordinator now running. It uses create_task / create_agent to delegate — same primitive as demos 10 + 60."
+demo_event "🤖" "Coordinator now running. It uses delegate_task to assign work to the named specialists."
 
 narrate "Implementation, validation, parallel review, CI — silently, in the background."
 chapter "Coordinator runs to completion" "⏳"

@@ -80,9 +80,6 @@ trap 'demo_run_exit_cleanups' EXIT
 : "${DEMO_CHAT_PUSH_BRANCH:=demo/vekil-metrics-chat-${DEMO_RUN_ID}}"
 : "${DEMO_MANUAL_PUSH_BRANCH:=demo/vekil-metrics-yaml-${DEMO_RUN_ID}}"
 : "${DEMO_PR_WORKFLOW_TIMEOUT:=300m}"
-: "${DEMO_VALIDATION_REPAIR_LIMIT:=6}"
-: "${DEMO_REVIEW_REPAIR_LIMIT:=8}"
-: "${DEMO_CI_REPAIR_LIMIT:=3}"
 
 : "${DEMO_CRON_AGENT_NAME:=demo-cron-reporter}"
 : "${DEMO_CRON_TASK_NAME:=demo-cron-report}"
@@ -1017,7 +1014,7 @@ summarize_task_run() {
                       -l "orka.ai/source=anthropic-proxy" -o json 2>/dev/null \
                       || printf '{"items":[]}')"
     jq -n \
-      --arg demo "${demo_name}" \
+      --argjson limit "${3:-1200}" --arg demo "${demo_name}" \
       --arg started_at "${DEMO_CHAT_STARTED_AT:-}" \
       --argjson chat "${chat_json}" \
       --argjson children "${children_json}" \
@@ -1041,7 +1038,7 @@ summarize_task_run() {
               phase: (.status.phase // "Unknown")
             })
         ),
-        result: (($chat.result // "") | tostring | .[0:1200])
+        result: (($chat.result // "") | tostring | .[0:$limit])
       }'
     return 0
   fi
@@ -1051,7 +1048,7 @@ summarize_task_run() {
   result_json="$(orka_api GET "/api/v1/tasks/${task_name}/result?namespace=${DEMO_NAMESPACE}" 2>/dev/null || printf '{}')"
 
   jq -n \
-    --arg demo "${demo_name}" \
+    --argjson limit "${3:-1200}" --arg demo "${demo_name}" \
     --argjson task "${task_json}" \
     --argjson children "${children_json}" \
     --argjson result "${result_json}" \
@@ -1067,7 +1064,7 @@ summarize_task_run() {
         agent: (.spec.agentRef.name // null),
         phase: (.status.phase // "Unknown")
       })),
-      result: (($result.result // "") | tostring | .[0:1200])
+      result: (($result.result // "") | tostring | .[0:$limit])
     }'
 }
 
@@ -1480,45 +1477,6 @@ wait_for_task_result_available() {
   return 1
 }
 
-wait_for_repository_scan_ready() {
-  local scan_name="$1"
-  local timeout_seconds="${2:-1800}"
-  local deadline phase start elapsed
-  start="${SECONDS}"
-  deadline=$((SECONDS + timeout_seconds))
-
-  while (( SECONDS < deadline )); do
-    phase="$(kubectl get repositoryscan "${scan_name}" -n "${DEMO_NAMESPACE}" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
-    case "${phase}" in
-      Ready)
-        if [[ -t 2 ]] && [[ "${DEMO_WAIT_QUIET:-0}" != "1" ]] && ! demo_profile_is hero; then
-          printf '\n' >&2
-        fi
-        return 0
-        ;;
-      Error)
-        if [[ -t 2 ]] && [[ "${DEMO_WAIT_QUIET:-0}" != "1" ]] && ! demo_profile_is hero; then
-          printf '\n' >&2
-        fi
-        return 1
-        ;;
-    esac
-    elapsed=$(( SECONDS - start ))
-    if [[ -n "${DEMO_WAIT_STATUS_HOOK:-}" ]] && declare -F "${DEMO_WAIT_STATUS_HOOK}" >/dev/null 2>&1; then
-      "${DEMO_WAIT_STATUS_HOOK}" "${scan_name}" "${elapsed}"
-    else
-      __demo_heartbeat 'scan/%s phase=%s elapsed=%ss' \
-        "${scan_name}" "${phase:-Pending}" "${elapsed}"
-    fi
-    sleep 10
-  done
-
-  if [[ -t 2 ]] && [[ "${DEMO_WAIT_QUIET:-0}" != "1" ]] && ! demo_profile_is hero; then
-    printf '\n' >&2
-  fi
-  return 1
-}
-
 first_security_finding_id() {
   orka_api GET "/api/v1/security/repositories/${DEMO_SECURITY_SCAN_NAME}/findings?namespace=${DEMO_NAMESPACE}&state=open&limit=100" \
     | jq -r '
@@ -1552,8 +1510,14 @@ wait_for_first_security_finding() {
       return 0
     fi
     elapsed=$(( SECONDS - start ))
-    __demo_heartbeat 'awaiting first finding from %s scan elapsed=%ss' \
-      "${DEMO_SECURITY_SCAN_NAME:-scan}" "${elapsed}"
+    if [[ "${DEMO_WAIT_QUIET:-0}" != "1" ]] && ! demo_profile_is hero; then
+      if [[ -n "${DEMO_WAIT_STATUS_HOOK:-}" ]] && declare -F "${DEMO_WAIT_STATUS_HOOK}" >/dev/null; then
+        "${DEMO_WAIT_STATUS_HOOK}" "${DEMO_SECURITY_SCAN_NAME}" "${elapsed}" >&2
+      else
+        __demo_heartbeat 'awaiting first finding from %s scan elapsed=%ss' \
+          "${DEMO_SECURITY_SCAN_NAME:-scan}" "${elapsed}"
+      fi
+    fi
     sleep 10
   done
 
@@ -1728,10 +1692,12 @@ require_pr_demo_env() {
     DEMO_AI_MODEL \
     DEMO_RUNTIME_TYPE \
     DEMO_RUNTIME_MODEL \
-    DEMO_RUNTIME_SECRET_REF \
     DEMO_GIT_REPO \
     DEMO_GIT_BRANCH \
-    DEMO_GIT_SECRET_REF
+    DEMO_GIT_SECRET_REF \
+    DEMO_PUBLICATION_READ_SECRET_REF \
+    DEMO_PUBLICATION_SECRET_REF \
+    DEMO_FORGE_SECRET_REF
 }
 
 require_cron_demo_env() {
