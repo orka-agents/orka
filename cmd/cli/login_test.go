@@ -101,7 +101,7 @@ func TestLoginSignsInLinksGitHubAndWaitsForTheHost(t *testing.T) {
 	if signedIn["accessToken"] != "ghu_alice" || signedIn["refreshToken"] != "ghr_alice" || signedIn["noHost"] != false {
 		t.Fatalf("sign-in body = %v", signedIn)
 	}
-	cfg := loadConfig()
+	cfg := mustLoadConfig(t)
 	if cfg.Server != orka.URL || cfg.SessionServer != orka.URL || cfg.Token != "orka_s_session" || cfg.TokenKind != tokenKindGitHubSession ||
 		cfg.TokenExpiresAt == nil || cfg.Namespace != "orka-system" || cfg.SessionLogin != "alice" || cfg.SessionSubject != "1001" {
 		t.Fatalf("config = %+v", cfg)
@@ -155,7 +155,7 @@ current-context: x
 	if err != nil || renewedWith != "Bearer orka_s_old" || !strings.Contains(out, "orka-gh-alice: Ready") {
 		t.Fatalf("status: %v %q, renewed with %q", err, out, renewedWith)
 	}
-	if cfg := loadConfig(); cfg.Token != "orka_s_renewed" || cfg.TokenExpiresAt == nil || !cfg.TokenExpiresAt.After(soon) {
+	if cfg := mustLoadConfig(t); cfg.Token != "orka_s_renewed" || cfg.TokenExpiresAt == nil || !cfg.TokenExpiresAt.After(soon) {
 		t.Fatalf("config = %+v", cfg)
 	}
 
@@ -282,7 +282,7 @@ func TestLogoutEndsTheSession(t *testing.T) {
 	if err != nil || ended != "Bearer orka_s_session" || !strings.Contains(out, "Signed out") {
 		t.Fatalf("logout: %v %q, ended with %q", err, out, ended)
 	}
-	if cfg := loadConfig(); cfg.Token != "" || cfg.TokenKind != "" || cfg.SessionServer != "" || cfg.SessionLogin != "" || cfg.SessionSubject != "" {
+	if cfg := mustLoadConfig(t); cfg.Token != "" || cfg.TokenKind != "" || cfg.SessionServer != "" || cfg.SessionLogin != "" || cfg.SessionSubject != "" {
 		t.Fatalf("config = %+v", cfg)
 	}
 
@@ -306,7 +306,7 @@ func TestSetTokenReplacesASession(t *testing.T) {
 	if _, err := runLoginCLI(t, "config", "set-token", "static-token"); err != nil {
 		t.Fatal(err)
 	}
-	if cfg := loadConfig(); cfg.Token != "static-token" || cfg.TokenKind != "" || cfg.TokenExpiresAt != nil || cfg.SessionServer != "" {
+	if cfg := mustLoadConfig(t); cfg.Token != "static-token" || cfg.TokenKind != "" || cfg.TokenExpiresAt != nil || cfg.SessionServer != "" {
 		t.Fatalf("config = %+v", cfg)
 	}
 }
@@ -399,7 +399,7 @@ func TestConfigWritesWaitForARenewal(t *testing.T) {
 	if err := <-setter; err != nil {
 		t.Fatal(err)
 	}
-	if saved := loadConfig(); saved.Token != "orka_s_renewed" || saved.Namespace != "team" {
+	if saved := mustLoadConfig(t); saved.Token != "orka_s_renewed" || saved.Namespace != "team" {
 		t.Fatalf("config = %+v, want the successor and the namespace", saved)
 	}
 }
@@ -543,7 +543,7 @@ func TestLoginWarnsBeforeReplacingASavedToken(t *testing.T) {
 			if (warned >= 0) != tc.warns || (tc.warns && warned > code) {
 				t.Fatalf("want warning %v, before the code:\n%s", tc.warns, out)
 			}
-			if cfg := loadConfig(); cfg.Token != "orka_s_session" || cfg.Namespace != "orka-system" {
+			if cfg := mustLoadConfig(t); cfg.Token != "orka_s_session" || cfg.Namespace != "orka-system" {
 				t.Fatalf("config = %+v", cfg)
 			}
 		})
@@ -572,7 +572,7 @@ func TestConfigSavesAreAtomic(t *testing.T) {
 		}
 	})
 	for range 2000 {
-		if got := loadConfig(); got.Server != cfg.Server {
+		if got := mustLoadConfig(t); got.Server != cfg.Server {
 			close(stop)
 			wg.Wait()
 			t.Fatalf("a reader saw a partial config: %+v", got.Server)
@@ -640,7 +640,7 @@ func TestATruncatedAnswerSavesNoSession(t *testing.T) {
 	if token := configuredSession(cmd, "", held); token != "orka_s_held" {
 		t.Fatalf("token = %q, want the held session", token)
 	}
-	if saved := loadConfig(); saved.Token != "orka_s_held" {
+	if saved := mustLoadConfig(t); saved.Token != "orka_s_held" {
 		t.Fatalf("config token = %q, want the held session", saved.Token)
 	}
 }
@@ -706,7 +706,7 @@ func TestLogoutKeepsTheSessionWhenTheServerCannotAnswer(t *testing.T) {
 	if _, err := runLoginCLI(t, "logout"); err == nil {
 		t.Fatal("a logout the server could not process must fail")
 	}
-	if cfg := loadConfig(); cfg.Token != "orka_s_live" || cfg.TokenKind != tokenKindGitHubSession {
+	if cfg := mustLoadConfig(t); cfg.Token != "orka_s_live" || cfg.TokenKind != tokenKindGitHubSession {
 		t.Fatalf("config = %+v, want the session kept", cfg)
 	}
 }
