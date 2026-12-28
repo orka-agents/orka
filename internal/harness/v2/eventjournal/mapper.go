@@ -93,6 +93,19 @@ func (c MapContext) validate() error {
 	return nil
 }
 
+func (c MapContext) newEvent(at time.Time) *store.ExecutionEvent {
+	return &store.ExecutionEvent{
+		Namespace:   c.Namespace,
+		StreamType:  store.ExecutionEventStreamTypeTask,
+		StreamID:    c.StreamID,
+		Severity:    executionevents.ExecutionEventSeverityInfo,
+		TaskName:    c.TaskName,
+		SessionName: c.SessionName,
+		AgentName:   c.AgentName,
+		CreatedAt:   at.UTC(),
+	}
+}
+
 type MappedUpdateIdentity struct {
 	Protocol                 string                      `json:"protocol"`
 	RuntimeInstanceID        harnessv2.RuntimeInstanceID `json:"runtimeInstanceID"`
@@ -1075,16 +1088,7 @@ func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOption
 	if options.journalKind != "" {
 		content[mappedJournalKindContentKey] = options.journalKind
 	}
-	mapped := &store.ExecutionEvent{
-		Namespace:   mapCtx.Namespace,
-		StreamType:  store.ExecutionEventStreamTypeTask,
-		StreamID:    mapCtx.StreamID,
-		Severity:    executionevents.ExecutionEventSeverityInfo,
-		TaskName:    mapCtx.TaskName,
-		SessionName: mapCtx.SessionName,
-		AgentName:   mapCtx.AgentName,
-		CreatedAt:   event.Identity.Timestamp.UTC(),
-	}
+	mapped := mapCtx.newEvent(event.Identity.Timestamp)
 
 	switch event.Update.Kind {
 	case harnessv2.UpdateAssistantMessageChunk:
@@ -1235,11 +1239,15 @@ func mapUsageUpdate(
 		content["contextWindowUsed"] = *usage.ContextWindowUsed
 		content["contextWindowSize"] = *usage.ContextWindowSize
 	}
-	if mapCtx.Provider != "" {
-		content["provider"] = mapCtx.Provider
+	addModelContent(content, mapCtx.Provider, mapCtx.Model)
+}
+
+func addModelContent(content map[string]any, provider, model string) {
+	if provider != "" {
+		content["provider"] = provider
 	}
-	if mapCtx.Model != "" {
-		content["model"] = mapCtx.Model
+	if model != "" {
+		content["model"] = model
 	}
 }
 
@@ -1467,16 +1475,7 @@ func mapPromptLifecycleWithHistory(
 		mappedHarnessV2ContentKey:      mappedUpdateIdentity(event),
 		mappedModelRequestIDContentKey: string(event.Identity.PromptID),
 	}
-	mapped := &store.ExecutionEvent{
-		Namespace:   mapCtx.Namespace,
-		StreamType:  store.ExecutionEventStreamTypeTask,
-		StreamID:    mapCtx.StreamID,
-		Severity:    executionevents.ExecutionEventSeverityInfo,
-		TaskName:    mapCtx.TaskName,
-		SessionName: mapCtx.SessionName,
-		AgentName:   mapCtx.AgentName,
-		CreatedAt:   event.Identity.Timestamp.UTC(),
-	}
+	mapped := mapCtx.newEvent(event.Identity.Timestamp)
 	model := mapCtx.Model
 	var publishedFields []logicalFieldBoundaries
 	switch event.Type {
@@ -1570,12 +1569,7 @@ func mapPromptLifecycleWithHistory(
 		return nil, nil, fmt.Errorf("accepted or terminal harness v2 event is required")
 	}
 	mapCtx.Provider, model, publishedFields = redactModelWithHistory(mapCtx.Provider, model, history, historySaturated, publishedFields)
-	if mapCtx.Provider != "" {
-		content["provider"] = mapCtx.Provider
-	}
-	if model != "" {
-		content["model"] = model
-	}
+	addModelContent(content, mapCtx.Provider, model)
 	encoded, err := json.Marshal(content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("marshal mapped harness v2 lifecycle: %w", err)
@@ -1618,12 +1612,7 @@ func mapPromptStreamFailure(
 		"message":                      fields[1],
 	}
 	provider, model, publishedFields := redactModelWithHistory(mapCtx.Provider, mapCtx.Model, history, historySaturated, publishedFields)
-	if provider != "" {
-		content["provider"] = provider
-	}
-	if model != "" {
-		content["model"] = model
-	}
+	addModelContent(content, provider, model)
 	encoded, err := json.Marshal(content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("marshal mapped harness v2 prompt stream failure: %w", err)
@@ -1682,16 +1671,7 @@ func mapPromptSettlement(
 	if cancellationReason != "" {
 		content["cancellationReason"] = cancellationReason
 	}
-	mapped := &store.ExecutionEvent{
-		Namespace:   mapCtx.Namespace,
-		StreamType:  store.ExecutionEventStreamTypeTask,
-		StreamID:    mapCtx.StreamID,
-		Severity:    executionevents.ExecutionEventSeverityInfo,
-		TaskName:    mapCtx.TaskName,
-		SessionName: mapCtx.SessionName,
-		AgentName:   mapCtx.AgentName,
-		CreatedAt:   settlement.SettledAt.UTC(),
-	}
+	mapped := mapCtx.newEvent(settlement.SettledAt)
 	switch settlement.TerminalEvent {
 	case harnessv2.EventCompleted:
 		mapped.Type = executionevents.ExecutionEventTypeModelRequestCompleted
@@ -1719,12 +1699,7 @@ func mapPromptSettlement(
 		return nil, nil, fmt.Errorf("unsupported prompt settlement terminal event %q", settlement.TerminalEvent)
 	}
 	provider, model, publishedFields := redactModelWithHistory(mapCtx.Provider, mapCtx.Model, history, historySaturated, nil)
-	if provider != "" {
-		content["provider"] = provider
-	}
-	if model != "" {
-		content["model"] = model
-	}
+	addModelContent(content, provider, model)
 	encoded, err := json.Marshal(content)
 	if err != nil {
 		return nil, nil, fmt.Errorf("marshal mapped harness v2 prompt settlement: %w", err)
