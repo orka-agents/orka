@@ -225,8 +225,9 @@ message. The message names the cause:
 | `credential_authority_changed` | The `orka.ai/credential-authority` annotation changed or was removed. |
 | `credential_authority_unverified` | The value changed without a valid binding to the frozen authority. |
 
-A failed Secret read returns the retryable `credential_broker_unavailable`. Attempts queued
-before this check keep requiring the exact `resourceVersion`.
+A failed read of the Secret, or of a record Orka needs to authorize the request, returns the
+retryable `credential_broker_unavailable`. No credential is released. Attempts queued before
+this check keep requiring the exact `resourceVersion`.
 
 `prTitle` and `prBody` apply only when `createPR: true`; supplying them alone does not
 request a pull request. Orka rejects secret-like titles and bodies before publication,
