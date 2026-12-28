@@ -2,8 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -197,20 +195,9 @@ func (s *acpSpan) End(err error) {
 	}
 	s.ended = true
 	if err != nil {
-		errType := acpSpanErrorType(err)
+		errType := orkatracing.ErrorType(err)
 		s.span.SetAttributes(attribute.String("error.type", errType))
 		s.span.SetStatus(codes.Error, errType)
 	}
 	s.span.End()
-}
-
-func acpSpanErrorType(err error) string {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return "context.canceled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "context.deadline_exceeded"
-	default:
-		return fmt.Sprintf("%T", err)
-	}
 }

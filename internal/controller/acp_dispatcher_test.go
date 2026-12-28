@@ -5065,11 +5065,21 @@ func TestACPDispatcherReservedRetryReportsOnlyBoundedStage(t *testing.T) {
 		Build()
 	dispatcher := &ACPDispatcher{Client: kubeClient}
 
+	ctx, lines := captureTurnTimingsLogger(t)
 	if err := dispatcher.requeueReservedTask(
-		context.Background(), task.DeepCopy(), acpReservedRetrySessionPreparation,
-		errors.New("sensitive provider diagnostic"),
+		ctx, task.DeepCopy(), acpReservedRetrySessionPreparation,
+		fmt.Errorf("sensitive provider diagnostic: %w", context.DeadlineExceeded),
 	); err != nil {
 		t.Fatal(err)
+	}
+	require.Len(t, *lines, 1)
+	fields := (*lines)[0].values
+	require.Equal(t, task.Namespace, fields["namespace"])
+	require.Equal(t, task.Name, fields["task"])
+	require.Equal(t, "session-preparation", fields["stage"])
+	require.Equal(t, "context.deadline_exceeded", fields["errorClass"])
+	if strings.Contains(fmt.Sprint(fields), "sensitive provider diagnostic") {
+		t.Fatal("retry log exposed the underlying cause")
 	}
 
 	updated := &corev1alpha1.Task{}
