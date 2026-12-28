@@ -307,7 +307,7 @@ func repositoryMonitorReviewContextFileIdentity(file repositoryMonitorPullReques
 	return repositoryMonitorReviewContextFile{
 		Path:         repositoryMonitorReviewContextBoundedField(file.Filename, repositoryMonitorReviewContextMaxPathBytes),
 		PreviousPath: repositoryMonitorReviewContextBoundedField(file.PreviousFilename, repositoryMonitorReviewContextMaxPathBytes),
-		Status:       repositoryMonitorReviewContextBoundedField(file.Status, repositoryMonitorReviewContextMaxStatusBytes),
+		Status:       repositoryMonitorReviewContextBoundedField(strings.TrimSpace(file.Status), repositoryMonitorReviewContextMaxStatusBytes),
 		Additions:    max(file.Additions, 0),
 		Deletions:    max(file.Deletions, 0),
 	}
@@ -362,7 +362,6 @@ func repositoryMonitorReviewContextBoundedField(value string, maxBytes int) stri
 	} else {
 		value = repositoryMonitorReviewContextSanitize(value)
 	}
-	value = strings.TrimSpace(value)
 	value = strings.ReplaceAll(strings.ReplaceAll(value, "\n", " "), "\t", " ")
 	if len(value) <= maxBytes {
 		return value

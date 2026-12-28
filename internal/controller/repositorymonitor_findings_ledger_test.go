@@ -310,6 +310,25 @@ func assertRepositoryMonitorUnfinishedReviewPlan(t *testing.T, monitor *corev1al
 	}
 }
 
+func TestRepositoryMonitorFollowUpPreservesFilenameSpaces(t *testing.T) {
+	t.Parallel()
+	plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{HeadSHA: "reviewed"}}
+	files := []repositoryMonitorPullRequestFileResponse{
+		{Filename: " main.go", PreviousFilename: "old.go ", Status: "renamed", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"},
+		{Filename: "main.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -2 +2 @@\n-x\n+y"},
+	}
+	review := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", repositoryMonitorReviewContextTestPR(), files)
+	prompt := renderRepositoryMonitorFollowUpInstructions(plan, renderRepositoryMonitorReviewDelta(review), false)
+	delta, ok := repositoryMonitorReviewPromptDelta(prompt)
+	if !ok || delta.Truncated.Files || len(delta.Files) != 2 || delta.Files[0].PreviousPath != "old.go " {
+		t.Fatalf("expected complete delta with preserved rename, got %+v", delta)
+	}
+	changed := repositoryMonitorReviewChangedLines(plan, prompt)
+	if !changed.covers("./ main.go", 1) || changed.covers("./ main.go", 2) || !changed.covers("main.go", 2) || changed.covers("main.go", 1) {
+		t.Fatalf("expected distinct changed lines for the two filenames, got %v", changed)
+	}
+}
+
 func TestRepositoryMonitorFollowUpReviewPrompt(t *testing.T) {
 	t.Parallel()
 	monitor := repositoryMonitorInventoryTestMonitor()
