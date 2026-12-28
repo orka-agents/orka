@@ -17,7 +17,7 @@ Repository details for delegated agent tasks:
 - gitRepo: ${DEMO_GIT_REPO}
 - branch: ${DEMO_GIT_BRANCH}
 - readCredentialRef: ${DEMO_GIT_SECRET_REF}
-- publicationGitRepo: ${DEMO_GIT_FORK_REPO:-${DEMO_GIT_REPO}}
+- publicationGitRepo: ${DEMO_GIT_REPO}
 - publicationReadCredentialRef: ${DEMO_PUBLICATION_READ_SECRET_REF}
 - publicationCredentialRef: ${DEMO_PUBLICATION_SECRET_REF}
 - forgeCredentialRef: ${DEMO_FORGE_SECRET_REF}
@@ -26,6 +26,7 @@ Repository details for delegated agent tasks:
 
 For implementation use workspace.intent = write and all of the above fields. Let Orka publish the changes; do not ask the agent to commit, push, or open a PR.
 For validation and review read the published commit: use publicationGitRepo as gitRepo, publicationReadCredentialRef as readCredentialRef, pushBranch as branch and the verified headSHA as ref. Omit all publication fields, pushBranch, prBaseBranch and forgeCredentialRef on read-only tasks.
+After validation and review pass, use the coder task_name for both create_pull_request and check_pull_request_ci in ${DEMO_GIT_REPO}. Set head_branch to ${push_branch} and base_branch to ${DEMO_PR_BASE_BRANCH:-${DEMO_GIT_BRANCH}}. Do not target a different repository.
 EOF
 }
 
@@ -208,7 +209,7 @@ Demo workspace contract:
 
 $(pr_repo_details_block "${DEMO_CHAT_PUSH_BRANCH}")
 
-Use create_agent with unique names for the specialist roles and copy the returned names into agentRef. Validate and review before calling create_pull_request. Use the coder task name for the PR and CI checks. Do not infer a different repository or branch."
+Use create_agent with unique names for the specialist roles and copy the returned names into agentRef. Follow the repository and PR instructions above."
 }
 
 render_chat_story_file() {

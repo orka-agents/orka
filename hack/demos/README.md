@@ -134,7 +134,7 @@ kubectl -n "$DEMO_NAMESPACE" create secret generic "$DEMO_RUNTIME_SECRET_REF" \
 #   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Demos 10 and 20 use the controller's provider proxy, not `DEMO_RUNTIME_SECRET_REF`. Supply four repository Secret names: source read, publication target read, publication target write, and forge API access. The target defaults to the source repository. If using `DEMO_GIT_FORK_REPO`, scope the publication credentials to that repository. The demo environment script does not provision these separate credentials.
+Demos 10 and 20 use the controller's provider proxy, not `DEMO_RUNTIME_SECRET_REF`. Supply four repository Secret names: source read, publication target read, publication target write, and forge API access. Use one repository for checkout, publication, PR creation and CI. To work on a fork, set `DEMO_GIT_REPO` to the fork, unset `DEMO_GIT_FORK_REPO` and scope all four credentials to the fork. The source read credential must also be able to read PRs and checks. The PR tool targets the coder Task’s source repository, so demos 10 and 20 reject a different publication repository before starting. The demo environment script does not provision these separate credentials.
 
 ```bash
 kubectl -n "$DEMO_NAMESPACE" create secret generic repository-read \
@@ -172,7 +172,6 @@ export DEMO_CLAUDE_BIN="claude"
 Optional tuning:
 
 ```bash
-export DEMO_GIT_FORK_REPO="https://github.com/your-org/your-demo-fork.git"
 export DEMO_PR_BASE_BRANCH="main"
 export DEMO_GIT_SUB_PATH="services/api"
 
@@ -215,7 +214,7 @@ EOF
 
 export DEMO_GIT_REPO="https://github.com/your-org/your-repo.git"
 export DEMO_GIT_BRANCH="main"
-export DEMO_GIT_FORK_REPO="https://github.com/your-org/your-demo-fork.git"
+unset DEMO_GIT_FORK_REPO
 export DEMO_REQUEST_FILE="/tmp/live-demo-request.txt"
 export DEMO_SHOW_FULL_PROMPT="1"
 export DEMO_SHOW_FULL_MANIFEST="1"

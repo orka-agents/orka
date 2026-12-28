@@ -1698,6 +1698,9 @@ require_pr_demo_env() {
     DEMO_PUBLICATION_READ_SECRET_REF \
     DEMO_PUBLICATION_SECRET_REF \
     DEMO_FORGE_SECRET_REF
+  if [[ -n "${DEMO_GIT_FORK_REPO:-}" && "${DEMO_GIT_FORK_REPO}" != "${DEMO_GIT_REPO}" ]]; then
+    die "PR demos require one repository; set DEMO_GIT_REPO to your fork and unset DEMO_GIT_FORK_REPO"
+  fi
 }
 
 require_cron_demo_env() {

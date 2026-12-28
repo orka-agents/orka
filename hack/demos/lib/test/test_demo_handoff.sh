@@ -21,6 +21,13 @@ DEMO_PUBLICATION_READ_SECRET_REF=target-read
 DEMO_PUBLICATION_SECRET_REF=target-write
 DEMO_FORGE_SECRET_REF=forge
 unset DEMO_RUNTIME_SECRET_REF
+if (require_pr_demo_env) 2>"${DEMO_WORKDIR}/invalid-repo"; then
+  die "accepted different source and publication repositories"
+fi
+assert_contains "$(cat "${DEMO_WORKDIR}/invalid-repo")" 'set DEMO_GIT_REPO to your fork'
+DEMO_GIT_REPO="${DEMO_GIT_FORK_REPO}"
+require_pr_demo_env
+unset DEMO_GIT_FORK_REPO
 require_pr_demo_env
 for render in render_chat_request_file render_manual_task_manifest; do
   prompt="$("${render}")"
@@ -28,6 +35,8 @@ for render in render_chat_request_file render_manual_task_manifest; do
   assert_contains "${prompt}" 'publicationReadCredentialRef: target-read'
   assert_contains "${prompt}" 'publicationCredentialRef: target-write'
   assert_contains "${prompt}" 'forgeCredentialRef: forge'
+  assert_contains "${prompt}" 'gitRepo: https://github.com/example/fork.git'
+  assert_contains "${prompt}" 'use the coder task_name for both create_pull_request and check_pull_request_ci'
   assert_contains "${prompt}" 'publicationGitRepo: https://github.com/example/fork.git'
   assert_contains "${prompt}" 'prBaseBranch: stable'
 done
@@ -39,10 +48,10 @@ orka_api() {
     *) kubectl ;;
   esac
 }
-jq -n '{result: ("x" * 1300 + " https://github.com/example/repo/pull/12")}' > "${DEMO_WORKDIR}/chat-client-result.json"
+jq -n '{result: ("x" * 1300 + " https://github.com/example/fork/pull/12")}' > "${DEMO_WORKDIR}/chat-client-result.json"
 for task in chat-session demo; do
   assert_real_pr_result "${task}"
   assert_eq "$(summarize_task_run "${task}" demo | jq '.result | length')" 1200
   card="$(payoff_card_pr "${task}")"
-  assert_contains "${card}" 'https://github.com/example/repo/pull/12'
+  assert_contains "${card}" 'https://github.com/example/fork/pull/12'
 done
