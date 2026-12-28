@@ -37,7 +37,7 @@ func TestWebFetchTool_Parameters(t *testing.T) {
 
 func TestWebFetchTool_Execute_HTML(t *testing.T) {
 	html := `<html><head><title>Test</title><script>var x=1;</script><style>body{}</style></head>
-	<body><h1>Hello World</h1><p>This is a test page.</p></body></html>`
+	<body><h1>Hello World</h1><p>This is a test page.</p><p>It&rsquo;s&nbsp;&#x2014; &amp;lt;div&amp;gt;</p></body></html>`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -59,6 +59,9 @@ func TestWebFetchTool_Execute_HTML(t *testing.T) {
 
 	if fetchResult.Extractor != "html_text" {
 		t.Errorf("extractor = %q, want %q", fetchResult.Extractor, "html_text")
+	}
+	if !strContains(fetchResult.Content, "It’s — &lt;div&gt;") {
+		t.Errorf("expected HTML entities decoded once, got %q", fetchResult.Content)
 	}
 	if strContains(fetchResult.Content, "var x=1") {
 		t.Error("content should not contain script content")
