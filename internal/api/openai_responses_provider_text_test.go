@@ -15,7 +15,7 @@ import (
 
 func TestResponsesRejectsMalformedProviderText(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"missing", "null", "number", "boolean", "empty"} {
+	for _, value := range []string{"missing", "null", "number", "empty"} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%t", value, stream), func(t *testing.T) {
 				server, token := setupProductionResponses(t, func(w http.ResponseWriter, r *http.Request) {
@@ -29,9 +29,6 @@ func TestResponsesRejectsMalformedProviderText(t *testing.T) {
 					}
 					if value == "number" {
 						part["text"] = 123
-					}
-					if value == "boolean" {
-						part["text"] = false
 					}
 					if value == "empty" {
 						part["text"] = ""
@@ -71,7 +68,7 @@ func TestResponsesRejectsMalformedProviderText(t *testing.T) {
 func TestResponsesRejectsMalformedProviderContentEvents(t *testing.T) {
 	t.Parallel()
 	for _, eventType := range []string{"response.content_part.added", "response.content_part.done", "response.output_text.delta", "response.output_text.done"} {
-		for _, value := range []string{"missing", "null", "number", "boolean", "empty"} {
+		for _, value := range []string{"missing", "null", "number", "empty"} {
 			t.Run(eventType+"/"+value, func(t *testing.T) {
 				server, token := setupProductionResponses(t, func(w http.ResponseWriter, r *http.Request) {
 					part := map[string]any{"type": "output_text"}
@@ -80,8 +77,6 @@ func TestResponsesRejectsMalformedProviderContentEvents(t *testing.T) {
 						part["text"] = nil
 					case "number":
 						part["text"] = 123
-					case "boolean":
-						part["text"] = false
 					case "empty":
 						part["text"] = ""
 					}

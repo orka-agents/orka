@@ -143,6 +143,21 @@ the worker's account can be bound to any Pod that runs as it, including another 
 worker Pod. Create a dedicated ServiceAccount for the outbound identity and point the
 policy at it; the controller grants the AI worker TokenRequest for exactly that account.
 
+## HTTP Tools read only the Secret they name {#tool-auth-secret}
+
+The AI worker now takes an HTTP Tool's credential only from the Secret and key in
+`spec.http.authSecretRef`. It no longer accepts a key of the same name from the Task's
+or Agent's `spec.secretRef`.
+
+- If a Tool's `authSecretRef` names a Secret that does not exist, or a key that is not in
+  it, create it in the Task's namespace. Until then the call fails with
+  `secret <name>/<key> not found`.
+- The default AI worker role can read Secrets and needs no change. With
+  `workers.ai.rbacProfile: restricted`, or a ServiceAccount of your own, grant the worker
+  `get` on that one Secret. The Role and RoleBinding in
+  [Grant restricted AI workers the Tool credential](../concepts/substrate.md#mcp-tool-credential-grant)
+  work for HTTP Tools too.
+
 ## The controller decides `code_exec` settings for AI workers {#code-exec-settings}
 
 No action is needed. Two behaviours change, and both are reported where you can

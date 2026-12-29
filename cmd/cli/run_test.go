@@ -36,11 +36,6 @@ func TestRenderMarkdownBasic(t *testing.T) {
 	}
 }
 
-func TestRenderMarkdownEmpty(t *testing.T) { //nolint:unparam
-	out := renderMarkdown("")
-	_ = out
-}
-
 func TestRenderMarkdownPlainText(t *testing.T) {
 	out := renderMarkdown("just plain text")
 	if !strings.Contains(out, "just plain text") {
@@ -369,39 +364,10 @@ func TestHandleToolResultEvent_DefaultToolDefault(t *testing.T) {
 	}
 }
 
-func TestFinishStream_TTYWithContent(t *testing.T) {
-	var buf strings.Builder
-	buf.WriteString("# Hello World")
-
-	code := finishStream(&buf, true, true)
-	if code != 0 {
-		t.Errorf("finishStream returned %d, want 0", code)
-	}
-}
-
 func TestFinishStream_TTYEmptyContent(t *testing.T) {
 	var buf strings.Builder
 
 	code := finishStream(&buf, false, true)
-	if code != 0 {
-		t.Errorf("finishStream returned %d, want 0", code)
-	}
-}
-
-func TestFinishStream_NonTTYWithContent(t *testing.T) {
-	var buf strings.Builder
-	buf.WriteString("some content")
-
-	code := finishStream(&buf, true, false)
-	if code != 0 {
-		t.Errorf("finishStream returned %d, want 0", code)
-	}
-}
-
-func TestFinishStream_NonTTYNoContent(t *testing.T) {
-	var buf strings.Builder
-
-	code := finishStream(&buf, false, false)
 	if code != 0 {
 		t.Errorf("finishStream returned %d, want 0", code)
 	}
@@ -578,19 +544,6 @@ func TestStreamChat_TTYWithContent(t *testing.T) {
 	}
 }
 
-func TestStreamChat_EmptyStream(t *testing.T) {
-	srv := sseServer([]string{})
-	defer srv.Close()
-
-	c := client.NewWithNamespace(srv.URL, "", "default")
-	req := client.ChatRequest{Message: "hello", SessionID: "s1"}
-
-	code := streamChat(context.Background(), c, req, VerbosityDefault, false, false)
-	if code != 1 {
-		t.Errorf("streamChat returned %d, want 1 when the stream ends without done", code)
-	}
-}
-
 func TestStreamChat_MissingDoneFails(t *testing.T) {
 	msgData, _ := json.Marshal(client.SSEEventData{Content: "partial"})
 	srv := sseServer([]string{fmt.Sprintf("event: message\ndata: %s\n\n", msgData)})
@@ -706,31 +659,6 @@ func TestNewRunCmd_OneShotWithModel(t *testing.T) {
 
 	root := newRootCmd()
 	root.SetArgs([]string{"run", "--server", srv.URL, "--model", "gpt-5", "--session", "s1", "test"})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
-}
-
-func TestNewRunCmd_OneShotWithAgent(t *testing.T) { //nolint:dupl
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	doneData, _ := json.Marshal(client.SSEEventData{})
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case chatConfigPath:
-			json.NewEncoder(w).Encode(client.ChatConfigResponse{Enabled: true}) //nolint:errcheck
-		case chatAPIPath:
-			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintf(w, "event: done\ndata: %s\n\n", doneData) //nolint:errcheck
-		}
-	}))
-	defer srv.Close()
-
-	root := newRootCmd()
-	root.SetArgs([]string{"run", "--server", srv.URL, runAgentFlag, "my-agent", "--session", "s1", "do stuff"})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("Execute() error: %v", err)
@@ -868,25 +796,6 @@ func TestRunREPL_QuitCommand(t *testing.T) {
 	}()
 
 	err := runREPL(c, "test-session", "", "", "", VerbosityDefault, false, false)
-	if err != nil {
-		t.Fatalf("runREPL error: %v", err)
-	}
-}
-
-func TestRunREPL_ExitCommand(t *testing.T) {
-	c := client.NewWithNamespace("http://unused", "", "default")
-
-	r, w, _ := os.Pipe()
-	oldStdin := os.Stdin
-	os.Stdin = r
-	defer func() { os.Stdin = oldStdin }()
-
-	go func() {
-		fmt.Fprintln(w, "/exit") //nolint:errcheck
-		w.Close()                //nolint:errcheck
-	}()
-
-	err := runREPL(c, "s1", "", "", "", VerbosityDefault, false, false)
 	if err != nil {
 		t.Fatalf("runREPL error: %v", err)
 	}

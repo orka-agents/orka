@@ -186,6 +186,7 @@ func (a *completionAccumulator) usage() *llm.CompletionResponse {
 		ID:                    a.message.ID,
 		Model:                 a.message.Model,
 		StopReason:            string(a.message.StopReason),
+		StopSequence:          a.message.StopSequence,
 		InputTokens:           int(a.message.Usage.InputTokens),
 		OutputTokens:          int(a.message.Usage.OutputTokens),
 		InputExcludesCache:    true,
@@ -216,8 +217,10 @@ func buildMessages(msgs []llm.Message) []anthropic.MessageParam {
 					blocks = append(blocks, anthropic.NewTextBlock(msg.Content))
 				}
 				for _, tc := range msg.ToolCalls {
-					var input any
-					_ = json.Unmarshal(tc.Arguments, &input)
+					var input map[string]any
+					if json.Unmarshal(tc.Arguments, &input) != nil || input == nil {
+						input = map[string]any{}
+					}
 					blocks = append(blocks, anthropic.NewToolUseBlock(tc.ID, input, tc.Name))
 				}
 				messages = append(messages, anthropic.NewAssistantMessage(blocks...))
@@ -306,6 +309,9 @@ func buildRequestParams(req *llm.CompletionRequest) anthropic.MessageNewParams {
 
 	if req.HasTemperature() && acceptsSamplingParams(req.Model) {
 		params.Temperature = anthropic.Float(req.Temperature)
+	}
+	if len(req.StopSequences) > 0 {
+		params.StopSequences = req.StopSequences
 	}
 
 	if len(req.Tools) > 0 {
@@ -427,6 +433,7 @@ func handleStreamEvent(
 		if !send(llm.StreamChunk{
 			Done:                  true,
 			StopReason:            stopReason,
+			StopSequence:          e.Delta.StopSequence,
 			InputTokens:           inputTokens,
 			OutputTokens:          int(e.Usage.OutputTokens),
 			CachedInputTokens:     cached,

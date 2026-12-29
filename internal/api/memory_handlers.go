@@ -332,6 +332,9 @@ func updateNamespaceMemory(c fiber.Ctx, memoryStore store.MemoryStore, namespace
 	if err := rejectClientProposalSourceUpdate(memory, req); err != nil {
 		return err
 	}
+	if req.Deleted && !memory.Deleted {
+		return fiber.NewError(fiber.StatusBadRequest, "deleted cannot be set by an update; use DELETE to delete a memory")
+	}
 	applyMemoryUpdate(memory, req)
 	memory.Namespace = namespace
 	memory.ID = c.Params("id")
@@ -553,9 +556,6 @@ func applyMemoryUpdate(memory *store.Memory, req store.Memory) {
 	}
 	if req.Disabled {
 		memory.Disabled = true
-	}
-	if req.Deleted {
-		memory.Deleted = true
 	}
 }
 

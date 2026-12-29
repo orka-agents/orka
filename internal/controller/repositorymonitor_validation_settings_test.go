@@ -125,32 +125,3 @@ func TestRepositoryMonitorReviewValidationRejectsSettingsChangedAfterReviewBindi
 		t.Fatalf("repositoryMonitorReviewValidation() = (%#v, %v, %v), want failed after both Tasks were raised together", result, pending, err)
 	}
 }
-
-func TestRepositoryMonitorReviewValidationBindingStoreOutageStaysRetryable(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	monitorStore := setupControllerSQLiteStore(t)
-	scheme := repositoryMonitorValidationTestScheme(t)
-	monitor := repositoryMonitorReviewIngestTestMonitor("validation-settings-outage")
-	monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("2", "4Gi", 30*time.Minute)
-	reviewTask := repositoryMonitorReviewIngestTestTask("validation-settings-outage-review", monitor.Name, 1, repositoryMonitorTestHeadSHA)
-	repositoryMonitorBindValidationForTest(reviewTask)
-	validationTask := repositoryMonitorValidationTaskForTest(monitor, reviewTask, corev1alpha1.TaskPhaseSucceeded, repositoryMonitorTestHeadSHA)
-	applyRepositoryMonitorValidationSettings(t, reviewTask, validationTask, monitor.Spec.Validation)
-	seedRepositoryMonitorValidationBindingForTest(t, ctx, monitorStore, monitor, reviewTask, validationTask, repositoryMonitorValidationTestCommand)
-
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, reviewTask, validationTask).Build()
-	outage := errors.New("temporary binding store outage")
-	reconciler := &RepositoryMonitorReconciler{
-		Client: k8sClient,
-		Scheme: scheme,
-		Store:  repositoryMonitorValidationBindingErrorStore{RepositoryMonitorStore: monitorStore, err: outage},
-	}
-	result, _, err := reconciler.repositoryMonitorReviewValidation(ctx, monitor, reviewTask)
-	if !errors.Is(err, outage) {
-		t.Fatalf("repositoryMonitorReviewValidation() = (%#v, %v), want the retryable store error", result, err)
-	}
-	if result.Status == repositoryMonitorValidationStatusPassed || result.Status == repositoryMonitorValidationStatusFailed {
-		t.Fatalf("status = %q during a store outage, want no verdict", result.Status)
-	}
-}

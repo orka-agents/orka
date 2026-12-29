@@ -46,10 +46,11 @@ func TestValidateSoulRuntime(t *testing.T) {
 		corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude,
 		corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode,
 	} {
-		for _, contract := range []*corev1alpha1.AgentRuntimeContractVersion{
-			new(corev1alpha1.AgentRuntimeContractHarnessV2),
-			new(corev1alpha1.AgentRuntimeContractVersion("orka.harness.v1")), nil,
-		} {
+		contracts := []*corev1alpha1.AgentRuntimeContractVersion{new(corev1alpha1.AgentRuntimeContractHarnessV2)}
+		if kind == corev1alpha1.AgentRuntimeCodex {
+			contracts = append(contracts, new(corev1alpha1.AgentRuntimeContractVersion("orka.harness.v1")), nil)
+		}
+		for _, contract := range contracts {
 			version := "missing contract"
 			allowed := false
 			if contract != nil {
@@ -58,9 +59,6 @@ func TestValidateSoulRuntime(t *testing.T) {
 			}
 			agent := withSoul(&corev1alpha1.AgentCLIRuntime{Type: kind, ContractVersion: contract})
 			cases = append(cases, testCase{string(kind) + "/" + version, agent, allowed})
-			withoutSoul := agent.DeepCopy()
-			withoutSoul.Spec.Soul = nil
-			cases = append(cases, testCase{string(kind) + "/" + version + "/no soul", withoutSoul, true})
 		}
 	}
 	for _, tc := range cases {

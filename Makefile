@@ -39,6 +39,10 @@ CONTAINER_TOOL ?= docker
 SHELL = /usr/bin/env bash -o pipefail
 .SHELLFLAGS = -ec
 
+ifeq ($(origin GOFLAGS)$(shell go env GOFLAGS),undefined)
+export GOFLAGS := -trimpath
+endif
+
 .PHONY: all
 all: build
 
@@ -149,10 +153,6 @@ promote-staging-manifest: ## Promote committed staging manifests into release sn
 verify-release-manifest: ## Validate promoted release snapshots and the harness-v2 Helm render contract.
 	scripts/validate-release-manifest.sh "$(if $(NEWVERSION),$(NEWVERSION),$(VERSION))"
 
-.PHONY: sync-helm-crds
-sync-helm-crds: ## Synchronize generated CRDs into the promoted Helm chart while preserving non-CRD files.
-	scripts/sync-helm-crds.sh
-
 .PHONY: generate
 generate: controller-gen generate-storage ## Generate DeepCopy implementations, the storage client's write envelope decorators, the storage fault wrappers and the orka.storage.v1 wire code.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="github.com/orka-agents/orka/..."
@@ -214,10 +214,12 @@ repository-monitor-validate: ensure-ui-embed ## Run full local RepositoryMonitor
 # for about ten minutes, which is Go's default limit.
 GO_TEST_TIMEOUT ?= 20m
 
+TEST_COVERPROFILE ?=
+
 .PHONY: test
-test: manifests generate fmt vet setup-envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -timeout $(GO_TEST_TIMEOUT) -coverprofile cover.out
-	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
+test: manifests generate fmt vet setup-envtest ## Run tests. Set TEST_COVERPROFILE to a file to record coverage.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -vet=off -timeout $(GO_TEST_TIMEOUT) $(if $(TEST_COVERPROFILE),-coverprofile "$(TEST_COVERPROFILE)")
+	go -C $(STORAGE_MODULE) test -vet=off -timeout $(GO_TEST_TIMEOUT) ./...
 
 GO_TEST_SHARD ?= 1
 GO_TEST_SHARDS ?= 6
@@ -626,6 +628,8 @@ LOCALBIN ?= $(shell pwd)/bin
 $(LOCALBIN):
 	mkdir -p "$(LOCALBIN)"
 
+ORKA_TOOLS_CACHE ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/orka-tools
+
 ## Tool Binaries
 KUBECTL ?= kubectl
 KIND ?= kind
@@ -666,11 +670,28 @@ $(CONTROLLER_GEN): $(LOCALBIN)
 
 .PHONY: setup-envtest
 setup-envtest: envtest ## Download the binaries required for ENVTEST in the local bin directory.
-	@echo "Setting up envtest binaries for Kubernetes version $(ENVTEST_K8S_VERSION)..."
-	@"$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path || { \
-		echo "Error: Failed to set up envtest binaries for version $(ENVTEST_K8S_VERSION)."; \
-		exit 1; \
-	}
+	@set -e; \
+	if "$(ENVTEST)" use -i $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path 2>/dev/null; then exit 0; fi; \
+	echo "Setting up envtest binaries for Kubernetes version $(ENVTEST_K8S_VERSION)..."; \
+	mkdir -p "$(ORKA_TOOLS_CACHE)/k8s" "$(LOCALBIN)/k8s"; \
+	cached="$$("$(ENVTEST)" use -i $(ENVTEST_K8S_VERSION) --bin-dir "$(ORKA_TOOLS_CACHE)" -p path 2>/dev/null)" || { \
+		staging="$$(mktemp -d "$(ORKA_TOOLS_CACHE)/.envtest.XXXXXX")"; \
+		downloaded="$$("$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$$staging" -p path)" || { \
+			echo "Error: Failed to set up envtest binaries for version $(ENVTEST_K8S_VERSION)."; \
+			exit 1; \
+		}; \
+		cached="$(ORKA_TOOLS_CACHE)/k8s/$$(basename "$$downloaded")"; \
+		mv "$$downloaded" "$(ORKA_TOOLS_CACHE)/k8s/" 2>/dev/null || mv "$$downloaded" "$(LOCALBIN)/k8s/"; \
+		rmdir "$$staging/k8s" "$$staging" 2>/dev/null || true; \
+	}; \
+	version="$$(basename "$$cached")"; \
+	[ -d "$(LOCALBIN)/k8s/$$version" ] || { \
+		staging="$$(mktemp -d "$(LOCALBIN)/.envtest.XXXXXX")"; \
+		cp -Rl "$$cached" "$$staging/" 2>/dev/null || cp -Rf "$$cached" "$$staging/"; \
+		mv "$$staging/$$version" "$(LOCALBIN)/k8s/" 2>/dev/null || [ -d "$(LOCALBIN)/k8s/$$version" ]; \
+		rmdir "$$staging" 2>/dev/null || true; \
+	}; \
+	"$(ENVTEST)" use -i $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path
 
 .PHONY: envtest
 envtest: $(ENVTEST) ## Download setup-envtest locally if necessary.
@@ -685,23 +706,27 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION),$(GOLANGCI_LINT_GOTOOLCHAIN))
 endif
 
-# go-install-tool will 'go install' any package with custom target and name of binary, if it doesn't exist
+# go-install-tool links the target to a binary in ORKA_TOOLS_CACHE, and runs 'go install' if that doesn't exist
 # $1 - target path with name of binary
 # $2 - package url which can be installed
 # $3 - specific version of package
 # $4 - optional Go toolchain to build it with, such as go1.27.2 (a newer one is used if the
-#      package needs it); part of the installed file name, so changing it rebuilds the tool
+#      package needs it). It is part of the cached file name, so changing it rebuilds the
+#      tool; without it, the name carries the version of the Go command in use
 define go-install-tool
-@installed="$(1)-$(3)$(if $(4),-$(4))" ;\
-[ -f "$$installed" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$$(realpath "$$installed")" ] || { \
-set -e; \
+@set -e ;\
+mkdir -p "$(ORKA_TOOLS_CACHE)" ;\
+cache="$$(cd "$(ORKA_TOOLS_CACHE)" && pwd)" ;\
+cached="$$cache/$(notdir $(1))-$(3)-$(or $(4),$$(go env GOVERSION))" ;\
+[ -x "$$cached" ] || { \
 package=$(2)@$(3) ;\
 echo "Downloading $${package}$(if $(4), with $(4))" ;\
-rm -f "$(1)" ;\
-$(if $(4),GOTOOLCHAIN="$(4)+auto" )GOBIN="$(LOCALBIN)" go install $${package} ;\
-mv "$(LOCALBIN)/$$(basename "$(1)")" "$$installed" ;\
+staging="$$(mktemp -d "$$cache/.install.XXXXXX")" ;\
+$(if $(4),GOTOOLCHAIN="$(4)+auto" )GOBIN="$$staging" go install $${package} ;\
+mv -f "$$staging/$(notdir $(1))" "$$cached" ;\
+rmdir "$$staging" ;\
 } ;\
-ln -sf "$$(realpath "$$installed")" "$(1)"
+ln -sf "$$cached" "$(1)"
 endef
 
 define gomodver

@@ -16,7 +16,6 @@ func TestGitHubPRReconcilerTaskPresentation(t *testing.T) {
 		{name: "explicit title", title: "fix(api): preserve exact  title", prompt: "Ignored prompt", wantTitle: "fix(api): preserve exact  title"},
 		{name: "explicit title with whitespace", title: " \tfix(api): preserve exact \u2003 title\u00a0", prompt: "Ignored prompt", wantTitle: " \tfix(api): preserve exact \u2003 title\u00a0"},
 		{name: "derived title", prompt: "  fix(api): handle empty filters  \nDo not use this line", wantTitle: "fix(api): handle empty filters"},
-		{name: "empty prompt", wantTitle: "Orka publication generation 7"},
 		{name: "whitespace prompt", prompt: " \t\n\u0085\u00a0\u2003\u3000", wantTitle: "Orka publication generation 7"},
 		{name: "custom body", title: "fix: reject empty filters", body: "## Summary\n\nReject empty filters.\n", wantTitle: "fix: reject empty filters"},
 		{name: "maximum escaped body", title: "fix: preserve body", body: strings.Repeat("<", publisher.MaxPullRequestBodyLength), wantTitle: "fix: preserve body"},

@@ -1,0 +1,33 @@
+name: Seed the image Go build cache
+description: >-
+  Restore the Go build cache that the Image Go Cache workflow saved on main and
+  load it into BuildKit, so the Dockerfiles' Go stages recompile only what
+  changed. Nothing is saved here.
+inputs:
+  load:
+    description: >-
+      Load the cache into the default builder. Set it to "false" when the job
+      loads the restored directory into its own builder.
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Restore the image Go build cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/image-go-cache
+        key: image-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'pkg/storage/go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          image-go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'pkg/storage/go.sum') }}-
+          image-go-${{ runner.os }}-${{ runner.arch }}-
+    - name: Load it into BuildKit
+      if: inputs.load == 'true'
+      shell: bash
+      run: |
+        set -Eeuo pipefail
+        dir="${RUNNER_TEMP}/image-go-cache"
+        if ! bash scripts/image-go-cache.sh seed "${dir}"; then
+          echo "::warning::could not seed the image Go build cache; the images compile from scratch"
+        fi
+        rm -rf -- "${dir}"

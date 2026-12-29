@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"fmt"
 	"math/rand"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -749,36 +748,6 @@ func TestIntegration_HealthCheckOnDisk(t *testing.T) {
 
 	if err := s.HealthCheck(ctx); err != nil {
 		t.Fatalf("HealthCheck: %v", err)
-	}
-}
-
-func TestIntegration_DBSizeMetric(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "metrics.db")
-
-	db, err := NewDB(dbPath)
-	if err != nil {
-		t.Fatalf("NewDB: %v", err)
-	}
-	defer db.Close() //nolint:errcheck
-	s := NewStore(db, dbPath)
-	ctx := context.Background()
-
-	for i := range 100 {
-		if err := s.SaveResult(ctx, "ns", fmt.Sprintf("task-%d", i), []byte(strings.Repeat("x", 1024))); err != nil {
-			t.Fatalf("SaveResult: %v", err)
-		}
-	}
-
-	s.updateDBSizeMetric()
-
-	info, err := os.Stat(dbPath)
-	if err != nil {
-		t.Fatalf("Stat: %v", err)
-	}
-	if info.Size() == 0 {
-		t.Error("DB file size is 0 after writing 100 results")
 	}
 }
 

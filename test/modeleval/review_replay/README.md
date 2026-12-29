@@ -1,6 +1,6 @@
 # RepositoryMonitor review replay
 
-Measure review prompt changes on first reviews, follow-ups and local Git history. Run the commands below from the repository root with Python 3.11 or later and the repository Go toolchain. Go test overlays exercise the controller's prompt builder, the model evaluation grader and RepositoryMonitor reconciliation. The commands run without a model, GitHub credentials or a cluster. Only the cycle overlay creates Tasks, using a fake Kubernetes client.
+Measure review prompt changes on first reviews and follow-ups. Run the commands below from the repository root with Python 3.11 or later and the repository Go toolchain. Go test overlays exercise the controller's prompt builder, the model evaluation grader and RepositoryMonitor reconciliation. The commands run without a model, GitHub credentials or a cluster. Only the cycle overlay creates Tasks, using a fake Kubernetes client.
 
 ## Build and check fixtures
 
@@ -219,29 +219,3 @@ These are scripted outcomes with the controller at `75330b6b9`. Both orders prod
 The experiment leaves the original prompt untouched if redaction changes the source, fields differ in shape, IDs are missing or repeated, or the complete table would exceed 8,192 Unicode code points. An unchanged fallback can still contain clipped evidence. The limit checks in `make repository-monitor-eval` stop before repair and report these cases separately. They exercise a late correction, Unicode and escaped text, exactly 8,192 and 8,193 code points, redaction, a long summary, a long finding and a 45-finding ledger in both orders. Shortening every body to 240 code points can drop a decisive correction even when the title remains visible.
 
 For a live comparison, pass the same accepted review to both arms and supply a fresh worker for each subsequent stage. Verify the actual delivered changes against visible, frozen and withheld tests. Count every retry and record an unresolved outcome even if no further Task is scheduled. Exclude the seeded initial answer from model usage. Scripted Task counts alone cannot establish model performance or production savings.
-
-## Replay historical prompt sizes
-
-Use a full clone with the revisions from `testdata/heads.txt` already present. Each row contains a public PR number and the pinned head SHA, in descending PR order. The manifest contains 300 public Orka PR tips through PR 1837. Branches can be rewritten or removed. The replay fails on missing Git objects and never fetches them implicitly.
-
-```sh
-python3 "$replay/history.py" "$replay/testdata/heads.txt" \
-  bafa22ec0ca75b9afb1c9997083afcd4b3b6d708 --binary "$work/bin/render" \
-  --rows "$work/history.json"
-```
-
-The default output measures bytes. Add `--o200k` for input-token estimates with the optional `tiktoken` package (tested with 0.12.0). Its first use can download the public `o200k_base` vocabulary. Tokenization runs locally. The estimates exclude runtime instructions, tools, model output and cache pricing.
-
-The script compares each eligible tip with its first parent above the pinned upstream, or the first unmerged first-parent commit with `--first-to-last`. It uses Git diffs and synthetic PR metadata. Actual pushes, forge truncation, prior discussions, findings and deployment settings can differ. Merge, stack and base-drift groups can overlap. All eligible no-ops and full fallback reviews remain in the aggregate.
-
-With the pinned inputs, 209 tips have a comparison. Of those, 131 render an incremental prompt and 78 fall back to a full prompt. The aggregate is 36,655,171 bytes and 10,902,399 estimated input tokens. Compact JSON plus a shorter prefix saves 201,238 tokens (1.85%). Strict references alone save 8,084 tokens (0.074%) and change nine prompts. These are offline measurements of the rendered text.
-
-The separate reference experiment in `project.py` replaces only identical full and incremental patches at the same path. It refuses missing or ambiguous evidence and checks byte-exact restoration before counting a size reduction. The JSON compaction and instruction changes are measured separately. The no-HTML-escaping result is a sensitivity check only.
-
-### Compare diff layouts
-
-With `--o200k`, compare `o200k.framed` to `o200k.compact`. Both use the original review instructions. The `framedVsCompact` counts include unchanged prompts. On the pinned first-parent comparisons, 188 inputs shrink and 21 stay the same. The totals are 10,175,406 and 10,746,514 estimated input tokens respectively, a 5.31% reduction. Different tokenizers and future inputs can increase the count.
-
-`diff_view.py` tests a worker-only representation. Each block can keep compact JSON or use a header and one JSON record per file. A numeric patch length counts UTF-8 bytes immediately after the record. Only complete hunks can move out of the JSON string. Omitted, redacted, incomplete and ambiguous patches keep their JSON representation. The experiment preserves escaping for HTML-sensitive characters, checks the block size in bytes and requires exact reconstruction of the original prompt. If the prompt cannot be verified it is left untouched. Production Tasks and controller parsing are unchanged.
-
-A reversible layout can still confuse a reviewer. Test near-identical files with just one defect and require a finding at the correct path and line. A correct final edit does not excuse a false accusation against a clean file. Measure the entire review, repair and follow-up, including any extra reads, before drawing conclusions about inference cost.

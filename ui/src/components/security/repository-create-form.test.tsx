@@ -29,7 +29,7 @@ vi.mock('@/hooks/use-secrets', () => ({
 }))
 
 vi.mock('@/hooks/use-agents', () => ({
-  useAgentList: (...args: unknown[]) => mockUseAgentList(...args),
+  useAgentListAll: (...args: unknown[]) => mockUseAgentList(...args),
 }))
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -42,7 +42,10 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
 
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
-import { render, screen, within } from '@/test/test-utils'
+import { http, HttpResponse } from 'msw'
+import { server } from '@/test/mocks/server'
+import { render, screen, waitFor, within } from '@/test/test-utils'
+import { useAuthStore } from '@/stores/auth'
 import { ApiError } from '@/lib/api-client'
 import { useUIStore } from '@/stores/ui'
 import { RepositoryCreateForm } from './repository-create-form'
@@ -135,6 +138,27 @@ describe('RepositoryCreateForm', () => {
     await user.click(screen.getByRole('combobox', { name: 'Patch agent' }))
     expect(await screen.findByRole('option', { name: 'external-scanner' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'assistant' })).not.toBeInTheDocument()
+  })
+
+  it('offers agents from every page of the namespace', async () => {
+    const { useAgentListAll } = await vi.importActual<typeof import('@/hooks/use-agents')>('@/hooks/use-agents')
+    mockUseAgentList.mockImplementation(useAgentListAll)
+    useAuthStore.setState({ token: 'test-token' })
+    server.use(
+      http.get('/api/v1/agents', ({ request }) =>
+        new URL(request.url).searchParams.get('continue') === 'next'
+          ? HttpResponse.json({ items: [{ metadata: { name: 'late-scanner' }, spec: { runtime: { type: 'claude' } } }], metadata: {} })
+          : HttpResponse.json({ items: [{ metadata: { name: 'assistant' }, spec: {} }], metadata: { continue: 'next' } }),
+      ),
+    )
+    const user = userEvent.setup()
+    render(<RepositoryCreateForm />)
+
+    const analysisAgent = screen.getByRole('combobox', { name: 'Analysis agent' })
+    await waitFor(() => expect(analysisAgent).toBeEnabled())
+    expect(screen.queryByText(/has a runtime/)).not.toBeInTheDocument()
+    await user.click(analysisAgent)
+    expect(await screen.findByRole('option', { name: 'late-scanner' })).toBeInTheDocument()
   })
 
   it('explains why native agents are not offered when none has a runtime', () => {

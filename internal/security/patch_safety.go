@@ -791,8 +791,7 @@ func startsCommentAt(text string, i int, isPython bool) (lineComment, blockComme
 	return false, false
 }
 
-func scanLexicalState(text string, limit int, isPython bool) ([]lexicalStringFrame, bool, bool) {
-	var stack []lexicalStringFrame
+func scanLexicalState(text string, limit int, isPython bool, stack []lexicalStringFrame, onTripleClose func(int)) ([]lexicalStringFrame, bool, bool) {
 	escaped := false
 	inLineComment := false
 	inBlockComment := false
@@ -812,7 +811,11 @@ func scanLexicalState(text string, limit int, isPython bool) ([]lexicalStringFra
 		if len(stack) > 0 {
 			top := &stack[len(stack)-1]
 			if top.braceDepth == 0 {
+				triple, depth, start := top.triple, len(stack), i
 				i = advanceInsideStringFrame(text, i, isPython, &stack, &escaped)
+				if onTripleClose != nil && triple && len(stack) < depth {
+					onTripleClose(start)
+				}
 				continue
 			}
 			if ch == '{' {
@@ -846,15 +849,40 @@ func scanLexicalState(text string, limit int, isPython bool) ([]lexicalStringFra
 
 func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
 	limit := min(targetIdx, len(text))
-	stack, inLineComment, inBlockComment := scanLexicalState(text, limit, isPython)
-	if inLineComment || inBlockComment {
-		return false
-	}
-	if len(stack) == 0 || stack[len(stack)-1].braceDepth > 0 {
+	stack, inLineComment, inBlockComment := scanLexicalState(text, limit, isPython, nil, nil)
+	inComment := inLineComment || inBlockComment
+	if !inComment && (len(stack) == 0 || stack[len(stack)-1].braceDepth > 0) {
 		return true
 	}
-	endStack, _, _ := scanLexicalState(text, len(text), isPython)
-	return len(endStack) > 0
+	quote := byte(0)
+	endStack, _, _ := scanLexicalState(text, len(text), isPython, nil, func(i int) {
+		if quote == 0 && pythonTripleQuoteMustOpen(text, i) {
+			quote = text[i]
+		}
+	})
+	if !inComment && len(endStack) > 0 {
+		return true
+	}
+	if quote == 0 || (strings.Contains(text, `"""`) && strings.Contains(text, "'''")) {
+		return false
+	}
+	stack, inLineComment, _ = scanLexicalState(text, limit, isPython, []lexicalStringFrame{{quote: quote, triple: true}}, nil)
+	return !inLineComment && (len(stack) == 0 || stack[len(stack)-1].braceDepth > 0)
+}
+
+var (
+	pythonLeadingWordPattern  = regexp.MustCompile(`^[\p{L}\p{N}_]+`)
+	pythonAfterStringKeywords = map[string]struct{}{
+		"and": {}, "as": {}, "async": {}, "else": {}, "for": {}, "from": {}, "if": {}, "in": {}, "is": {}, "not": {}, "or": {},
+	}
+)
+
+func pythonTripleQuoteMustOpen(text string, i int) bool {
+	rest := text[i+3:]
+	word := pythonLeadingWordPattern.FindString(rest)
+	_, keyword := pythonAfterStringKeywords[word]
+	next := strings.TrimPrefix(rest, word)
+	return word != "" && !keyword && !strings.HasPrefix(next, `"`) && !strings.HasPrefix(next, "'")
 }
 
 func hasPythonFStringPrefix(text string, quoteIdx int) bool {

@@ -4,6 +4,7 @@ set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root"
 fixture="$root/scripts/fixtures/human-approval-v2"
+part="${HUMAN_APPROVAL_E2E_PART:-all}"
 kindctl="$root/.agents/skills/kindctl/bin/kindctl"
 run_id="approval-$(date +%s)-$$"
 work="$root/bin/human-approval-v2-e2e/$run_id"
@@ -116,6 +117,11 @@ docker buildx create --name "$run_id" --driver docker-container \
   --driver-opt network=kind --driver-opt default-load=true \
   --buildkitd-config "$work/buildkitd.toml" >/dev/null
 export BUILDX_BUILDER="$run_id"
+seed_pid=""
+if [[ -n "${E2E_IMAGE_GO_CACHE:-}" ]]; then
+  bash scripts/image-go-cache.sh seed "$E2E_IMAGE_GO_CACHE" &
+  seed_pid=$!
+fi
 
 build_with_cache() {
   local scope="$1"
@@ -170,6 +176,9 @@ for image in agentkit-base agentkit-hosted foundry-base fixture; do
   mv "$work/images.next.json" "$work/images.json"
 done
 
+if [[ -n "$seed_pid" ]]; then
+  wait "$seed_pid" || echo "could not seed the image Go build cache; the supervisors compile from scratch" >&2
+fi
 printf '{}\n' >"$work/composed-images.json"
 composed_pids=()
 for provider in agentkit foundry; do
@@ -223,13 +232,17 @@ for provider in agentkit foundry; do
     "$work/composed-images.json" >"$work/composed-images.next.json"
   mv "$work/composed-images.next.json" "$work/composed-images.json"
 done
+docker buildx rm --timeout 120s "$run_id" >/dev/null &
+builder_remove_pid=$!
 
 jq -n --arg head "$(git rev-parse HEAD)" --arg agentkit "$agentkit_revision" \
   --arg foundry "$foundry_revision" --arg controller "$controller" --arg publisher "$publisher" \
   --slurpfile images "$work/images.json" --slurpfile composed "$work/composed-images.json" \
   '{head:$head,agentkit:$agentkit,foundry:$foundry,controller:$controller,publisher:$publisher,
     images:$images[0],supervisors:$composed[0],transport:"local-fixture"}' >"$work/evidence/build.json"
-"$python" "$fixture/e2e.py" run --work "$work" --context "$context" --cluster "$cluster"
+"$python" "$fixture/e2e.py" run --work "$work" --context "$context" --cluster "$cluster" --part "$part"
+wait "$builder_remove_pid"
+builder_created=0
 jq -e '.passed == true and .taskCount == .normallyDeletedTasks and
   (.agentRuntimesDeleted | length) == 2 and .retainedBootAuthorityCount == 0' \
   "$work/evidence/cleanup.json" >/dev/null

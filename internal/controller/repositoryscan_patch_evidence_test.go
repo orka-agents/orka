@@ -8,9 +8,11 @@ package controller
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/orka-agents/orka/internal/publisher"
 	"github.com/orka-agents/orka/internal/store"
@@ -114,6 +116,69 @@ func TestIngestPatchTaskRetriesTransientPublishedDiffFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
+}
+
+func TestIngestPatchTaskHandlesUnreadablePublishedPatchBody(t *testing.T) {
+	t.Parallel()
+	dropped := func() io.ReadCloser {
+		return io.NopCloser(io.MultiReader(strings.NewReader("{"), iotest.ErrReader(io.ErrUnexpectedEOF)))
+	}
+	oversized := func() io.ReadCloser {
+		return io.NopCloser(strings.NewReader(strings.Repeat(" ", repositoryMonitorGitHubResponseLimit+1)))
+	}
+	for _, tt := range []struct {
+		name      string
+		diff      bool
+		body      func() io.ReadCloser
+		wantRetry bool
+	}{
+		{name: "commit connection drops", body: dropped, wantRetry: true},
+		{name: "diff connection drops", diff: true, body: dropped, wantRetry: true},
+		{name: "commit is over the limit", body: oversized},
+		{name: "diff is over the limit", diff: true, body: oversized},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			var seenToken string
+			server := newPatchCommitServer(t, []repositoryScanCommitFileResponse{
+				{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"},
+			}, &seenToken)
+			fixture := patchFixtureWithForgeSecret(t, "unreadable-body", server, true)
+			savePatchArtifacts(t, fixture, testPatchFullDiff, []string{"app.py"})
+			replaced := false
+			fixture.reconciler.HTTPClient = &http.Client{Transport: outboundPolicyRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				resp, err := http.DefaultTransport.RoundTrip(req)
+				if err == nil && !replaced && strings.Contains(req.URL.Path, "/commits/") &&
+					tt.diff == (req.Header.Get("Accept") == "application/vnd.github.diff") {
+					replaced = true
+					_ = resp.Body.Close()
+					resp.Body = tt.body()
+				}
+				return resp, err
+			})}
+			task := patchTaskForFixture(fixture, true)
+			err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task)
+			if !replaced {
+				t.Fatal("the published patch was not read")
+			}
+			if !tt.wantRetry {
+				if err != nil {
+					t.Fatalf("ingestPatchTask() error = %v, want a recorded failure", err)
+				}
+				assertPatchIngestState(t, fixture, scanRunPhaseFailed, findingStateOpen)
+				return
+			}
+			if !errors.Is(err, errRepositoryScanPublishedCommitTransient) {
+				t.Fatalf("ingestPatchTask() error = %v, want a retryable error", err)
+			}
+			assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
+			if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
+				t.Fatal(err)
+			}
+			assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
+		})
+	}
 }
 
 func TestSecurityPatchDecorationWithTaskPresentation(t *testing.T) {

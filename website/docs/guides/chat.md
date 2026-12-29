@@ -90,7 +90,7 @@ User ──POST /api/v1/chat──▶ API Server ──▶ Concurrency Semaphore
 
 Only `message` is required. All other fields are optional:
 - `sessionId`: Existing session for continuity (auto-created if omitted)
-- `provider` / `model`: Override the default LLM provider and model
+- `provider` / `model`: Override the default LLM provider and model. `model` without `provider` uses that model with the default provider
 - `agentRef`: Use an Agent CRD for provider/model/temperature defaults
 - `systemPrompt`: Appended to the built-in orchestrator prompt
 - `namespace`: Namespace for task operations

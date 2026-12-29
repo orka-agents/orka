@@ -130,7 +130,7 @@ func TestValidationBaselineWaitsForProjectedGrant(t *testing.T) {
 	require.NoError(t, err)
 	req.Header.Set(artifactcap.CapabilityHeader, "previous")
 	req.Header.Set(artifactcap.RequestDigestHeader, "bound")
-	resp, err := validationArtifactResponse(req, file, true)
+	resp, err := validationArtifactResponse(req, file)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusOK, resp.StatusCode)

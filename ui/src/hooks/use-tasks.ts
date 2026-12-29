@@ -15,28 +15,6 @@ function refreshTaskLists(queryClient: QueryClient) {
   refresh()
 }
 
-function fetchTaskListPage(namespace: string, limit: string, continueToken?: string) {
-  return api.get<ListResponse<Task>>('/tasks', pageParams({ namespace, limit }, continueToken))
-}
-
-export function useTaskListAll(pageLimit = '100', refetchInterval: number | false = 10000) {
-  const namespace = useUIStore((s) => s.namespace)
-  const token = useAuthStore((s) => s.token)
-  const query = useQuery({
-    queryKey: ['tasks', 'all', namespace, pageLimit],
-    enabled: Boolean(token),
-    queryFn: () => walkAllPages(
-      (continueToken) => fetchTaskListPage(namespace, pageLimit, continueToken),
-      { subject: 'task list', maxPages: maxListWalkPages },
-    ),
-    retry: (failureCount, error) =>
-      !isForbiddenError(error) && !isPaginationProtocolError(error) && failureCount < 3,
-    refetchInterval: pollUnlessForbidden(refetchInterval),
-  })
-  const error = useStickyQueryError(query)
-  return { ...query, error, isLoading: query.isLoading && !error }
-}
-
 function samePageScope(previousKey: readonly unknown[] | undefined, namespace: string, params: Record<string, string>): boolean {
   if (previousKey?.[2] !== namespace) return false
   const previous = previousKey[3] as Record<string, string>

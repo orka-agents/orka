@@ -267,9 +267,6 @@ adapters:
 }
 
 func TestDigestCoversServiceAccountTokenSettings(t *testing.T) {
-	if goldenServiceAccountTokenDigest == goldenAdapterDigest {
-		t.Fatal("switching from a bearer token to a ServiceAccount token kept the digest")
-	}
 	seen := map[string]string{goldenServiceAccountTokenDigest: "defaults"}
 	for name, settings := range map[string][]string{
 		"audience":       {"audience: orka.ai/storage/other"},

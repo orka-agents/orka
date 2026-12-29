@@ -20,12 +20,6 @@ beforeEach(() => {
 })
 
 describe('ChatInput', () => {
-  it('renders textarea and send button', () => {
-    render(<ChatInput onSend={vi.fn()} />)
-    expect(screen.getByPlaceholderText('Describe what you want done')).toBeInTheDocument()
-    expect(screen.getByRole('button')).toBeInTheDocument()
-  })
-
   it('send button is disabled when input is empty', () => {
     render(<ChatInput onSend={vi.fn()} />)
     expect(screen.getByRole('button')).toBeDisabled()

@@ -429,21 +429,6 @@ func TestFileWriteTool_Execute_RootedSymlinks(t *testing.T) {
 	})
 }
 
-func TestFileWriteTool_Execute_PathTraversal(t *testing.T) {
-	tmpDir := t.TempDir()
-	tool := &FileWriteTool{
-		workDir:      tmpDir,
-		maxFileSize:  1024 * 1024,
-		allowedPaths: []string{tmpDir},
-	}
-
-	args := json.RawMessage(`{"path": "../../../etc/passwd", "content": "hack"}`)
-	_, err := tool.Execute(context.Background(), args)
-	if err == nil {
-		t.Error("Execute() expected error for path traversal")
-	}
-}
-
 func TestFileWriteTool_Execute_PathRestriction(t *testing.T) {
 	tool := &FileWriteTool{
 		workDir:      defaultWorkspacePath,

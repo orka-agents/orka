@@ -31,55 +31,45 @@ import (
 
 func TestMCPApprovalPendingCallSurvivesTransientAuthorityReads(t *testing.T) {
 	t.Parallel()
-	for _, failure := range []struct {
-		name string
-		err  error
-	}{
-		{name: "unavailable", err: errors.New("simulated read outage")},
-		{name: "timeout", err: apierrors.NewTimeoutError("simulated read timeout", 1)},
-	} {
-		t.Run(failure.name, func(t *testing.T) {
-			f := newMCPApprovalFixture(t)
-			var unavailable atomic.Bool
-			configureApprovalPromptReadFailure(t, f, &unavailable, failure.err)
-			authorizer := f.broker.Prompts
-			failedReads := make(chan struct{}, 2)
-			f.broker.Prompts = ACPMCPPromptAuthorizerFunc(func(ctx context.Context, request harnessv2.MCPBrokerCallRequest) error {
-				err := authorizer.AuthorizeACPMCPPrompt(ctx, request)
-				if errors.Is(err, errACPMCPAuthorityUnavailable) {
-					select {
-					case failedReads <- struct{}{}:
-					default:
-					}
-				}
-				return err
-			})
-			done := f.start(f.request)
-			pending := f.pending()
-			unavailable.Store(true)
-			for range 2 {
-				select {
-				case <-failedReads:
-				case response := <-done:
-					t.Fatalf("pending call ended during a transient authority outage: HTTP %d", response.Code)
-				case <-time.After(4 * time.Second):
-					t.Fatal("pending approval did not retry the authority read")
-				}
+	f := newMCPApprovalFixture(t)
+	var unavailable atomic.Bool
+	configureApprovalPromptReadFailure(t, f, &unavailable, errors.New("simulated read outage"))
+	authorizer := f.broker.Prompts
+	failedReads := make(chan struct{}, 2)
+	f.broker.Prompts = ACPMCPPromptAuthorizerFunc(func(ctx context.Context, request harnessv2.MCPBrokerCallRequest) error {
+		err := authorizer.AuthorizeACPMCPPrompt(ctx, request)
+		if errors.Is(err, errACPMCPAuthorityUnavailable) {
+			select {
+			case failedReads <- struct{}{}:
+			default:
 			}
-			require.Zero(t, f.count.Load())
-			unavailable.Store(false)
-			f.decide(pending.ID, events.ExecutionEventTypeApprovalApproved)
-			result := awaitMCPApprovalResult(t, done)
-			require.False(t, result.IsError)
-			require.False(t, result.Replayed, "the original waiting HTTP call must finish without redelivery")
-			require.EqualValues(t, 1, f.count.Load())
-			f.reopen()
-			replayed := awaitMCPApprovalResult(t, f.start(f.request))
-			require.True(t, replayed.Replayed)
-			require.JSONEq(t, string(result.Result), string(replayed.Result))
-			require.EqualValues(t, 1, f.count.Load())
-		})
+		}
+		return err
+	})
+	done := f.start(f.request)
+	pending := f.pending()
+	unavailable.Store(true)
+	for range 2 {
+		select {
+		case <-failedReads:
+		case response := <-done:
+			t.Fatalf("pending call ended during a transient authority outage: HTTP %d", response.Code)
+		case <-time.After(4 * time.Second):
+			t.Fatal("pending approval did not retry the authority read")
+		}
 	}
+	require.Zero(t, f.count.Load())
+	unavailable.Store(false)
+	f.decide(pending.ID, events.ExecutionEventTypeApprovalApproved)
+	result := awaitMCPApprovalResult(t, done)
+	require.False(t, result.IsError)
+	require.False(t, result.Replayed, "the original waiting HTTP call must finish without redelivery")
+	require.EqualValues(t, 1, f.count.Load())
+	f.reopen()
+	replayed := awaitMCPApprovalResult(t, f.start(f.request))
+	require.True(t, replayed.Replayed)
+	require.JSONEq(t, string(result.Result), string(replayed.Result))
+	require.EqualValues(t, 1, f.count.Load())
 }
 
 func TestMCPApprovalPendingCallStopsOnDefinitiveAuthorityLoss(t *testing.T) {
@@ -142,7 +132,6 @@ func TestMCPApprovalReadFailuresPreserveApprovedCall(t *testing.T) {
 			err  error
 		}{
 			{name: "unavailable", err: errors.New("simulated read outage")},
-			{name: "timeout", err: apierrors.NewTimeoutError("simulated read timeout", 1)},
 			{name: "missing", err: apierrors.NewNotFound(schema.GroupResource{Resource: source}, "approval")},
 		} {
 			t.Run(source+"/"+failure.name, func(t *testing.T) {

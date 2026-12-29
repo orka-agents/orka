@@ -28,10 +28,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/setup-go
         with:
-          go-version: '1.27'
-          check-latest: true
+          cache: "false"
 
       # Scaffold markers and compiled binaries; each failure says how to fix it.
       - name: Check repository rules
