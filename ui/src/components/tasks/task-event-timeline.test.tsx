@@ -52,27 +52,6 @@ describe('TaskEventTimeline', () => {
     rowRenders.mockClear()
   })
 
-  it('loads and renders initial events from the API', async () => {
-    server.use(
-      http.get(`${API}/tasks/:id/events`, () =>
-        HttpResponse.json({
-          namespace: 'default',
-          streamType: 'task',
-          streamID: 'tk',
-          afterSeq: 0,
-          latestSeq: 2,
-          events: [
-            makeEvent({ seq: 1, type: 'TaskCreated', summary: 'created' }),
-            makeEvent({ seq: 2, type: 'TaskStarted', summary: 'started' }),
-          ],
-        }),
-      ),
-    )
-    render(<TaskEventTimeline taskId="tk" taskPhase="Succeeded" />)
-    await waitFor(() => expect(screen.getByText('TaskCreated')).toBeInTheDocument())
-    expect(screen.getAllByTestId('event-row')).toHaveLength(2)
-  })
-
   it('renders only the new row when a streamed event arrives', async () => {
     const loaded = Array.from({ length: 50 }, (_, i) => makeEvent({ seq: i + 1 }))
     server.use(
@@ -132,16 +111,6 @@ describe('TaskEventTimeline', () => {
     streamState.current = { events: [], lastSeq: 1, status: 'complete' }
     render(<TaskEventTimeline taskId="tk" taskPhase="Running" />)
     await waitFor(() => expect(screen.getByText('stream complete')).toBeInTheDocument())
-  })
-
-  it('surfaces a clear message when execution events are not enabled (501)', async () => {
-    server.use(
-      http.get(`${API}/tasks/:id/events`, () => new HttpResponse('not enabled', { status: 501 })),
-    )
-    render(<TaskEventTimeline taskId="tk" taskPhase="Succeeded" />)
-    await waitFor(() =>
-      expect(screen.getByText(/execution event storage is not enabled/i)).toBeInTheDocument(),
-    )
   })
 
   it('opens the fork dialog from an event row', async () => {

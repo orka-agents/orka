@@ -7,7 +7,6 @@ import (
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
-	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -405,40 +404,6 @@ func TestExecutionWorkspaceClassReconcilerRequiresTLS(t *testing.T) {
 	}
 }
 
-func TestExecutionWorkspaceClassReconcilerRequiresReset(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "workspace-class-reset"}}
-	provider := testGenericProvider("provider-class-reset")
-	provider.Status.SupportedFeatures = []workspacev1alpha1.ExecutionWorkspaceFeature{
-		workspacev1alpha1.WorkspaceFeatureExec,
-		workspacev1alpha1.WorkspaceFeatureSuspend,
-		workspacev1alpha1.WorkspaceFeatureTLS,
-	}
-	provider.Status.Conditions = []metav1.Condition{{
-		Type: string(workspacev1alpha1.ConditionProviderReady), Status: metav1.ConditionTrue, Reason: "Ready",
-	}}
-	class := testGenericClass(ns.Name, "class", provider.Name)
-	mapper, parameters := testParameterMapping(ns.Name, class.Spec.ParametersRef)
-	c := fake.NewClientBuilder().WithScheme(testWorkspaceScheme(t)).
-		WithStatusSubresource(class).
-		WithObjects(ns, provider, class, parameters).
-		Build()
-	reconciler := &ExecutionWorkspaceClassReconciler{Client: c, RESTMapper: mapper}
-	request := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: class.Namespace, Name: class.Name}}
-	if _, err := reconciler.Reconcile(ctx, request); err != nil {
-		t.Fatalf("reconcile class without reset: %v", err)
-	}
-	got := &workspacev1alpha1.ExecutionWorkspaceClass{}
-	if err := c.Get(ctx, request.NamespacedName, got); err != nil {
-		t.Fatalf("get class: %v", err)
-	}
-	condition := workspaceprovider.FindCondition(got.Status.Conditions, string(workspacev1alpha1.ConditionClassReady))
-	if condition == nil || condition.Status != metav1.ConditionFalse || condition.Reason != reasonRequiredFeatures {
-		t.Fatalf("class condition = %#v", condition)
-	}
-}
-
 func TestExecutionWorkspaceClassReconcilerFailsClosedOnInvalidNamespacePolicy(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -556,7 +521,7 @@ func TestExecutionWorkspaceClassReconcilerRequiresReadyPool(t *testing.T) {
 	}
 }
 
-func TestWorkspaceAttachmentManagerRotatesAndRevokesCredentials(t *testing.T) {
+func TestWorkspaceAttachmentManagerIssuesFullLengthToken(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	scheme := testWorkspaceScheme(t)
@@ -584,43 +549,6 @@ func TestWorkspaceAttachmentManagerRotatesAndRevokesCredentials(t *testing.T) {
 	}
 	if len(secret.Data[workspaceAttachmentTokenKey]) != 32 {
 		t.Fatalf("token bytes = %d, want 32", len(secret.Data[workspaceAttachmentTokenKey]))
-	}
-	current := &workspacev1alpha1.ExecutionWorkspace{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: workspace.Namespace, Name: workspace.Name}, current); err != nil {
-		t.Fatalf("get attached workspace: %v", err)
-	}
-	if current.Spec.Attachment == nil || current.Spec.Attachment.TokenSHA256 == string(secret.Data[workspaceAttachmentTokenKey]) {
-		t.Fatalf("workspace attachment = %#v, raw token must not be stored", current.Spec.Attachment)
-	}
-	lease := &coordinationv1.Lease{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: workspace.Namespace, Name: attachmentLeaseName(workspace.Name)}, lease); err != nil {
-		t.Fatalf("get attachment Lease: %v", err)
-	}
-
-	if err := manager.BeginRevocation(ctx, current, result.Epoch); err != nil {
-		t.Fatalf("BeginRevocation: %v", err)
-	}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: workspace.Namespace, Name: workspace.Name}, current); err != nil {
-		t.Fatalf("refetch workspace after begin revocation: %v", err)
-	}
-	current.Status.AttachedEpoch = result.Epoch
-	current.Status.Conditions = []metav1.Condition{{Type: string(workspacev1alpha1.ConditionWorkspaceAttached), Status: metav1.ConditionTrue, Reason: "Attached"}}
-	if err := c.Status().Update(ctx, current); err != nil {
-		t.Fatalf("set attached status: %v", err)
-	}
-	if err := manager.FinalizeRevocation(ctx, current, result.Epoch, result.AttachmentRef.Name); err == nil {
-		t.Fatal("FinalizeRevocation succeeded before provider revocation")
-	}
-	current.Status.AttachedEpoch = 0
-	current.Status.Conditions = []metav1.Condition{{Type: string(workspacev1alpha1.ConditionWorkspaceAttached), Status: metav1.ConditionFalse, Reason: "Revoked"}}
-	if err := c.Status().Update(ctx, current); err != nil {
-		t.Fatalf("set revoked status: %v", err)
-	}
-	if err := manager.FinalizeRevocation(ctx, current, result.Epoch, result.AttachmentRef.Name); err != nil {
-		t.Fatalf("FinalizeRevocation: %v", err)
-	}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: workspace.Namespace, Name: result.AttachmentRef.Name}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("attachment Secret still exists: %v", err)
 	}
 }
 

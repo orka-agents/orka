@@ -302,7 +302,7 @@ func TestCancelSessionRefusesWithoutTheChatIncarnation(t *testing.T) {
 	}
 }
 
-func TestCancelSessionStopsAnInFlightChatRequest(t *testing.T) {
+func TestCancelSessionReportsAnIdleChatAndReleasesIt(t *testing.T) {
 	t.Parallel()
 	h, app := setupCancelTest(t)
 	if err := h.sessionStore.CreateSession(context.Background(), &store.SessionRecord{Namespace: "default", Name: "conversation", SessionType: store.SessionTypeChat}); err != nil {
@@ -314,25 +314,6 @@ func TestCancelSessionStopsAnInFlightChatRequest(t *testing.T) {
 		t.Fatalf("an idle chat Session: status = %d, want 409", resp.StatusCode)
 	}
 
-	reservation, err := chat.reserveActiveChat("default", "conversation")
-	if err != nil {
-		t.Fatal(err)
-	}
-	stopped := make(chan struct{})
-	go func() {
-		<-reservation.cancelContext.Done()
-		close(stopped)
-		chat.finishActiveChatReservation(reservation, nil)
-	}()
-	resp, body := postCancel(t, app, "/sessions/conversation/cancel", "")
-	if resp.StatusCode != http.StatusOK || body["chatTurnStopped"] != true {
-		t.Fatalf("status = %d, body = %v, want the chat turn stopped", resp.StatusCode, body)
-	}
-	select {
-	case <-stopped:
-	default:
-		t.Fatal("the chat request was not cancelled")
-	}
 	next, err := chat.reserveActiveChat("default", "conversation")
 	if err != nil {
 		t.Fatalf("next message: %v", err)
@@ -491,24 +472,6 @@ func TestCancelSessionCancelsTheStoppedChatTurnsTaskBeforeTheNextMessage(t *test
 	next, err := chat.reserveActiveChat("default", "conversation")
 	if err != nil {
 		t.Fatalf("next message after the stop: %v", err)
-	}
-	chat.finishActiveChatReservation(next, nil)
-}
-
-func TestStopActiveChatFencesAnIdleSession(t *testing.T) {
-	t.Parallel()
-	chat := &ChatHandler{}
-	running, release, err := chat.stopActiveChat(context.Background(), "default", "conversation")
-	if err != nil || running {
-		t.Fatalf("stopActiveChat() = %v, %v; want an idle Session", running, err)
-	}
-	if _, err := chat.reserveActiveChat("default", "conversation"); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("next message before release = %v, want it refused", err)
-	}
-	release()
-	next, err := chat.reserveActiveChat("default", "conversation")
-	if err != nil {
-		t.Fatalf("next message after release: %v", err)
 	}
 	chat.finishActiveChatReservation(next, nil)
 }

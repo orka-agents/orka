@@ -13,6 +13,10 @@ deterministic fixtures, so the PR gate needs no provider credentials.
 The gateway uses HTTPS with a per-run CA. Its serving key stays in a private
 Secret; the Foundry broker receives only the public CA certificate.
 
+CI runs two jobs on separate clusters, chosen by `HUMAN_APPROVAL_E2E_PART`:
+`scenarios` covers the review outcomes and `recovery` covers the crash checks.
+Both verify normal cleanup. Without the variable one run covers everything.
+
 Both adapters must pass approval, decline, cancellation, reviewer permissions,
 and the actual 600-second approval expiry. Approval waits for at least 125
 seconds while an independent Task completes. Invocation counters prove that

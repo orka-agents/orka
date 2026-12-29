@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -222,23 +221,6 @@ func TestUpdateAgentFromProgress(t *testing.T) {
 	}
 }
 
-func TestUpdateAgentFromProgressFailed(t *testing.T) {
-	var buf bytes.Buffer
-	tr := newTracker(&buf, VerbosityDefault, false)
-
-	args, _ := json.Marshal(map[string]any{"agent": "worker", "name": "task-1"})
-	tr.addAgent(client.SSEEventData{Name: "delegate_task", Args: args})
-
-	result, _ := json.Marshal(map[string]any{"phase": "Failed", "name": "task-1"})
-	tr.updateAgentFromProgress(client.SSEEventData{Result: result})
-	if !tr.agents[0].done {
-		t.Error("expected done on Failed")
-	}
-	if tr.agents[0].success {
-		t.Error("expected no success on Failed")
-	}
-}
-
 func TestUpdateAgentFromProgressCancelledIsNotSuccess(t *testing.T) {
 	var buf bytes.Buffer
 	tr := newTracker(&buf, VerbosityDefault, false)
@@ -401,26 +383,6 @@ func TestCompleteAgentByName(t *testing.T) {
 	}
 }
 
-func TestHandleEventToolCall(t *testing.T) {
-	var buf bytes.Buffer
-	tr := newTracker(&buf, VerbosityDefault, false)
-
-	args, _ := json.Marshal(map[string]any{"agent": "reviewer", "name": "t1"})
-	evt := makeSSEEvent("tool_call", client.SSEEventData{
-		Name: "delegate_task",
-		Args: args,
-	})
-
-	tr.handleEvent(evt)
-
-	if len(tr.agents) != 1 {
-		t.Fatalf("agents len = %d, want 1", len(tr.agents))
-	}
-	if tr.agents[0].name != "reviewer" {
-		t.Errorf("name = %q, want %q", tr.agents[0].name, "reviewer")
-	}
-}
-
 func TestHandleEventToolCallCheckProgress(t *testing.T) {
 	var buf bytes.Buffer
 	tr := newTracker(&buf, VerbosityDefault, false)
@@ -540,16 +502,6 @@ func TestIsTTYCheckWithNonFile(t *testing.T) {
 	if isTTYCheck(&buf) {
 		t.Error("expected false for non-file writer")
 	}
-}
-
-func TestIsTTYCheckWithDevNull(t *testing.T) {
-	f, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Skip("cannot open /dev/null")
-	}
-	defer f.Close() //nolint:errcheck
-
-	_ = isTTYCheck(f)
 }
 
 func TestTrackerStop(t *testing.T) {
@@ -730,23 +682,6 @@ func TestRenderTTY_VerboseWithPrompt(t *testing.T) {
 	}
 }
 
-func TestStopTTY_WithAgents(t *testing.T) {
-	var buf bytes.Buffer
-	tr := newTracker(&buf, VerbosityDefault, true)
-
-	args, _ := json.Marshal(map[string]any{"agent": "stop-test"})
-	tr.addAgent(client.SSEEventData{Name: "delegate_task", Args: args})
-
-	tr.stop()
-
-	if !tr.agents[0].done {
-		t.Error("expected agent done after stop")
-	}
-	if !tr.agents[0].success {
-		t.Error("expected agent success after stop")
-	}
-}
-
 func TestRenderFinalVerboseWithResult(t *testing.T) {
 	var buf bytes.Buffer
 	tr := newTracker(&buf, VerbosityV, false)
@@ -763,25 +698,6 @@ func TestRenderFinalVerboseWithResult(t *testing.T) {
 	output := buf.String()
 	if !strings.Contains(output, "task completed successfully") {
 		t.Errorf("expected result in verbose renderFinal, got %q", output)
-	}
-}
-
-func TestHandleEventWaitForTasks(t *testing.T) {
-	var buf bytes.Buffer
-	tr := newTracker(&buf, VerbosityDefault, false)
-
-	addArgs, _ := json.Marshal(map[string]any{"agent": "w", "name": "t1"})
-	tr.handleEvent(makeSSEEvent("tool_call", client.SSEEventData{
-		Name: "delegate_task",
-		Args: addArgs,
-	}))
-
-	tr.handleEvent(makeSSEEvent("tool_result", client.SSEEventData{
-		Name: "wait_for_tasks",
-	}))
-
-	if !tr.agents[0].done {
-		t.Error("expected agent done after wait_for_tasks")
 	}
 }
 

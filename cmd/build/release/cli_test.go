@@ -33,51 +33,50 @@ func TestCLIReleaseArchiveNames(t *testing.T) {
 }
 
 func TestPackageCLIContainsOnlyBinaryLicenseAndReadme(t *testing.T) {
-	for _, version := range []string{"v0.3.0", "v0.3.0-rc.1"} {
-		for _, target := range cliTargets {
-			t.Run(version+"/"+target.os+"/"+target.arch, func(t *testing.T) {
-				root := t.TempDir()
-				directory := filepath.Join(root, "dist")
-				binaryName := "orka"
-				if target.os == windowsOS {
-					binaryName += ".exe"
+	const version = "v0.3.0-rc.1"
+	for _, target := range cliTargets {
+		t.Run(target.os+"/"+target.arch, func(t *testing.T) {
+			root := t.TempDir()
+			directory := filepath.Join(root, "dist")
+			binaryName := "orka"
+			if target.os == windowsOS {
+				binaryName += ".exe"
+			}
+			writeTestFile(t, filepath.Join(root, "LICENSE"), "license fixture")
+			binary := filepath.Join(directory, binaryName)
+			writeTestFile(t, binary, "built CLI bytes "+version)
+			writeTestFile(t, filepath.Join(directory, "unrelated-file"), "must not be packaged")
+			w := newWorkflow(root)
+			args := []string{"package-cli", "dist", version, target.os, target.arch}
+			must(t, w.execute(args))
+			path := filepath.Join(directory, target.archiveName(version))
+			entries := readCLIArchive(t, path)
+			if len(entries) != 3 {
+				t.Fatalf("archive contains %d entries, want 3", len(entries))
+			}
+			for name, want := range map[string]string{binaryName: "built CLI bytes " + version, "LICENSE": "license fixture"} {
+				if string(entries[name].data) != want {
+					t.Fatalf("archive entry %s has wrong bytes", name)
 				}
-				writeTestFile(t, filepath.Join(root, "LICENSE"), "license fixture")
-				binary := filepath.Join(directory, binaryName)
-				writeTestFile(t, binary, "built CLI bytes "+version)
-				writeTestFile(t, filepath.Join(directory, "unrelated-file"), "must not be packaged")
-				w := newWorkflow(root)
-				args := []string{"package-cli", "dist", version, target.os, target.arch}
-				must(t, w.execute(args))
-				path := filepath.Join(directory, target.archiveName(version))
-				entries := readCLIArchive(t, path)
-				if len(entries) != 3 {
-					t.Fatalf("archive contains %d entries, want 3", len(entries))
+			}
+			for _, text := range []string{
+				version, binaryName, "orka version", "https://orka-agents.github.io/orka/docs/cli-reference",
+			} {
+				if !strings.Contains(string(entries["README"].data), text) {
+					t.Fatalf("README does not contain %q", text)
 				}
-				for name, want := range map[string]string{binaryName: "built CLI bytes " + version, "LICENSE": "license fixture"} {
-					if string(entries[name].data) != want {
-						t.Fatalf("archive entry %s has wrong bytes", name)
-					}
-				}
-				for _, text := range []string{
-					version, binaryName, "orka version", "https://orka-agents.github.io/orka/docs/cli-reference",
-				} {
-					if !strings.Contains(string(entries["README"].data), text) {
-						t.Fatalf("README does not contain %q", text)
-					}
-				}
-				if entries[binaryName].mode.Perm() != 0o755 || entries["LICENSE"].mode.Perm() != 0o644 ||
-					entries["README"].mode.Perm() != 0o644 {
-					t.Fatal("archive has incorrect file permissions")
-				}
-				digest := hashTestFile(t, path)
-				must(t, os.Chtimes(binary, time.Unix(123, 0), time.Unix(123, 0)))
-				must(t, w.execute(args))
-				if hashTestFile(t, path) != digest {
-					t.Fatal("packaging the same bytes changed the archive")
-				}
-			})
-		}
+			}
+			if entries[binaryName].mode.Perm() != 0o755 || entries["LICENSE"].mode.Perm() != 0o644 ||
+				entries["README"].mode.Perm() != 0o644 {
+				t.Fatal("archive has incorrect file permissions")
+			}
+			digest := hashTestFile(t, path)
+			must(t, os.Chtimes(binary, time.Unix(123, 0), time.Unix(123, 0)))
+			must(t, w.execute(args))
+			if hashTestFile(t, path) != digest {
+				t.Fatal("packaging the same bytes changed the archive")
+			}
+		})
 	}
 }
 

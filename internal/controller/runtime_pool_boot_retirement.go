@@ -92,7 +92,7 @@ func (r *RuntimePoolReconciler) recordRetiredRuntimePoolTasks(ctx context.Contex
 		boots[bootKey{string(w.PoolUID), string(w.Fence.RuntimeInstanceID)}] = w
 	}
 	var tasks corev1alpha1.TaskList
-	if err := r.List(ctx, &tasks, client.InNamespace(retired[0].PoolNamespace)); err != nil {
+	if err := r.List(ctx, &tasks, client.InNamespace(retired[0].PoolNamespace), client.UnsafeDisableDeepCopy); err != nil {
 		return err
 	}
 	for i := range tasks.Items {

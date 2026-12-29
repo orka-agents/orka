@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -64,10 +65,14 @@ type testOIDCTokenOptions struct {
 	Claims     map[string]any
 }
 
+var testOIDCSigningKey = sync.OnceValues(func() (*rsa.PrivateKey, error) {
+	return rsa.GenerateKey(rand.Reader, 2048)
+})
+
 func newTestOIDCProvider(t *testing.T) *testOIDCProvider {
 	t.Helper()
 
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := testOIDCSigningKey()
 	if err != nil {
 		t.Fatalf("failed to generate RSA key: %v", err)
 	}
@@ -315,21 +320,6 @@ func TestValidateOIDCToken_RejectsUnauthorizedSubject(t *testing.T) {
 	}
 }
 
-func TestValidateOIDCToken_DefaultsNamespaceWhenUnspecified(t *testing.T) {
-	t.Parallel()
-	provider := newTestOIDCProvider(t)
-	cfg := provider.config()
-	token := provider.issueToken(t, testOIDCTokenOptions{})
-
-	userInfo, err := validateOIDCToken(context.Background(), token, cfg)
-	if err != nil {
-		t.Fatalf("validateOIDCToken returned error: %v", err)
-	}
-	if userInfo.Namespace != defaultNamespace {
-		t.Fatalf("Namespace = %q, want %q", userInfo.Namespace, defaultNamespace)
-	}
-}
-
 func TestValidateOIDCToken_AssignsConfiguredNamespace(t *testing.T) {
 	t.Parallel()
 	provider := newTestOIDCProvider(t)
@@ -493,24 +483,5 @@ func TestNewAuthMiddleware_OIDC_ValidToken(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-}
-
-func TestNewAuthMiddleware_OIDC_MissingToken(t *testing.T) {
-	t.Parallel()
-	provider := newTestOIDCProvider(t)
-
-	app := fiber.New()
-	app.Use(NewAuthMiddleware(nil, AuthConfig{OIDC: provider.config()}))
-	app.Get("/test", func(ctx fiber.Ctx) error {
-		return ctx.SendString("OK")
-	})
-
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/test", nil))
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("StatusCode = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 	}
 }

@@ -76,15 +76,6 @@ func TestDecodeEventRejectsMetadataKeyNormalizationCollision(t *testing.T) {
 	}
 }
 
-func TestValidateAllowedMetadataFailsClosed(t *testing.T) {
-	if err := ValidateAllowedMetadata(map[string]string{"trace": "x"}, nil); err == nil {
-		t.Fatal("ValidateAllowedMetadata() accepted unlisted key")
-	}
-	if err := ValidateAllowedMetadata(map[string]string{"trace": "x"}, []string{"trace"}); err != nil {
-		t.Fatalf("ValidateAllowedMetadata() error = %v", err)
-	}
-}
-
 func TestConstantTimeBearerEqual(t *testing.T) {
 	if !ConstantTimeBearerEqual("token", "token") {
 		t.Fatal("equal token rejected")

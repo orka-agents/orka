@@ -54,8 +54,9 @@ type Approval struct {
 	ExecutionReason   string          `json:"executionReason,omitempty"`
 	Options           []Option        `json:"options,omitempty"`
 
-	RequestSeq int64 `json:"-"`
-	Parked     bool  `json:"-"`
+	DecisionNote string `json:"-"`
+	RequestSeq   int64  `json:"-"`
+	Parked       bool   `json:"-"`
 }
 
 func (a Approval) Operational() Approval {
@@ -154,6 +155,7 @@ func Derive(input []store.ExecutionEvent, now time.Time) []Approval {
 			decisionTime := event.CreatedAt
 			approval.DecisionTime = &decisionTime
 			approval.DecisionReason = firstNonEmpty(payload.Reason, event.Summary)
+			approval.DecisionNote = payload.Reason
 			approval.DecisionActor = payload.Actor
 		case events.ExecutionEventTypeApprovalExecutionUpdated:
 			payload := approvalPayload(event.Content)

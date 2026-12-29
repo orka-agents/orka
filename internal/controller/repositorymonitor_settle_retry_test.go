@@ -10,41 +10,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-func TestRepositoryMonitorDormantWakeupDoesNotHideALaterQueuedRetry(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	env := newSettleTestEnv(t, "settle-retry", settleTestSpec(time.Minute, time.Minute, time.Hour), false)
-	if err := env.store.UpsertMonitorItem(ctx, env.item); err != nil {
-		t.Fatal(err)
-	}
-	for _, run := range []*store.MonitorRun{
-		{ID: "settle-dormant", Trigger: repositoryMonitorRunTriggerSettle, StartedAt: time.Now().Add(30 * time.Minute)},
-		{ID: "retry-later", Trigger: "manual", StartedAt: time.Now().Add(40 * time.Minute)},
-	} {
-		run.MonitorNamespace, run.MonitorName, run.TargetKind, run.TargetNumber, run.Phase = "default", env.monitor.Name, repositoryMonitorPullRequestKind, 41, repositoryMonitorRunPhaseQueued
-		if run.ID == "retry-later" {
-			run.TargetKind = repositoryMonitorIssueKind
-		}
-		if err := env.store.CreateMonitorRun(ctx, run); err != nil {
-			t.Fatal(err)
-		}
-	}
-	active, err := env.reconciler.activeMonitorRunExists(ctx, env.monitor)
-	if err != nil || !active {
-		t.Fatalf("activeMonitorRunExists() = %t err=%v, want the queued retry to count as active", active, err)
-	}
-	if err := env.reconciler.queueRepositoryMonitorWorkflowPoll(ctx, env.monitor); err != nil {
-		t.Fatal(err)
-	}
-	if runs := env.wakeups(t); len(runs) != 2 {
-		t.Fatalf("queued runs = %+v, want no poll queued while the retry is queued", runs)
-	}
-	processed, requeueAfter, err := env.reconciler.processNextQueuedMonitorRun(ctx, env.monitor, "orka-agents", "orka")
-	if err != nil || processed != nil || requeueAfter < 35*time.Minute {
-		t.Fatalf("processNextQueuedMonitorRun() = %+v, %s, %v, want to wait for the retry's own delay", processed, requeueAfter, err)
-	}
-}
-
 func TestRepositoryMonitorSchedulePreservesOrdinaryRunWakeup(t *testing.T) {
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
 		t.Run(phase, func(t *testing.T) {

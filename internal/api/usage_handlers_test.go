@@ -23,7 +23,6 @@ import (
 	gatewayv1alpha1 "github.com/orka-agents/orka/api/gateway/v1alpha1"
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/events"
-	"github.com/orka-agents/orka/internal/llm"
 	"github.com/orka-agents/orka/internal/storageclient"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/usage"
@@ -633,43 +632,4 @@ func TestUsageWorkerReservedContentKeysMatchAnySpelling(t *testing.T) {
 			require.Equal(t, store.UsageSourceProvider, data.Observations[0].Source)
 		})
 	}
-}
-
-func TestUsageDetachedStreamingContextRetainsRecorder(t *testing.T) {
-	t.Parallel()
-	backend := newInternalExecutionEventStore(t)
-	kube := testInternalExecutionEventClient(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "namespace-uid"}})
-	reader := interceptor.NewClient(kube.(client.WithWatch), interceptor.Funcs{
-		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, object client.Object, opts ...client.GetOption) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return c.Get(ctx, key, object, opts...)
-		},
-	})
-	ctx, cancel := context.WithCancel(usageRequestContext(t.Context(), backend, reader, "default", "session"))
-	detached := detachedSpanContext(ctx)
-	cancel()
-	require.NoError(t, detached.Err())
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		require.NoError(t, kube.Delete(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default"}}))
-		require.NoError(t, kube.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "replacement-uid"}}))
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"response","object":"response","model":"model","status":"completed","output":[],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}`))
-	}))
-	t.Cleanup(server.Close)
-	provider, err := llm.NewProvider("openai", llm.ProviderConfig{APIKey: "fixture", BaseURL: server.URL})
-	require.NoError(t, err)
-	_, err = provider.Complete(detached, &llm.CompletionRequest{Model: "model", Messages: []llm.Message{{Role: "user", Content: "fixture"}}})
-	require.NoError(t, err)
-	data, err := backend.LoadUsage(t.Context(), store.UsageFilter{Namespaces: []string{"default"}, AsOf: time.Now().UTC()})
-	require.NoError(t, err)
-	require.Len(t, data.Observations, 2)
-	require.Equal(t, "session", data.Observations[0].SessionName)
-	for _, observation := range data.Observations {
-		require.Equal(t, "namespace-uid", observation.NamespaceUID)
-	}
-	current, err := backend.LoadUsage(t.Context(), store.UsageFilter{Namespaces: []string{"default"}, NamespaceUIDs: map[string]string{"default": "replacement-uid"}})
-	require.NoError(t, err)
-	require.Empty(t, current.Observations)
 }

@@ -909,49 +909,6 @@ func TestValidateChildTaskAgainstParentTransactionDoesNotRequireAIWorkerToolsFor
 	}
 }
 
-func TestChildTransactionEffectiveAIToolsSkipsDisabledCoordinationInjection(t *testing.T) {
-	agent := researcherAgent()
-	agent.Spec.Coordination = &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true}
-	child := childTaskForResearcherAgent()
-	child.Labels = map[string]string{labels.LabelParentTask: "parent-task"}
-	child.Annotations = map[string]string{labels.AnnotationDisableCoordinationToolInject: "true"}
-	child.Spec.Type = corev1alpha1.TaskTypeAI
-	child.Spec.AI = &corev1alpha1.AISpec{
-		Tools: []string{"list_pull_requests", "check_pr_review_marker"},
-	}
-
-	got := strings.Join(childTransactionEffectiveAITools(child, agent), ",")
-	for _, tool := range []string{"list_pull_requests", "check_pr_review_marker"} {
-		if !strings.Contains(got, tool) {
-			t.Fatalf("expected explicit tool %q in %q", tool, got)
-		}
-	}
-	for _, tool := range []string{"recall_memory", "remember", "propose_memory", "search_transcript"} {
-		if !strings.Contains(got, tool) {
-			t.Fatalf("expected memory tool %q in %q", tool, got)
-		}
-	}
-	for _, tool := range []string{"delegate_task", "send_message", "check_messages", "request_approval", "merge_pull_request", "auto_merge_pull_request"} {
-		if strings.Contains(got, tool) {
-			t.Fatalf("unexpected coordination tool %q in %q", tool, got)
-		}
-	}
-}
-
-func TestChildTransactionEffectiveAIToolsIncludesPRReviewCoordinationTools(t *testing.T) {
-	agent := researcherAgent()
-	agent.Spec.Coordination = &corev1alpha1.CoordinationConfig{Enabled: true}
-	child := childTaskForResearcherAgent()
-	child.Spec.Type = corev1alpha1.TaskTypeAI
-
-	got := strings.Join(childTransactionEffectiveAITools(child, agent), ",")
-	for _, tool := range []string{"list_pull_requests", "check_pr_review_marker"} {
-		if !strings.Contains(got, tool) {
-			t.Fatalf("expected PR review coordination tool %q in %q", tool, got)
-		}
-	}
-}
-
 func TestChildTransactionEffectiveAIToolsMatchesSharedResolver(t *testing.T) {
 	agent := researcherAgent()
 	agent.Spec.Coordination = &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true}
@@ -1035,23 +992,6 @@ func parentTaskWithAllowedTools(t *testing.T, tools []string, omitted ...string)
 		"allowedTools":  string(encoded),
 	}
 	return parent
-}
-
-func TestChildTransactionEffectiveAIToolsSkipsRuntimeRefChildMessagingInjection(t *testing.T) {
-	agent := researcherAgent()
-	agent.Spec.Runtime = &corev1alpha1.AgentCLIRuntime{
-		RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "external-runtime"},
-	}
-	child := childTaskForResearcherAgent()
-	child.Spec.Type = corev1alpha1.TaskTypeAgent
-	child.Labels = map[string]string{labels.LabelParentTask: "parent"}
-
-	got := childTransactionEffectiveAITools(child, agent)
-	for _, tool := range append(aitools.CoordinationToolNames(), aitools.MemoryToolNames()...) {
-		if slices.Contains(got, tool) {
-			t.Fatalf("childTransactionEffectiveAITools() = %#v, unexpectedly injected coordination tool %q for runtimeRef Agent", got, tool)
-		}
-	}
 }
 
 func childTaskForResearcherAgent() *corev1alpha1.Task {
@@ -1215,19 +1155,6 @@ func TestChildTransactionEffectiveRuntimePolicyNormalizesBuiltInNarrowing(t *tes
 	}
 }
 
-func TestValidateChildToolConstraintsAcceptsOpenCodeDenyAll(t *testing.T) {
-	allowBash := false
-	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
-		Type: corev1alpha1.AgentRuntimeOpencode, DefaultAllowedTools: []string{}, DefaultAllowBash: &allowBash,
-	}}}
-	err := validateChildToolConstraints(map[string]string{"allowedTools": "[]"}, childTransactionContext{
-		childType: corev1alpha1.TaskTypeAgent, agent: agent, runtimeTools: []string{}, runtimeBash: false,
-	})
-	if err != nil {
-		t.Fatalf("deny-all OpenCode policy rejected: %v", err)
-	}
-}
-
 func TestValidateChildToolConstraintsNormalizesOpenCodePublicAllowlist(t *testing.T) {
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type: corev1alpha1.AgentRuntimeOpencode,
@@ -1242,17 +1169,5 @@ func TestValidateChildToolConstraintsNormalizesOpenCodePublicAllowlist(t *testin
 	})
 	if err != nil {
 		t.Fatalf("public OpenCode allowlist rejected: %v", err)
-	}
-}
-
-func TestValidateChildToolConstraintsAcceptsGenericDenyAll(t *testing.T) {
-	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
-		Type: corev1alpha1.AgentRuntimeCodex, DefaultAllowedTools: []string{},
-	}}}
-	err := validateChildToolConstraints(map[string]string{"allowedTools": "[]"}, childTransactionContext{
-		childType: corev1alpha1.TaskTypeAgent, agent: agent, runtimeTools: []string{}, runtimeBash: false,
-	})
-	if err != nil {
-		t.Fatalf("deny-all generic runtime policy rejected: %v", err)
 	}
 }

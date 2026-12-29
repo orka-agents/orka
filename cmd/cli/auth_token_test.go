@@ -125,7 +125,7 @@ func TestAuthTokenRefreshesExpiredOIDCToken(t *testing.T) {
 	if stdout != gotRefreshed+"\n" {
 		t.Fatalf("stdout = %q, want the refreshed token", stdout)
 	}
-	if saved := loadConfig(); saved.Token != gotRefreshed || saved.OIDCRefreshToken != "refresh-2" {
+	if saved := mustLoadConfig(t); saved.Token != gotRefreshed || saved.OIDCRefreshToken != "refresh-2" {
 		t.Fatalf("refreshed session was not saved: token match %v, refresh token %q", saved.Token == gotRefreshed, saved.OIDCRefreshToken)
 	}
 }

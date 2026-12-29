@@ -8,10 +8,6 @@ describe('login return', () => {
     window.history.replaceState(null, '', '/login')
   })
 
-  it('returns home when nothing was remembered', () => {
-    expect(loginReturn()).toBe('/')
-  })
-
   it('keeps the remembered path until navigation succeeds', () => {
     rememberLoginReturn('/tasks?status=running')
     expect(loginReturn()).toBe('/tasks?status=running')

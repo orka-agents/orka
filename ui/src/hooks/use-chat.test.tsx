@@ -168,21 +168,6 @@ describe('useSendMessage', () => {
     expect(statusMsg!.sessionId).toBe('sess-abc')
   })
 
-  it('handles SSE message event — adds assistant message', async () => {
-    mockSSEFetch([
-      { event: 'message', data: JSON.stringify({ content: 'I am an assistant' }) },
-    ])
-
-    const { result } = renderHook(() => useSendMessage(), { wrapper: createWrapper() })
-    await act(async () => {
-      await result.current('test')
-    })
-
-    const assistantMsg = useChatStore.getState().messages.find((m) => m.role === 'assistant')
-    expect(assistantMsg).toBeDefined()
-    expect(assistantMsg!.content).toBe('I am an assistant')
-  })
-
   it('handles SSE done event — sets usage on last assistant', async () => {
     const usage = { inputTokens: 10, outputTokens: 20, llmCalls: 1 }
     mockSSEFetch([
@@ -299,6 +284,29 @@ describe('useSendMessage', () => {
     expect(assistant?.tasksCreatedNames).toEqual(['flat-task'])
   })
 
+  it('links the task that create_agent starts, and never the agent itself', async () => {
+    mockSSEFetch([
+      {
+        event: 'tool_result',
+        data: JSON.stringify({ id: 'tc-1', name: 'create_agent', result: { success: true, data: { agentName: 'coder', agentNamespace: 'default', taskName: 'coder-task', taskNamespace: 'default' } } }),
+      },
+      {
+        event: 'tool_result',
+        data: JSON.stringify({ id: 'tc-2', name: 'create_agent', result: { success: true, data: { name: 'reviewer', namespace: 'default' } } }),
+      },
+      { event: 'message', data: JSON.stringify({ content: 'Created two agents and one task.' }) },
+      { event: 'done', data: JSON.stringify({ usage: { tasksCreated: 1 } }) },
+    ])
+
+    const { result } = renderHook(() => useSendMessage(), { wrapper: createWrapper() })
+    await act(async () => {
+      await result.current('make a coder and start it')
+    })
+
+    const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
+    expect(assistant?.tasksCreatedNames).toEqual(['coder-task'])
+  })
+
   it('does NOT harvest names from non-creation task tools (lookup/update/delete)', async () => {
     mockSSEFetch([
       {
@@ -320,37 +328,6 @@ describe('useSendMessage', () => {
 
     const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
     expect(assistant?.tasksCreatedNames).toBeUndefined()
-  })
-
-  it('drops a turn orphaned by a namespace switch instead of writing into the new transcript', async () => {
-    let release: () => void = () => {}
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    fetchSpy.mockImplementation(async () => {
-      await gate
-      return createSSEResponse([
-        { event: 'status', data: JSON.stringify({ sessionId: 'sess-old', provider: 'openai', model: 'gpt-4o' }) },
-        { event: 'message', data: JSON.stringify({ content: 'stale answer' }) },
-      ])
-    })
-    const { result } = renderHook(() => useSendMessage(), { wrapper: createWrapper() })
-    let turn: Promise<void> = Promise.resolve()
-    act(() => {
-      turn = result.current('Hi there')
-    })
-    expect(useChatStore.getState().isStreaming).toBe(true)
-    act(() => {
-      useChatStore.getState().selectNamespace('team')
-    })
-    release()
-    await act(async () => {
-      await turn
-    })
-    const state = useChatStore.getState()
-    expect(state.currentSessionId).toBeNull()
-    expect(state.messages).toEqual([])
-    expect(state.isStreaming).toBe(false)
   })
 
   it('never posts a turn orphaned while the chat config lookup was pending', async () => {

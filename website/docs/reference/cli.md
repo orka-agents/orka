@@ -141,6 +141,8 @@ orka config view
 
 `config view` masks the token. Prefer `config set-token --file <path>` or `--file -` over passing real tokens as process arguments. If you use `config set-token <token>` directly, use short-lived tokens and avoid pasting long-lived secrets into shell history.
 
+If the CLI cannot read the config file or the file is not valid YAML, commands stop with an error that names the file and leave it unchanged. Fix the file, or rename it to start with an empty config and sign in again.
+
 For a one-off session, or in CI, set the environment instead of the config file:
 
 ```bash
@@ -151,7 +153,7 @@ orka task list
 
 ### How the CLI picks the server, token and namespace
 
-Each setting takes the first source that has a value, so an exported `ORKA_TOKEN`, `ORKA_SERVER` or `ORKA_NAMESPACE` overrides the config file in that shell.
+Each setting takes the first source that has a value, so an exported `ORKA_TOKEN`, `ORKA_SERVER` or `ORKA_NAMESPACE` overrides the config file in that shell. A trailing slash on the server URL is ignored.
 
 - **Server:** `--server`, then `ORKA_SERVER`, then the config file's server. With none of these, the CLI connects through the current kubeconfig context. It keeps to the context it found when it started connecting, even if the current context changes meanwhile. It reuses the port-forward it started for that same context and namespace while that `kubectl` process is still running, or finds the Orka Service (in the namespace chosen below, then the context's namespace, then `orka-system`, `orka` and `default`) and starts `kubectl --context <context> port-forward --address 127.0.0.1` to it. It uses that port-forward only once `kubectl` reports that it listens on `127.0.0.1`, rather than as soon as something answers on the port, so another program that took the port first is not mistaken for it. A port-forward started without `--address`, as earlier versions of the CLI did, is not reused. If `kubectl` cannot start forwarding, the CLI says why. Once `kubectl` is forwarding, the CLI checks the kubeconfig again and stops that port-forward if the context now points at another cluster or cannot be read. Without a port-forward, it uses `http://localhost:8080`.
 - **Token:** `--token`, then `--token-file`, then `ORKA_TOKEN`, then the config file's token. Passing both `--token` and `--token-file` is an error. When none is set and the CLI reached the server through the kubeconfig, it sends the bearer token of that context's user, if the kubeconfig gives one as `token` or `tokenFile`. It reads that token, including the `tokenFile`, with the context, before it connects. It never sends that token to a server named by `--server`, `ORKA_SERVER` or the config file, or to the `http://localhost:8080` fallback.

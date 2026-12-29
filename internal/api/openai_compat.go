@@ -34,6 +34,8 @@ const (
 const (
 	oaiParamMaxTokens    = "max_tokens"
 	oaiRoleSystem        = "system"
+	oaiRoleDeveloper     = "developer"
+	oaiRoleFunction      = "function"
 	oaiContentTypeText   = "text"
 	oaiStopReasonEndTurn = "end_turn"
 	oaiStopReasonToolUse = "tool_use"
@@ -307,6 +309,9 @@ func (h *OpenAICompatHandler) HandleChatCompletions(c fiber.Ctx) error {
 }
 
 func buildOpenAICompletionRequest(req OAIRequest, model string) (*llm.CompletionRequest, *OAIErrorDetail) {
+	if errDetail := validateOAIMessageRoles(req.Messages); errDetail != nil {
+		return nil, errDetail
+	}
 	messages, systemPrompt := convertOAIMessages(req.Messages)
 	compReq := &llm.CompletionRequest{
 		Model:        model,
@@ -315,9 +320,7 @@ func buildOpenAICompletionRequest(req OAIRequest, model string) (*llm.Completion
 		Tools:        convertOAITools(req.Tools),
 	}
 
-	if req.Temperature != nil {
-		compReq.Temperature = *req.Temperature
-	}
+	compReq.SetTemperature(req.Temperature)
 
 	maxTokens := 0
 	if req.MaxCompTokens != nil {
@@ -341,10 +344,12 @@ func buildOpenAICompletionRequest(req OAIRequest, model string) (*llm.Completion
 	if req.Stop != nil {
 		switch v := req.Stop.(type) {
 		case string:
-			compReq.StopSequences = []string{v}
+			if v != "" {
+				compReq.StopSequences = []string{v}
+			}
 		case []any:
 			for _, s := range v {
-				if str, ok := s.(string); ok {
+				if str, ok := s.(string); ok && str != "" {
 					compReq.StopSequences = append(compReq.StopSequences, str)
 				}
 			}
@@ -890,13 +895,31 @@ func (h *OpenAICompatHandler) HandleListModels(c fiber.Ctx) error {
 	})
 }
 
+func validateOAIMessageRoles(msgs []OAIMessage) *OAIErrorDetail {
+	for i, m := range msgs {
+		switch m.Role {
+		case oaiRoleSystem, oaiRoleDeveloper, chatRoleUser, chatRoleAssistant, chatRoleTool, oaiRoleFunction:
+		default:
+			param := fmt.Sprintf("messages[%d].role", i)
+			return &OAIErrorDetail{
+				Message: fmt.Sprintf("%s %q is not supported; use system, developer, user, assistant or tool", param, m.Role),
+				Type:    OAIErrorTypeInvalidRequest,
+				Param:   &param,
+			}
+		}
+	}
+	return nil
+}
+
 func convertOAIMessages(msgs []OAIMessage) ([]llm.Message, string) {
-	var systemPrompt string
+	var systemPrompts []string
 	messages := make([]llm.Message, 0, len(msgs))
 
 	for _, m := range msgs {
-		if m.Role == oaiRoleSystem {
-			systemPrompt = extractContent(m.Content)
+		if m.Role == oaiRoleSystem || m.Role == oaiRoleDeveloper {
+			if text := extractContent(m.Content); strings.TrimSpace(text) != "" {
+				systemPrompts = append(systemPrompts, text)
+			}
 			continue
 		}
 
@@ -921,7 +944,7 @@ func convertOAIMessages(msgs []OAIMessage) ([]llm.Message, string) {
 		messages = append(messages, msg)
 	}
 
-	return messages, systemPrompt
+	return messages, strings.Join(systemPrompts, "\n\n")
 }
 
 func extractContent(content any) string {

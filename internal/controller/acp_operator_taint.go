@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/orka-agents/orka/internal/operatoraccess"
 )
 
+var ErrACPTaskIdentityChanged = errors.New("the Task identity changed")
+
 func acpTaskOperatorTainted(ctx context.Context, reader client.Reader, task *corev1alpha1.Task) (bool, error) {
 	if task == nil {
 		return false, nil
@@ -24,7 +27,7 @@ func acpTaskOperatorTainted(ctx context.Context, reader client.Reader, task *cor
 		return false, fmt.Errorf("read Task operator taint: %w", err)
 	}
 	if latest.UID != task.UID {
-		return false, fmt.Errorf("read Task operator taint: Task identity changed")
+		return false, fmt.Errorf("read Task operator taint: %w", ErrACPTaskIdentityChanged)
 	}
 	if operatoraccess.Tainted(latest.Annotations) {
 		return true, nil

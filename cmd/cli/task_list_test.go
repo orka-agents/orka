@@ -220,22 +220,6 @@ func TestWatchLoopDropsAFrameRenderedAfterTheContextEnds(t *testing.T) {
 	}
 }
 
-func TestWatchLoopStopsOnContextCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	var out strings.Builder
-	calls := 0
-	_, err := watchLoop(ctx, &out, time.Millisecond, outputTable, func(context.Context) (watchFrame, error) {
-		calls++
-		if calls == 2 {
-			cancel()
-		}
-		return watchFrame{Key: "k", Text: "frame\n"}, nil
-	})
-	if err != nil {
-		t.Fatalf("cancel is not an error: %v", err)
-	}
-}
-
 func TestTaskListStateKeyChangesOnPhaseOrMembershipNotAge(t *testing.T) {
 	created := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
 	later := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339)

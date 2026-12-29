@@ -187,7 +187,11 @@ func runOIDCLogin(cmd *cobra.Command, opts oidcLoginOptions) error {
 	}
 
 	out := cmd.OutOrStdout()
-	if saved := loadConfig(); saved.Token != "" && saved.TokenKind != tokenKindOIDC {
+	saved, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	if saved.Token != "" && saved.TokenKind != tokenKindOIDC {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Signing in replaces the token saved in your Orka config. "+ //nolint:errcheck
 			"Press Ctrl-C now to keep it; after signing in, pass another token with --token.")
 	}
@@ -560,7 +564,11 @@ func configuredOIDCTokenWithExpiry(cmd *cobra.Command, server string, cfg orkaCo
 	}
 	defer unlock()
 
-	saved := loadConfig()
+	saved, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Could not refresh your OIDC token (%v).\n", err) //nolint:errcheck
+		return cfg.Token, cfg.TokenExpiresAt
+	}
 	if !holdsOIDCSession(saved, cfg) {
 		return cfg.Token, cfg.TokenExpiresAt
 	}

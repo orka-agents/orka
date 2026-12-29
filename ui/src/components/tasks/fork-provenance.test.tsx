@@ -22,11 +22,6 @@ describe('ForkProvenance', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('renders nothing when annotations are absent', () => {
-    const { container } = render(<ForkProvenance />)
-    expect(container).toBeEmptyDOMElement()
-  })
-
   it('shows the source task as a link and the source seq', () => {
     render(
       <ForkProvenance

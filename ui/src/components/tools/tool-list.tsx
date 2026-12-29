@@ -8,9 +8,9 @@ import { Stat, StatStrip } from '@/components/ui/stat-strip'
 import { ListAccessError } from '@/components/ui/list-access-error'
 import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
-import { useToolList } from '@/hooks/use-tools'
+import { useToolListAll } from '@/hooks/use-tools'
 
-type ToolItem = NonNullable<ReturnType<typeof useToolList>['data']>['items'][number]
+type ToolItem = NonNullable<ReturnType<typeof useToolListAll>['data']>['items'][number]
 
 function ToolTable({ title, tools }: { title: string; tools: ToolItem[] }) {
   if (tools.length === 0) return null
@@ -60,7 +60,7 @@ function ToolTable({ title, tools }: { title: string; tools: ToolItem[] }) {
 }
 
 export function ToolList() {
-  const { data, isLoading, error } = useToolList()
+  const { data, isLoading, error } = useToolListAll()
   const tools = data?.items ?? []
   const custom = tools.filter((tool) => !tool.builtin)
   const builtIn = tools.filter((tool) => tool.builtin)
