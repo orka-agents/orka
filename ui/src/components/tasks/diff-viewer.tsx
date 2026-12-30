@@ -12,7 +12,7 @@ interface DiffLine {
 }
 
 function parseDiff(diff: string): DiffLine[] {
-  const lines = diff.split('\n')
+  const lines = diff.replace(/\n$/, '').split('\n')
   const result: DiffLine[] = []
   let oldLine = 0
   let newLine = 0
@@ -45,8 +45,8 @@ function parseDiff(diff: string): DiffLine[] {
       result.push({ type: 'deletion', content: line, oldLine })
       oldLine++
       oldLinesRemaining = Math.max(0, oldLinesRemaining - 1)
-    } else if (line.startsWith(' ')) {
-      result.push({ type: 'context', content: line, oldLine, newLine })
+    } else if (line.startsWith(' ') || (line === '' && inHunk)) {
+      result.push({ type: 'context', content: line || ' ', oldLine, newLine })
       oldLine++
       newLine++
       oldLinesRemaining = Math.max(0, oldLinesRemaining - 1)
