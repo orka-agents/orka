@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useLayoutEffect, useRef } from 'react'
 import { Outlet, useLocation } from '@tanstack/react-router'
 import { Sidebar } from './sidebar'
 import { Header } from './header'
@@ -29,7 +29,12 @@ export function RootLayout() {
   const mobileSidebarOpen = useUIStore((s) => s.mobileSidebarOpen)
   const pageInert = isMobile && mobileSidebarOpen
   const tabBarVisible = useTabBarVisible()
-  const section = useLocation().pathname.split('/')[1] ?? ''
+  const { pathname } = useLocation()
+  const section = pathname.split('/')[1] ?? ''
+  const mainRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0
+  }, [pathname])
   return (
     <div className="flex h-screen flex-col overflow-hidden">
       <div className="shrink-0" inert={pageInert}>
@@ -38,7 +43,7 @@ export function RootLayout() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden" inert={pageInert} data-testid="page-content">
-          <main key={section} className={cn(
+          <main key={section} ref={mainRef} className={cn(
             'relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-4 md:p-6',
             tabBarVisible && 'pb-[calc(5rem+env(safe-area-inset-bottom))]',
           )}>
