@@ -322,6 +322,9 @@ func (o *waitTaskObserver) resolveTail(
 
 func recordWaitTaskStatus(result *TaskResultInfo, task, tail *corev1alpha1.Task) {
 	result.ContinuationTask, result.WaitState = "", ""
+	if result.Phase == taskPhaseErrorString {
+		result.Result = ""
+	}
 	if tail.Name != task.Name {
 		result.ContinuationTask = tail.Name
 	}
