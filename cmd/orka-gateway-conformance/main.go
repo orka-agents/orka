@@ -72,10 +72,18 @@ func main() {
 		BaseURL: *endpoint, AuthorizationValue: token, Timeout: *timeout, ReferenceFixtures: *referenceFixtures,
 		DeliveryFixture: deliveryFixture, CheckedReplies: *checkedReplies,
 	})
-	_ = writeResult(os.Stdout, result, token)
-	if !result.Passed {
-		os.Exit(1)
+	os.Exit(reportResult(os.Stdout, os.Stderr, result, token))
+}
+
+func reportResult(stdout, stderr io.Writer, result conformance.CheckResult, token string) int {
+	if err := writeResult(stdout, result, token); err != nil {
+		_, _ = fmt.Fprintln(stderr, "could not write the conformance result:", err)
+		return 1
 	}
+	if !result.Passed {
+		return 1
+	}
+	return 0
 }
 
 func validateFixtureFlags(deliveryFixturePath string, referenceFixtures, checkedReplies bool) error {
