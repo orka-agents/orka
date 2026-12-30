@@ -31,6 +31,7 @@ describe('TaskArtifactsPanel', () => {
     expect(screen.getByText('2.0 KB')).toBeInTheDocument()
     expect(screen.getByText('512 B')).toBeInTheDocument()
     expect(screen.getByText('application/json')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download log.txt' })).toHaveTextContent('Download')
   })
 
   it('shows empty state when no artifacts', async () => {

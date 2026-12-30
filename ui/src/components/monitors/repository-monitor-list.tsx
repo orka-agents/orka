@@ -137,9 +137,9 @@ function RepositoryMonitorRow({ monitor }: { monitor: RepositoryMonitor }) {
       <TableCell>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="outline" size="sm">
-            <Link to="/monitors/$monitorId" params={{ monitorId: monitor.metadata.name }}>Open</Link>
+            <Link to="/monitors/$monitorId" params={{ monitorId: monitor.metadata.name }} aria-label={`Open ${monitor.metadata.name}`}>Open</Link>
           </Button>
-          <Button variant="secondary" size="sm" onClick={run} disabled={runMonitor.isPending}>
+          <Button variant="secondary" size="sm" onClick={run} disabled={runMonitor.isPending} aria-label={`Run ${monitor.metadata.name}`}>
             <Play className="mr-2 h-4 w-4" />
             Run
           </Button>

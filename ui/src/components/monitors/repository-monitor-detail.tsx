@@ -216,6 +216,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
                 const queue = (intent: 'review' | 'fix' | 'fix_ci' | 'update_branch') =>
                   sendCommand({ kind: 'pull_request', number: item.number ?? 0, intent, targetSHA: item.headSHA ?? '' })
                 const disabled = createCommand.isPending || !item.number || !item.headSHA
+                const target = `pull request #${item.number ?? item.itemKey}`
                 const publishBadge = (
                   <Badge variant={publishBadgeVariant(item.lastPublishPhase)}>{publishLabel(item.lastPublishPhase, item.lastPublishReason)}</Badge>
                 )
@@ -234,10 +235,10 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
                     <TableCell label="Repair"><Badge variant="outline">{item.repairState || 'none'}</Badge></TableCell>
                     <TableCell label="Commands">
                       <CommandButtons>
-                        <Button size="sm" variant="outline" onClick={() => queue('review')} disabled={disabled}>Review</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('fix')} disabled={disabled}>Fix</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('fix_ci')} disabled={disabled}>Fix CI</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('update_branch')} disabled={disabled}>Update branch</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('review')} disabled={disabled} aria-label={`Review ${target}`}>Review</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('fix')} disabled={disabled} aria-label={`Fix ${target}`}>Fix</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('fix_ci')} disabled={disabled} aria-label={`Fix CI ${target}`}>Fix CI</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('update_branch')} disabled={disabled} aria-label={`Update branch ${target}`}>Update branch</Button>
                       </CommandButtons>
                     </TableCell>
                   </TableRow>
@@ -272,6 +273,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
                 const queue = (intent: 'triage' | 'research' | 'plan' | 'implement' | 'decompose' | 'stop' | 'resume') =>
                   sendCommand({ kind: 'issue', number: item.number ?? 0, intent })
                 const disabled = createCommand.isPending || !item.number
+                const target = `issue #${item.number ?? item.itemKey}`
                 return (
                   <TableRow key={item.itemKey}>
                     <TableCell className="font-mono font-semibold">#{item.number ?? item.itemKey}</TableCell>
@@ -281,13 +283,13 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
                     <TableCell label="Skip reason" className="whitespace-normal">{item.skipReason || '-'}</TableCell>
                     <TableCell label="Commands">
                       <CommandButtons>
-                        <Button size="sm" variant="outline" onClick={() => queue('triage')} disabled={disabled}>Triage</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('research')} disabled={disabled}>Research</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('plan')} disabled={disabled}>Plan</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('implement')} disabled={disabled}>Implement</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('decompose')} disabled={disabled}>Decompose</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('stop')} disabled={disabled}>Stop</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('resume')} disabled={disabled}>Resume</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('triage')} disabled={disabled} aria-label={`Triage ${target}`}>Triage</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('research')} disabled={disabled} aria-label={`Research ${target}`}>Research</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('plan')} disabled={disabled} aria-label={`Plan ${target}`}>Plan</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('implement')} disabled={disabled} aria-label={`Implement ${target}`}>Implement</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('decompose')} disabled={disabled} aria-label={`Decompose ${target}`}>Decompose</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('stop')} disabled={disabled} aria-label={`Stop ${target}`}>Stop</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('resume')} disabled={disabled} aria-label={`Resume ${target}`}>Resume</Button>
                       </CommandButtons>
                     </TableCell>
                   </TableRow>

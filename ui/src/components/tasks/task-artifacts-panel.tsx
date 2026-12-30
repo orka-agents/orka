@@ -84,6 +84,7 @@ export function TaskArtifactsPanel({
                   <Button
                     size="sm"
                     variant="outline"
+                    aria-label={`Download ${artifact.filename}`}
                     onClick={() =>
                       downloadTaskArtifact(taskId, artifact.filename, namespace).catch(() =>
                         toast.error(`Failed to download ${artifact.filename}`),

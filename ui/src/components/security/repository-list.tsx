@@ -123,9 +123,9 @@ function RepositoryRow({ repo }: { repo: RepositoryScan }) {
       <TableCell>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="outline" size="sm">
-            <Link to="/security/$repoId" params={{ repoId: repo.metadata.name }}>Open</Link>
+            <Link to="/security/$repoId" params={{ repoId: repo.metadata.name }} aria-label={`Open ${repo.metadata.name}`}>Open</Link>
           </Button>
-          <Button variant="secondary" size="sm" onClick={scanNow} disabled={runScan.isPending}>
+          <Button variant="secondary" size="sm" onClick={scanNow} disabled={runScan.isPending} aria-label={`Scan now ${repo.metadata.name}`}>
             <RefreshCcw className="mr-2 h-4 w-4" />
             Scan now
           </Button>

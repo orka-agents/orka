@@ -118,6 +118,14 @@ describe('RepositoryMonitorList', () => {
     expect(container.querySelectorAll('a button')).toHaveLength(0)
   })
 
+  it('names row actions after their monitor', () => {
+    mockUseRepositoryMonitors.mockReturnValue({ isLoading: false, data: { items: [monitor({ metadata: { name: 'orka-main' } }), monitor({ metadata: { name: 'orka-nightly' } })] } })
+    render(<RepositoryMonitorList />)
+
+    expect(screen.getByRole('link', { name: 'Open orka-nightly' })).toHaveTextContent('Open')
+    expect(screen.getByRole('button', { name: 'Run orka-nightly' })).toHaveTextContent('Run')
+  })
+
   it('titles each row with the monitor name so monitors of one repository stay distinct', () => {
     mockUseRepositoryMonitors.mockReturnValue({
       isLoading: false,

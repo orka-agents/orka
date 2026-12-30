@@ -205,12 +205,24 @@ describe('RepositoryMonitorDetail', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
+  it('names each command after the pull request it acts on', () => {
+    mockItemsResult.current = { data: { items: [
+      { itemKey: 'pr-1', number: 1, title: 'One', headSHA: 'aaaaaaaa' },
+      { itemKey: 'pr-2', number: 2, title: 'Two', headSHA: 'bbbbbbbb' },
+    ] } }
+    render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
+
+    for (const action of ['Review', 'Fix', 'Fix CI', 'Update branch']) {
+      expect(screen.getByRole('button', { name: `${action} pull request #2` })).toHaveTextContent(action)
+    }
+  })
+
   it('confirms a queued item command', async () => {
     mockCommandMutate.mockImplementation((_command, options) => options.onSuccess())
     const user = userEvent.setup()
     render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
 
-    await user.click(screen.getByRole('button', { name: 'Triage' }))
+    await user.click(screen.getByRole('button', { name: 'Triage issue #7' }))
 
     expect(mockCommandMutate).toHaveBeenCalledWith({ kind: 'issue', number: 7, intent: 'triage' }, expect.any(Object))
     expect(toast.success).toHaveBeenCalledWith('Queued triage for #7')
@@ -222,7 +234,7 @@ describe('RepositoryMonitorDetail', () => {
     const user = userEvent.setup()
     render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
 
-    await user.click(screen.getByRole('button', { name: 'Research' }))
+    await user.click(screen.getByRole('button', { name: 'Research issue #7' }))
 
     expect(toast.error).toHaveBeenCalledWith('Failed to queue research: not authorized to command monitors')
   })
