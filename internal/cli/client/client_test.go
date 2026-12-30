@@ -1123,6 +1123,15 @@ func TestExtractAgentSummary(t *testing.T) {
 	}
 }
 
+func TestExtractAgentSummaryNamesAReferencedRuntime(t *testing.T) {
+	s := extractAgentSummary(AgentDetail{"spec": map[string]any{
+		"runtime": map[string]any{"runtimeRef": map[string]any{"name": "team-harness"}},
+	}})
+	if s.Runtime != "team-harness" {
+		t.Errorf("Runtime = %q, want the referenced AgentRuntime", s.Runtime)
+	}
+}
+
 func TestExtractAgentSummary_MissingFields(t *testing.T) {
 	item := AgentDetail{"metadata": map[string]any{"name": testAgentName}}
 	s := extractAgentSummary(item)

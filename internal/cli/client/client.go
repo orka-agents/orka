@@ -357,6 +357,9 @@ func extractAgentSummary(item AgentDetail) AgentSummary {
 		}
 		if rt, ok := spec["runtime"].(map[string]any); ok {
 			s.Runtime = stringVal(rt["type"])
+			if s.Runtime == "" {
+				s.Runtime = StringField(rt, "runtimeRef", "name")
+			}
 		}
 	}
 
