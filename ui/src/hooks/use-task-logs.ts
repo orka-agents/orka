@@ -135,12 +135,12 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
         throw new Error(`Failed to fetch logs: ${detail || response.statusText}`)
       }
       setUnavailable(null)
-      setForbidden(false)
 
       if (running) {
         const data = (await response.json()) as LogsPayload
         if (controller.signal.aborted) return
         setLogs(splitLogLines(data.logs ?? ''))
+        setForbidden(false)
         setError(null)
         setIsLive(true)
         return
@@ -148,6 +148,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
       const reader = response.body?.getReader()
       setLogs(reader ? linesFromStream(await readStreamLines(reader, armIdleTimeout)) : linesFromText(await response.text()))
       if (controller.signal.aborted) return
+      setForbidden(false)
       setError(null)
       setIsLive(false)
     } catch (err) {

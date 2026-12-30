@@ -90,6 +90,25 @@ describe('useTaskLogs', () => {
     expect(result.current.logs).toEqual(['allowed again'])
   })
 
+  it('stays forbidden until a later response has been read', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{"logs":"secret line"}', { status: 200 }))
+      .mockResolvedValueOnce(new Response('denied', { status: 403 }))
+      .mockResolvedValueOnce(new Response('not json', { status: 200 }))
+      .mockResolvedValue(new Response('{"logs":"allowed again"}', { status: 200 }))
+    const { result } = renderHook(() => useTaskLogs('one', true, 'Running'))
+    await waitFor(() => expect(result.current.logs).toEqual(['secret line']))
+
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.forbidden).toBe(true)
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.error).toMatch(/JSON/)
+    expect(result.current.forbidden).toBe(true)
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.forbidden).toBe(false)
+    expect(result.current.logs).toEqual(['allowed again'])
+  })
+
   it('drops the loaded lines as soon as a request is forbidden, before its body arrives', async () => {
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('{"logs":"secret line"}', { status: 200 }))
