@@ -342,7 +342,7 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
         )}
 
         <Panel title="Patch proposals" count={patchItems.length > 0 ? patchItems.length : undefined}>
-          {patches.error && (isForbiddenError(patches.error) || !patches.data) ? (
+          {patches.error && (isForbiddenError(patches.error) || patchItems.length === 0) ? (
             <ListAccessError error={patches.error} resource="patch proposals" />
           ) : patches.isLoading ? (
             <Skeleton className="h-24 w-full" />

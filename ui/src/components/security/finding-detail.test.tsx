@@ -25,7 +25,7 @@ import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { toast } from 'sonner'
 import userEvent from '@testing-library/user-event'
-import { render, screen, waitFor } from '@/test/test-utils'
+import { act, render, screen, waitFor } from '@/test/test-utils'
 import { ApiError } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth'
 import { useUIStore } from '@/stores/ui'
@@ -183,6 +183,25 @@ describe('FindingDetail', () => {
     expect(alert).toHaveTextContent('Could not load patch proposals')
     expect(alert).toHaveTextContent('patch store unavailable')
     expect(screen.queryByText('No patch proposals yet.')).not.toBeInTheDocument()
+  })
+
+  it('reports a failed poll over an empty proposal list', async () => {
+    findingQuery.current = { isLoading: false, data: finding, error: null }
+    let failing = false
+    server.use(http.get('/api/v1/security/findings/:id/patches', () => failing
+      ? HttpResponse.json({ error: { code: 500, message: 'patch store unavailable' } }, { status: 500 })
+      : HttpResponse.json({ items: [] })))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(<FindingDetail findingId="f-1" />)
+      await screen.findByText('No patch proposals yet.')
+      failing = true
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_500) })
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not load patch proposals')
+      expect(screen.queryByText('No patch proposals yet.')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps showing a loaded finding when a refetch fails', () => {

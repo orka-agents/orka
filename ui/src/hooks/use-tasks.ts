@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ApiError, api, isForbiddenError, isNotFoundError } from '@/lib/api-client'
+import { forgetWhenForbidden } from '@/lib/forget-when-forbidden'
 import { isPaginationProtocolError, pageParams, pollUnlessForbidden, retryUnlessForbidden, maxListWalkPages, walkAllPages, type ListResponse } from '@/lib/list-api'
 import { maxTaskPageLimit, taskCountsParams, taskPageParams, type TaskCounts, type TaskCountsResponse, type TaskListFilters, type TaskListView } from '@/lib/task-list'
 import { useAuthStore } from '@/stores/auth'
@@ -121,8 +122,8 @@ export function useTaskResult(id: string, enabled = false, taskUID?: string) {
   const namespace = useUIStore((s) => s.namespace)
   return useQuery({
     queryKey: ['taskResult', id, namespace, taskUID ?? ''],
-    queryFn: () =>
-      api.get<{ result: string }>(`/tasks/${id}/result`, { namespace }),
+    queryFn: ({ client, queryKey }) => forgetWhenForbidden(client, queryKey, () =>
+      api.get<{ result: string }>(`/tasks/${id}/result`, { namespace })),
     enabled: enabled && Boolean(id),
   })
 }

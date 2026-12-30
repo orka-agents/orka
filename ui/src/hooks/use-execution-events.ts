@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '@/lib/api-client'
 import { executionEventApiPath } from '@/lib/execution-events'
+import { forgetWhenForbidden } from '@/lib/forget-when-forbidden'
 import { useUIStore } from '@/stores/ui'
 import { refreshTaskLists } from './use-tasks'
 import type {
@@ -53,8 +54,8 @@ export function useTaskTrace(
   const namespace = useUIStore((s) => s.namespace)
   return useQuery({
     queryKey: ['taskTrace', taskId, namespace, taskUid ?? ''],
-    queryFn: () =>
-      api.get<TaskTrace>(executionEventApiPath.taskTrace(taskId), { namespace }),
+    queryFn: ({ client, queryKey }) => forgetWhenForbidden(client, queryKey, () =>
+      api.get<TaskTrace>(executionEventApiPath.taskTrace(taskId), { namespace })),
     enabled: enabled && !!taskId,
     retry: (failureCount, error) =>
       !(error instanceof ApiError && (error.status === 501 || error.status === 404 || error.status === 403)) &&
@@ -85,10 +86,10 @@ export function useTaskApprovals(
   const namespace = useUIStore((s) => s.namespace)
   return useQuery({
     queryKey: ['taskApprovals', taskId, namespace, taskUid ?? ''],
-    queryFn: () =>
+    queryFn: ({ client, queryKey }) => forgetWhenForbidden(client, queryKey, () =>
       api.get<ListTaskApprovalsResponse>(executionEventApiPath.taskApprovals(taskId), {
         namespace,
-      }),
+      })),
     enabled: enabled && !!taskId,
     retry: false,
     refetchInterval: (query) => {
