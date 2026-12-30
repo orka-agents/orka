@@ -293,7 +293,7 @@ func (c *Client) Stream(ctx context.Context, path string, query map[string]strin
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(body))
+		return nil, &HTTPResponseError{StatusCode: resp.StatusCode, body: string(body)}
 	}
 	return resp.Body, nil
 }
@@ -661,7 +661,7 @@ func (c *Client) StreamTaskLogs(ctx context.Context, name string, opts StreamLog
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(body))
+		return &HTTPResponseError{StatusCode: resp.StatusCode, body: string(body)}
 	}
 
 	w := opts.Writer
@@ -750,7 +750,7 @@ func (c *Client) DownloadArtifact(ctx context.Context, taskName, filename string
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, "", fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(body))
+		return nil, "", &HTTPResponseError{StatusCode: resp.StatusCode, body: string(body)}
 	}
 
 	body, err := io.ReadAll(resp.Body)

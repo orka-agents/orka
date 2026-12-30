@@ -1210,3 +1210,28 @@ func TestDoJSONAndTxnToken(t *testing.T) {
 		t.Fatalf("namespace query = %q, want team-a", gotNamespace)
 	}
 }
+
+func TestEveryRequestExplainsHowToSignIn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("token expired"))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "expired")
+	for name, call := range map[string]func() error{
+		"get":      func() error { _, err := c.GetTask(t.Context(), "t1"); return err },
+		"follow":   func() error { _, err := c.Stream(t.Context(), "/api/v1/tasks/t1/stream", nil); return err },
+		"logs":     func() error { return c.StreamTaskLogs(t.Context(), "t1", StreamLogsOptions{}) },
+		"download": func() error { _, _, err := c.DownloadArtifact(t.Context(), "t1", "report.md"); return err },
+		"copy":     func() error { _, err := c.OperatorCopyFrom(t.Context(), "t1", "main.go", 0, io.Discard); return err },
+	} {
+		err := call()
+		var responseErr *HTTPResponseError
+		if !errors.As(err, &responseErr) || responseErr.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s error = %v, want a typed HTTP 401", name, err)
+		}
+		if !strings.Contains(err.Error(), "token expired") || !strings.Contains(err.Error(), "run 'orka auth login'") {
+			t.Fatalf("%s error = %q, want the reason and how to sign in", name, err)
+		}
+	}
+}
