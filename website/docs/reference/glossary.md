@@ -104,7 +104,9 @@ of every fence, so work authorized by a previous leader cannot be applied by the
 one.
 
 **Digest-pinned** — an image is referenced as `repository@sha256:...` rather than by tag,
-so the bytes cannot change under a running pool. Orka rejects tags for agent runtimes.
+so the bytes cannot change under a running pool. For a built-in agent runtime you may
+configure a tag; the controller resolves it to a digest once at startup. Toolbox and runtime
+skill images must be given by digest.
 
 **Scale to zero** — an idle pool drops to no Pods and comes back when work arrives.
 
