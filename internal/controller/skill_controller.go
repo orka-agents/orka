@@ -11,8 +11,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -78,7 +80,7 @@ func (r *SkillReconciler) validateSkill(skill *corev1alpha1.Skill) error {
 	if skill.Spec.Content.Inline == "" {
 		return fmt.Errorf("content.inline is required")
 	}
-	for filePath := range skill.Spec.Content.Files {
+	for _, filePath := range slices.Sorted(maps.Keys(skill.Spec.Content.Files)) {
 		cleanPath := path.Clean(filePath)
 		if filePath == "" || strings.HasPrefix(filePath, "/") || cleanPath == "." || cleanPath == ".." || strings.HasPrefix(cleanPath, "../") {
 			return fmt.Errorf("invalid content.files path %q", filePath)
