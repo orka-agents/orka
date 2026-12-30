@@ -35,7 +35,7 @@ See also [OpenAI compatibility](openai-compat.md) for the OpenAI-shaped equivale
 | `POST` | `/anthropic/v1/messages` | Create a message (streaming & non-streaming) |
 | `GET` | `/anthropic/v1/models` | List available models from configured providers |
 
-PR-blocking live CI exercises this API directly against a live Claude-family backend by checking `/anthropic/v1/models` and both non-streaming and streaming `/anthropic/v1/messages` requests. Those live checks keep the default Orka tool-loop behavior enabled unless a client explicitly sets `X-Orka-Tools: disabled`.
+Pull request CI exercises this API with scripted models by checking `/anthropic/v1/models` and both non-streaming and streaming `/anthropic/v1/messages` requests. The `Live Copilot Proxy E2E` workflow runs the same checks against a live Claude-family backend, and only when a maintainer dispatches it. Both keep the default Orka tool-loop behavior enabled unless a client explicitly sets `X-Orka-Tools: disabled`.
 
 ## Authentication
 
