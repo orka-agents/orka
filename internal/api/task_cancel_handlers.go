@@ -114,7 +114,7 @@ func (h *Handlers) CancelSession(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrGatewayOwnedSession) {
 			return fiber.NewError(fiber.StatusNotFound, "session not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get session: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get session: %v", err))
 	}
 	if sessionType == store.SessionTypeGateway {
 		return fiber.NewError(fiber.StatusNotFound, "session not found")
@@ -138,7 +138,7 @@ func (h *Handlers) CancelSession(c fiber.Ctx) error {
 			if errors.Is(err, store.ErrNotFound) {
 				return fiber.NewError(fiber.StatusNotFound, "session not found")
 			}
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get session: %v", err))
+			return storageFailure(err, fmt.Sprintf("failed to get session: %v", err))
 		}
 		result.ChatTurnStopped = stopped
 	}

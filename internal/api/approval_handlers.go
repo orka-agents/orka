@@ -66,7 +66,7 @@ func (h *Handlers) ListTaskApprovals(c fiber.Ctx) error {
 	}
 	listed, err := h.listTaskApprovalEvents(c.Context(), namespace, taskName)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list execution events: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list execution events: %v", err))
 	}
 	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
 		return err
@@ -228,7 +228,7 @@ func (h *Handlers) decideApproval(
 	}
 	listed, err := h.listTaskApprovalEvents(ctx, namespace, taskName)
 	if err != nil {
-		return approvals.Approval{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list execution events: %v", err))
+		return approvals.Approval{}, storageFailure(err, fmt.Sprintf("failed to list execution events: %v", err))
 	}
 	listed = filterTaskApprovalEvents(listed, task)
 	current, found := findApproval(deriveTaskApprovalState(listed), approvalID)
@@ -270,7 +270,7 @@ func (h *Handlers) decideApproval(
 
 	sessionName, err := h.existingSessionNameForTask(ctx, namespace, task)
 	if err != nil {
-		return approvals.Approval{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get session: %v", err))
+		return approvals.Approval{}, storageFailure(err, fmt.Sprintf("failed to get session: %v", err))
 	}
 	content, err := json.Marshal(map[string]string{
 		"approvalID": approvalID,
@@ -299,7 +299,7 @@ func (h *Handlers) decideApproval(
 		if errors.Is(err, store.ErrConflict) {
 			refreshed, listErr := h.listTaskApprovalEvents(ctx, namespace, taskName)
 			if listErr != nil {
-				return approvals.Approval{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list execution events: %v", listErr))
+				return approvals.Approval{}, storageFailure(listErr, fmt.Sprintf("failed to list execution events: %v", listErr))
 			}
 			refreshed = filterTaskApprovalEvents(refreshed, task)
 			if current, found := findApproval(deriveTaskApprovalState(refreshed), approvalID); found {
@@ -312,7 +312,7 @@ func (h *Handlers) decideApproval(
 				return approvals.Approval{}, fiber.NewError(fiber.StatusConflict, fmt.Sprintf("approval is already %s", current.Status))
 			}
 		}
-		return approvals.Approval{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to append approval decision: %v", err))
+		return approvals.Approval{}, storageFailure(err, fmt.Sprintf("failed to append approval decision: %v", err))
 	}
 	approvals.RecordDecision(current, appended)
 	listed = append(listed, *appended)

@@ -85,7 +85,7 @@ func (h *Handlers) ForkTask(c fiber.Ctx) error {
 		sourceName,
 	)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get latest execution event sequence: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get latest execution event sequence: %v", err))
 	}
 	afterSeq := latest
 	if req.AfterSeq != nil {
@@ -99,14 +99,14 @@ func (h *Handlers) ForkTask(c fiber.Ctx) error {
 	}
 	validAfterSeq, err := taskEventSeqExists(c.Context(), h.executionEventStore, namespace, sourceName, afterSeq, latest)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to validate execution event sequence: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to validate execution event sequence: %v", err))
 	}
 	if !validAfterSeq {
 		return fiber.NewError(fiber.StatusBadRequest, "afterSeq must be 0, latest, or an existing event sequence")
 	}
 	eventsBefore, scanTruncated, err := listTaskEventsThrough(c.Context(), h.executionEventStore, namespace, sourceName, afterSeq)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list execution events: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list execution events: %v", err))
 	}
 
 	forkCtx := forkcontext.BuildContext(namespace, sourceName, afterSeq, eventsBefore, forkcontext.DefaultMaxEvents)
@@ -169,7 +169,7 @@ func (h *Handlers) ForkTask(c fiber.Ctx) error {
 	if forked.Spec.SessionRef != nil {
 		hidden, err := h.forkSessionHidden(c.Context(), GetUserInfo(c), namespace, forked.Name, forked.Spec.SessionRef.Name)
 		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to look up the session's owner: %v", err))
+			return storageFailure(err, fmt.Sprintf("failed to look up the session's owner: %v", err))
 		}
 		if hidden {
 			return fiber.NewError(fiber.StatusNotFound, "session not found")
@@ -491,7 +491,7 @@ func (h *Handlers) resolveForkSessionNames(
 		return "", sessionNameForTask(forked), nil
 	}
 	if err != nil {
-		return "", "", fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get source session: %v", err))
+		return "", "", storageFailure(err, fmt.Sprintf("failed to get source session: %v", err))
 	}
 	if sessionType == store.SessionTypeGateway {
 		detachGatewayFork(forked)
@@ -511,7 +511,7 @@ func (h *Handlers) gatewayOwnedForkSource(ctx context.Context, source *corev1alp
 		if errors.Is(err, store.ErrNotFound) {
 			return false, nil
 		}
-		return false, fiber.NewError(fiber.StatusInternalServerError, "failed to resolve source gateway ownership")
+		return false, storageFailure(err, "failed to resolve source gateway ownership")
 	}
 	return true, nil
 }
