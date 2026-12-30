@@ -102,11 +102,7 @@ func (p *Provider) Complete(ctx context.Context, req *llm.CompletionRequest) (*l
 		return acc.failed(streamProviderError(ctx, err, acc.started))
 	}
 	if !acc.completed {
-		return acc.failed(&llm.ProviderError{
-			Provider:   providerName,
-			Message:    "anthropic stream ended before the message finished",
-			StatusCode: http.StatusBadGateway,
-		})
+		return acc.failed(truncatedStreamError())
 	}
 
 	resp := acc.usage()
@@ -474,8 +470,10 @@ func (p *Provider) Stream(ctx context.Context, req *llm.CompletionRequest) (<-ch
 		var toolCallArgs []byte
 		hasToolCalls := false
 		usage := streamUsageState{}
+		completed := false
 
 		for stream.Next() {
+			completed = completed || stream.Current().Type == "message_delta" || stream.Current().Type == "message_stop"
 			if !handleStreamEvent(stream.Current(), send, &currentToolCall, &toolCallArgs, &hasToolCalls, &usage) {
 				return
 			}
@@ -487,10 +485,22 @@ func (p *Provider) Stream(ctx context.Context, req *llm.CompletionRequest) (<-ch
 		}
 		if err := stream.Err(); err != nil {
 			send(llm.StreamChunk{Error: streamProviderError(ctx, err, usage.Provider != ""), Done: true})
+			return
+		}
+		if !completed {
+			send(llm.StreamChunk{Error: truncatedStreamError(), Done: true})
 		}
 	}()
 
 	return ch, nil
+}
+
+func truncatedStreamError() *llm.ProviderError {
+	return &llm.ProviderError{
+		Provider:   providerName,
+		Message:    "anthropic stream ended before the message finished",
+		StatusCode: http.StatusBadGateway,
+	}
 }
 
 func stalledStreamError() *llm.ProviderError {
