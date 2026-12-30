@@ -13,6 +13,7 @@ import { useCreateRepositoryScan } from '@/hooks/use-security'
 import { useAgentListAll } from '@/hooks/use-agents'
 import { everyScheduleError, isCredentialFreeGitHubRepositoryURL, isCronSchedule } from '@/lib/repository-form-validation'
 import { useNamespacedState } from '@/hooks/use-namespaced-state'
+import { loadProblem, loadProblemText } from '@/lib/load-problem'
 import { useUIStore } from '@/stores/ui'
 import type { Agent } from '@/schemas/agent'
 
@@ -37,10 +38,11 @@ export function RepositoryCreateForm() {
   const namespace = useUIStore((s) => s.namespace)
   const setNamespace = useUIStore((s) => s.setNamespace)
   const createRepository = useCreateRepositoryScan()
-  const { data: agents, isLoading: agentsLoading } = useAgentListAll()
+  const { data: agents, isLoading: agentsLoading, error: agentsError } = useAgentListAll()
+  const agentsProblem = loadProblem(agentsError, agents !== undefined)
   const namespaceAgentCount = agents?.items.length ?? 0
-  const currentAgents = (agents?.items ?? []).filter(hasRuntime)
-  const shouldCheckSystemAgents = namespace !== 'orka-system' && currentAgents.length === 0
+  const currentAgents = (agentsProblem ? [] : agents?.items ?? []).filter(hasRuntime)
+  const shouldCheckSystemAgents = namespace !== 'orka-system' && !agentsProblem && currentAgents.length === 0
   const { data: systemAgents } = useAgentListAll({ namespace: 'orka-system', enabled: shouldCheckSystemAgents })
   const systemAgentCount = (systemAgents?.items ?? []).filter(hasRuntime).length
   const noAgentsInNamespace = !agentsLoading && currentAgents.length === 0
@@ -184,7 +186,9 @@ export function RepositoryCreateForm() {
               <p className="text-[13px] text-muted-foreground">
                 Showing agents with a runtime from the <span className="font-medium text-foreground">{namespace}</span> namespace; scans run as agent Tasks.
               </p>
-              {noAgentsInNamespace ? (
+              {agentsProblem ? (
+                <p role="alert" className="text-[13px] text-destructive">{loadProblemText('agents', agentsProblem)}</p>
+              ) : noAgentsInNamespace ? (
                 <div className="space-y-2 text-[13px] text-muted-foreground">
                   {namespaceAgentCount > 0 ? (
                     <p>

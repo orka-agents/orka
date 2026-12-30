@@ -28,6 +28,7 @@ import {
   workspaceSourceRefError,
 } from '@/lib/workspace-source-ref'
 import { builtInAgentRuntimeLabel } from '@/lib/agent-runtime'
+import { loadProblem, loadProblemText } from '@/lib/load-problem'
 import { splitShellWords } from '@/lib/shell-words'
 import { actionErrorMessage } from './action-error'
 import { taskNameError } from './task-name'
@@ -77,6 +78,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
   const navigate = useAppNavigate()
   const createTask = useCreateTask()
   const agentsQuery = useAgentListAll()
+  const agentsProblem = loadProblem(agentsQuery.error, false)
   const agentsData = agentsQuery.error ? undefined : agentsQuery.data
   const namespace = useUIStore((s) => s.namespace)
 
@@ -526,7 +528,9 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
                     </SelectContent>
                   </Select>
                   <p className="text-[13px] text-muted-foreground">
-                    {inlineAgents.length === 0
+                    {agentsProblem ? (
+                      <span role="alert" className="text-destructive">{loadProblemText('agents', agentsProblem)} </span>
+                    ) : agentsQuery.isLoading ? 'Loading agents…' : inlineAgents.length === 0
                       ? 'No native AI Agents found in this namespace; the provider must be configured inline.'
                       : 'Agents supply the provider credentials, model, system prompt, and tools for native AI tasks.'}
                     {runtimeAgentCount > 0 && ' Agents with a built-in CLI runtime are hidden because they run as Agent tasks.'}
@@ -623,6 +627,11 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
                       ))}
                     </SelectContent>
                   </Select>
+                  {agentsProblem ? (
+                    <p role="alert" className="text-[13px] text-destructive">{loadProblemText('agents', agentsProblem)}</p>
+                  ) : agentsData && dispatchableAgents.length === 0 && (
+                    <p className="text-[13px] text-muted-foreground">No Agents with a runtime found in this namespace.</p>
+                  )}
                 </div>
 
                 {selectedAgent && (

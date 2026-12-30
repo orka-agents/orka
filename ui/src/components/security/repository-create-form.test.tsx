@@ -174,6 +174,17 @@ describe('RepositoryCreateForm', () => {
     expect(screen.getByRole('button', { name: 'Register repository' })).toBeDisabled()
   })
 
+  it('reports a failed agent list instead of claiming the namespace has none', () => {
+    mockUseAgentList.mockImplementation((options?: { enabled?: boolean }) => options?.enabled === false
+      ? { data: undefined, isLoading: false, error: null }
+      : { data: undefined, isLoading: false, error: new ApiError(500, 'agent cache unavailable') })
+    render(<RepositoryCreateForm />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load agents (agent cache unavailable).')
+    expect(screen.queryByText(/No agents are available in this namespace/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Create agents in this namespace/)).not.toBeInTheDocument()
+  })
+
   it('names every field for assistive technology', () => {
     withDefaultNamespaceAgents()
     render(<RepositoryCreateForm />)

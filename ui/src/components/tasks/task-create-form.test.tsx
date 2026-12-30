@@ -1260,6 +1260,24 @@ describe('TaskCreateForm', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to create task: admission webhook denied'))
   })
 
+  it.each([
+    ['ai', /No native AI Agents found/],
+    ['agent', /No Agents with a runtime found/],
+  ] as const)('reports a failed agent list on the %s form instead of an empty one', async (type, emptyText) => {
+    server.use(http.get('/api/v1/agents', () => HttpResponse.json({ error: { message: 'agent cache unavailable' } }, { status: 500 })))
+    render(<TaskCreateForm initialType={type} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load agents (agent cache unavailable).')
+    expect(screen.queryByText(emptyText)).not.toBeInTheDocument()
+  })
+
+  it('explains a disabled agent select when no Agent has a runtime', async () => {
+    server.use(http.get('/api/v1/agents', () => HttpResponse.json({ items: [], metadata: {} })))
+    render(<TaskCreateForm initialType="agent" />)
+
+    expect(await screen.findByText('No Agents with a runtime found in this namespace.')).toBeInTheDocument()
+  })
+
   it('labels every select control', async () => {
     useStateTypeOverride = 'agent'
     const user = userEvent.setup()
