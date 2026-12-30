@@ -1152,7 +1152,9 @@ func extractKubernetesCodeExecLogSection(rawLogs, startMarker, endMarker, trunca
 	section := rawLogs[sectionStart : sectionStart+endOffset]
 	section, wrapperTruncated := stripKubernetesCodeExecTruncationMarker(section, truncatedMarker, outputLimitBytes)
 	if wrapperTruncated.truncated {
-		return section + formatCodeExecTruncationMessage(wrapperTruncated.limit, wrapperTruncated.omitted), true, true
+		kept := trimPartialRune(section)
+		omitted := wrapperTruncated.omitted + int64(len(section)-len(kept))
+		return kept + formatCodeExecTruncationMessage(wrapperTruncated.limit, omitted), true, true
 	}
 	buf := newCappedBuffer(outputLimitBytes)
 	_, _ = buf.Write([]byte(section))

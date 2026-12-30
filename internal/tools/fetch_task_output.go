@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/types"
 
@@ -73,9 +74,9 @@ func (t *FetchTaskOutputTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 
 	result := string(data)
-	const maxLen = 2048
-	if len(result) > maxLen {
-		result = result[:maxLen] + fmt.Sprintf(" [truncated, full output: %d chars]", len(data))
+	const maxChars = 2048
+	if cut, _, truncated := truncateByRuneCount(result, maxChars); truncated {
+		result = cut + fmt.Sprintf(" [truncated, full output: %d chars]", utf8.RuneCount(data))
 	}
 
 	return ChatToolSuccess(map[string]any{nameField: task.Name, phaseField: string(task.Status.Phase), "output": result})

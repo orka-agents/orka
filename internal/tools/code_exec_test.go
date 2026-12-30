@@ -2729,3 +2729,26 @@ func TestParseKubernetesCodeExecLogsReadsTheWrapperTruncationCount(t *testing.T)
 		t.Errorf("stderr = %q (truncated %v), want the complete stream", logs.stderr, logs.stderrTruncated)
 	}
 }
+
+func TestCodeExecTruncatedOutputKeepsWholeCharacters(t *testing.T) {
+	const limit = 10
+	buf := newCappedBuffer(limit)
+	for range 5 {
+		if _, err := buf.Write([]byte("界")); err != nil {
+			t.Fatalf("Write() error = %v", err)
+		}
+	}
+	want := "界界界\n[truncated after 10 bytes; 6 bytes omitted]"
+	if got := buf.String(); got != want {
+		t.Errorf("in-process output = %q, want %q", got, want)
+	}
+
+	const jobName = "orka-code-exec-runes"
+	markers := codeExecKubernetesLogMarkers(jobName)
+	rawLogs := markers.stdoutStart + "\n" + strings.Repeat("界", 5)[:limit] + "\n" + markers.stdoutTruncated + " 10 5\n\n" + markers.stdoutEnd +
+		"\n" + markers.stderrStart + "\n\n" + markers.stderrEnd + "\n"
+	logs := parseKubernetesCodeExecLogs(rawLogs, jobName, limit)
+	if logs.stdout != want || !logs.stdoutTruncated {
+		t.Errorf("kubernetes output = %q (truncated %v), want %q", logs.stdout, logs.stdoutTruncated, want)
+	}
+}
