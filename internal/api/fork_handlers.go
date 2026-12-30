@@ -202,9 +202,10 @@ func (h *Handlers) ForkTask(c fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusConflict, "forked task already exists")
 		case apierrors.IsRequestEntityTooLargeError(err):
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "forked task is too large; fork from an earlier checkpoint or shorten the prompt")
-		case apierrors.IsInvalid(err):
-			return fiber.NewError(fiber.StatusBadRequest, invalidObjectMessage("forked task is invalid", err))
 		default:
+			if invalid := invalidObjectError("forked task", err); invalid != nil {
+				return invalid
+			}
 			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create forked task: %v", err))
 		}
 	}
