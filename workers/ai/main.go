@@ -2142,11 +2142,9 @@ func sealChildTaskViaController(ctx context.Context, _ client.Client, task *core
 var sealConflictBackoff = 250 * time.Millisecond
 
 var sealHTTPClient = func() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
 	return &http.Client{
 		Timeout:       15 * time.Second,
-		Transport:     transport,
+		Transport:     workerenv.ControllerTransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }

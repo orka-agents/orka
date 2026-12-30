@@ -196,10 +196,8 @@ func (r connectorToolResponse) errorMessage() string {
 }
 
 func controllerHTTPClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
 	return &http.Client{
-		Transport:     transport,
+		Transport:     workerenv.ControllerTransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
