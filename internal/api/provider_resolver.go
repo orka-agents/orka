@@ -8,6 +8,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"strings"
@@ -50,6 +51,15 @@ func (i ProviderResolutionInfo) cooldownKey() string {
 	return i.Namespace + "/" + i.Name
 }
 
+var errProviderReadFailed = errors.New("failed to read")
+
+func providerResolutionStatus(err error) int {
+	if errors.Is(err, errProviderReadFailed) {
+		return fiber.StatusServiceUnavailable
+	}
+	return fiber.StatusBadRequest
+}
+
 func NewProviderResolver(c client.Client, config ChatConfig) *ProviderResolver {
 	return &ProviderResolver{client: c, config: config}
 }
@@ -75,7 +85,7 @@ func (r *ProviderResolver) resolveFromExplicit(ctx context.Context, opts Resolve
 		agent := &corev1alpha1.Agent{}
 		if err := r.client.Get(ctx, types.NamespacedName{Name: opts.AgentRef, Namespace: opts.Namespace}, agent); err != nil {
 			if !apierrors.IsNotFound(err) {
-				return nil, "", ProviderResolutionInfo{}, fmt.Errorf("failed to read agent %q: %w", opts.AgentRef, err)
+				return nil, "", ProviderResolutionInfo{}, fmt.Errorf("%w agent %q: %w", errProviderReadFailed, opts.AgentRef, err)
 			}
 			return nil, "", ProviderResolutionInfo{}, fmt.Errorf("agent %q not found: %w", opts.AgentRef, err)
 		}
@@ -291,7 +301,7 @@ func (r *ProviderResolver) LookupProvider(ctx context.Context, name, namespace s
 	p := &corev1alpha1.Provider{}
 	if err := r.client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, p); err != nil {
 		if !apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("failed to read provider %q in namespace %q: %w", name, namespace, err)
+			return nil, fmt.Errorf("%w provider %q in namespace %q: %w", errProviderReadFailed, name, namespace, err)
 		}
 		return nil, fmt.Errorf("provider %q not found in namespace %q: %w", name, namespace, err)
 	}

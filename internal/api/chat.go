@@ -477,7 +477,7 @@ func (ch *ChatHandler) resolveChatProvider(
 			return nil, "", ProviderResolutionInfo{}, err
 		}
 		chatLog.Error(err, "failed to resolve provider")
-		return nil, "", ProviderResolutionInfo{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("failed to resolve provider: %v", err))
+		return nil, "", ProviderResolutionInfo{}, fiber.NewError(providerResolutionStatus(err), fmt.Sprintf("failed to resolve provider: %v", err))
 	}
 	return provider, model, providerInfo, nil
 }

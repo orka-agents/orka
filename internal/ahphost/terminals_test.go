@@ -440,7 +440,8 @@ func TestTrimTerminalContentKeepsTheEnd(t *testing.T) {
 
 type disconnectingTerminalBackend struct {
 	*terminalBackend
-	disconnect context.CancelFunc
+	disconnect     context.CancelFunc
+	cleanupBounded bool
 }
 
 func (b *disconnectingTerminalBackend) CreateTerminal(ctx context.Context, principal Principal, params ahptypes.CreateTerminalParams, emit Emitter) (ahptypes.TerminalState, error) {
@@ -453,6 +454,7 @@ func (b *disconnectingTerminalBackend) DisposeTerminal(ctx context.Context, prin
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	_, b.cleanupBounded = ctx.Deadline()
 	return b.terminalBackend.DisposeTerminal(ctx, principal, channel)
 }
 
@@ -477,4 +479,5 @@ func TestATerminalStartedAsItsClientLeavesIsStopped(t *testing.T) {
 	c := newConn(host, Principal{UserKey: UserKey("https://issuer.example", "alice")}, nil)
 	require.ErrorIs(t, c.createTerminal(ctx, params), context.Canceled)
 	require.Empty(t, backend.running, "the shell of a terminal that was never stored keeps running")
+	require.True(t, backend.cleanupBounded, "a stalled cleanup would hold the channel claim")
 }

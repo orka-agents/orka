@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 	"unicode/utf8"
 
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
@@ -61,6 +62,8 @@ func (r *Registry) terminals(ctx context.Context, principal Principal) ([]ahptyp
 	return all, nil
 }
 
+const terminalCleanupTimeout = time.Minute
+
 func (c *conn) createTerminal(ctx context.Context, raw json.RawMessage) error {
 	var params ahptypes.CreateTerminalParams
 	if err := decodeParams(raw, &params); err != nil {
@@ -101,12 +104,15 @@ func (c *conn) createTerminal(ctx context.Context, raw json.RawMessage) error {
 		params.Channel: {Backend: backend.Name(), State: ahptypes.SnapshotState{Terminal: &state}},
 	}); err != nil {
 		c.unsubscribeFrom(params.Channel)
-		_ = provider.DisposeTerminal(context.WithoutCancel(ctx), c.principal, params.Channel)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+		defer cancel()
+		_ = provider.DisposeTerminal(cleanup, c.principal, params.Channel)
 		return err
 	}
 	if err := c.host.finishCreation(ctx, c.principal, params.Channel); err != nil {
 		c.unsubscribeFrom(params.Channel)
-		cleanup := context.WithoutCancel(ctx)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+		defer cancel()
 		_ = provider.DisposeTerminal(cleanup, c.principal, params.Channel)
 		_ = c.host.cfg.Store.DeleteAHPChannelStates(cleanup, c.principal.UserKey, []string{params.Channel})
 		return err
