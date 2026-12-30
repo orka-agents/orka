@@ -34,9 +34,9 @@ export function RepositoryList() {
         title="Security"
         description="Scans, threat models and findings for each repository. Worst first."
         action={
-          <Link to="/security/new">
-            <Button><Plus className="mr-2 h-4 w-4" />Add repository</Button>
-          </Link>
+          <Button asChild>
+            <Link to="/security/new"><Plus className="mr-2 h-4 w-4" />Add repository</Link>
+          </Button>
         }
       />
 

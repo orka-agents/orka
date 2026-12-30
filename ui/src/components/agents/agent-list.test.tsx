@@ -178,5 +178,6 @@ describe('AgentList', () => {
     render(<AgentList />)
     const link = screen.getByText('New agent').closest('a')
     expect(link).toHaveAttribute('href', '/agents/new')
+    expect(screen.queryByRole('button', { name: 'New agent' })).not.toBeInTheDocument()
   })
 })

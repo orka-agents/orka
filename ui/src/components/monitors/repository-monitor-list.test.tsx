@@ -110,6 +110,14 @@ describe('RepositoryMonitorList', () => {
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument()
   })
 
+  it.each([[[]], [[monitor()]]])('renders link actions as one tab stop (%#)', (items) => {
+    mockUseRepositoryMonitors.mockReturnValue({ isLoading: false, data: { items } })
+    const { container } = render(<RepositoryMonitorList />)
+
+    expect(screen.getByRole('link', { name: 'New monitor' })).toBeInTheDocument()
+    expect(container.querySelectorAll('a button')).toHaveLength(0)
+  })
+
   it('titles each row with the monitor name so monitors of one repository stay distinct', () => {
     mockUseRepositoryMonitors.mockReturnValue({
       isLoading: false,
