@@ -134,8 +134,8 @@ func (p *Publisher) runGit(ctx context.Context, box *sandbox, directory string, 
 }
 
 func commandName(args []string) string {
-	for _, current := range args {
-		if current == "" || strings.HasPrefix(current, "-") {
+	for i, current := range args {
+		if current == "" || strings.HasPrefix(current, "-") || (i > 0 && args[i-1] == "-c") {
 			continue
 		}
 		return current
