@@ -60,7 +60,8 @@ export function ChatMessage({ message }: { message: ChatMessageType }) {
   if (isUser) {
     return (
       <div className="flex justify-end gap-3 py-2">
-        <div className="max-w-[80%] rounded-xl bg-primary px-4 py-2.5 text-sm text-primary-foreground">
+        <div className="relative max-w-[80%] rounded-xl bg-primary px-4 py-2.5 text-sm text-primary-foreground">
+          <span className="sr-only">You said:</span>
           <div className="whitespace-pre-wrap wrap-anywhere">{message.content}</div>
         </div>
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-well">
@@ -75,7 +76,8 @@ export function ChatMessage({ message }: { message: ChatMessageType }) {
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-well">
         <Bot className="h-4 w-4" />
       </div>
-      <div className="min-w-0 flex-1 space-y-2 rounded-xl border border-border bg-background px-4 py-3">
+      <div className="relative min-w-0 flex-1 space-y-2 rounded-xl border border-border bg-background px-4 py-3">
+        <span className="sr-only">Orka said:</span>
         <div className="whitespace-pre-wrap wrap-anywhere text-sm text-foreground">{message.content}</div>
 
         {message.tasksCreatedNames && message.tasksCreatedNames.length > 0 && (

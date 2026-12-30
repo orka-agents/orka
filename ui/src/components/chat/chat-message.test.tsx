@@ -92,6 +92,13 @@ describe('ChatMessage', () => {
     expect(screen.getByText('Hi there!')).toBeInTheDocument()
   })
 
+  it('says who wrote each message', () => {
+    const { container, rerender } = render(<ChatMessage message={userMsg} />)
+    expect(container).toHaveTextContent('You said:Hello')
+    rerender(<ChatMessage message={assistantMsg} />)
+    expect(container).toHaveTextContent('Orka said:Hi there!')
+  })
+
   it('error message renders as centered pill with alert content', () => {
     render(<ChatMessage message={errorMsg} />)
     expect(screen.getByText('Connection failed')).toBeInTheDocument()
