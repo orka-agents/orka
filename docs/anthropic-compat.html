@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Anthropic-compatible API | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/anthropic-compat"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Anthropic-compatible API | Orka"><meta data-rh="true" name="description" content="Pointing Anthropic-compatible clients at Orka&#x27;s Messages API endpoint."><meta data-rh="true" property="og:description" content="Pointing Anthropic-compatible clients at Orka&#x27;s Messages API endpoint."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/anthropic-compat"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/anthropic-compat" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/anthropic-compat" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Anthropic-compatible API","item":"https://orka-agents.github.io/orka/docs/anthropic-compat"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.823ff57d.css">
-<script src="/orka/assets/js/runtime~main.73d7cebf.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.6bff3e5f.js" defer="defer"></script>
 <script src="/orka/assets/js/main.6abe14f3.js" defer="defer"></script>
 </head>
 <body>
@@ -31,7 +31,7 @@ turn it off — the behavior is identical on both compatibility endpoints.</p></
 </ul></div></div>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="endpoints">Endpoints<a href="#endpoints" class="hash-link" aria-label="Direct link to Endpoints" title="Direct link to Endpoints" translate="no">​</a></h2>
 <table><thead><tr><th>Method</th><th>Path</th><th>Description</th></tr></thead><tbody><tr><td><code>POST</code></td><td><code>/anthropic/v1/messages</code></td><td>Create a message (streaming &amp; non-streaming)</td></tr><tr><td><code>GET</code></td><td><code>/anthropic/v1/models</code></td><td>List available models from configured providers</td></tr></tbody></table>
-<p>PR-blocking live CI exercises this API directly against a live Claude-family backend by checking <code>/anthropic/v1/models</code> and both non-streaming and streaming <code>/anthropic/v1/messages</code> requests. Those live checks keep the default Orka tool-loop behavior enabled unless a client explicitly sets <code>X-Orka-Tools: disabled</code>.</p>
+<p>Pull request CI exercises this API with scripted models by checking <code>/anthropic/v1/models</code> and both non-streaming and streaming <code>/anthropic/v1/messages</code> requests. The <code>Live Copilot Proxy E2E</code> workflow runs the same checks against a live Claude-family backend, and only when a maintainer dispatches it. Both keep the default Orka tool-loop behavior enabled unless a client explicitly sets <code>X-Orka-Tools: disabled</code>.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="authentication">Authentication<a href="#authentication" class="hash-link" aria-label="Direct link to Authentication" title="Direct link to Authentication" translate="no">​</a></h2>
 <p>Kubernetes ServiceAccount tokens, and OIDC JWTs when OIDC is configured, can use either
 header:</p>
@@ -63,10 +63,11 @@ See <a class="" href="/orka/docs/api-reference#authentication">Authentication</a
 <li class=""><strong>ServiceAccount token and RBAC</strong> for authentication and coordinator tools:</li>
 </ol>
 <p>Follow the <a class="" href="/orka/docs/getting-started#connect-to-the-api">API-client setup</a> to
-configure <code>orka-client</code> and its Task permissions. Coordinator Task creation requires
-<code>tasks/create</code>. Agent creation currently does not check a ServiceAccount caller&#x27;s
-<code>agents/create</code> permission; see the <a class="" href="/orka/docs/troubleshooting#i-get-403-from-the-api">API authorization limitation</a>.
-Then create a token:</p>
+configure <code>orka-client</code> and its permissions. A coordinator tool that creates a Task or an
+Agent requires <code>create</code> on <code>tasks</code> or <code>agents</code> for the calling ServiceAccount; without it
+the tool returns <code>permission_denied</code>. See
+<a class="" href="/orka/docs/troubleshooting#i-get-403-from-the-api">I get 403 from the API</a> for the
+roles to bind. Then create a token:</p>
 <div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#9CDCFE;--prism-background-color:#1E1E1E"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#9CDCFE;background-color:#1E1E1E"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#9CDCFE"><span class="token plain">export ORKA_TOKEN=&quot;$(kubectl -n orka-system create token orka-client)&quot;</span><br></div></code></pre></div></div>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="using-with-claude-code">Using with Claude Code<a href="#using-with-claude-code" class="hash-link" aria-label="Direct link to Using with Claude Code" title="Direct link to Using with Claude Code" translate="no">​</a></h2>
 <p>Configure Claude Code to route all API calls through Orka:</p>

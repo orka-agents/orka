@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Build from source | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/build-from-source"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Build from source | Orka"><meta data-rh="true" name="description" content="Build Orka&#x27;s images from a source checkout and install the chart they produce."><meta data-rh="true" property="og:description" content="Build Orka&#x27;s images from a source checkout and install the chart they produce."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/build-from-source"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/build-from-source" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/build-from-source" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Build from source","item":"https://orka-agents.github.io/orka/docs/build-from-source"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.823ff57d.css">
-<script src="/orka/assets/js/runtime~main.73d7cebf.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.6bff3e5f.js" defer="defer"></script>
 <script src="/orka/assets/js/main.6abe14f3.js" defer="defer"></script>
 </head>
 <body>
@@ -54,7 +54,7 @@ release and may not match your code:</p>
 necessarily your checkout. Keep the overrides above for a feature branch or older
 commit. The Development Images workflow publishes <code>sha-&lt;full-commit&gt;</code> image tags
 and a <code>development-images-&lt;full-commit&gt;</code> artifact with <code>images.json</code> and
-<code>values.json</code>; using that values file pins all nine images to the matching build.</p>
+<code>values.json</code>; using that values file pins all eight images to the matching build.</p>
 <p>Tagged controller, publisher, and native worker images use <code>Always</code> pull policy.
 Changing a registry tag does not restart existing Pods. Coding-runtime tags are
 resolved to digests at controller startup. To disable an unused runtime, set its
