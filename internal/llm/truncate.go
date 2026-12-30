@@ -25,6 +25,14 @@ func estimateMessageTokens(m Message) int {
 	return tokens
 }
 
+func EstimateMessagesTokens(messages []Message) int {
+	tokens := 0
+	for _, m := range messages {
+		tokens += estimateMessageTokens(m)
+	}
+	return tokens
+}
+
 type messageBlock struct {
 	messages []Message
 	tokens   int
@@ -55,10 +63,7 @@ func TruncateMessages(messages []Message, tokenBudget int) []Message {
 		return messages
 	}
 
-	totalTokens := 0
-	for _, m := range messages {
-		totalTokens += estimateMessageTokens(m)
-	}
+	totalTokens := EstimateMessagesTokens(messages)
 	if totalTokens <= tokenBudget {
 		return messages
 	}

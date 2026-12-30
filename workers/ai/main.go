@@ -1564,12 +1564,8 @@ func completeWithTruncation(
 ) (*llm.CompletionResponse, []llm.Message, error) {
 	resp, err := provider.Complete(stepCtx, req)
 	if err != nil && llm.IsContextTooLongErr(err) {
-		tokenEstimate := 0
-		for _, m := range messages {
-			tokenEstimate += len(m.Content) / 4
-		}
 		beforeCount := len(messages)
-		messages = llm.TruncateMessages(messages, tokenEstimate/2)
+		messages = llm.TruncateMessages(messages, llm.EstimateMessagesTokens(messages)/2)
 		req.Messages = messages
 		common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeContextTruncated, modelLoopEventTimeout,
 			common.WithEventSeverity(events.ExecutionEventSeverityWarning),
