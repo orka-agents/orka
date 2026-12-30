@@ -209,6 +209,35 @@ func TestListPullRequestsTool_Pagination(t *testing.T) {
 	}
 }
 
+func TestListPullRequestsTool_ReportsWhetherMorePagesMayExist(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get(pageField) == "1" {
+			_, _ = fmt.Fprint(w, `[{"number":3},{"number":2}]`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `[{"number":1}]`)
+	}))
+	defer server.Close()
+	tool := &ListPullRequestsTool{apiBaseURL: server.URL}
+	t.Setenv("ORKA_GIT_REPO", "https://github.com/o/r")
+	t.Setenv("GITHUB_TOKEN", testGitHubToken)
+
+	for page, want := range map[int]bool{1: true, 2: false} {
+		args, _ := json.Marshal(ListPullRequestsArgs{PerPage: 2, Page: page})
+		result, err := tool.Execute(context.Background(), args)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var listResult map[string]any
+		if err := json.Unmarshal([]byte(result), &listResult); err != nil {
+			t.Fatalf("failed to parse result: %v", err)
+		}
+		if listResult["has_next_page"] != want {
+			t.Errorf("page %d has_next_page = %v, want %v", page, listResult["has_next_page"], want)
+		}
+	}
+}
+
 func TestListPullRequestsTool_DraftPRs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
