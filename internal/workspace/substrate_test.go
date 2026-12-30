@@ -676,6 +676,62 @@ func TestSubstrateWaitReadyFailsFastOnNonRetryableActorError(t *testing.T) {
 	}
 }
 
+func TestSubstrateWaitTimeoutNamesLastObservation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "daemon starting", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	waitReady := func(executor *SubstrateWorkspaceExecutor) error {
+		_, err := executor.WaitReady(t.Context(), WaitReadyRequest{
+			Ref: WorkspaceRef{Namespace: "ate-demo", ID: "actor-1"}, Timeout: 50 * time.Millisecond,
+		})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		control *recordingSubstrateControlClient
+		wait    func(*SubstrateWorkspaceExecutor) error
+		want    string
+	}{
+		"crashed actor": {
+			control: &recordingSubstrateControlClient{getStatuses: []string{substrateStatusCrashed}},
+			wait:    waitReady, want: "last actor status STATUS_CRASHED",
+		},
+		"actor lookup": {
+			control: &recordingSubstrateControlClient{getErrs: []error{
+				NewError("get actor", ErrorKindUnknown, "control API unavailable", true, nil),
+			}},
+			wait: waitReady, want: "last actor lookup failed: get actor: Unknown: control API unavailable",
+		},
+		"workspace health": {
+			control: &recordingSubstrateControlClient{getStatuses: []string{substrateStatusRunning}},
+			wait:    waitReady, want: "HTTP 503: daemon starting",
+		},
+		"suspension": {
+			control: &recordingSubstrateControlClient{getStatuses: []string{substrateStatusSuspending}},
+			wait: func(executor *SubstrateWorkspaceExecutor) error {
+				ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+				defer cancel()
+				_, err := executor.waitActorStatus(ctx, "actor-1", substrateStatusSuspended)
+				return err
+			},
+			want: "last actor status STATUS_SUSPENDING",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := tc.wait(&SubstrateWorkspaceExecutor{
+				control: tc.control, httpClient: server.Client(), routerURL: server.URL,
+				atespace: "team-a", handoffToken: substrateTestToken, now: time.Now,
+			})
+			if !IsKind(err, ErrorKindTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("error = %v, want a timeout", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %q, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestSubstrateWaitReadyFailsFastOnNonRetryableDaemonError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)

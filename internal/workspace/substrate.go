@@ -327,15 +327,19 @@ func (e *SubstrateWorkspaceExecutor) WaitReady(ctx context.Context, req WaitRead
 	}
 
 	backoff := substrateReadyInitialPollInterval
+	observed := ""
 	for {
 		actor, err := e.control.GetActor(ctx, actorID)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, contextError("wait ready", ctxErr)
+				return nil, substrateWaitError("wait ready", ctxErr, observed)
 			}
 			if !retryableWorkspaceError(err) {
 				return nil, err
 			}
+			observed = "last actor lookup failed: " + err.Error()
+		} else {
+			observed = "last actor status " + actor.Status
 		}
 		if err == nil && actor.Status == substrateStatusRunning && strings.TrimSpace(actor.PodIP) != "" {
 			if req.Template.UID != "" {
@@ -372,15 +376,16 @@ func (e *SubstrateWorkspaceExecutor) WaitReady(ctx context.Context, req WaitRead
 				}, nil
 			} else {
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					return nil, contextError("wait ready", ctxErr)
+					return nil, substrateWaitError("wait ready", ctxErr, observed)
 				}
 				if !retryableWorkspaceError(err) {
 					return nil, err
 				}
+				observed = "last workspace health check failed: " + err.Error()
 			}
 		}
 		if err := sleepContext(ctx, backoff); err != nil {
-			return nil, contextError("wait ready", err)
+			return nil, substrateWaitError("wait ready", err, observed)
 		}
 		backoff = min(backoff*2, substrateReadyMaxPollInterval)
 		if backoff <= 0 {
@@ -764,25 +769,35 @@ func (e *SubstrateWorkspaceExecutor) waitActorStatus(
 	expected string,
 ) (*substrateActor, error) {
 	backoff := substrateReadyInitialPollInterval
+	observed := ""
 	for {
 		actor, err := e.control.GetActor(ctx, actorID)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, contextError("wait actor status", ctxErr)
+				return nil, substrateWaitError("wait actor status", ctxErr, observed)
 			}
 			return nil, err
 		}
 		if actor.Status == expected {
 			return actor, nil
 		}
+		observed = "last actor status " + actor.Status
 		if err := sleepContext(ctx, backoff); err != nil {
-			return nil, contextError("wait actor status", err)
+			return nil, substrateWaitError("wait actor status", err, observed)
 		}
 		backoff = min(backoff*2, substrateReadyMaxPollInterval)
 		if backoff <= 0 {
 			backoff = substrateReadyInitialPollInterval
 		}
 	}
+}
+
+func substrateWaitError(op string, err error, observed string) error {
+	waitErr := contextError(op, err)
+	if workspaceErr, ok := errors.AsType[*Error](waitErr); ok && observed != "" {
+		workspaceErr.Message += "; " + observed
+	}
+	return waitErr
 }
 
 func substrateActorSuspendingOrSuspended(actor *substrateActor) bool {
