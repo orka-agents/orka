@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -54,4 +55,16 @@ func TestRepositoryMonitorGitHubReadErrorNamesTheRequest(t *testing.T) {
 	var membership struct{}
 	err := (&RepositoryMonitorReconciler{}).fetchRepositoryMonitorAuthorizedJSON(t.Context(), server.URL+"/orgs/acme/teams/core/memberships/octocat?page=1", "token", &membership)
 	require.ErrorContains(t, err, "GitHub read of /orgs/acme/teams/core/memberships/octocat returned 404")
+}
+
+func TestRepositoryMonitorGitHubReadReportsAnOversizedResponse(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`"` + strings.Repeat("x", repositoryMonitorGitHubResponseLimit) + `"`))
+	}))
+	defer server.Close()
+
+	var body string
+	err := (&RepositoryMonitorReconciler{}).fetchRepositoryMonitorAuthorizedJSON(t.Context(), server.URL, "token", &body)
+	require.ErrorContains(t, err, "GitHub response exceeds 10485760 bytes")
 }

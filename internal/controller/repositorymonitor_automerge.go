@@ -220,9 +220,12 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSON(ctx c
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSONWithHeaders(ctx context.Context, endpoint, token, accept string, out any) (http.Header, error) {
-	data, header, err := r.fetchRepositoryMonitorAuthorizedBody(ctx, endpoint, token, accept, repositoryMonitorGitHubResponseLimit)
+	data, header, err := r.fetchRepositoryMonitorAuthorizedBody(ctx, endpoint, token, accept, repositoryMonitorGitHubResponseLimit+1)
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > repositoryMonitorGitHubResponseLimit {
+		return nil, fmt.Errorf("GitHub response exceeds %d bytes", repositoryMonitorGitHubResponseLimit)
 	}
 	return header, json.Unmarshal(data, out)
 }
