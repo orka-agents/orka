@@ -38,6 +38,7 @@ func TestUnknownSubcommandFails(t *testing.T) {
 	}{
 		{args: []string{"task", "creat", "write docs"}, want: "unknown command \"creat\" for \"orka task\"\n\nDid you mean this?\n\tcreate"},
 		{args: []string{"memory", "proposal", "xyz"}, want: "unknown command \"xyz\" for \"orka memory proposal\""},
+		{args: []string{"completion", "zhs"}, want: "unknown command \"zhs\" for \"orka completion\""},
 	} {
 		root := newRootCmd()
 		root.SetOut(io.Discard)

@@ -91,6 +91,7 @@ func newRootCmd() *cobra.Command {
 	cmd.AddCommand(newSubstrateCmd())
 	cmd.AddCommand(newGatewayCmd())
 	cmd.AddCommand(newTeammateCmd())
+	cmd.InitDefaultCompletionCmd()
 	rejectUnknownSubcommands(cmd)
 	cmd.SetUsageTemplate(strings.Replace(cmd.UsageTemplate(), "{{if .Runnable}}", "{{if and .Runnable (not .HasAvailableSubCommands)}}", 1))
 

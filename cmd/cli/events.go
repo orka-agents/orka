@@ -481,6 +481,9 @@ the filters, so "what did the agent say last?" is:
 }
 
 func noteLaterEvents(cmd *cobra.Command, value any, limit int, filtered bool) {
+	if limit <= 0 {
+		limit = store.DefaultExecutionEventLimit
+	}
 	page, _ := value.(map[string]any)
 	items := anySliceToMaps(page["events"])
 	if len(items) == 0 || filtered && len(items) < min(limit, store.MaxExecutionEventLimit) {

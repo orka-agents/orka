@@ -255,6 +255,7 @@ func TestTruncatedListsNameTheNextPage(t *testing.T) {
 		{args: []string{"task", "events", "demo"}, want: nextEvents},
 		{args: []string{"session", "events", "demo", "--type", "ModelMessage", "--limit", "2"}, want: nextEvents},
 		{args: []string{"task", "events", "demo", "--type", "ModelMessage", "--limit", "3"}},
+		{args: []string{"task", "events", "demo", "--type", "ModelMessage", "--limit", "0"}},
 	} {
 		root := newRootCmd()
 		var stderr bytes.Buffer
