@@ -10,7 +10,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -205,6 +207,38 @@ func TestListTasksTool_Execute_Limits(t *testing.T) {
 				t.Errorf("got %d tasks, want %d", len(data), tt.wantCount)
 			}
 		})
+	}
+}
+
+func TestListTasksTool_Execute_KeepsTheNewestTasksWithinTheLimit(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	objects := make([]client.Object, 30)
+	for i := range objects {
+		objects[i] = &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
+			Name: fmt.Sprintf("task-%02d", i), Namespace: defaultNamespace,
+			CreationTimestamp: metav1.NewTime(created.Add(time.Duration(i) * time.Minute)),
+		}}
+	}
+	ctx := WithToolContext(context.Background(), &ToolContext{Client: newFakeClient(objects...), Namespace: defaultNamespace})
+
+	result, err := (&ListTasksTool{}).Execute(ctx, json.RawMessage(`{"limit":3}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var res struct {
+		Data []struct {
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(result), &res); err != nil {
+		t.Fatalf("failed to parse result: %v", err)
+	}
+	names := make([]string, 0, len(res.Data))
+	for _, task := range res.Data {
+		names = append(names, task.Name)
+	}
+	if want := []string{"task-29", "task-28", "task-27"}; !slices.Equal(names, want) {
+		t.Errorf("tasks = %v, want the newest three %v", names, want)
 	}
 }
 

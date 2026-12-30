@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,7 +29,7 @@ type ListTasksTool struct{}
 func (t *ListTasksTool) Name() string { return listTasksToolName }
 
 func (t *ListTasksTool) Description() string {
-	return "List tasks with optional status filter. Use to check what tasks exist or monitor multiple tasks."
+	return "List tasks, newest first, with optional status filter. Use to check what tasks exist or monitor multiple tasks."
 }
 
 func (t *ListTasksTool) Parameters() json.RawMessage {
@@ -58,6 +59,13 @@ func (t *ListTasksTool) Execute(ctx context.Context, args json.RawMessage) (stri
 	if err := tc.Client.List(ctx, taskList, client.InNamespace(namespace)); err != nil {
 		return classifyChatK8sErr(err)
 	}
+
+	slices.SortFunc(taskList.Items, func(a, b corev1alpha1.Task) int {
+		if order := b.CreationTimestamp.Compare(a.CreationTimestamp.Time); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
 
 	tasks := make([]map[string]any, 0)
 	for _, task := range taskList.Items {
