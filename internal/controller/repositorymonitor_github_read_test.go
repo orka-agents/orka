@@ -45,3 +45,13 @@ func TestRepositoryMonitorCIReadsHonorRateLimitHeaders(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryMonitorGitHubReadErrorNamesTheRequest(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+
+	var membership struct{}
+	err := (&RepositoryMonitorReconciler{}).fetchRepositoryMonitorAuthorizedJSON(t.Context(), server.URL+"/orgs/acme/teams/core/memberships/octocat?page=1", "token", &membership)
+	require.ErrorContains(t, err, "GitHub read of /orgs/acme/teams/core/memberships/octocat returned 404")
+}

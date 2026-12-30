@@ -248,7 +248,7 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedBody(ctx c
 		return nil, nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, &repositoryMonitorGitHubAPIError{Operation: "automerge gate", StatusCode: resp.StatusCode, Body: string(data), RateLimited: repositoryMonitorGitHubHeadersRateLimited(resp.Header)}
+		return nil, nil, &repositoryMonitorGitHubAPIError{Operation: "read of " + req.URL.Path, StatusCode: resp.StatusCode, Body: string(data), RateLimited: repositoryMonitorGitHubHeadersRateLimited(resp.Header)}
 	}
 	return data, resp.Header, nil
 }
