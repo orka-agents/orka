@@ -44,7 +44,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
-import { render, screen, waitFor, within } from '@/test/test-utils'
+import { act, render, screen, waitFor, within } from '@/test/test-utils'
 import { useAuthStore } from '@/stores/auth'
 import { ApiError } from '@/lib/api-client'
 import { useUIStore } from '@/stores/ui'
@@ -269,6 +269,39 @@ describe('RepositoryCreateForm', () => {
 
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('in-range values'))
     expect(mockMutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('drops agents and a Secret picked in another namespace', async () => {
+    withDefaultNamespaceAgents()
+    mockUseSecretNames.mockReturnValue({ data: { items: [{ name: 'default-token' }] }, error: null, isLoading: false })
+    const user = userEvent.setup()
+    render(<RepositoryCreateForm />)
+
+    await fillRequiredFields(user, 'https://github.com/org/repo')
+    await user.click(screen.getByRole('combobox', { name: 'Patch agent' }))
+    await user.click(await screen.findByRole('option', { name: 'security-agent' }))
+    await user.click(screen.getByRole('combobox', { name: 'Git Secret' }))
+    await user.click(await screen.findByRole('option', { name: 'default-token' }))
+
+    mockUseAgentList.mockImplementation(() => ({
+      data: { items: [{ metadata: { name: 'staging-agent' }, spec: { runtime: { type: 'claude' } } }] },
+      isLoading: false,
+    }))
+    mockUseSecretNames.mockReturnValue({ data: { items: [] }, error: null, isLoading: false })
+    act(() => useUIStore.setState({ namespace: 'staging' }))
+
+    await user.click(screen.getByRole('button', { name: 'Register repository' }))
+    expect(toast.error).toHaveBeenCalledWith('Select an analysis agent before registering the repository')
+    expect(mockMutateAsync).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('combobox', { name: 'Analysis agent' }))
+    await user.click(await screen.findByRole('option', { name: 'staging-agent' }))
+    await user.click(screen.getByRole('button', { name: 'Register repository' }))
+    const [body] = mockMutateAsync.mock.calls[0] as [{ namespace: string; spec: Record<string, unknown> }]
+    expect(body.namespace).toBe('staging')
+    expect(body.spec.analysisAgentRef).toEqual({ name: 'staging-agent' })
+    expect(body.spec.patchAgentRef).toBeUndefined()
+    expect(body.spec.gitSecretRef).toBeUndefined()
   })
 
   it('registers a GitHub repository with a typed Secret name when Secrets cannot be listed', async () => {

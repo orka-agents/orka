@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/layout/page-header'
 import { useCreateRepositoryScan } from '@/hooks/use-security'
 import { useAgentListAll } from '@/hooks/use-agents'
 import { everyScheduleError, isCredentialFreeGitHubRepositoryURL, isCronSchedule } from '@/lib/repository-form-validation'
+import { useNamespacedState } from '@/hooks/use-namespaced-state'
 import { useUIStore } from '@/stores/ui'
 import type { Agent } from '@/schemas/agent'
 
@@ -51,9 +52,9 @@ export function RepositoryCreateForm() {
   const [schedule, setSchedule] = useState('0 */6 * * *')
   const [historyDays, setHistoryDays] = useState('30')
   const [validationMode, setValidationMode] = useState('light')
-  const [analysisAgentRef, setAnalysisAgentRef] = useState('')
-  const [patchAgentRef, setPatchAgentRef] = useState('')
-  const [gitSecretRef, setGitSecretRef] = useState('')
+  const [analysisAgentRef, setAnalysisAgentRef] = useNamespacedState('')
+  const [patchAgentRef, setPatchAgentRef] = useNamespacedState('')
+  const [gitSecretRef, setGitSecretRef] = useNamespacedState('')
 
   const handleSubmit = async (event: React.SubmitEvent) => {
     event.preventDefault()

@@ -65,7 +65,7 @@ if (typeof HTMLElement !== 'undefined') {
 }
 
 import userEvent from '@testing-library/user-event'
-import { render, screen, waitFor } from '@/test/test-utils'
+import { act, render, screen, waitFor } from '@/test/test-utils'
 import { ApiError } from '@/lib/api-client'
 import { useUIStore } from '@/stores/ui'
 import { RepositoryMonitorCreateForm } from './repository-monitor-create-form'
@@ -92,6 +92,25 @@ describe('RepositoryMonitorCreateForm', () => {
       spec: { repoURL: 'https://github.com/example/app' },
     })
     useUIStore.setState({ namespace: 'default', sidebarCollapsed: false, theme: 'light' })
+  })
+
+  it('does not send a Git Secret picked in another namespace', async () => {
+    const user = userEvent.setup()
+    render(<RepositoryMonitorCreateForm />)
+
+    await user.type(screen.getByLabelText(/Monitor name/i), 'example-app')
+    await user.type(screen.getByLabelText(/GitHub repository URL/i), 'https://github.com/example/app')
+    await user.type(screen.getByLabelText(/Reviewer Agent name/i), 'repo-reviewer')
+    await user.click(screen.getByRole('combobox', { name: /Git Secret name/i }))
+    await user.click(await screen.findByRole('option', { name: 'repo-monitor-github' }))
+    mockUseSecretNames.mockReturnValue({ data: { items: [] }, error: null, isLoading: false })
+    act(() => useUIStore.setState({ namespace: 'staging' }))
+    await user.click(screen.getByRole('button', { name: 'Create monitor' }))
+
+    await waitFor(() => expect(mockMutateAsync).toHaveBeenCalled())
+    const [body] = mockMutateAsync.mock.calls[0] as [{ namespace: string; spec: Record<string, unknown> }]
+    expect(body.namespace).toBe('staging')
+    expect(body.spec.gitSecretRef).toBeUndefined()
   })
 
   it('submits the repository monitor create body and navigates to the created monitor', async () => {
