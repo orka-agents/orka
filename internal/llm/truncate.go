@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 func estimateTokens(text string) int {
@@ -21,6 +22,14 @@ func estimateMessageTokens(m Message) int {
 	tokens := estimateTokens(m.Content)
 	for _, tc := range m.ToolCalls {
 		tokens += estimateTokens(tc.Name) + estimateTokens(string(tc.Arguments))
+	}
+	return tokens
+}
+
+func EstimateMessagesTokens(messages []Message) int {
+	tokens := 0
+	for _, m := range messages {
+		tokens += estimateMessageTokens(m)
 	}
 	return tokens
 }
@@ -55,10 +64,7 @@ func TruncateMessages(messages []Message, tokenBudget int) []Message {
 		return messages
 	}
 
-	totalTokens := 0
-	for _, m := range messages {
-		totalTokens += estimateMessageTokens(m)
-	}
+	totalTokens := EstimateMessagesTokens(messages)
 	if totalTokens <= tokenBudget {
 		return messages
 	}
@@ -123,7 +129,11 @@ func truncateValue(s string) string {
 	if len(s) <= maxValueLen {
 		return s
 	}
-	return s[:maxValueLen] + "…"
+	end := maxValueLen
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + "…"
 }
 
 func extractDroppedSummary(dropped []messageBlock) string {

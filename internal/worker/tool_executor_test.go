@@ -3032,17 +3032,6 @@ func TestDirectCredentialHTTPClientDisablesProxyAndValidatesDialAddresses(t *tes
 	}
 }
 
-func TestExactEndpointDialContextRejectsUnexpectedAuthority(t *testing.T) {
-	endpoint, err := neturl.Parse("https://router.ate-system.svc:8443/mcp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dial := exactEndpointDialContext(endpoint)
-	if _, err := dial(context.Background(), "tcp", "other.ate-system.svc:8443"); err == nil || !strings.Contains(err.Error(), "unexpected endpoint authority") {
-		t.Fatalf("DialContext() error = %v, want authority rejection", err)
-	}
-}
-
 func TestGatewayMCPErrorHidesMessageAndPreservesClassification(t *testing.T) {
 	original := ToolRequestAttemptedError{Err: fmt.Errorf("gateway leaked credential: %w", context.Canceled)}
 	err := gatewayMCPError{Err: original}

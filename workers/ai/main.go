@@ -1564,12 +1564,8 @@ func completeWithTruncation(
 ) (*llm.CompletionResponse, []llm.Message, error) {
 	resp, err := provider.Complete(stepCtx, req)
 	if err != nil && llm.IsContextTooLongErr(err) {
-		tokenEstimate := 0
-		for _, m := range messages {
-			tokenEstimate += len(m.Content) / 4
-		}
 		beforeCount := len(messages)
-		messages = llm.TruncateMessages(messages, tokenEstimate/2)
+		messages = llm.TruncateMessages(messages, llm.EstimateMessagesTokens(messages)/2)
 		req.Messages = messages
 		common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeContextTruncated, modelLoopEventTimeout,
 			common.WithEventSeverity(events.ExecutionEventSeverityWarning),
@@ -2146,11 +2142,9 @@ func sealChildTaskViaController(ctx context.Context, _ client.Client, task *core
 var sealConflictBackoff = 250 * time.Millisecond
 
 var sealHTTPClient = func() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
 	return &http.Client{
 		Timeout:       15 * time.Second,
-		Transport:     transport,
+		Transport:     workerenv.ControllerTransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }

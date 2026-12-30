@@ -111,6 +111,9 @@ func (f *FallbackProvider) Stream(ctx context.Context, req *CompletionRequest) (
 			if IsUsagePersistenceError(err) {
 				return nil, err
 			}
+			if ctx.Err() != nil {
+				return nil, err
+			}
 			lastErr = err
 			logger.Info("provider stream failed, trying fallback",
 				"provider", c.Provider.Name(), "error", err)
@@ -128,7 +131,7 @@ func (f *FallbackProvider) Stream(ctx context.Context, req *CompletionRequest) (
 			lastErr = firstChunk.Error
 			for range innerCh {
 			}
-			if IsUsagePersistenceError(firstChunk.Error) {
+			if IsUsagePersistenceError(firstChunk.Error) || ctx.Err() != nil {
 				ch := make(chan StreamChunk, 1)
 				ch <- firstChunk
 				close(ch)
@@ -148,15 +151,9 @@ func (f *FallbackProvider) Stream(ctx context.Context, req *CompletionRequest) (
 		f.tracker.Reset(c.CooldownKey)
 		providerName := ProviderTelemetryName(c.Provider)
 		modelName := requestModel(callReq)
-		outCh := make(chan StreamChunk)
-		go func() {
-			defer close(outCh)
-			outCh <- withStreamTelemetry(firstChunk, providerName, modelName)
-			for chunk := range innerCh {
-				outCh <- withStreamTelemetry(chunk, providerName, modelName)
-			}
-		}()
-		return outCh, nil
+		return relayStream(ctx, firstChunk, innerCh, func(chunk StreamChunk) StreamChunk {
+			return withStreamTelemetry(chunk, providerName, modelName)
+		}), nil
 	}
 
 	ch := make(chan StreamChunk, 1)

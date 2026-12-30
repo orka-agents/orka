@@ -80,7 +80,7 @@ func (c *artifactClient) upload(
 	if response.StatusCode != http.StatusCreated {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxArtifactResponseBytes))
 		retryable := response.StatusCode >= 500 || response.StatusCode == http.StatusTooManyRequests
-		return apiError(ErrArtifactTransport, "artifact_upload_failed", "artifact API rejected the upload", response.StatusCode, retryable, nil)
+		return apiError(ErrArtifactTransport, "artifact_upload_failed", "artifact API rejected the upload", artifactFailureStatus(response.StatusCode), retryable, nil)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxArtifactResponseBytes+1))
 	if err != nil || int64(len(data)) > maxArtifactResponseBytes {
@@ -124,7 +124,7 @@ func (c *artifactClient) download(ctx context.Context, parent Operation, metadat
 	if response.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxArtifactResponseBytes))
 		retryable := response.StatusCode >= 500 || response.StatusCode == http.StatusTooManyRequests
-		return nil, apiError(ErrArtifactTransport, "artifact_download_failed", "artifact API rejected the download", response.StatusCode, retryable, nil)
+		return nil, apiError(ErrArtifactTransport, "artifact_download_failed", "artifact API rejected the download", artifactFailureStatus(response.StatusCode), retryable, nil)
 	}
 	if response.ContentLength != reference.SizeBytes || response.Header.Get("Content-Type") != reference.MediaType ||
 		response.Header.Get(artifactcap.ObjectDigestHeader) != reference.Digest {
@@ -140,12 +140,17 @@ func (c *artifactClient) download(ctx context.Context, parent Operation, metadat
 	return data, nil
 }
 
+func artifactFailureStatus(status int) int {
+	if status < http.StatusBadRequest || status >= 600 {
+		return http.StatusBadGateway
+	}
+	return status
+}
+
 func artifactAuthorizationErrorClassification(err error) (int, bool) {
 	if typed, ok := errors.AsType[*operationError](err); ok {
-		if typed.status < http.StatusBadRequest || typed.status >= 600 {
-			return http.StatusBadGateway, true
-		}
-		return typed.status, typed.retryable
+		status := artifactFailureStatus(typed.status)
+		return status, typed.retryable || status != typed.status
 	}
 	return http.StatusServiceUnavailable, false
 }

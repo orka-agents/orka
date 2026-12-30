@@ -196,10 +196,8 @@ func (r connectorToolResponse) errorMessage() string {
 }
 
 func controllerHTTPClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
 	return &http.Client{
-		Transport:     transport,
+		Transport:     workerenv.ControllerTransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
@@ -306,11 +304,7 @@ func decodeConnectorToolResponse(toolName string, status int, raw []byte) (strin
 	}
 	message := strings.TrimSpace(parsed.errorMessage())
 	if message == "" {
-		preview := raw
-		if len(preview) > connectorToolErrorBodyLimit {
-			preview = preview[:connectorToolErrorBodyLimit]
-		}
-		message = strings.TrimSpace(string(preview))
+		message = strings.TrimSpace(truncateUTF8(string(raw), connectorToolErrorBodyLimit))
 	}
 	err := fmt.Errorf("connector tool %q failed (HTTP %d): %s", toolName, status, message)
 	if status == http.StatusBadGateway {
