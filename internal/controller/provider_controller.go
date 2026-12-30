@@ -159,6 +159,7 @@ func (r *ProviderReconciler) verifyCredential(ctx context.Context, provider *cor
 		condition.Status, condition.Reason = metav1.ConditionTrue, reasonTokenIssued
 		condition.Message = fmt.Sprintf("Provider identity %q obtained a token", identity)
 	case errors.Is(err, provideridentity.ErrIssuerUnavailable) || errors.Is(err, context.DeadlineExceeded):
+		log.FromContext(ctx).Info("Provider token issuer did not answer", "identity", identity, "error", err.Error())
 		unavailable()
 		requeue = providerCredentialRetry
 		r.issuerBackoff.Store(identity, now.Add(providerCredentialRetry))

@@ -310,3 +310,20 @@ func TestProviderReconcileDropsCredentialStateWhenSwitchedToAMissingSecret(t *te
 		t.Fatal("the keyless verification outlived the switch to a Secret")
 	}
 }
+
+func TestProviderReconcileKeylessOutageLogsItsCause(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	identities := &fakeProviderIdentities{verifyErr: fmt.Errorf("dial tcp: no such host: %w", provideridentity.ErrIssuerUnavailable)}
+	r, _ := newKeylessReconciler(identities, &now, keylessTestProvider())
+	logged := &approvalFailureLog{}
+	key := types.NamespacedName{Name: "azure", Namespace: "default"}
+	if _, err := r.Reconcile(logged.context(t), reconcile.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	logged.mu.Lock()
+	defer logged.mu.Unlock()
+	if lines := strings.Join(logged.lines, "\n"); !strings.Contains(lines, "dial tcp: no such host") || !strings.Contains(lines, "models") {
+		t.Fatalf("log = %q, want the identity and why its issuer did not answer", lines)
+	}
+}
