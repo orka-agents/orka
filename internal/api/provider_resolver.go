@@ -74,6 +74,9 @@ func (r *ProviderResolver) resolveFromExplicit(ctx context.Context, opts Resolve
 	if opts.AgentRef != "" {
 		agent := &corev1alpha1.Agent{}
 		if err := r.client.Get(ctx, types.NamespacedName{Name: opts.AgentRef, Namespace: opts.Namespace}, agent); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return nil, "", ProviderResolutionInfo{}, fmt.Errorf("failed to read agent %q: %w", opts.AgentRef, err)
+			}
 			return nil, "", ProviderResolutionInfo{}, fmt.Errorf("agent %q not found: %w", opts.AgentRef, err)
 		}
 		if agent.Spec.Model != nil && agent.Spec.Model.Name != "" {
@@ -121,6 +124,9 @@ func (r *ProviderResolver) resolveFromExplicit(ctx context.Context, opts Resolve
 	if providerCRD == nil {
 		p, err := r.LookupProvider(ctx, "default", opts.Namespace)
 		if err != nil {
+			if !apierrors.IsNotFound(err) {
+				return nil, "", ProviderResolutionInfo{}, err
+			}
 			fallback, fallbackErr := r.soleReadyProvider(ctx, opts.Namespace, "", opts.RequireExplicitProvider)
 			if fallbackErr != nil {
 				return nil, "", ProviderResolutionInfo{}, fallbackErr
@@ -189,16 +195,20 @@ func (r *ProviderResolver) resolveFromModelStr(ctx context.Context, opts Resolve
 	}
 
 	if providerCRD == nil && r.config.Provider != "" {
-		p := &corev1alpha1.Provider{}
-		if err := r.client.Get(ctx, types.NamespacedName{Name: r.config.Provider, Namespace: opts.Namespace}, p); err == nil {
+		p, err := r.LookupProvider(ctx, r.config.Provider, opts.Namespace)
+		if err == nil {
 			providerCRD = p
+		} else if !apierrors.IsNotFound(err) {
+			return nil, "", ProviderResolutionInfo{}, err
 		}
 	}
 
 	if providerCRD == nil {
-		p := &corev1alpha1.Provider{}
-		if err := r.client.Get(ctx, types.NamespacedName{Name: "default", Namespace: opts.Namespace}, p); err == nil {
+		p, err := r.LookupProvider(ctx, "default", opts.Namespace)
+		if err == nil {
 			providerCRD = p
+		} else if !apierrors.IsNotFound(err) {
+			return nil, "", ProviderResolutionInfo{}, err
 		}
 	}
 	if providerCRD == nil {
@@ -280,6 +290,9 @@ func (r *ProviderResolver) buildProvider(providerCRD *corev1alpha1.Provider, pro
 func (r *ProviderResolver) LookupProvider(ctx context.Context, name, namespace string) (*corev1alpha1.Provider, error) {
 	p := &corev1alpha1.Provider{}
 	if err := r.client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, p); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("failed to read provider %q in namespace %q: %w", name, namespace, err)
+		}
 		return nil, fmt.Errorf("provider %q not found in namespace %q: %w", name, namespace, err)
 	}
 	return p, nil
