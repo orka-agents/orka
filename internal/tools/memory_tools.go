@@ -707,12 +707,15 @@ func doInternalControllerRequest(ctx context.Context, cfg internalControllerConf
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, internalMemoryToolBodyLimit))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, internalMemoryToolBodyLimit+1))
 	if err != nil {
 		return "", fmt.Errorf("failed to read response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
+	}
+	if method == http.MethodGet && len(respBody) > internalMemoryToolBodyLimit {
+		return "", fmt.Errorf("the controller response exceeds %d bytes; lower limit or narrow the query", internalMemoryToolBodyLimit)
 	}
 	return string(respBody), nil
 }
