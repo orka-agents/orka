@@ -157,6 +157,7 @@ describe('FindingDetail', () => {
     render(<FindingDetail findingId="f-1" />)
 
     expect(screen.getByText(/rows, _ := db.Query/)).toHaveClass('whitespace-pre-wrap')
+    expect(screen.getByRole('region', { name: 'Quote from internal/search.go' })).toHaveAttribute('tabindex', '0')
   })
 
   it('labels each evidence location with its attack-path role', () => {

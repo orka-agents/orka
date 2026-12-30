@@ -47,6 +47,7 @@ describe('ChatMessageList', () => {
     render(<ChatMessageList />)
     expect(screen.getByText('Hello')).toBeInTheDocument()
     expect(screen.getByText('Hi there!')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Conversation' })).toHaveAttribute('tabindex', '0')
   })
 
   it('streaming indicator shown when isStreaming is true', () => {

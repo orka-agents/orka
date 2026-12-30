@@ -72,6 +72,7 @@ describe('TaskApprovalPanel', () => {
     await waitFor(() => expect(screen.getByText('Execute create_work_order via call-tool')).toBeInTheDocument())
     expect(screen.getByText('Proposed inputs for call-tool')).toBeInTheDocument()
     expect(screen.getByText(/simulated-1/)).toHaveTextContent('[REDACTED]')
+    expect(screen.getByRole('region', { name: 'Proposed inputs for call-tool' })).toHaveAttribute('tabindex', '0')
     expect(screen.getByText('Execution: unknown')).toBeInTheDocument()
     expect(screen.getByText('The action may have run. Check its outcome before trying again.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()

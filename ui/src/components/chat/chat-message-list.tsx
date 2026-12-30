@@ -56,7 +56,7 @@ export function ChatMessageList() {
   }
 
   return (
-    <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:block!" ref={scrollAreaRef}>
+    <ScrollArea scrollRegionLabel="Conversation" className="min-h-0 flex-1" viewportClassName="[&>div]:block!" ref={scrollAreaRef}>
       <div className="mx-auto max-w-3xl space-y-2 px-4 py-4">
         {messages.map((msg) => (
           <ChatMessage key={msg.id} message={msg} />

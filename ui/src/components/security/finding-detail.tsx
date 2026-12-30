@@ -264,7 +264,7 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
                   {item.symbol && <span className="text-xs">Symbol: {item.symbol}</span>}
                   {item.taskName && <span className="text-xs">Task: {item.taskName}</span>}
                 </div>
-                {item.quote && <pre className={codeClassName}>{item.quote}</pre>}
+                {item.quote && <pre tabIndex={0} role="region" aria-label={`Quote from ${item.path || item.label || item.name || 'evidence'}`} className={codeClassName}>{item.quote}</pre>}
               </div>
             ))}
           </div>
@@ -335,7 +335,7 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
               )}
 
               {!parsedValidation && (
-                <pre className={codeClassName}>{finding.validationJSON}</pre>
+                <pre tabIndex={0} role="region" aria-label="Validation output" className={codeClassName}>{finding.validationJSON}</pre>
               )}
             </div>
           </Panel>

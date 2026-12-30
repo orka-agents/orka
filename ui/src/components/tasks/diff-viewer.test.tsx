@@ -92,6 +92,13 @@ index 489ce0f..3e5126c 100644
     expect(byContent['\\ No newline at end of file']).toMatchObject({ old: '', new: '' })
   })
 
+  it('can be scrolled from the keyboard', () => {
+    render(<DiffViewer diff={'@@ -1 +1 @@\n-old\n+new'} />)
+    const region = screen.getByRole('region', { name: 'Diff' })
+    expect(region).toHaveAttribute('tabindex', '0')
+    expect(region).toContainElement(screen.getByTestId('diff-viewer'))
+  })
+
   it('counts blank context lines whose leading space was stripped', () => {
     const patch = ['--- a/a.txt', '+++ b/a.txt', '@@ -12,4 +12,4 @@', ' twelve', '', '-old', '+new', ' fifteen', ''].join('\n')
     render(<DiffViewer diff={patch} />)
