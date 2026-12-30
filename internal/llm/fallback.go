@@ -111,6 +111,9 @@ func (f *FallbackProvider) Stream(ctx context.Context, req *CompletionRequest) (
 			if IsUsagePersistenceError(err) {
 				return nil, err
 			}
+			if ctx.Err() != nil {
+				return nil, err
+			}
 			lastErr = err
 			logger.Info("provider stream failed, trying fallback",
 				"provider", c.Provider.Name(), "error", err)
@@ -128,7 +131,7 @@ func (f *FallbackProvider) Stream(ctx context.Context, req *CompletionRequest) (
 			lastErr = firstChunk.Error
 			for range innerCh {
 			}
-			if IsUsagePersistenceError(firstChunk.Error) {
+			if IsUsagePersistenceError(firstChunk.Error) || ctx.Err() != nil {
 				ch := make(chan StreamChunk, 1)
 				ch <- firstChunk
 				close(ch)
