@@ -733,6 +733,8 @@ func getRetryInfo(task *corev1alpha1.Task) (retryCount, maxRetries int) {
 
 const saTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 
+const maxTaskResultResponseBytes = 6*store.MaxResultBytes + 1024
+
 func fetchTaskResult(ctx context.Context, taskName string) (string, error) {
 	controllerURL := os.Getenv(envOrkaControllerURL)
 	if controllerURL == "" {
@@ -758,9 +760,12 @@ func fetchTaskResult(ctx context.Context, taskName string) (string, error) {
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTaskResultResponseBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("failed to read response: %w", err)
+	}
+	if len(body) > maxTaskResultResponseBytes {
+		return "", fmt.Errorf("the controller response exceeds %d bytes", maxTaskResultResponseBytes)
 	}
 
 	if resp.StatusCode != http.StatusOK {
