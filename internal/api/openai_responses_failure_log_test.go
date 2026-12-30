@@ -17,7 +17,6 @@ import (
 )
 
 func TestResponsesProviderFailuresAreLoggedButNotReturned(t *testing.T) {
-	t.Parallel()
 	failedChunk := make(chan llm.StreamChunk, 1)
 	failedChunk <- llm.StreamChunk{Error: errors.New("cause-stream-chunk")}
 	for cause, tt := range map[string]struct {
@@ -29,7 +28,6 @@ func TestResponsesProviderFailuresAreLoggedButNotReturned(t *testing.T) {
 		"cause-stream-chunk": {provider: &oaiMockProvider{streamCh: failedChunk}, stream: true},
 	} {
 		t.Run(cause, func(t *testing.T) {
-			t.Parallel()
 			logged := captureLogs(t)
 			providerType := "responses-log-" + cause
 			llm.RegisterProvider(providerType, func(llm.ProviderConfig) (llm.Provider, error) { return tt.provider, nil })
