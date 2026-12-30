@@ -664,6 +664,9 @@ func (e *InProcessCodeExecutor) runCommand(ctx context.Context, cmd *exec.Cmd, w
 			result.Error = appendCodeExecError(result.Error, "execution timed out")
 		} else if exitErr, ok := err.(*exec.ExitError); ok {
 			result.ExitCode = exitErr.ExitCode()
+			if !exitErr.Exited() {
+				result.Error = appendCodeExecError(result.Error, exitErr.Error())
+			}
 		} else {
 			result.ExitCode = -1
 			if result.Error == "" {

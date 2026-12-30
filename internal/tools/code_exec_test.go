@@ -2752,3 +2752,28 @@ func TestCodeExecTruncatedOutputKeepsWholeCharacters(t *testing.T) {
 		t.Errorf("kubernetes output = %q (truncated %v), want %q", logs.stdout, logs.stdoutTruncated, want)
 	}
 }
+
+func TestCodeExecTool_Execute_NamesTheSignalThatStoppedTheCode(t *testing.T) {
+	tool := newInProcessCodeExecTestTool(t.TempDir(), 10*time.Second, nil)
+	for code, want := range map[string]string{
+		"kill -KILL $$":                   "signal: killed",
+		"echo partial >&2; kill -KILL $$": "partial\nsignal: killed",
+		"exit 3":                          "",
+	} {
+		args, err := json.Marshal(CodeExecArgs{Language: codeLanguageBash, Code: code})
+		if err != nil {
+			t.Fatal(err)
+		}
+		output, err := tool.Execute(context.Background(), args)
+		if err != nil {
+			t.Fatalf("Execute(%q) error = %v", code, err)
+		}
+		var result CodeExecResult
+		if err := json.Unmarshal([]byte(output), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Error != want {
+			t.Errorf("Execute(%q) error = %q (exit code %d), want %q", code, result.Error, result.ExitCode, want)
+		}
+	}
+}
