@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -166,7 +167,7 @@ func (t *ListPullRequestsTool) Execute(ctx context.Context, argsJSON json.RawMes
 	result := ListPullRequestsResult{
 		PullRequests: summaries,
 		TotalCount:   len(summaries),
-		HasNextPage:  len(summaries) >= args.PerPage,
+		HasNextPage:  strings.Contains(strings.Join(resp.Header.Values("Link"), ","), `rel="next"`),
 	}
 	resultJSON, _ := json.Marshal(result)
 	return string(resultJSON), nil

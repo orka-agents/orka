@@ -148,13 +148,12 @@ func (t *FileReadTool) Execute(ctx context.Context, args json.RawMessage) (strin
 		return "", fmt.Errorf("invalid file read limit")
 	}
 
-	content := make([]byte, int(max(limit, utf8.UTFMax)))
-	n, err := file.Read(content)
-	if err != nil && err != io.EOF {
+	content, err := io.ReadAll(io.LimitReader(file, max(limit, utf8.UTFMax)))
+	if err != nil {
 		return "", fmt.Errorf("failed to read file: %w", err)
 	}
-	_, firstRune := utf8.DecodeRune(content[:n])
-	kept := min(n, max(int(limit), firstRune))
+	_, firstRune := utf8.DecodeRune(content)
+	kept := min(len(content), max(int(limit), firstRune))
 
 	remaining := max(info.Size()-readArgs.Offset, 0)
 	result := FileReadResult{

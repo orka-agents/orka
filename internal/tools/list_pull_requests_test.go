@@ -209,13 +209,15 @@ func TestListPullRequestsTool_Pagination(t *testing.T) {
 	}
 }
 
-func TestListPullRequestsTool_ReportsWhetherMorePagesMayExist(t *testing.T) {
+func TestListPullRequestsTool_ReportsWhetherMorePagesExist(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get(pageField) == "1" {
-			_, _ = fmt.Fprint(w, `[{"number":3},{"number":2}]`)
+			w.Header().Set("Link", `<https://api.github.com/repositories/1/pulls?page=2>; rel="next", <https://api.github.com/repositories/1/pulls?page=2>; rel="last"`)
+			_, _ = fmt.Fprint(w, `[{"number":4},{"number":3}]`)
 			return
 		}
-		_, _ = fmt.Fprint(w, `[{"number":1}]`)
+		w.Header().Set("Link", `<https://api.github.com/repositories/1/pulls?page=1>; rel="prev", <https://api.github.com/repositories/1/pulls?page=1>; rel="first"`)
+		_, _ = fmt.Fprint(w, `[{"number":2},{"number":1}]`)
 	}))
 	defer server.Close()
 	tool := &ListPullRequestsTool{apiBaseURL: server.URL}
