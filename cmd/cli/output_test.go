@@ -226,3 +226,46 @@ func TestReadCommandsFailWhenTheirOutputCannotBeWritten(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncatedListsNameTheNextPage(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/events"):
+			_, _ = w.Write([]byte(`{"latestSeq":9,"events":[{"seq":3,"type":"ModelMessage"},{"seq":4,"type":"ModelMessage"}]}`))
+		case r.URL.Query().Get("continue") != "":
+			_, _ = w.Write([]byte(`{"items":[{"name":"last"}],"metadata":{}}`))
+		default:
+			_, _ = w.Write([]byte(`{"items":[{"name":"first"}],"metadata":{"continue":"page-2"}}`))
+		}
+	}))
+	defer srv.Close()
+	const nextPage = "More results are available; rerun with --continue page-2 for the next page.\n"
+	const nextEvents = "Stopped at event 4 of 9; rerun with --after 4 to continue.\n"
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"provider", "list"}, want: nextPage},
+		{args: []string{"agent-runtime", "list"}, want: nextPage},
+		{args: []string{"security", "finding", "list", "demo"}, want: nextPage},
+		{args: []string{"security", "slice", "list", "demo"}, want: nextPage},
+		{args: []string{"provider", "list", "--continue", "page-2"}},
+		{args: []string{"provider", "list", "-o", "json"}},
+		{args: []string{"task", "events", "demo"}, want: nextEvents},
+		{args: []string{"session", "events", "demo", "--type", "ModelMessage", "--limit", "2"}, want: nextEvents},
+		{args: []string{"task", "events", "demo", "--type", "ModelMessage", "--limit", "3"}},
+	} {
+		root := newRootCmd()
+		var stderr bytes.Buffer
+		root.SetOut(io.Discard)
+		root.SetErr(&stderr)
+		root.SetArgs(append(tc.args, "--server", srv.URL))
+		if err := root.Execute(); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if stderr.String() != tc.want {
+			t.Fatalf("%v stderr = %q, want %q", tc.args, stderr.String(), tc.want)
+		}
+	}
+}

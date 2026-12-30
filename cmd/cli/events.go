@@ -21,6 +21,7 @@ import (
 
 	"github.com/orka-agents/orka/internal/cli/client"
 	"github.com/orka-agents/orka/internal/events"
+	"github.com/orka-agents/orka/internal/store"
 )
 
 const (
@@ -460,7 +461,13 @@ the filters, so "what did the agent say last?" is:
 			if format != outputTable {
 				return printStructured(cmd, result)
 			}
-			return printExecutionEventsTable(cmd, result, includeType, wide)
+			if err := printExecutionEventsTable(cmd, result, includeType, wide); err != nil {
+				return err
+			}
+			if tail == 0 {
+				noteLaterEvents(cmd, result, limit, len(canonical) > 0)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().Int64Var(&after, "after", 0, "Only return events after this sequence")
@@ -473,6 +480,18 @@ the filters, so "what did the agent say last?" is:
 	})
 	addOutputFlag(cmd, outputTable)
 	return cmd
+}
+
+func noteLaterEvents(cmd *cobra.Command, value any, limit int, filtered bool) {
+	page, _ := value.(map[string]any)
+	items := anySliceToMaps(page["events"])
+	if len(items) == 0 || filtered && len(items) < min(limit, store.MaxExecutionEventLimit) {
+		return
+	}
+	last, latest := int64Field(items[len(items)-1], "seq"), int64Field(page, "latestSeq")
+	if last < latest {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Stopped at event %d of %d; rerun with --after %d to continue.\n", last, latest, last)
+	}
 }
 
 func canonicalEventTypes(values []string) ([]string, error) {

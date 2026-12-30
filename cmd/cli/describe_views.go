@@ -699,7 +699,7 @@ func printListWith(cmd *cobra.Command, value any, table func(*cobra.Command, any
 	if format != outputTable {
 		return printStructured(cmd, value)
 	}
-	return table(cmd, value)
+	return printListTable(cmd, value, table)
 }
 
 func printPullRequestReceipt(cmd *cobra.Command, value any) error {

@@ -85,9 +85,23 @@ func printStructured(cmd *cobra.Command, value any) error {
 		return err
 	}
 	if format == outputTable {
-		return printGenericTable(cmd, value)
+		return printListTable(cmd, value, printGenericTable)
 	}
 	return printStructuredTo(cmd.OutOrStdout(), format, value)
+}
+
+func printListTable(cmd *cobra.Command, value any, table func(*cobra.Command, any) error) error {
+	if err := table(cmd, value); err != nil {
+		return err
+	}
+	if cmd.Flags().Lookup("continue") == nil {
+		return nil
+	}
+	list, _ := value.(map[string]any)
+	if token := oneLine(nestedString(list, "metadata", "continue")); token != "" {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "More results are available; rerun with --continue %s for the next page.\n", token)
+	}
+	return nil
 }
 
 func printStructuredTo(w io.Writer, format string, value any) error {
