@@ -72,6 +72,24 @@ describe('useTaskLogs', () => {
     expect(result.current.isLoading).toBe(true)
   })
 
+  it('drops the loaded lines when a later request is forbidden', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{"logs":"secret line"}', { status: 200 }))
+      .mockResolvedValueOnce(new Response('{"error":{"code":403,"message":"not authorized"}}', { status: 403 }))
+      .mockResolvedValue(new Response('{"logs":"allowed again"}', { status: 200 }))
+    const { result } = renderHook(() => useTaskLogs('one', true, 'Running'))
+    await waitFor(() => expect(result.current.logs).toEqual(['secret line']))
+
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.forbidden).toBe(true)
+    expect(result.current.logs).toEqual([])
+    expect(result.current.error).toBe('Failed to fetch logs: not authorized')
+
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.forbidden).toBe(false)
+    expect(result.current.logs).toEqual(['allowed again'])
+  })
+
   it('reports the server reason for a 404 as unavailable logs, not an error', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: { code: 404, message: 'no pods found for task job' } }), {

@@ -24,7 +24,8 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
 
   const trimmed = query.trim()
   const problems = groups.flatMap((group) => group.problem ?? [])
-  const emptyText = groups.some((group) => group.pending) ? 'Searching…' : `No matches for “${trimmed}”`
+  const finishedText = problems.length > 0 ? `The search for “${trimmed}” is incomplete` : `No matches for “${trimmed}”`
+  const emptyText = groups.some((group) => group.pending) ? 'Searching…' : finishedText
   const count = flat.length === 0 ? emptyText : `${flat.length} ${flat.length === 1 ? 'result' : 'results'}`
   const status = [count, ...problems].join('. ')
 

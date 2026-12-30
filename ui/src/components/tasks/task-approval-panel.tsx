@@ -241,7 +241,7 @@ export function TaskApprovalPanel({
     )
   }
 
-  if (error && (isForbiddenError(error) || !data)) {
+  if (error && (isForbiddenError(error) || !data?.approvals?.length)) {
     const notImplemented = error instanceof ApiError && error.status === 501
     return (
       <EmptyState

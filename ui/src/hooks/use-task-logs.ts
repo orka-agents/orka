@@ -68,6 +68,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
   const [isLive, setIsLive] = useState(false)
   const [settled, setSettled] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [forbidden, setForbidden] = useState(false)
   const [unavailable, setUnavailable] = useState<string | null>(null)
   const inFlightRef = useRef<InFlightLogRequest | null>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -127,9 +128,14 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
           setUnavailable(detail || 'No logs are available for this task yet')
           return
         }
+        if (response.status === 403) {
+          setLogs([])
+          setForbidden(true)
+        }
         throw new Error(`Failed to fetch logs: ${detail || response.statusText}`)
       }
       setUnavailable(null)
+      setForbidden(false)
 
       if (running) {
         const data = (await response.json()) as LogsPayload
@@ -168,6 +174,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
     setIsLive(false)
     setSettled(false)
     setError(null)
+    setForbidden(false)
     setUnavailable(null)
   }, [taskScope])
 
@@ -221,6 +228,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
     isStreaming: isCurrentScope ? isStreaming : false,
     isLive: isCurrentScope ? isLive : false,
     error: isCurrentScope ? error : null,
+    forbidden: isCurrentScope && forbidden,
     unavailable: isCurrentScope ? unavailable : null,
     refetch: fetchLogs,
     clear,

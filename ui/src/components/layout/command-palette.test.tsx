@@ -60,6 +60,11 @@ describe('CommandPalette', () => {
     rerender(<CommandPalette open onOpenChange={() => {}} />)
     expect(screen.getByText('Could not search tasks.')).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('1 result. Could not search tasks.')
+
+    groups.value = [{ label: 'Tasks', items: [], problem: 'Could not search tasks.' }, { label: 'Commands', items: [] }]
+    rerender(<CommandPalette open onOpenChange={() => {}} />)
+    expect(screen.getByRole('status')).toHaveTextContent(/is incomplete\. Could not search tasks\./)
+    expect(screen.queryByText(/No matches/)).not.toBeInTheDocument()
   })
 
   it('shows the no-match message and announces it', async () => {

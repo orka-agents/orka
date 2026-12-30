@@ -139,6 +139,19 @@ describe('RepositoryDetail', () => {
     for (const card of cards) await waitFor(() => expect(card).toHaveTextContent(/^0/))
   })
 
+  it('shows zero when the server returns null instead of an empty list', async () => {
+    serveRepository(repository({ phase: 'Ready' }))
+    server.use(...['slices', 'scans', 'dropped-findings'].map((collection) =>
+      http.get(`${repositoryPath}/${collection}`, () => HttpResponse.json({ items: null }))))
+
+    render(<RepositoryDetail repositoryName="payments-main" />)
+
+    await screen.findByText('Review slices')
+    for (const label of ['Review slices', 'Accepted output', 'Dropped output']) {
+      await waitFor(() => expect(screen.getByText(label).closest('[data-slot="stat"]')).toHaveTextContent(/^0/))
+    }
+  })
+
   it('renders a titled not-found page and sends no detail requests for a missing repository', async () => {
     const requests: string[] = []
     server.use(http.all('/api/v1/security/*', ({ request }) => {

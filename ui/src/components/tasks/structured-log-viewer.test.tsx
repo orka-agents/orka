@@ -248,6 +248,24 @@ describe('StructuredLogViewer', () => {
     expect(screen.getByRole('textbox', { name: 'Filter logs' })).toHaveFocus()
   })
 
+  it('hides paused lines once the logs are forbidden', () => {
+    const result = { isStreaming: false, isLive: true, unavailable: null, refetch: vi.fn(), clear: vi.fn() }
+    mockedUseTaskLogs.mockReturnValue({ ...result, logs: ['secret line'], error: null, forbidden: false })
+    const { rerender } = render(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    const output = screen.getByRole('region', { name: 'Log output' })
+    Object.defineProperties(output, { scrollHeight: { value: 1000 }, clientHeight: { value: 100 } })
+    fireEvent.scroll(output)
+
+    mockedUseTaskLogs.mockReturnValue({ ...result, logs: ['next line'], error: null, forbidden: false })
+    rerender(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    expect(screen.getByText('secret line')).toBeInTheDocument()
+
+    mockedUseTaskLogs.mockReturnValue({ ...result, logs: [], error: 'Failed to fetch logs: not authorized', forbidden: true })
+    rerender(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    expect(screen.queryByText('secret line')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+  })
+
   it('explains a task with no pod logs instead of showing an error with Retry', async () => {
     const refetchFn = vi.fn()
     mockedUseTaskLogs.mockReturnValue({

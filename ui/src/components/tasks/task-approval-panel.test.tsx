@@ -306,6 +306,29 @@ describe('TaskApprovalPanel', () => {
     }
   })
 
+  it('reports a failed poll over an empty list instead of claiming nothing was requested', async () => {
+    let failing = false
+    server.use(
+      http.get(`${API}/tasks/:id/approvals`, () => failing
+        ? new HttpResponse('store unavailable', { status: 500 })
+        : HttpResponse.json(listResponse([]))),
+    )
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(<TaskApprovalPanel taskId="tk" taskPhase="Running" />)
+      await screen.findByText('No approvals requested.')
+      failing = true
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_500)
+      })
+      expect(await screen.findByText('Failed to load approvals.')).toBeInTheDocument()
+      expect(screen.queryByText('No approvals requested.')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('renders a pending approval read-only when the task has completed', async () => {
     server.use(
       http.get(`${API}/tasks/:id/approvals`, () => HttpResponse.json(listResponse([approval()]))),

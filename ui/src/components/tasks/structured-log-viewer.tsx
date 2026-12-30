@@ -47,12 +47,12 @@ function HighlightedText({ text, search }: { text: string; search: string }) {
 }
 
 export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; taskPhase?: TaskPhase }) {
-  const { logs, isLoading, isStreaming, isLive, error, unavailable, refetch, clear } = useTaskLogs(taskId, true, taskPhase)
+  const { logs, isLoading, isStreaming, isLive, error, forbidden, unavailable, refetch, clear } = useTaskLogs(taskId, true, taskPhase)
   const [search, setSearch] = useState('')
   const [pinToBottom, setPinToBottom] = useState(true)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const [frozen, setFrozen] = useState<{ taskId: string; lines: string[] } | null>(null)
-  const frozenLines = !pinToBottom && frozen?.taskId === taskId ? frozen.lines : null
+  const frozenLines = !forbidden && !pinToBottom && frozen?.taskId === taskId ? frozen.lines : null
   const shownLogs = frozenLines ?? logs
   const newLinesWaiting = frozenLines !== null && !sameLines(frozenLines, logs)
 
