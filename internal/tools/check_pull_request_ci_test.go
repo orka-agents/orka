@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -461,5 +462,72 @@ func TestWaitForPullRequestCIBoundsTheFinalCheck(t *testing.T) {
 	}
 	if !result.WaitTimedOut || result.Status != "pending" {
 		t.Fatalf("result = %+v, want a pending timed-out result from the earlier check", result)
+	}
+}
+
+func TestGitHubCIPollingSurvivesDroppedConnections(t *testing.T) {
+	previousMinimum := minPullRequestCIPollInterval
+	minPullRequestCIPollInterval = time.Millisecond
+	t.Cleanup(func() { minPullRequestCIPollInterval = previousMinimum })
+
+	drop := func(partial string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = conn.Write([]byte(partial))
+			_ = conn.Close()
+		}
+	}
+	for name, fail := range map[string]http.HandlerFunc{
+		"closed before the response": drop(""),
+		"closed inside the body":     drop("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{\"head\":"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					fail(w, r)
+					return
+				}
+				if strings.Contains(r.URL.Path, "/check-runs") {
+					_, _ = fmt.Fprint(w, `{"total_count":1,"check_runs":[{"name":"build","status":"completed","conclusion":"success"}]}`)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"head":{"sha":%q},"state":"open","merged":false}`, checkPullRequestCITestSHA)
+			}))
+			defer server.Close()
+			server.Config.SetKeepAlivesEnabled(false)
+
+			result, err := waitForPullRequestCI(t.Context(), testGitHubToken, testGitHubOwner, testRepositoryName, 42, server.URL, 5*time.Second, time.Millisecond)
+			if err != nil {
+				t.Fatalf("check_pull_request_ci wait error = %v, want another poll", err)
+			}
+			if !result.ChecksPassed || result.Attempts != 2 {
+				t.Errorf("result = %+v, want passed on the second attempt", result)
+			}
+
+			calls.Store(0)
+			pc := &pollContext{
+				token: testGitHubToken, owner: testGitHubOwner, repo: testRepositoryName,
+				prNumber: 42, mergeMethod: defaultMergeMethod, baseURL: server.URL, logger: logr.Discard(),
+			}
+			merged, done, err := pc.pollOnce(t.Context())
+			if err != nil || done || merged != nil {
+				t.Fatalf("auto_merge_pull_request poll = %+v, %v, %v, want another poll", merged, done, err)
+			}
+			if message := pc.timeoutMessage("30m"); !strings.Contains(message, "EOF") {
+				t.Errorf("timeout message = %q, want the last GitHub error", message)
+			}
+
+			calls.Store(0)
+			cancelled, cancel := context.WithCancel(t.Context())
+			cancel()
+			if _, _, err := pc.pollOnce(cancelled); err == nil {
+				t.Error("a cancelled poll was treated as transient")
+			}
+		})
 	}
 }

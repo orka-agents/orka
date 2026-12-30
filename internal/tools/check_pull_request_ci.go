@@ -155,7 +155,7 @@ func waitForPullRequestCI(
 			if ctx.Err() == nil && pollCtx.Err() != nil {
 				break
 			}
-			if waitTimeout > 0 && isTransientHTTPError(err) {
+			if waitTimeout > 0 && isTransientGitHubError(pollCtx, err) {
 				lastTransientErr = err
 			} else {
 				return nil, err
