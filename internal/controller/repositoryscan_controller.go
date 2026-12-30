@@ -4223,6 +4223,9 @@ func (r *RepositoryScanReconciler) enqueueAutoValidationTasks(ctx context.Contex
 		if err != nil {
 			return err
 		}
+		if existing != nil && existing.Status.Phase.IsTerminal() && settledFindingValidationStatus(finding.ValidationStatus) {
+			continue
+		}
 		if existing == nil && !r.shouldAutoValidateFinding(scan, finding, created) {
 			continue
 		}
@@ -4234,6 +4237,15 @@ func (r *RepositoryScanReconciler) enqueueAutoValidationTasks(ctx context.Contex
 		}
 	}
 	return nil
+}
+
+func settledFindingValidationStatus(status string) bool {
+	switch status {
+	case findingValidationStatusFailed, findingValidationStatusSkipped, findingValidationStatusError:
+		return true
+	default:
+		return false
+	}
 }
 
 func clearRunError(run *store.ScanRun) {
