@@ -101,7 +101,7 @@ func (c *conn) createTerminal(ctx context.Context, raw json.RawMessage) error {
 		params.Channel: {Backend: backend.Name(), State: ahptypes.SnapshotState{Terminal: &state}},
 	}); err != nil {
 		c.unsubscribeFrom(params.Channel)
-		_ = provider.DisposeTerminal(ctx, c.principal, params.Channel)
+		_ = provider.DisposeTerminal(context.WithoutCancel(ctx), c.principal, params.Channel)
 		return err
 	}
 	if err := c.host.finishCreation(ctx, c.principal, params.Channel); err != nil {

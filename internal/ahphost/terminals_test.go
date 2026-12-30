@@ -437,3 +437,44 @@ func TestTrimTerminalContentKeepsTheEnd(t *testing.T) {
 	last := state.Content[len(state.Content)-1].Value.(*ahptypes.TerminalUnclassifiedPart)
 	require.Equal(t, strings.Repeat("é", 100), last.Value, "the newest output is kept")
 }
+
+type disconnectingTerminalBackend struct {
+	*terminalBackend
+	disconnect context.CancelFunc
+}
+
+func (b *disconnectingTerminalBackend) CreateTerminal(ctx context.Context, principal Principal, params ahptypes.CreateTerminalParams, emit Emitter) (ahptypes.TerminalState, error) {
+	state, err := b.terminalBackend.CreateTerminal(ctx, principal, params, emit)
+	b.disconnect()
+	return state, err
+}
+
+func (b *disconnectingTerminalBackend) DisposeTerminal(ctx context.Context, principal Principal, channel string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return b.terminalBackend.DisposeTerminal(ctx, principal, channel)
+}
+
+func TestATerminalStartedAsItsClientLeavesIsStopped(t *testing.T) {
+	s, err := sqlite.OpenLockedStore(filepath.Join(t.TempDir(), "orka.db"))
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	backend := &disconnectingTerminalBackend{
+		terminalBackend: &terminalBackend{fakeBackend: &fakeBackend{}, running: map[string]bool{}},
+		disconnect:      cancel,
+	}
+	registry, err := NewRegistry(backend)
+	require.NoError(t, err)
+	host, err := New(Config{Store: s, Tokens: &TokenService{Store: s}, Backends: registry, Logger: logr.Discard()})
+	require.NoError(t, err)
+	params, err := json.Marshal(ahptypes.CreateTerminalParams{Channel: "ahp-terminal:/one", Claim: ahptypes.TerminalClaim{
+		Value: &ahptypes.TerminalClientClaim{Kind: ahptypes.TerminalClaimKindClient, ClientId: "client-a"},
+	}})
+	require.NoError(t, err)
+
+	c := newConn(host, Principal{UserKey: UserKey("https://issuer.example", "alice")}, nil)
+	require.ErrorIs(t, c.createTerminal(ctx, params), context.Canceled)
+	require.Empty(t, backend.running, "the shell of a terminal that was never stored keeps running")
+}
