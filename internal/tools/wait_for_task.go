@@ -68,17 +68,15 @@ func (t *WaitForTaskTool) Execute(ctx context.Context, args json.RawMessage) (st
 		case <-ctx.Done():
 			return chatTaskTimeoutResult(task)
 		case <-ticker.C:
-			if time.Now().After(deadline) {
-				_ = tc.Client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, task)
-				return chatTaskTimeoutResult(task)
-			}
-
-			if err := tc.Client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, task); err != nil {
-				return classifyChatK8sErr(err)
-			}
-
-			if task.Status.Phase.IsTerminal() {
+			expired := time.Now().After(deadline)
+			err := tc.Client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, task)
+			switch {
+			case err == nil && task.Status.Phase.IsTerminal():
 				return chatTaskStatusResult(task)
+			case expired:
+				return chatTaskTimeoutResult(task)
+			case err != nil:
+				return classifyChatK8sErr(err)
 			}
 		}
 	}
