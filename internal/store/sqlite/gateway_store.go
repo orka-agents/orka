@@ -1389,6 +1389,37 @@ func (s *Store) ListGatewayDeliveries(ctx context.Context, filter store.GatewayD
 	return deliveries, rows.Err()
 }
 
+var claimableGatewayDeliverySQL = `SELECT ` + prefixedColumns("delivery", gatewayDeliveryColumns) + ` FROM gateway_deliveries delivery
+		LEFT JOIN gateway_events delivery_event
+		  ON delivery_event.namespace = delivery.namespace AND delivery_event.id = delivery.event_id
+		WHERE (? = '' OR delivery.namespace = ?) AND delivery.expires_at > ? AND delivery.next_attempt_at <= ?
+		  AND delivery.attempt_count < delivery.max_attempts
+		  AND (delivery.state IN (?, ?) OR (delivery.state = ? AND (delivery.claim_until IS NULL OR delivery.claim_until <= ?)))
+		  AND (delivery.session_name = '' OR NOT EXISTS (
+			SELECT 1 FROM gateway_deliveries earlier INDEXED BY idx_gateway_deliveries_send
+			LEFT JOIN gateway_events earlier_event
+			  ON earlier_event.namespace = earlier.namespace AND earlier_event.id = earlier.event_id
+			WHERE earlier.namespace = delivery.namespace AND earlier.session_name = delivery.session_name
+			  AND (
+			    (COALESCE(earlier_event.transcript_order, 0) > 0 AND COALESCE(delivery_event.transcript_order, 0) > 0 AND
+			      (earlier_event.transcript_order < delivery_event.transcript_order OR
+			       (earlier_event.transcript_order = delivery_event.transcript_order AND
+			        (earlier.created_at < delivery.created_at OR (earlier.created_at = delivery.created_at AND earlier.id < delivery.id)))))
+			    OR
+			    ((COALESCE(earlier_event.transcript_order, 0) <= 0 OR COALESCE(delivery_event.transcript_order, 0) <= 0) AND
+			      (earlier.created_at < delivery.created_at OR (earlier.created_at = delivery.created_at AND earlier.id < delivery.id)))
+			  )
+			  AND earlier.state IN (?, ?, ?)
+		  ))
+		  AND (delivery.session_name = '' OR NOT EXISTS (
+			SELECT 1 FROM gateway_events missing
+			WHERE missing.namespace = delivery.namespace AND missing.session_name = delivery.session_name
+			  AND missing.state = ? AND missing.delivery_id = ''
+			  AND missing.transcript_order > 0
+			  AND (COALESCE(delivery_event.transcript_order, 0) <= 0 OR missing.transcript_order < delivery_event.transcript_order)
+		  ))
+		ORDER BY delivery.created_at ASC, delivery.id ASC LIMIT 1`
+
 func (s *Store) ClaimNextGatewayDelivery(ctx context.Context, namespace, owner string, now time.Time, lease time.Duration) (*store.GatewayDelivery, error) {
 	return writeOperation(ctx, s, "ClaimNextGatewayDelivery", nil, func(ctx context.Context) (*store.GatewayDelivery, error) {
 		return s.claimNextGatewayDeliveryWrite(ctx, namespace, owner, now, lease)
@@ -1422,36 +1453,7 @@ func (s *Store) claimNextGatewayDeliveryWrite(ctx context.Context, namespace, ow
 		store.GatewayDeliveryPending, store.GatewayDeliveryRetryScheduled, store.GatewayDeliverySending, now); err != nil {
 		return nil, err
 	}
-	row := tx.QueryRowContext(ctx, `SELECT `+prefixedColumns("delivery", gatewayDeliveryColumns)+` FROM gateway_deliveries delivery
-		LEFT JOIN gateway_events delivery_event
-		  ON delivery_event.namespace = delivery.namespace AND delivery_event.id = delivery.event_id
-		WHERE (? = '' OR delivery.namespace = ?) AND delivery.expires_at > ? AND delivery.next_attempt_at <= ?
-		  AND delivery.attempt_count < delivery.max_attempts
-		  AND (delivery.state IN (?, ?) OR (delivery.state = ? AND (delivery.claim_until IS NULL OR delivery.claim_until <= ?)))
-		  AND (delivery.session_name = '' OR NOT EXISTS (
-			SELECT 1 FROM gateway_deliveries earlier
-			LEFT JOIN gateway_events earlier_event
-			  ON earlier_event.namespace = earlier.namespace AND earlier_event.id = earlier.event_id
-			WHERE earlier.namespace = delivery.namespace AND earlier.session_name = delivery.session_name
-			  AND (
-			    (COALESCE(earlier_event.transcript_order, 0) > 0 AND COALESCE(delivery_event.transcript_order, 0) > 0 AND
-			      (earlier_event.transcript_order < delivery_event.transcript_order OR
-			       (earlier_event.transcript_order = delivery_event.transcript_order AND
-			        (earlier.created_at < delivery.created_at OR (earlier.created_at = delivery.created_at AND earlier.id < delivery.id)))))
-			    OR
-			    ((COALESCE(earlier_event.transcript_order, 0) <= 0 OR COALESCE(delivery_event.transcript_order, 0) <= 0) AND
-			      (earlier.created_at < delivery.created_at OR (earlier.created_at = delivery.created_at AND earlier.id < delivery.id)))
-			  )
-			  AND earlier.state IN (?, ?, ?)
-		  ))
-		  AND (delivery.session_name = '' OR NOT EXISTS (
-			SELECT 1 FROM gateway_events missing
-			WHERE missing.namespace = delivery.namespace AND missing.session_name = delivery.session_name
-			  AND missing.state = ? AND missing.delivery_id = ''
-			  AND missing.transcript_order > 0
-			  AND (COALESCE(delivery_event.transcript_order, 0) <= 0 OR missing.transcript_order < delivery_event.transcript_order)
-		  ))
-		ORDER BY delivery.created_at ASC, delivery.id ASC LIMIT 1`,
+	row := tx.QueryRowContext(ctx, claimableGatewayDeliverySQL,
 		namespace, namespace, now, now, store.GatewayDeliveryPending, store.GatewayDeliveryRetryScheduled, store.GatewayDeliverySending, now,
 		store.GatewayDeliveryPending, store.GatewayDeliveryRetryScheduled, store.GatewayDeliverySending,
 		store.GatewayEventExpired,

@@ -45,3 +45,10 @@ func TestPointLookupsUseTheirPartialIndexes(t *testing.T) {
 		})
 	}
 }
+
+func TestGatewayDeliveryClaimReadsOnlyUnsettledPredecessors(t *testing.T) {
+	t.Parallel()
+	s := setupTestStore(t)
+	plan := queryPlan(t, s, claimableGatewayDeliverySQL)
+	require.Contains(t, plan, "SEARCH earlier USING INDEX idx_gateway_deliveries_send (state=?)")
+}
