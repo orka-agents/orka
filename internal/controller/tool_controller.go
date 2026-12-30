@@ -2373,6 +2373,7 @@ func (r *ToolReconciler) requestsForOutboundAccessPolicy(ctx context.Context, ob
 	}
 	tools := &corev1alpha1.ToolList{}
 	if err := r.List(ctx, tools, client.InNamespace(policy.Namespace)); err != nil {
+		log.FromContext(ctx).Error(err, "failed to list Tools for an OutboundAccessPolicy change", "outboundAccessPolicy", policy.Name)
 		return nil
 	}
 	requests := make([]reconcile.Request, 0)

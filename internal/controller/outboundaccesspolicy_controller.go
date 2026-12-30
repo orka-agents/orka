@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -564,6 +565,8 @@ func revokeStaleOutboundTokenRequestObjects[T any, PT interface {
 func (r *OutboundAccessPolicyReconciler) requestsForReferencedObject(ctx context.Context, object client.Object) []reconcile.Request {
 	policies := &corev1alpha1.OutboundAccessPolicyList{}
 	if err := r.List(ctx, policies); err != nil {
+		log.FromContext(ctx).Error(err, "failed to list OutboundAccessPolicies for a changed reference",
+			"namespace", object.GetNamespace(), "name", object.GetName())
 		return nil
 	}
 	requests := make([]reconcile.Request, 0)

@@ -1204,6 +1204,7 @@ func (r *AgentHostReconciler) SetupWithManager(mgr ctrl.Manager) error {
 func (r *AgentHostReconciler) connectionFedHosts(ctx context.Context, object client.Object) []reconcile.Request {
 	hosts := &corev1alpha1.AgentHostList{}
 	if err := r.List(ctx, hosts, client.InNamespace(object.GetNamespace())); err != nil {
+		logf.FromContext(ctx).Error(err, "failed to list AgentHosts for a ConnectorProvider change", "connectorProvider", object.GetName())
 		return nil
 	}
 	var requests []reconcile.Request
@@ -1228,6 +1229,7 @@ func (r *AgentHostReconciler) hostsUsing(index string) handler.MapFunc {
 		hosts := &corev1alpha1.AgentHostList{}
 		if err := r.List(ctx, hosts, client.InNamespace(object.GetNamespace()),
 			client.MatchingFields{index: object.GetName()}); err != nil {
+			logf.FromContext(ctx).Error(err, "failed to list AgentHosts for a changed reference", "index", index, "name", object.GetName())
 			return nil
 		}
 		requests := make([]reconcile.Request, 0, len(hosts.Items))
