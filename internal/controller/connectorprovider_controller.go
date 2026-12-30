@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -178,6 +179,7 @@ func (r *ConnectorProviderReconciler) referenceReader() client.Reader {
 func (r *ConnectorProviderReconciler) requestsForAgentHostTemplate(ctx context.Context, object client.Object) []reconcile.Request {
 	providers := &corev1alpha1.ConnectorProviderList{}
 	if err := r.List(ctx, providers, client.InNamespace(object.GetNamespace())); err != nil {
+		log.FromContext(ctx).Error(err, "failed to list ConnectorProviders for an AgentHostTemplate change", "agentHostTemplate", object.GetName())
 		return nil
 	}
 	var requests []reconcile.Request
@@ -192,6 +194,7 @@ func (r *ConnectorProviderReconciler) requestsForAgentHostTemplate(ctx context.C
 func (r *ConnectorProviderReconciler) requestsForSecret(ctx context.Context, object client.Object) []reconcile.Request {
 	providers := &corev1alpha1.ConnectorProviderList{}
 	if err := r.List(ctx, providers, client.InNamespace(object.GetNamespace())); err != nil {
+		log.FromContext(ctx).Error(err, "failed to list ConnectorProviders for a Secret change", "secret", object.GetName())
 		return nil
 	}
 	requests := make([]reconcile.Request, 0)

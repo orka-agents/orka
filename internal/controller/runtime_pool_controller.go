@@ -3024,7 +3024,9 @@ func runtimePoolPodFailure(pods []corev1.Pod) (string, string, bool) {
 				continue
 			}
 			switch waiting.Reason {
-			case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", podWaitingReasonCreateContainerConfig, "RunContainerError", "CrashLoopBackOff":
+			case podWaitingReasonErrImagePull, podWaitingReasonImagePullBackOff, podWaitingReasonRegistryUnavailable,
+				podWaitingReasonInvalidImageName, podWaitingReasonCreateContainer, podWaitingReasonCreateContainerConfig,
+				podWaitingReasonRunContainer, "CrashLoopBackOff":
 				message := sanitizeStatusMessage(waiting.Message)
 				if message == "" {
 					message = "runtime container failed: " + waiting.Reason

@@ -335,6 +335,15 @@ func (p *ACPOutboxProjector) projectPass(ctx context.Context) (acpOutboxPass, er
 		if err != nil {
 			return pass, err
 		}
+		if projectErr != nil {
+			log := logf.FromContext(ctx).WithValues("projection", projection.ID, "kind", projection.ProjectionKind,
+				"aggregate", projection.AggregateID, "attempts", projection.Attempts)
+			if state == store.OutboxProjectionDeadLetter {
+				log.Error(projectErr, "ACP outbox projection moved to dead letter")
+			} else {
+				log.Info("ACP outbox projection delivery failed; retrying", "availableAt", availableAt, "error", lastError)
+			}
+		}
 		if state == store.OutboxProjectionPending {
 			if pass.retries == nil {
 				pass.retries = map[string]time.Time{}

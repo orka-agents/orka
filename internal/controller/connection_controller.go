@@ -482,6 +482,7 @@ func projectConnectionState(connection *corev1alpha1.Connection, providerResolve
 func (r *ConnectionReconciler) requestsForProvider(ctx context.Context, object client.Object) []reconcile.Request {
 	connections := &corev1alpha1.ConnectionList{}
 	if err := r.List(ctx, connections, client.InNamespace(object.GetNamespace())); err != nil {
+		log.FromContext(ctx).Error(err, "failed to list Connections for a ConnectorProvider change", "connectorProvider", object.GetName())
 		return nil
 	}
 	requests := make([]reconcile.Request, 0)

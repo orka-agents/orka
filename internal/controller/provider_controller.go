@@ -45,6 +45,8 @@ const (
 	providerVerifyTimeout     = 30 * time.Second
 )
 
+var errProviderSecretUnreadable = errors.New("referenced secret could not be read")
+
 type ProviderIdentityVerifier interface {
 	Check(identity, baseURL string) error
 	Verify(ctx context.Context, identity, baseURL string) error
@@ -100,7 +102,11 @@ func (r *ProviderReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				ObservedGeneration: provider.Generation,
 			})
 		}
-		return r.updateStatus(ctx, provider, false, err.Error())
+		result, statusErr := r.updateStatus(ctx, provider, false, err.Error())
+		if errors.Is(err, errProviderSecretUnreadable) {
+			return result, errors.Join(err, statusErr)
+		}
+		return result, statusErr
 	}
 
 	if !provider.UsesKeylessAuth() {
@@ -159,6 +165,7 @@ func (r *ProviderReconciler) verifyCredential(ctx context.Context, provider *cor
 		condition.Status, condition.Reason = metav1.ConditionTrue, reasonTokenIssued
 		condition.Message = fmt.Sprintf("Provider identity %q obtained a token", identity)
 	case errors.Is(err, provideridentity.ErrIssuerUnavailable) || errors.Is(err, context.DeadlineExceeded):
+		log.FromContext(ctx).Info("Provider token issuer did not answer", "identity", identity, "error", err.Error())
 		unavailable()
 		requeue = providerCredentialRetry
 		r.issuerBackoff.Store(identity, now.Add(providerCredentialRetry))
@@ -200,7 +207,7 @@ func (r *ProviderReconciler) validateProvider(ctx context.Context, provider *cor
 		if apierrors.IsNotFound(err) {
 			return fmt.Errorf("referenced secret not found: %s", provider.Spec.SecretRef.Name)
 		}
-		return err
+		return fmt.Errorf("%w: %w", errProviderSecretUnreadable, err)
 	}
 
 	key := provider.Spec.SecretRef.Key

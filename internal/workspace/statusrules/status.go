@@ -239,7 +239,7 @@ func ShouldPreserveReadyTelemetry(status *corev1alpha1.ExecutionWorkspaceStatus,
 func SanitizeMessage(message string) string {
 	message = strings.TrimSpace(message)
 	if len(message) > 1024 {
-		return message[:1024] + "...<truncated>"
+		return strings.ToValidUTF8(message[:1024], "") + "...<truncated>"
 	}
 	return message
 }

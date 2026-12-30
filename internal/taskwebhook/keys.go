@@ -12,8 +12,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -128,12 +130,12 @@ func (s *SecretKeySource) read(ctx context.Context, mint bool) (KeySet, error) {
 				return KeySet{}, nil
 			}
 			if createErr := s.create(ctx); createErr != nil && !apierrors.IsAlreadyExists(createErr) {
-				return KeySet{}, fmt.Errorf("%w: create signing Secret: %v", ErrSigningUnavailable, apierrors.ReasonForError(createErr))
+				return KeySet{}, fmt.Errorf("%w: create signing Secret: %v", ErrSigningUnavailable, APIFailureReason(createErr))
 			}
 			continue
 		}
 		if err != nil {
-			return KeySet{}, fmt.Errorf("%w: read signing Secret: %v", ErrSigningUnavailable, apierrors.ReasonForError(err))
+			return KeySet{}, fmt.Errorf("%w: read signing Secret: %v", ErrSigningUnavailable, APIFailureReason(err))
 		}
 		keys, parseErr := parseSecretKeys(secret)
 		if parseErr != nil {
@@ -151,10 +153,27 @@ func (s *SecretKeySource) read(ctx context.Context, mint bool) (KeySet, error) {
 		}
 		secret.Data[SecretKeyCurrent] = pemKey
 		if updateErr := s.Writer.Update(ctx, secret); updateErr != nil && !apierrors.IsConflict(updateErr) {
-			return KeySet{}, fmt.Errorf("%w: store minted key: %v", ErrSigningUnavailable, apierrors.ReasonForError(updateErr))
+			return KeySet{}, fmt.Errorf("%w: store minted key: %v", ErrSigningUnavailable, APIFailureReason(updateErr))
 		}
 	}
 	return KeySet{}, fmt.Errorf("%w: signing Secret kept changing", ErrSigningUnavailable)
+}
+
+func APIFailureReason(err error) string {
+	if reason := apierrors.ReasonForError(err); reason != metav1.StatusReasonUnknown {
+		return string(reason)
+	}
+	netErr, ok := errors.AsType[net.Error](err)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || ok && netErr.Timeout():
+		return "request timed out"
+	case errors.Is(err, context.Canceled):
+		return "request was canceled"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	default:
+		return "request failed without an API status"
+	}
 }
 
 func (s *SecretKeySource) create(ctx context.Context) error {

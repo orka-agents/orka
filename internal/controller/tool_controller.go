@@ -197,7 +197,7 @@ func (r *ToolReconciler) validateTool(ctx context.Context, tool *corev1alpha1.To
 		if err := aitools.ValidateRemoteMCPConfiguration(tool); err != nil {
 			return err
 		}
-		if err := r.validateToolHTTPURL(tool.Spec.MCP.Remote.URL, false); err != nil {
+		if err := r.validateToolHTTPURL(ctx, tool.Spec.MCP.Remote.URL, false); err != nil {
 			return err
 		}
 	}
@@ -235,7 +235,7 @@ func (r *ToolReconciler) validateTool(ctx context.Context, tool *corev1alpha1.To
 		}
 		allowPrivate = fixtureMode || tool.Spec.HTTP.OutboundAccessPolicyRef == nil
 	}
-	return r.validateToolHTTPURL(tool.Spec.HTTP.URL, allowPrivate)
+	return r.validateToolHTTPURL(ctx, tool.Spec.HTTP.URL, allowPrivate)
 }
 
 func (r *ToolReconciler) toolPolicyAllowsPrivateFixture(ctx context.Context, tool *corev1alpha1.Tool) (bool, error) {
@@ -251,7 +251,7 @@ func (r *ToolReconciler) toolPolicyAllowsPrivateFixture(ctx context.Context, too
 	return connectorBacked || policy.Spec.AgentIdentity != nil, nil
 }
 
-func (r *ToolReconciler) validateToolHTTPURL(rawURL string, allowPrivate bool) error {
+func (r *ToolReconciler) validateToolHTTPURL(ctx context.Context, rawURL string, allowPrivate bool) error {
 	if rawURL == "" {
 		return fmt.Errorf("http.url is required")
 	}
@@ -286,7 +286,7 @@ func (r *ToolReconciler) validateToolHTTPURL(rawURL string, allowPrivate bool) e
 			}
 		}
 		if net.ParseIP(host) == nil {
-			ips, err := net.LookupHost(host)
+			ips, err := net.DefaultResolver.LookupHost(ctx, host)
 			if err == nil {
 				for _, ipStr := range ips {
 					ip := net.ParseIP(ipStr)
@@ -2373,6 +2373,7 @@ func (r *ToolReconciler) requestsForOutboundAccessPolicy(ctx context.Context, ob
 	}
 	tools := &corev1alpha1.ToolList{}
 	if err := r.List(ctx, tools, client.InNamespace(policy.Namespace)); err != nil {
+		log.FromContext(ctx).Error(err, "failed to list Tools for an OutboundAccessPolicy change", "outboundAccessPolicy", policy.Name)
 		return nil
 	}
 	requests := make([]reconcile.Request, 0)

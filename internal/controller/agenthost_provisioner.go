@@ -21,6 +21,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -189,6 +190,8 @@ func (r *AgentHostProvisioner) SetupWithManager(mgr ctrl.Manager) error {
 func (r *AgentHostProvisioner) connectionsIn(ctx context.Context, object client.Object) []reconcile.Request {
 	connections := &corev1alpha1.ConnectionList{}
 	if err := r.List(ctx, connections, client.InNamespace(object.GetNamespace())); err != nil {
+		log.FromContext(ctx).Error(err, "failed to list Connections for a changed reference",
+			"namespace", object.GetNamespace(), "name", object.GetName())
 		return nil
 	}
 	requests := make([]reconcile.Request, 0, len(connections.Items))

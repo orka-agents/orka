@@ -46,6 +46,13 @@ func TestUpdateStatusSanitizesInboundFields(t *testing.T) {
 	}
 }
 
+func TestSanitizeMessageKeepsValidUTF8(t *testing.T) {
+	message := SanitizeMessage(strings.Repeat("a", 1023) + strings.Repeat("é", 10))
+	if want := strings.Repeat("a", 1023) + "...<truncated>"; message != want {
+		t.Fatalf("SanitizeMessage() ends with %q, want the split character removed", message[1000:])
+	}
+}
+
 func TestUpdateStatusDropsEmptyPlacementAndDensity(t *testing.T) {
 	status := Update{
 		Provider:  corev1alpha1.WorkspaceProviderAgentSandbox,

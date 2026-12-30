@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -238,6 +239,7 @@ func (r *SubstrateActorPoolReconciler) writeSubstrateActorPoolStatus(
 	message string,
 	waitingForCapacity bool,
 ) (ctrl.Result, error) {
+	before := pool.Status.DeepCopy()
 	now := metav1.Now()
 	pool.Status.Phase = phase
 	pool.Status.ObservedGeneration = pool.Generation
@@ -269,8 +271,10 @@ func (r *SubstrateActorPoolReconciler) writeSubstrateActorPoolStatus(
 	previous := meta.FindStatusCondition(pool.Status.Conditions, condition.Type)
 	enteringCapacityWait := waitingForCapacity && (previous == nil || previous.Reason != condition.Reason)
 	meta.SetStatusCondition(&pool.Status.Conditions, condition)
-	if err := r.Status().Update(ctx, pool); err != nil {
-		return ctrl.Result{}, err
+	if !equality.Semantic.DeepEqual(before, &pool.Status) {
+		if err := r.Status().Update(ctx, pool); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	if enteringCapacityWait {
 		metrics.RecordWaitingForCapacity("substrate_actor_pool", string(workspace.ErrorKindResourceExhausted))
