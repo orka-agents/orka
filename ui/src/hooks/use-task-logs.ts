@@ -100,7 +100,6 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
 
     try {
       setIsStreaming(true)
-      setError(null)
 
       const params = new URLSearchParams({ namespace })
       if (running) {
@@ -122,6 +121,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
         const detail = apiErrorMessage(await response.text().catch(() => ''))
         if (controller.signal.aborted) return
         if (response.status === 404) {
+          setError(null)
           setUnavailable(detail || 'No logs are available for this task yet')
           return
         }
@@ -133,12 +133,14 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
         const data = (await response.json()) as LogsPayload
         if (controller.signal.aborted) return
         setLogs(splitLogLines(data.logs ?? ''))
+        setError(null)
         setIsLive(true)
         return
       }
       const reader = response.body?.getReader()
       setLogs(reader ? linesFromStream(await readStreamLines(reader, armIdleTimeout)) : linesFromText(await response.text()))
       if (controller.signal.aborted) return
+      setError(null)
       setIsLive(false)
     } catch (err) {
       if (!controller.signal.aborted && err instanceof Error && err.name !== 'AbortError') {

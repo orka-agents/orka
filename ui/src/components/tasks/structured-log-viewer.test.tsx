@@ -213,6 +213,20 @@ describe('StructuredLogViewer', () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
   })
 
+  it('keeps the loaded lines and the filter when a later poll fails', async () => {
+    const user = userEvent.setup()
+    const result = { logs: ['alpha', 'beta'], isStreaming: false, isLive: true, unavailable: null, refetch: vi.fn(), clear: vi.fn() }
+    mockedUseTaskLogs.mockReturnValue({ ...result, error: null })
+    const { rerender } = render(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    await user.type(screen.getByRole('textbox', { name: 'Filter logs' }), 'beta')
+
+    mockedUseTaskLogs.mockReturnValue({ ...result, error: 'Failed to fetch logs: bad gateway' })
+    rerender(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    expect(screen.getByRole('status')).toHaveTextContent('Failed to fetch logs: bad gateway. Showing the last loaded lines.')
+    expect(screen.getAllByTestId('log-line').map((line) => line.textContent)).toEqual(['2beta'])
+    expect(screen.getByRole('textbox', { name: 'Filter logs' })).toHaveFocus()
+  })
+
   it('explains a task with no pod logs instead of showing an error with Retry', async () => {
     const refetchFn = vi.fn()
     mockedUseTaskLogs.mockReturnValue({

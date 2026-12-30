@@ -1,7 +1,7 @@
 import { Download, FileText, AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTaskArtifacts, downloadTaskArtifact } from '@/hooks/use-task-artifacts'
-import { ApiError } from '@/lib/api-client'
+import { ApiError, isForbiddenError } from '@/lib/api-client'
 import type { ArtifactMetadata } from '@/schemas/artifact'
 import { useUIStore } from '@/stores/ui'
 import { Badge } from '@/components/ui/badge'
@@ -30,11 +30,14 @@ export function TaskArtifactsPanel({
   const { data, isLoading, error } = useTaskArtifacts(taskId, true, taskUid, refetchInterval)
   const artifacts = data?.artifacts ?? []
   const isUnsupported = error instanceof ApiError && error.status === 501
-  const failed = error && !isUnsupported
+  const failed = error && !isUnsupported && (isForbiddenError(error) || !data)
 
   return (
     <section className="space-y-4">
       <SectionHeader title="Artifacts" count={artifacts.length > 0 ? artifacts.length : undefined} />
+      {error && !isUnsupported && !failed && (
+        <p role="status" className="text-sm text-status-failed">Couldn't refresh artifacts ({error.message}). Showing the last loaded list.</p>
+      )}
       <div>
         {isLoading ? (
           <div className="space-y-2">

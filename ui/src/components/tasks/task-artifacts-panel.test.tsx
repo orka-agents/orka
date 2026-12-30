@@ -54,6 +54,18 @@ describe('TaskArtifactsPanel', () => {
     spy.mockRestore()
   })
 
+  it('keeps the loaded list when a later poll fails', async () => {
+    const { ApiError } = await import('@/lib/api-client')
+    const mod = await import('@/hooks/use-task-artifacts')
+    const spy = vi.spyOn(mod, 'useTaskArtifacts').mockReturnValue({
+      data: { artifacts: [{ filename: 'report.json', size: 10 }] }, isLoading: false, error: new ApiError(500, 'artifact store unavailable'),
+    } as ReturnType<typeof mod.useTaskArtifacts>)
+    render(<TaskArtifactsPanel taskId="task-1" />)
+    expect(screen.getByText('report.json')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent("Couldn't refresh artifacts (artifact store unavailable).")
+    spy.mockRestore()
+  })
+
   it('downloads via authenticated fetch using the encoded URL', async () => {
     let downloadUrl = ''
     let auth: string | null = null

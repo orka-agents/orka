@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
-import { act, render, screen, waitFor } from '@/test/test-utils'
+import { act, fireEvent, render, screen, waitFor } from '@/test/test-utils'
 import userEvent from '@testing-library/user-event'
 import { server } from '@/test/mocks/server'
 import { useUIStore } from '@/stores/ui'
@@ -275,6 +275,34 @@ describe('TaskApprovalPanel', () => {
     render(<TaskApprovalPanel taskId="tk" />)
     await waitFor(() => expect(screen.getByText('Failed to load approvals.')).toBeInTheDocument())
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+  })
+
+  it('keeps the request and the typed reason when a later poll fails', async () => {
+    let failing = false
+    let failures = 0
+    server.use(
+      http.get(`${API}/tasks/:id/approvals`, () => {
+        if (!failing) return HttpResponse.json(listResponse([approval()]))
+        failures++
+        return new HttpResponse('store unavailable', { status: 500 })
+      }),
+    )
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(<TaskApprovalPanel taskId="tk" />)
+      const reason = await screen.findByRole('textbox', { name: 'Decision reason' })
+      fireEvent.change(reason, { target: { value: 'checked with ops' } })
+      failing = true
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_500)
+      })
+      await waitFor(() => expect(failures).toBeGreaterThan(0))
+      expect(await screen.findByText(/Couldn't refresh approvals \(store unavailable\)/)).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Decision reason' })).toHaveValue('checked with ops')
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('renders a pending approval read-only when the task has completed', async () => {

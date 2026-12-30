@@ -126,7 +126,7 @@ export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; tas
     )
   }
 
-  if (error) {
+  if (error && !shownLogs.length) {
     return (
       <section className="space-y-4">
         <SectionHeader title="Logs" />
@@ -152,6 +152,14 @@ export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; tas
             : `(${filteredLogs.length} line${filteredLogs.length !== 1 ? 's' : ''})`
         }
       />
+      {error && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-status-failed">
+          <span>{error}. Showing the last loaded lines.</span>
+          <Button variant="outline" size="sm" onClick={refetch}>
+            <RefreshCw className="mr-1 h-3 w-3" /> Retry
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex items-center gap-3">
           {isLive && (

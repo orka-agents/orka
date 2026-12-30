@@ -9,7 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ShieldCheck, Check, X, Clock, RefreshCw } from 'lucide-react'
 import { useTaskApprovals, useDecideApproval } from '@/hooks/use-execution-events'
-import { ApiError } from '@/lib/api-client'
+import { ApiError, isForbiddenError } from '@/lib/api-client'
 import type { Approval } from '@/schemas/execution-event'
 import type { TaskPhase } from '@/schemas/task'
 import { formatTimestamp } from '@/lib/time'
@@ -241,7 +241,7 @@ export function TaskApprovalPanel({
     )
   }
 
-  if (error) {
+  if (error && (isForbiddenError(error) || !data)) {
     const notImplemented = error instanceof ApiError && error.status === 501
     return (
       <EmptyState
@@ -299,6 +299,9 @@ export function TaskApprovalPanel({
           )
         }
       />
+      {error && (
+        <p role="status" className="text-sm text-status-failed">Couldn't refresh approvals ({error.message}). Showing the last loaded list.</p>
+      )}
       {approvals.map((approval) => (
         <ApprovalCard
           key={JSON.stringify([taskUid ?? data?.taskUID, approval.id])}

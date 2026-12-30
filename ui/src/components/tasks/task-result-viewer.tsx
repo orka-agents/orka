@@ -7,7 +7,7 @@ import { SectionHeader } from '@/components/ui/section-header'
 import { GitBranch } from 'lucide-react'
 import { DiffViewer } from './diff-viewer'
 import { TaskFilesChanged } from './task-files-changed'
-import { isNotFoundError } from '@/lib/api-client'
+import { isForbiddenError, isNotFoundError } from '@/lib/api-client'
 import { isTaskTerminal } from '@/lib/task-phase'
 import type { TaskPhase } from '@/schemas/task'
 
@@ -131,7 +131,7 @@ export function TaskResultViewer({ taskId, taskPhase, taskUid }: TaskResultViewe
     )
   }
 
-  if (error) {
+  if (error && (isForbiddenError(error) || isNotFoundError(error) || !data)) {
     const unavailable = isNotFoundError(error)
     return (
       <Card className="border-2 border-foreground">
@@ -171,7 +171,10 @@ export function TaskResultViewer({ taskId, taskPhase, taskUid }: TaskResultViewe
           {isFetching ? 'Refreshing…' : 'Refresh'}
         </Button>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
+        {error && (
+          <p role="status" className="text-sm text-status-failed">Couldn't refresh the result ({error.message}). Showing the last loaded one.</p>
+        )}
         {structured ? (
           <StructuredResultView result={structured} />
         ) : (

@@ -38,6 +38,24 @@ describe('TaskResultViewer', () => {
     expect(await screen.findByText('final answer 2')).toBeInTheDocument()
   })
 
+  it('keeps the loaded result when a refresh fails', async () => {
+    let calls = 0
+    server.use(
+      http.get('/api/v1/tasks/:id/result', () => {
+        calls += 1
+        return calls === 1
+          ? HttpResponse.json({ result: 'final answer' })
+          : HttpResponse.json({ error: { message: 'result store unavailable' } }, { status: 500 })
+      }),
+    )
+    const user = userEvent.setup()
+    render(<TaskResultViewer taskId="done-task" taskPhase="Succeeded" taskUid="u1" />)
+    await screen.findByText('final answer')
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText(/Couldn't refresh the result \(result store unavailable\)/)).toBeInTheDocument()
+    expect(screen.getByText('final answer')).toBeInTheDocument()
+  })
+
   it('says a terminal task recorded no result on 404', async () => {
     server.use(
       http.get('/api/v1/tasks/:id/result', () => HttpResponse.json({ message: 'not found' }, { status: 404 })),
