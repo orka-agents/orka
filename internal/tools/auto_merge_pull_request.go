@@ -417,7 +417,7 @@ type githubAPIError struct {
 }
 
 func (e *githubAPIError) Error() string {
-	return fmt.Sprintf("GitHub API returned %d: %s", e.StatusCode, e.Body)
+	return fmt.Sprintf("GitHub API returned %d: %s", e.StatusCode, boundedNote(e.Body))
 }
 
 func isTransientHTTPError(err error) bool {

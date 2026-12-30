@@ -31,7 +31,7 @@ func notSent(err error) error {
 
 func githubStatusError(resp *http.Response, body []byte) error {
 	status := resp.StatusCode
-	err := fmt.Errorf("GitHub API returned %d: %s", status, string(body))
+	err := fmt.Errorf("GitHub API returned %d: %s", status, boundedNote(string(body)))
 	if status < 400 || status >= 500 || status == http.StatusRequestTimeout || followedRedirect(resp) {
 		return err
 	}

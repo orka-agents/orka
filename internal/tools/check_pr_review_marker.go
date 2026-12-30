@@ -207,7 +207,7 @@ func githubGet(ctx context.Context, token, endpoint string) ([]byte, error) {
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, githubAPIResponseLimit))
-		return nil, fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, boundedNote(string(respBody)))
 	}
 	return readGitHubResponse(resp.Body, githubAPIResponseLimit)
 }

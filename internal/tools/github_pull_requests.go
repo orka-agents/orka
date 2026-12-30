@@ -107,7 +107,7 @@ func findExistingGitHubPullRequest(ctx context.Context, token, owner, repo, head
 
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, githubAPIResponseLimit))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return GitHubPullRequest{}, fmt.Errorf("GitHub API returned %d while resolving existing pull request: %s", resp.StatusCode, string(respBody))
+		return GitHubPullRequest{}, fmt.Errorf("GitHub API returned %d while resolving existing pull request: %s", resp.StatusCode, boundedNote(string(respBody)))
 	}
 
 	var pulls []gitHubPullRequestResponse
