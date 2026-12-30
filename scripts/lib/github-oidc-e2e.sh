@@ -22,3 +22,17 @@ github_oidc_e2e_subjects() {
   fi
   printf 'repo:%s:*,repo:%s@%s/%s@%s:*\n' "${repository}" "${repository%/*}" "${owner_id}" "${repository#*/}" "${repo_id}"
 }
+
+github_oidc_e2e_require_token_absent() {
+  local token="$1" log_file="$2"
+  shift 2
+
+  if ! "$@" >"${log_file}" || [[ ! -s "${log_file}" ]]; then
+    printf 'error: could not read the controller logs to check them for the GitHub OIDC token\n' >&2
+    return 1
+  fi
+  if grep -Fq -- "${token}" "${log_file}"; then
+    printf 'error: GitHub OIDC token appeared in controller logs\n' >&2
+    return 1
+  fi
+}

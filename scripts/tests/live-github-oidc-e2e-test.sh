@@ -45,3 +45,25 @@ if grep -Fq 'namespace:"default"' "${script}"; then
 fi
 
 printf '%s\n' 'ok - live GitHub OIDC identity and Task namespaces match the canonical isolated controller'
+
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+clean_logs() { printf 'controller started\n'; }
+leaking_logs() {
+  printf 'request authorized with fixture-oidc-token\n'
+  seq 1 200000
+}
+failing_logs() {
+  printf 'controller started\n'
+  return 1
+}
+github_oidc_e2e_require_token_absent fixture-oidc-token "${work}/controller.log" clean_logs
+for logs in leaking_logs failing_logs true; do
+  if github_oidc_e2e_require_token_absent fixture-oidc-token "${work}/controller.log" "${logs}" 2>/dev/null; then
+    echo "the controller log check passed for ${logs}" >&2
+    exit 1
+  fi
+done
+grep -Fq 'github_oidc_e2e_require_token_absent "${token}"' "${script}"
+
+printf '%s\n' 'ok - live GitHub OIDC E2E fails when the token is logged or the logs cannot be read'

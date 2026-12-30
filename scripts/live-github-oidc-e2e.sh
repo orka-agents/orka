@@ -169,7 +169,6 @@ for shape in top nested; do
   [[ "${status}" == 400 ]] || die "${shape} requestedBy tampering returned HTTP ${status}"
 done
 
-if kubectl -n "${namespace}" logs deployment/"${deployment}" --all-containers=true 2>/dev/null | grep -Fq "${token}"; then
-  die "GitHub OIDC token appeared in controller logs"
-fi
+github_oidc_e2e_require_token_absent "${token}" "${workdir}/controller.log" \
+  kubectl -n "${namespace}" logs deployment/"${deployment}" --all-containers=true
 log "Live GitHub OIDC E2E passed"
