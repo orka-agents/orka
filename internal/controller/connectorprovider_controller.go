@@ -179,7 +179,7 @@ func (r *ConnectorProviderReconciler) referenceReader() client.Reader {
 func (r *ConnectorProviderReconciler) requestsForAgentHostTemplate(ctx context.Context, object client.Object) []reconcile.Request {
 	providers := &corev1alpha1.ConnectorProviderList{}
 	if err := r.List(ctx, providers, client.InNamespace(object.GetNamespace())); err != nil {
-		log.FromContext(ctx).Error(err, "failed to list ConnectorProviders for a AgentHostTemplate change", "agentHostTemplate", object.GetName())
+		log.FromContext(ctx).Error(err, "failed to list ConnectorProviders for an AgentHostTemplate change", "agentHostTemplate", object.GetName())
 		return nil
 	}
 	var requests []reconcile.Request
