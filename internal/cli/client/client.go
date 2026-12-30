@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -73,16 +74,42 @@ type agentListResponse struct {
 }
 
 func (c *Client) ListAgents(ctx context.Context, namespace string) ([]AgentSummary, error) {
-	resp, err := getJSON[agentListResponse](ctx, c, "/api/v1/agents", map[string]string{"namespace": namespace})
+	items, err := collectPages(func(continueToken string) ([]AgentDetail, string, error) {
+		page, err := getJSON[agentListResponse](ctx, c, "/api/v1/agents", map[string]string{"namespace": namespace, "continue": continueToken})
+		if err != nil {
+			return nil, "", err
+		}
+		return page.Items, page.Metadata.Continue, nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	summaries := make([]AgentSummary, 0, len(resp.Items))
-	for _, item := range resp.Items {
+	summaries := make([]AgentSummary, 0, len(items))
+	for _, item := range items {
 		summaries = append(summaries, extractAgentSummary(item))
 	}
 	return summaries, nil
+}
+
+func collectPages[T any](fetch func(continueToken string) ([]T, string, error)) ([]T, error) {
+	items := []T{}
+	seen := map[string]bool{}
+	for continueToken := ""; ; {
+		page, next, err := fetch(continueToken)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, page...)
+		if next == "" {
+			return items, nil
+		}
+		if seen[next] {
+			return nil, errors.New("the server repeated a continue token; the list could not be read completely")
+		}
+		seen[next] = true
+		continueToken = next
+	}
 }
 
 func (c *Client) GetAgent(ctx context.Context, name string) (*AgentDetail, error) {
@@ -558,11 +585,13 @@ type skillListResponse struct {
 }
 
 func (c *Client) ListSkills(ctx context.Context) ([]SkillSummary, error) {
-	resp, err := getJSON[skillListResponse](ctx, c, "/api/v1/skills", nil)
-	if err != nil {
-		return nil, err
-	}
-	return resp.Items, nil
+	return collectPages(func(continueToken string) ([]SkillSummary, string, error) {
+		page, err := getJSON[skillListResponse](ctx, c, "/api/v1/skills", map[string]string{"continue": continueToken})
+		if err != nil {
+			return nil, "", err
+		}
+		return page.Items, page.Metadata.Continue, nil
+	})
 }
 
 func (c *Client) GetSkill(ctx context.Context, name string) (*SkillDetail, error) {

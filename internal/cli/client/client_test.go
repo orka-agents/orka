@@ -612,6 +612,39 @@ func TestListAgents(t *testing.T) {
 	}
 }
 
+func TestListAgentsAndSkillsReadEveryPage(t *testing.T) {
+	repeat := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("namespace") != "team-a" {
+			t.Errorf("namespace = %q, want team-a", r.URL.Query().Get("namespace"))
+		}
+		name, next := "first", "page-2"
+		if r.URL.Query().Get("continue") == "page-2" {
+			name = "second"
+			if !repeat {
+				next = ""
+			}
+		}
+		fmt.Fprintf(w, `{"items":[{"name":%q,"metadata":{"name":%q}}],"metadata":{"continue":%q}}`, name, name, next) //nolint:errcheck
+	}))
+	defer srv.Close()
+	c := NewWithNamespace(srv.URL, "", "team-a")
+
+	agents, err := c.ListAgents(t.Context(), "team-a")
+	if err != nil || len(agents) != 2 || agents[1].Name != "second" {
+		t.Fatalf("ListAgents = %+v, %v, want both pages", agents, err)
+	}
+	skills, err := c.ListSkills(t.Context())
+	if err != nil || len(skills) != 2 || skills[1].Name != "second" {
+		t.Fatalf("ListSkills = %+v, %v, want both pages", skills, err)
+	}
+
+	repeat = true
+	if _, err := c.ListSkills(t.Context()); err == nil || !strings.Contains(err.Error(), "repeated a continue token") {
+		t.Fatalf("ListSkills with a repeated token = %v, want an error", err)
+	}
+}
+
 func TestGetAgent(t *testing.T) {
 	tests := []struct {
 		name    string
