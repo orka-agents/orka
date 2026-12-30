@@ -2704,3 +2704,28 @@ func hasEmptyDirVolume(volumes []corev1.Volume, name string) bool {
 	}
 	return false
 }
+
+func TestParseKubernetesCodeExecLogsReadsTheWrapperTruncationCount(t *testing.T) {
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh is not installed")
+	}
+	const limit = 10
+	jobName := codeExecKubernetesJobPrefix + "wrapper-truncation"
+	code := filepath.Join(t.TempDir(), "code.sh")
+	if err := os.WriteFile(code, []byte("printf 'abcdefghijklmno'; printf 'short' >&2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rawLogs, err := exec.CommandContext(t.Context(), shell, "-c", codeExecKubernetesWrapperScript(shell, limit, jobName), "orka-code-exec", code).Output()
+	if err != nil {
+		t.Fatalf("wrapper script: %v", err)
+	}
+
+	logs := parseKubernetesCodeExecLogs(string(rawLogs), jobName, limit)
+	if want := "abcdefghij\n[truncated after 10 bytes; 5 bytes omitted]"; logs.stdout != want || !logs.stdoutTruncated {
+		t.Errorf("stdout = %q (truncated %v), want %q", logs.stdout, logs.stdoutTruncated, want)
+	}
+	if logs.stderr != "short" || logs.stderrTruncated {
+		t.Errorf("stderr = %q (truncated %v), want the complete stream", logs.stderr, logs.stderrTruncated)
+	}
+}

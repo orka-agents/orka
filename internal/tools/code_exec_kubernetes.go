@@ -1166,12 +1166,13 @@ type kubernetesCodeExecTruncation struct {
 }
 
 func stripKubernetesCodeExecTruncationMarker(section, truncatedMarker string, outputLimitBytes int64) (string, kubernetesCodeExecTruncation) {
-	lastLineStart := strings.LastIndex(section, "\n")
-	lastLine := section
+	marked := strings.TrimSuffix(section, "\n")
+	lastLineStart := strings.LastIndex(marked, "\n")
+	lastLine := marked
 	content := ""
 	if lastLineStart >= 0 {
-		lastLine = section[lastLineStart+1:]
-		content = section[:lastLineStart]
+		lastLine = marked[lastLineStart+1:]
+		content = marked[:lastLineStart]
 	}
 	if !strings.HasPrefix(lastLine, truncatedMarker+" ") {
 		return section, kubernetesCodeExecTruncation{}
