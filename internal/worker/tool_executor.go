@@ -27,6 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -569,22 +570,6 @@ func directCredentialHTTPClient(
 	clone.TLSClientConfig.InsecureSkipVerify = false
 	client.Transport = clone
 	return &client, nil
-}
-
-func exactEndpointDialContext(endpoint *neturl.URL) func(context.Context, string, string) (net.Conn, error) {
-	expectedAuthority := normalizedHTTPHost(endpoint)
-	scheme := ""
-	if endpoint != nil {
-		scheme = strings.ToLower(endpoint.Scheme)
-	}
-	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		actual := &neturl.URL{Scheme: scheme, Host: address}
-		if expectedAuthority == "" || normalizedHTTPHost(actual) != expectedAuthority {
-			return nil, errors.New("direct outbound access refused an unexpected endpoint authority")
-		}
-		dialer := &net.Dialer{}
-		return dialer.DialContext(ctx, network, address)
-	}
 }
 
 var allowPrivateToolEndpoints atomic.Bool
@@ -1847,7 +1832,11 @@ func redactToolSensitiveText(body string, secrets ...string) string {
 func redactToolHTTPErrorBody(body string, secrets ...string) string {
 	redacted := redactToolSensitiveText(body, secrets...)
 	if len(redacted) > toolHTTPErrorBodyLimit {
-		redacted = redacted[:toolHTTPErrorBodyLimit] + "...[truncated]"
+		end := toolHTTPErrorBodyLimit
+		for end > 0 && !utf8.RuneStart(redacted[end]) {
+			end--
+		}
+		redacted = redacted[:end] + "...[truncated]"
 	}
 	return redacted
 }

@@ -35,7 +35,7 @@ The chart validates its inputs before producing any manifests, so a bad install 
 | Message mentions | What it wants |
 | --- | --- |
 | `agentExecutionSnapshot.existingSecret` | Immutable once installed. Keep the name the live controller mounts. See [below](#the-snapshot-key). |
-| `watchNamespace` | Must be set, and must equal the release namespace. |
+| `watchNamespace` | Leave it empty to use the release namespace. Any other namespace is refused. |
 | `providerProxy` | When enabled, provide your gateway endpoint and egress rules. It can stay disabled during installation. See [Provider proxy](provider-proxy.md). |
 | `upstreamBaseURL` | Your gateway's HTTP(S) URL, without credentials, a query, or a fragment. |
 | `image` | Use a valid tag or SHA256 digest. Runtime overrides need a full registry/repository reference. |
@@ -156,8 +156,9 @@ See [Image overrides](../reference/configuration.md#image-overrides).
 
 **`--watch-namespace is required; controller modes cannot use a cluster-wide watch`**
 
-Orka watches exactly one namespace. Set `controller.watchNamespace` to the release
-namespace.
+Orka watches exactly one namespace. The Helm chart and the release manifest always pass
+the flag, so this appears only when you start the controller yourself. Add
+`--watch-namespace=<namespace>`.
 
 **`controller-mode namespace claim failed`** or `namespace "...": unsupported execution
 mode "..."`
@@ -218,9 +219,11 @@ kubectl -n orka-system get deploy -l app.kubernetes.io/component=provider-auth-p
 
 See [Provider proxy](provider-proxy.md).
 
-**Codex with `allowBash: false`.** The Codex CLI has no reliable shell-disable mode, so
-Orka fails fast instead of pretending the restriction is enforced. Set
-`defaultAllowBash: true`.
+**Codex with `allowBash: false` or a restricted tool list.** Orka can enforce only one
+restricted tool set for Codex: exactly `Read`, `Glob`, and `Grep` from its own tools, on a
+workspace with `intent: read`. Any other restriction fails fast with `codex ACP runtime
+cannot exactly enforce provider-native tool restrictions`. Either allow exactly those three
+tools, or set `defaultAllowBash: true` and leave the tool list at its default.
 
 **OpenCode without `contextWindow` and `maxTokens`.** Both are required and must be set on
 the Agent.
@@ -246,9 +249,10 @@ regardless.
 **Namespace mismatch.** The API serves exactly one namespace. Asking for another returns
 `namespace not allowed`, with the requested and allowed namespaces in the controller log.
 
-**The token has no namespace.** With `enforceNamespaceIsolation` on (the default),
-authenticated callers must carry a namespace. A token from a ServiceAccount in the wrong
-namespace, or a user token with no namespace at all, is rejected.
+**The token has no namespace.** With `--enforce-namespace-isolation` on, as the Helm chart
+and the release manifest always set it, authenticated callers must carry a namespace. A
+token from a ServiceAccount in the wrong namespace, or a user token with no namespace at
+all, is rejected.
 
 **The caller lacks the requested permission.** Kubernetes TokenReview callers need RBAC
 permission for each protected API operation, checked through SubjectAccessReview. This includes Agent creation,

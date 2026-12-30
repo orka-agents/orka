@@ -241,6 +241,38 @@ func TestWaitForTaskTool_Execute_ContextCancelled(t *testing.T) {
 	}
 }
 
+func TestWaitForTaskTool_Execute_ReportsATaskThatFinishedByTheDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := metav1.Now()
+		task := &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{Name: testRunningTaskName, Namespace: defaultNamespace},
+			Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning, StartTime: &started},
+		}
+		reads := 0
+		ctx := WithToolContext(context.Background(), &ToolContext{
+			Namespace: defaultNamespace,
+			Client: newFakeClientWithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if err := c.Get(ctx, key, obj, opts...); err != nil {
+					return err
+				}
+				if reads++; reads > 1 {
+					status := &obj.(*corev1alpha1.Task).Status
+					status.Phase, status.Message = corev1alpha1.TaskPhaseFailed, "build failed"
+				}
+				return nil
+			}}, task),
+		})
+
+		result, err := (&WaitForTaskTool{}).Execute(ctx, json.RawMessage(`{"name":"running-task","timeout":1}`))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.Contains(result, `"phase":"Failed"`) || !strings.Contains(result, "build failed") || strings.Contains(result, "still running") {
+			t.Errorf("result = %s, want the failed Task's own message", result)
+		}
+	})
+}
+
 func TestWaitForTaskTool_RegistryTimeout(t *testing.T) {
 	tests := []struct {
 		name        string

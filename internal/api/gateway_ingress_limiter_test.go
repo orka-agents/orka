@@ -11,13 +11,13 @@ func TestGatewayIngressLimiterBoundsClientsAndRequests(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	limiter := newGatewayIngressLimiterWithLimits(rate.Limit(100), 10, rate.Limit(1), 1, 2, time.Minute)
-	if !limiter.Allow("client-a", now) {
+	if !limiter.AllowClientFirst("client-a", now) {
 		t.Fatal("first client-a request was denied")
 	}
-	if limiter.Allow("client-a", now) {
+	if limiter.AllowClientFirst("client-a", now) {
 		t.Fatal("second client-a request exceeded the per-client burst")
 	}
-	if !limiter.Allow("client-b", now) || !limiter.Allow("client-c", now) {
+	if !limiter.AllowClientFirst("client-b", now) || !limiter.AllowClientFirst("client-c", now) {
 		t.Fatal("independent clients were unexpectedly denied")
 	}
 	if len(limiter.clients) > 2 {

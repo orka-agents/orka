@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -213,9 +215,8 @@ func (pc *pollContext) keepWaiting(reason string) (*AutoMergePullRequestResult, 
 func (pc *pollContext) pollOnce(ctx context.Context) (*AutoMergePullRequestResult, bool, error) {
 	headSHA, state, merged, err := getGitHubPRDetails(ctx, pc.token, pc.owner, pc.repo, pc.prNumber, pc.baseURL)
 	if err != nil {
-		if isTransientHTTPError(err) {
-			pc.logger.Info("transient GitHub API error, will retry", "error", err)
-			return nil, false, nil
+		if isTransientGitHubError(ctx, err) {
+			return pc.keepWaiting(err.Error())
 		}
 		return nil, false, fmt.Errorf("failed to get PR details: %w", err)
 	}
@@ -238,9 +239,8 @@ func (pc *pollContext) pollOnce(ctx context.Context) (*AutoMergePullRequestResul
 		return pc.keepWaiting("no CI checks have been registered for this pull request")
 	}
 	if err != nil {
-		if isTransientHTTPError(err) {
-			pc.logger.Info("transient GitHub API error, will retry", "error", err)
-			return nil, false, nil
+		if isTransientGitHubError(ctx, err) {
+			return pc.keepWaiting(err.Error())
 		}
 		return nil, false, fmt.Errorf("failed to check CI status: %w", err)
 	}
@@ -284,13 +284,16 @@ func getGitHubPRDetails(ctx context.Context, token, owner, repo string, prNumber
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", "", false, &githubAPIError{
 			StatusCode: resp.StatusCode,
 			Body:       string(respBody),
 		}
+	}
+	if readErr != nil {
+		return "", "", false, fmt.Errorf("read GitHub response: %w", readErr)
 	}
 
 	var prResp struct {
@@ -417,7 +420,21 @@ type githubAPIError struct {
 }
 
 func (e *githubAPIError) Error() string {
-	return fmt.Sprintf("GitHub API returned %d: %s", e.StatusCode, e.Body)
+	return fmt.Sprintf("GitHub API returned %d: %s", e.StatusCode, boundedNote(e.Body))
+}
+
+func isTransientGitHubError(ctx context.Context, err error) bool {
+	return isTransientHTTPError(err) || (ctx.Err() == nil && isTransientTransportError(err))
+}
+
+func isTransientTransportError(err error) bool {
+	for _, target := range []error{io.EOF, io.ErrUnexpectedEOF, syscall.ECONNRESET, syscall.ECONNREFUSED} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	netErr, ok := errors.AsType[net.Error](err)
+	return ok && netErr.Timeout()
 }
 
 func isTransientHTTPError(err error) bool {

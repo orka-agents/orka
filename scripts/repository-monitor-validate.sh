@@ -30,6 +30,7 @@ done
 log "Building website docs"
 (
   cd website
+  yarn install --frozen-lockfile
   yarn build
 )
 

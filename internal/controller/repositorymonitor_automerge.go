@@ -92,7 +92,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCIAwaitingApproval(ctx co
 	if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, endpoint, token, &response); err != nil {
 		var apiErr *repositoryMonitorGitHubAPIError
 		if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound ||
-			apiErr.StatusCode == http.StatusForbidden && !repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body)) {
+			apiErr.StatusCode == http.StatusForbidden && !apiErr.RateLimited && !repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body)) {
 			return false, nil
 		}
 		return false, err
@@ -220,9 +220,12 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSON(ctx c
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSONWithHeaders(ctx context.Context, endpoint, token, accept string, out any) (http.Header, error) {
-	data, header, err := r.fetchRepositoryMonitorAuthorizedBody(ctx, endpoint, token, accept, repositoryMonitorGitHubResponseLimit)
+	data, header, err := r.fetchRepositoryMonitorAuthorizedBody(ctx, endpoint, token, accept, repositoryMonitorGitHubResponseLimit+1)
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > repositoryMonitorGitHubResponseLimit {
+		return nil, fmt.Errorf("GitHub response exceeds %d bytes", repositoryMonitorGitHubResponseLimit)
 	}
 	return header, json.Unmarshal(data, out)
 }
@@ -248,7 +251,7 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedBody(ctx c
 		return nil, nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, &repositoryMonitorGitHubAPIError{Operation: "automerge gate", StatusCode: resp.StatusCode, Body: string(data), RateLimited: repositoryMonitorGitHubHeadersRateLimited(resp.Header)}
+		return nil, nil, &repositoryMonitorGitHubAPIError{Operation: "read of " + req.URL.Path, StatusCode: resp.StatusCode, Body: string(data), RateLimited: repositoryMonitorGitHubHeadersRateLimited(resp.Header)}
 	}
 	return data, resp.Header, nil
 }

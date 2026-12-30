@@ -91,8 +91,7 @@ func newAgentListCmd() *cobra.Command {
 					fmt.Fprintf(w, "%s\t%s\t%s\t%t\t%d\n", a.Name, model, rt, a.Ready, a.Active) //nolint:errcheck
 				}
 			}
-			w.Flush() //nolint:errcheck
-			return nil
+			return w.Flush()
 		},
 	}
 	addOutputFlag(cmd, outputTable)

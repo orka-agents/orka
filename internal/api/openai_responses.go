@@ -7,6 +7,7 @@ MIT License - see LICENSE file for details.
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -123,7 +124,12 @@ func (h *OpenAICompatHandler) HandleResponses(c fiber.Ctx) error {
 		if ferr, ok := err.(*fiber.Error); ok && ferr.Code == fiber.StatusForbidden {
 			return openAIContextTokenAuthorizationError(c, err)
 		}
-		return c.Status(fiber.StatusBadRequest).JSON(OAIError{Error: *responsesInvalid("model", "failed to resolve provider: "+err.Error())})
+		message := "failed to resolve provider: " + err.Error()
+		if status := providerResolutionStatus(err); status != fiber.StatusBadRequest {
+			oaiLog.Error(err, "failed to resolve provider", chatModelKey, req.Model)
+			return c.Status(status).JSON(OAIError{Error: OAIErrorDetail{Type: responsesServerError, Message: message}})
+		}
+		return c.Status(fiber.StatusBadRequest).JSON(OAIError{Error: *responsesInvalid("model", message)})
 	}
 	if provider.Name() == "anthropic" && comp.ResponseFormat != nil && comp.ResponseFormat.Type != oaiContentTypeText {
 		return c.Status(fiber.StatusBadRequest).JSON(OAIError{Error: *responsesInvalid("text.format", "structured output requires an OpenAI-compatible provider")})
@@ -164,7 +170,7 @@ func (h *OpenAICompatHandler) HandleResponses(c fiber.Ctx) error {
 			completion, err = completeViaStream(ctx, provider, comp, toolLoopOptions{allowEmptyTokenBudget: true})
 		}
 	}
-	if err != nil || ctx.Err() != nil {
+	if err = cmp.Or(err, ctx.Err()); err != nil {
 		return responsesProviderError(c, err)
 	}
 	if err := response.setCompletion(completion); err != nil {
@@ -204,6 +210,7 @@ func responsesProviderError(c fiber.Ctx, err error) error {
 		code := responsesUnsupportedOutcome
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(OAIError{Error: OAIErrorDetail{Type: OAIErrorTypeInvalidRequest, Code: &code, Message: responsesUnsupportedRefusalMessage}})
 	}
+	oaiLog.Error(err, "responses completion failed")
 	return c.Status(fiber.StatusBadGateway).JSON(OAIError{Error: OAIErrorDetail{Type: responsesServerError, Message: "provider failed to produce a valid Responses completion"}})
 }
 
@@ -313,5 +320,6 @@ func responsesCompletionError(err error) error {
 	if errors.Is(err, errCompletionRefused) {
 		return errCompletionRefused
 	}
+	oaiLog.Error(err, "responses stream completion failed")
 	return fmt.Errorf("completion failed")
 }

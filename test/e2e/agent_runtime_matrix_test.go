@@ -496,9 +496,6 @@ func applyManifestJSON(manifest any) error {
 	_, err = utils.Run(cmd)
 	return err
 }
-func boolPtr(v bool) *bool {
-	return &v
-}
 
 type liveACPTaskEventsResponse struct {
 	LatestSeq int64 `json:"latestSeq"`

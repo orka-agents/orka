@@ -139,6 +139,9 @@ func (h *Handlers) UpdateAgentRuntime(c fiber.Ctx) error {
 	}
 	existing.Spec = desired.Spec
 	if err := h.client.Update(c.Context(), existing); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fiber.NewError(fiber.StatusNotFound, "agent runtime not found")
+		}
 		if apierrors.IsConflict(err) {
 			return fiber.NewError(fiber.StatusConflict, "agent runtime was updated concurrently")
 		}

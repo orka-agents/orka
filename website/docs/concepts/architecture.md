@@ -71,7 +71,7 @@ The controller runs as a single-replica Deployment. It contains:
 
 ## Custom resources
 
-Orka installs 29 custom resources. You write a few of them; the controller creates and owns
+Orka installs 30 custom resources. You write a few of them; the controller creates and owns
 the rest to keep track of work across restarts and failures.
 
 ```mermaid

@@ -382,8 +382,20 @@ func TestCreatePRMonitorTool_ExecuteMissingAgentRef(t *testing.T) {
 		nameField:     "daily-pr-monitor",
 		scheduleField: "*/15 * * * *",
 	})
-	if result.ErrorType != errTypeInvalidArgs || !strings.Contains(result.Error, "agent_ref is required") {
-		t.Fatalf("result = %#v, want missing agent_ref invalid_arguments", result)
+	if result.ErrorType != errTypeInvalidArgs || !strings.Contains(result.Error, "agentRef is required") {
+		t.Fatalf("result = %#v, want missing agentRef invalid_arguments", result)
+	}
+}
+
+func TestCreatePRMonitorTool_ExecuteUnknownAgentNamesTheArgument(t *testing.T) {
+	result := executeCreatePRMonitorForFailure(t, newFakeClient(), map[string]any{
+		nameField:     "daily-pr-monitor",
+		scheduleField: "*/15 * * * *",
+		agentRefField: "missing-agent",
+		repoURLField:  testOrgTestRepoURL,
+	})
+	if result.ErrorType != errTypeInvalidArgs || !strings.Contains(result.Suggestion, "valid agentRef") {
+		t.Fatalf("result = %#v, want a suggestion naming agentRef", result)
 	}
 }
 

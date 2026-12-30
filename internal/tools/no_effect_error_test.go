@@ -185,3 +185,49 @@ func TestCreateOrGetGitHubPullRequestMarksRefusedDuplicateAsNoEffect(t *testing.
 		t.Fatalf("CreateOrGetGitHubPullRequest() error = %v, want a refused create whose lookup failed", err)
 	}
 }
+
+func TestGitHubToolErrorsBoundTheResponseBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("<html>" + strings.Repeat("upstream unavailable ", 20_000)))
+	}))
+	defer server.Close()
+	ctx := context.Background()
+
+	calls := map[string]func() error{
+		"pull request details": func() error {
+			_, _, _, err := getGitHubPRDetails(ctx, testGitHubToken, "o", "r", 1, server.URL)
+			return err
+		},
+		"merge": func() error {
+			_, err := mergeGitHubPR(ctx, testGitHubToken, "o", "r", 1, "sha", defaultMergeMethod, "", "", server.URL)
+			return err
+		},
+		"issue comment": func() error {
+			_, _, err := postIssueComment(ctx, testGitHubToken, "o", "r", 1, "body", server.URL)
+			return err
+		},
+		"review": func() error {
+			_, _, err := postGitHubReview(ctx, testGitHubToken, "o", "r", 1, "body", reviewEventComment, nil, server.URL)
+			return err
+		},
+		"existing pull request": func() error {
+			_, err := findExistingGitHubPullRequest(ctx, testGitHubToken, "o", "r", "head", "main", server.URL)
+			return err
+		},
+		"authenticated user": func() error {
+			_, err := githubAuthenticatedLogin(ctx, testGitHubToken, server.URL)
+			return err
+		},
+	}
+	for name, call := range calls {
+		err := call()
+		if err == nil || !strings.Contains(err.Error(), "502") || !strings.Contains(err.Error(), "upstream unavailable") {
+			t.Errorf("%s error = %v, want the status and the start of the body", name, err)
+			continue
+		}
+		if size := len(err.Error()); size > 2*maxGitHubErrorNoteBytes {
+			t.Errorf("%s error has %d bytes, want at most %d", name, size, 2*maxGitHubErrorNoteBytes)
+		}
+	}
+}

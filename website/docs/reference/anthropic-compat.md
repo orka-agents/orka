@@ -35,7 +35,7 @@ See also [OpenAI compatibility](openai-compat.md) for the OpenAI-shaped equivale
 | `POST` | `/anthropic/v1/messages` | Create a message (streaming & non-streaming) |
 | `GET` | `/anthropic/v1/models` | List available models from configured providers |
 
-PR-blocking live CI exercises this API directly against a live Claude-family backend by checking `/anthropic/v1/models` and both non-streaming and streaming `/anthropic/v1/messages` requests. Those live checks keep the default Orka tool-loop behavior enabled unless a client explicitly sets `X-Orka-Tools: disabled`.
+Pull request CI exercises this API with scripted models by checking `/anthropic/v1/models` and both non-streaming and streaming `/anthropic/v1/messages` requests. The `Live Copilot Proxy E2E` workflow runs the same checks against a live Claude-family backend, and only when a maintainer dispatches it. Both keep the default Orka tool-loop behavior enabled unless a client explicitly sets `X-Orka-Tools: disabled`.
 
 ## Authentication
 
@@ -92,10 +92,11 @@ stringData:
 3. **ServiceAccount token and RBAC** for authentication and coordinator tools:
 
 Follow the [API-client setup](../getting-started.md#connect-to-the-api) to
-configure `orka-client` and its Task permissions. Coordinator Task creation requires
-`tasks/create`. Agent creation currently does not check a ServiceAccount caller's
-`agents/create` permission; see the [API authorization limitation](../operations/troubleshooting.md#i-get-403-from-the-api).
-Then create a token:
+configure `orka-client` and its permissions. A coordinator tool that creates a Task or an
+Agent requires `create` on `tasks` or `agents` for the calling ServiceAccount; without it
+the tool returns `permission_denied`. See
+[I get 403 from the API](../operations/troubleshooting.md#i-get-403-from-the-api) for the
+roles to bind. Then create a token:
 
 ```bash
 export ORKA_TOKEN="$(kubectl -n orka-system create token orka-client)"

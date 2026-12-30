@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -249,6 +250,48 @@ func TestRecallMemoryToolMarksNativeRecall(t *testing.T) {
 	}
 	if got := <-purposes; got != MemoryListPurposeRecall {
 		t.Fatalf("purpose = %q, want %q so the controller counts the recall", got, MemoryListPurposeRecall)
+	}
+}
+
+func TestNativeMemoryReadsRefuseOversizedResponses(t *testing.T) {
+	const overhead = len(`[{"content":""}]`)
+	for _, tc := range []struct {
+		name    string
+		size    int
+		wantErr bool
+	}{
+		{name: "at the limit", size: internalMemoryToolBodyLimit},
+		{name: "past the limit", size: internalMemoryToolBodyLimit + 1, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `[{"content":%q}]`, strings.Repeat("x", tc.size-overhead))
+			}))
+			defer server.Close()
+			t.Setenv("ORKA_CONTROLLER_URL", server.URL)
+			t.Setenv("ORKA_TASK_NAMESPACE", "test-ns")
+			t.Setenv("ORKA_TASK_NAME", "task-a")
+			t.Setenv("ORKA_SA_TOKEN", "test-token")
+
+			for _, call := range []struct {
+				tool Tool
+				args string
+			}{
+				{tool: NewRecallMemoryTool(), args: `{}`},
+				{tool: NewSearchTranscriptTool(), args: `{"query":"x"}`},
+			} {
+				result, err := call.tool.Execute(t.Context(), json.RawMessage(call.args))
+				if tc.wantErr {
+					if err == nil || !strings.Contains(err.Error(), "narrow the query") {
+						t.Errorf("%s error = %v (%d result bytes), want advice to ask for less", call.tool.Name(), err, len(result))
+					}
+					continue
+				}
+				if err != nil || !json.Valid([]byte(result)) {
+					t.Errorf("%s error = %v, valid JSON = %v", call.tool.Name(), err, json.Valid([]byte(result)))
+				}
+			}
+		})
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/types"
 
@@ -53,7 +54,11 @@ func (t *FetchTaskOutputTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 
 	if task.Status.ResultRef == nil || !task.Status.ResultRef.Available {
-		return ChatToolErrorResult(errTypeNotFound, "task has no result yet", "Wait for the task to complete, then try again")
+		suggestion := "Wait for the task to complete, then try again"
+		if task.Status.Phase.IsTerminal() {
+			suggestion = fmt.Sprintf("The task already ended as %s, so waiting will not produce a result; use %s to see why", task.Status.Phase, checkTaskProgressToolName)
+		}
+		return ChatToolErrorResult(errTypeNotFound, "task has no result yet", suggestion)
 	}
 
 	if tc.ResultStore == nil {
@@ -69,9 +74,9 @@ func (t *FetchTaskOutputTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 
 	result := string(data)
-	const maxLen = 2048
-	if len(result) > maxLen {
-		result = result[:maxLen] + fmt.Sprintf(" [truncated, full output: %d chars]", len(data))
+	const maxChars = 2048
+	if cut, _, truncated := truncateByRuneCount(result, maxChars); truncated {
+		result = cut + fmt.Sprintf(" [truncated, full output: %d chars]", utf8.RuneCount(data))
 	}
 
 	return ChatToolSuccess(map[string]any{nameField: task.Name, phaseField: string(task.Status.Phase), "output": result})

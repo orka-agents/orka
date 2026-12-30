@@ -80,7 +80,7 @@ func newCRUDListCmd(spec crudResourceSpec) *cobra.Command {
 				return err
 			}
 			if format == outputTable && spec.TablePrinter != nil {
-				return spec.TablePrinter(cmd, result)
+				return printListTable(cmd, result, spec.TablePrinter)
 			}
 			return printStructured(cmd, result)
 		},

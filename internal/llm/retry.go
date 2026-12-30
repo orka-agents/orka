@@ -112,15 +112,7 @@ func (r *RetryProvider) Stream(ctx context.Context, req *CompletionRequest) (<-c
 			continue
 		}
 
-		outCh := make(chan StreamChunk)
-		go func() {
-			defer close(outCh)
-			outCh <- firstChunk
-			for chunk := range innerCh {
-				outCh <- chunk
-			}
-		}()
-		return outCh, nil
+		return relayStream(ctx, firstChunk, innerCh, func(chunk StreamChunk) StreamChunk { return chunk }), nil
 	}
 
 	ch := make(chan StreamChunk, 1)
@@ -129,6 +121,29 @@ func (r *RetryProvider) Stream(ctx context.Context, req *CompletionRequest) (<-c
 	}
 	close(ch)
 	return ch, nil
+}
+
+func relayStream(
+	ctx context.Context, first StreamChunk, inner <-chan StreamChunk, transform func(StreamChunk) StreamChunk,
+) <-chan StreamChunk {
+	out := make(chan StreamChunk)
+	go func() {
+		defer close(out)
+		chunk, ok := first, true
+		for ok {
+			select {
+			case out <- transform(chunk):
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case chunk, ok = <-inner:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out
 }
 
 func (r *RetryProvider) sleep(ctx context.Context, attempt int) error {

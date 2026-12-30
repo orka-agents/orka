@@ -136,6 +136,9 @@ func writeACPArtifactError(c fiber.Ctx, err error) error {
 	case errors.Is(err, artifactcap.ErrUnsafePath), errors.Is(err, artifactcap.ErrCorrupt):
 		status, code = fiber.StatusInternalServerError, "artifact_storage_unavailable"
 	}
+	if status == fiber.StatusInternalServerError {
+		log.Error(err, "ACP artifact request failed", apiFieldCode, code, "method", c.Method())
+	}
 	return c.Status(status).JSON(fiber.Map{apiFieldError: code})
 }
 

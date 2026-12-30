@@ -331,10 +331,17 @@ func (h *OpenAICompatHandler) produceResponsesChunks(ctx context.Context, provid
 			if chunk.Content != "" || chunk.ToolCall != nil || chunk.OutputItemDone {
 				receivedOutput = true
 			}
+			logResponsesStreamError(chunk.Error)
 			if !send(chunk) || chunk.Done || chunk.Error != nil {
 				return
 			}
 		}
+	}
+}
+
+func logResponsesStreamError(err error) {
+	if err != nil {
+		oaiLog.Error(err, "responses stream error")
 	}
 }
 

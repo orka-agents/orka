@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -163,12 +164,16 @@ func findPRReviewMarker(ctx context.Context, token, owner, repo string, prNumber
 }
 
 func findPRReviewMarkerInReviews(ctx context.Context, token, owner, repo string, prNumber int, headSHA, baseURL string) (*prReviewMarkerMatch, error) {
-	const perPage = 100
+	perPage, smaller := prFilesPerPage, prFilesSplitSizes
 	markerKeys := prReviewMarkerSigningKeys()
 	trustedAuthor := trustedPRReviewMarkerAuthor(ctx, token, baseURL)
 	for page := 1; ; page++ {
 		endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/reviews?per_page=%d&page=%d", baseURL, owner, repo, prNumber, perPage, page)
 		body, err := githubGet(ctx, token, endpoint)
+		if errors.Is(err, errGitHubResponseTooLarge) && len(smaller) > 0 {
+			page, perPage, smaller = (page-1)*(perPage/smaller[0]), smaller[0], smaller[1:]
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to list PR reviews: %w", err)
 		}
@@ -200,11 +205,11 @@ func githubGet(ctx context.Context, token, endpoint string) ([]byte, error) {
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, githubAPIResponseLimit))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, string(respBody))
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, githubAPIResponseLimit))
+		return nil, fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, boundedNote(string(respBody)))
 	}
-	return respBody, nil
+	return readGitHubResponse(resp.Body, githubAPIResponseLimit)
 }
 
 func containsPRReviewMarker(body, owner, repo string, prNumber int, headSHA string, markerKeys []string, author, trustedAuthor string) bool {

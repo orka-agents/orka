@@ -462,6 +462,10 @@ func (p *mcpProxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case "tools/call":
 		session.handleToolCall(w, r, request)
 	default:
+		if len(request.ID) == 0 && strings.HasPrefix(request.Method, "notifications/") {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		writeMCPRPCError(w, request.ID, -32601, "MCP method is not supported")
 	}
 }

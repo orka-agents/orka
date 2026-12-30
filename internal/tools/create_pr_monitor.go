@@ -130,7 +130,7 @@ func (t *CreatePRMonitorTool) Execute(ctx context.Context, argsJSON json.RawMess
 
 	agentRef := chatGetStringArg(args, agentRefField)
 	if agentRef == "" {
-		return ChatToolErrorResult("invalid_arguments", "agent_ref is required", "Provide an Agent with coordination enabled")
+		return ChatToolErrorResult("invalid_arguments", agentRefField+" is required", "Provide an Agent with coordination enabled")
 	}
 	repoURL := chatGetStringArg(args, repoURLField)
 	if repoURL == "" {
@@ -142,7 +142,7 @@ func (t *CreatePRMonitorTool) Execute(ctx context.Context, argsJSON json.RawMess
 	var agent corev1alpha1.Agent
 	if err := tc.Client.Get(ctx, types.NamespacedName{Name: agentRef, Namespace: namespace}, &agent); err != nil {
 		if apierrors.IsNotFound(err) {
-			return ChatToolErrorResult("invalid_arguments", fmt.Sprintf("agent %q not found in namespace %q", agentRef, namespace), "Create the Agent or provide a valid agent_ref")
+			return ChatToolErrorResult("invalid_arguments", fmt.Sprintf("agent %q not found in namespace %q", agentRef, namespace), "Create the Agent or provide a valid "+agentRefField)
 		}
 		return classifyChatK8sErr(err)
 	}

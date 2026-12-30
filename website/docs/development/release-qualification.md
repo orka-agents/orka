@@ -27,7 +27,7 @@ The flow is:
    pushes to `main`.
 3. Preparation explicitly dispatches `release.yml` at that generated commit.
    Release runs full Go/UI lint and tests, Helm checks, and govulncheck. It
-   builds all nine images for amd64 and arm64, runs Trivy, generates platform
+   builds all eight images for amd64 and arm64, runs Trivy, generates platform
    SBOMs, and signs the images. A critical or high Trivy finding that has a
    fixed version fails the scan and blocks signing and publication; unfixed
    findings are skipped. Scanner and SARIF-upload failures also fail the run.

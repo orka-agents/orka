@@ -608,12 +608,18 @@ func githubPullRequestBody(intent publisher.PullRequestIntent, intentKey, sessio
 }
 
 type githubAPIRequestError struct {
+	statusCode        int
 	retryAfterSeconds int64
 	retryable         bool
 	mayHaveSucceeded  bool
 }
 
-func (e *githubAPIRequestError) Error() string { return "GitHub REST API request failed" }
+func (e *githubAPIRequestError) Error() string {
+	if e.statusCode != 0 {
+		return fmt.Sprintf("GitHub REST API request failed with HTTP %d", e.statusCode)
+	}
+	return "GitHub REST API request failed"
+}
 
 func isGitHubAPIError(err error) bool {
 	var target *githubAPIRequestError
@@ -632,7 +638,7 @@ func translateGitHubAPIError(err error) error {
 	var apiErr *githubAPIRequestError
 	_ = errors.As(err, &apiErr)
 	return apiError(
-		ErrSCMTransport, "github_api_error", "GitHub REST API request failed", http.StatusBadGateway, apiErr.retryable, nil,
+		ErrSCMTransport, "github_api_error", apiErr.Error(), http.StatusBadGateway, apiErr.retryable, nil,
 	)
 }
 
@@ -703,6 +709,7 @@ func (r *githubPRReconciler) doJSONWithHeaders(
 			response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError)
 		retryAfter := githubRateLimitSeconds(response.StatusCode, response.Header, time.Now())
 		return nil, &githubAPIRequestError{
+			statusCode:        response.StatusCode,
 			retryAfterSeconds: retryAfter,
 			retryable:         retryAfter > 0 || response.StatusCode >= http.StatusInternalServerError || mayHaveSucceeded,
 			mayHaveSucceeded:  mayHaveSucceeded,

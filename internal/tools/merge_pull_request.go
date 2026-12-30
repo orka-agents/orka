@@ -242,10 +242,10 @@ func mergeGitHubPR(ctx context.Context, token, owner, repo string, prNumber int,
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 
 	if resp.StatusCode == http.StatusConflict {
-		return "", fmt.Errorf("%w: GitHub API returned %d: %s", errPullRequestHeadChanged, resp.StatusCode, string(respBody))
+		return "", fmt.Errorf("%w: GitHub API returned %d: %s", errPullRequestHeadChanged, resp.StatusCode, boundedNote(string(respBody)))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, string(respBody))
+		return "", fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, boundedNote(string(respBody)))
 	}
 
 	var mergeResp struct {

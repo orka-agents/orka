@@ -385,12 +385,13 @@ func newTaskLogsCmd() *cobra.Command {
 				return err
 			}
 
-			if logsResp.Logs != "" {
-				fmt.Print(logsResp.Logs)
-			} else if logsResp.Message != "" {
-				fmt.Println(logsResp.Message)
+			switch {
+			case logsResp.Logs != "":
+				_, err = fmt.Print(logsResp.Logs)
+			case logsResp.Message != "":
+				_, err = fmt.Println(logsResp.Message)
 			}
-			return nil
+			return err
 		},
 	}
 
@@ -415,11 +416,12 @@ func newTaskResultCmd() *cobra.Command {
 				return err
 			}
 			if format == outputTable {
-				fmt.Fprint(cmd.OutOrStdout(), result.Result) //nolint:errcheck
-				if !strings.HasSuffix(result.Result, "\n") {
-					fmt.Fprintln(cmd.OutOrStdout()) //nolint:errcheck
+				text := result.Result
+				if !strings.HasSuffix(text, "\n") {
+					text += "\n"
 				}
-				return nil
+				_, err := fmt.Fprint(cmd.OutOrStdout(), text)
+				return err
 			}
 			return printStructured(cmd, result)
 		},

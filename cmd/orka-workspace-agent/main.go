@@ -2251,7 +2251,10 @@ func cleanReportedPath(path string) string {
 	path = strings.TrimSpace(path)
 	if filepath.IsAbs(path) {
 		for _, root := range allowedRoots {
-			if rel, err := filepath.Rel(root, path); err == nil && !strings.HasPrefix(rel, "..") {
+			if !pathWithinRoot(path, root) {
+				continue
+			}
+			if rel, err := filepath.Rel(root, path); err == nil {
 				return rel
 			}
 		}

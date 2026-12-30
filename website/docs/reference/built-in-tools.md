@@ -246,8 +246,8 @@ Checks GitHub CI status for a pull request without merging it.
 | `pr_number` | integer | yes | GitHub pull request number to inspect |
 | `task_name` | string | no | Name of the child task whose workspace config has the repo and git credentials |
 | `repo_url` | string | no | GitHub repository URL, scope-checked as above |
-| `wait_timeout` | string | no | Maximum time to wait for pending checks, e.g. `30m`. Empty means one immediate check |
-| `poll_interval` | string | no | Delay between checks while waiting, e.g. `30s`. Defaults to `30s` when waiting |
+| `wait_timeout` | string | no | Maximum time to wait for pending checks, e.g. `5m`. Empty means one immediate check; more than `10m` is clamped to `10m` |
+| `poll_interval` | string | no | Delay between checks while waiting, e.g. `30s`. Defaults to `30s` when waiting; never shorter than `5s` |
 
 ```json
 {
@@ -402,17 +402,17 @@ per-PR runs, items, review records, and audit events that this tool does not.
 | `name` | string | yes | Human-readable monitor name. The created Task receives an Orka-generated name. |
 | `repo_url` | string | yes | Credential-free GitHub repository root URL, such as `https://github.com/owner/repo`, `https://github.com/owner/repo.git`, or `git@github.com:owner/repo.git`. Stored in the created Task's `spec.workspace.gitRepo`. |
 | `schedule` | string | yes | Cron schedule for the monitor Task. |
-| `agent_ref` | string | yes | AI Agent for the monitor Task. It must have coordination enabled and autonomous coordination disabled. |
+| `agentRef` | string | yes | AI Agent for the monitor Task. It must have coordination enabled and autonomous coordination disabled. |
 | `namespace` | string | no | Namespace for the monitor Task. Defaults to the current task namespace. |
-| `provider_ref` | string | no | Optional Provider reference for the scheduled AI Task. |
-| `gitSecretRef` | string | no | Secret mapped to the created Task's `spec.workspace.readCredentialRef`. |
+| `providerRef` | string | no | Optional Provider reference for the scheduled AI Task. |
+| `readCredentialRef` | string | no | Secret mapped to the created Task's `spec.workspace.readCredentialRef`. |
 | `per_page` | integer | no | Maximum open PRs to scan per run. Defaults to `30`, maximum `100`. |
 | `review_event` | string | no | `COMMENT`, `APPROVE`, or `REQUEST_CHANGES`. Defaults to `COMMENT`. |
 | `prompt` | string | no | Additional instructions appended to the generated monitor prompt. |
 
 Pull request, issue, branch/tree, blob/file, commit, query-string, fragment, non-GitHub,
 HTTP, and embedded-credential URLs are rejected before the Task is created, so a copied
-browser URL cannot widen the monitor's scope. Without `gitSecretRef`, Orka looks for
+browser URL cannot widen the monitor's scope. Without `readCredentialRef`, Orka looks for
 `git-credentials`, `github-credentials`, `copilot-token`, `github-token`, and `git-token` in
 the target namespace; the Secret must contain a non-empty `token`, `password`, or
 `GITHUB_TOKEN` key.
@@ -430,7 +430,7 @@ Coordinators can create the specialists they need at runtime; see the
 
 | Tool | Description | Parameters |
 |------|-------------|------------|
-| `create_agent` | Create an Agent at runtime | `name`, `provider`, `model` (required); `systemPrompt` (role instructions), `soul` (optional persona source), `tools`, `coordination` |
+| `create_agent` | Create an Agent at runtime, owned by the calling Task. Orka generates its name from the Task name and the role, and returns it | `role` (required); `systemPrompt` (role instructions), `soul` (optional persona source), `model` and `providerRef` (inherited from the coordinator when omitted; OpenCode needs an explicit `model`), `tools`, `skills`, `coordination`, `runtime` |
 | `delete_agent` | Delete an Agent | `name` (required), `namespace` |
 
 ## Tools for specific features
@@ -440,4 +440,5 @@ Coordinators can create the specialists they need at runtime; see the
 | `create_ai_task`, `create_agent_task`, `create_container_task`, `check_task_progress`, `fetch_task_output`, `wait_for_task`, `cancel_task`, `list_agents`, `list_tools`, `list_tasks`, plus on-demand `create_agent`, `update_agent`, `delete_agent`, `create_tool`, `delete_tool`, `delete_session` | The chat orchestrator | [Interactive chat](../guides/chat.md#available-tools) |
 | `list_connections` | Chat, compatibility-API coordinator mode, and coding-agent runtimes, when connectors are enabled | [Connectors](../guides/connectors.md#ask-what-is-linked-list_connections) |
 | `reply_in_conversation` | Tasks created by a gateway whose adapter supports interim messages | [Replying while the agent continues](../operations/gateways.md#replying-while-the-agent-continues) |
+| `park_until` | Coding agents on the built-in runtimes whose Agent or Task allows it | [Parking agent turns](../guides/parking-agent-turns.md) |
 | `run_validation` | Pull request reviewers of a repository monitor with `spec.validation.image` | [Review workspace context](../guides/repository-monitors.md#review-workspace-context) |

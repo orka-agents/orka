@@ -46,8 +46,7 @@ func newTaskArtifactsCmd() *cobra.Command {
 			for _, a := range artifacts {
 				fmt.Fprintf(w, "%s\t%s\t%s\n", a.Filename, a.ContentType, formatSize(a.Size)) //nolint:errcheck
 			}
-			w.Flush() //nolint:errcheck
-			return nil
+			return w.Flush()
 		},
 	}
 

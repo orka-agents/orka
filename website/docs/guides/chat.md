@@ -224,7 +224,7 @@ Structured error responses help the LLM self-correct:
 
 - Default to namespace from `ChatRequest` or authenticated user's namespace
 - `kube-system` and `kube-public` are blocked
-- All orchestrator-created resources get labels: `orka.ai/created-by: orchestrator`, `orka.ai/chat-session: <sessionId>`
+- Tasks the orchestrator creates get the labels `orka.ai/created-by: orchestrator` and `orka.ai/chat-session: <sessionId>`. Agents it creates get only `orka.ai/created-by: chat`, and Tools get no labels
 
 ## Configuration
 

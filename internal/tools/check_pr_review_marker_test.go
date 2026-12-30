@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -304,6 +305,40 @@ func newCheckPRReviewMarkerTestTool(apiBaseURL string) (*CheckPRReviewMarkerTool
 
 func formatTestPRReviewMarker(prNumber int) string {
 	return formatPRReviewMarker(testGitHubOwner, testRepositoryName, prNumber, checkPRReviewMarkerTestSHA, testGitHubToken)
+}
+
+func TestCheckPRReviewMarkerTool_ReadsPagesOfLongReviews(t *testing.T) {
+	const prNumber, totalReviews, markedReview = 47, 130, 118
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assertCheckPRReviewMarkerAuth(t, r)
+		perPage, _ := strconv.Atoi(r.URL.Query().Get(perPageField))
+		page, _ := strconv.Atoi(r.URL.Query().Get(pageField))
+		reviews := []map[string]any{}
+		for i := (page - 1) * perPage; i < min(page*perPage, totalReviews); i++ {
+			body := strings.Repeat("x", 30<<10)
+			if i == markedReview {
+				body += "\n\n" + formatTestPRReviewMarker(prNumber)
+			}
+			reviews = append(reviews, map[string]any{"body": body, "html_url": fmt.Sprintf("review-%d", i), "user": map[string]any{"login": "bot"}})
+		}
+		_ = json.NewEncoder(w).Encode(reviews)
+	}))
+	defer server.Close()
+
+	setCheckPRReviewMarkerTestEnv(t)
+	tool, ctx := newCheckPRReviewMarkerTestTool(server.URL)
+	args, _ := json.Marshal(CheckPRReviewMarkerArgs{RepoURL: testSozercanAynaRepoURL, PRNumber: prNumber, HeadSHA: checkPRReviewMarkerTestSHA})
+	result, err := tool.Execute(ctx, args)
+	if err != nil {
+		t.Fatalf("Execute() returned error: %v", err)
+	}
+	var got CheckPRReviewMarkerResult
+	if err := json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatalf("failed to parse result: %v", err)
+	}
+	if want := fmt.Sprintf("review-%d", markedReview); !got.Found || got.HTMLURL != want {
+		t.Errorf("result = %+v, want the marker found in %s", got, want)
+	}
 }
 
 func checkPRReviewMarkerPageJSON(count int, markerBody, markerURL, markerAuthor string) string {

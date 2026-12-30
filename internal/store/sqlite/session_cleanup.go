@@ -13,6 +13,9 @@ import (
 
 var _ store.SessionCleanupPersistenceStore = (*Store)(nil)
 
+const sessionCleanupCompletionsByUIDSQL = `SELECT COUNT(*) FROM session_cleanup_completions
+	WHERE session_uid = ? AND session_uid <> ''`
+
 func (s *Store) GetSessionCleanupIntent(ctx context.Context, namespace, sessionName string) (*store.SessionCleanupIntent, error) {
 	var encoded []byte
 	err := s.taskDataExecutor(ctx).QueryRowContext(ctx,
@@ -84,7 +87,7 @@ func (s *Store) HasSessionCleanupFenceForUID(ctx context.Context, sessionUID str
 	err := s.readSnapshot(ctx, func(q taskDataExecutor) error {
 		var count int
 		if err := q.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM session_cleanup_completions WHERE session_uid = ?`, sessionUID,
+			sessionCleanupCompletionsByUIDSQL, sessionUID,
 		).Scan(&count); err != nil {
 			return err
 		}

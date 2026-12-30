@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,16 +24,22 @@ const (
 	maxListTasksLimit     = 100
 )
 
+var listTasksStatuses = []string{
+	string(corev1alpha1.TaskPhasePending), string(corev1alpha1.TaskPhaseRunning), string(corev1alpha1.TaskPhaseFinalizing),
+	string(corev1alpha1.TaskPhaseSucceeded), string(corev1alpha1.TaskPhaseFailed), string(corev1alpha1.TaskPhaseScheduled),
+	string(corev1alpha1.TaskPhaseCancelled),
+}
+
 type ListTasksTool struct{}
 
 func (t *ListTasksTool) Name() string { return listTasksToolName }
 
 func (t *ListTasksTool) Description() string {
-	return "List tasks with optional status filter. Use to check what tasks exist or monitor multiple tasks."
+	return "List tasks, newest first, with optional status filter. Use to check what tasks exist or monitor multiple tasks."
 }
 
 func (t *ListTasksTool) Parameters() json.RawMessage {
-	return mustMarshalSchema(map[string]any{jsonSchemaTypeField: jsonSchemaTypeObject, jsonSchemaPropertiesField: map[string]any{namespaceField: map[string]any{jsonSchemaTypeField: jsonSchemaTypeString, jsonSchemaDescriptionField: namespaceDescription}, statusField: map[string]any{jsonSchemaTypeField: jsonSchemaTypeString, jsonSchemaDescriptionField: "Filter by status: Pending, Running, Succeeded, Failed"}, limitField: map[string]any{jsonSchemaTypeField: jsonSchemaTypeInteger, jsonSchemaDescriptionField: "Max results to return (default 20, maximum 100)", jsonSchemaDefaultField: defaultListTasksLimit, jsonSchemaMaximumField: maxListTasksLimit}}})
+	return mustMarshalSchema(map[string]any{jsonSchemaTypeField: jsonSchemaTypeObject, jsonSchemaPropertiesField: map[string]any{namespaceField: map[string]any{jsonSchemaTypeField: jsonSchemaTypeString, jsonSchemaDescriptionField: namespaceDescription}, statusField: map[string]any{jsonSchemaTypeField: jsonSchemaTypeString, jsonSchemaDescriptionField: "Filter by status: " + strings.Join(listTasksStatuses, ", ")}, limitField: map[string]any{jsonSchemaTypeField: jsonSchemaTypeInteger, jsonSchemaDescriptionField: "Max results to return (default 20, maximum 100)", jsonSchemaDefaultField: defaultListTasksLimit, jsonSchemaMaximumField: maxListTasksLimit}}})
 }
 
 func (t *ListTasksTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
@@ -48,6 +55,9 @@ func (t *ListTasksTool) Execute(ctx context.Context, args json.RawMessage) (stri
 
 	namespace := chatGetStringArgDefault(a, namespaceField, tc.Namespace)
 	statusFilter := chatGetStringArg(a, statusField)
+	if statusFilter != "" && !slices.ContainsFunc(listTasksStatuses, func(status string) bool { return strings.EqualFold(status, statusFilter) }) {
+		return ChatToolErrorResult(invalidArgumentsErrorType, fmt.Sprintf("unknown status %q", statusFilter), "Use one of: "+strings.Join(listTasksStatuses, ", "))
+	}
 	limit := chatGetIntArg(a, limitField, defaultListTasksLimit)
 	if limit <= 0 {
 		limit = defaultListTasksLimit
@@ -58,6 +68,13 @@ func (t *ListTasksTool) Execute(ctx context.Context, args json.RawMessage) (stri
 	if err := tc.Client.List(ctx, taskList, client.InNamespace(namespace)); err != nil {
 		return classifyChatK8sErr(err)
 	}
+
+	slices.SortFunc(taskList.Items, func(a, b corev1alpha1.Task) int {
+		if order := b.CreationTimestamp.Compare(a.CreationTimestamp.Time); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
 
 	tasks := make([]map[string]any, 0)
 	for _, task := range taskList.Items {

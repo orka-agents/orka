@@ -463,6 +463,8 @@ func TestHandlers_ResourceUpdateExhaustedConflictReturnsConflict(t *testing.T) {
 		object   client.Object
 		body     map[string]any
 		register func(*fiber.App, *Handlers)
+
+		cachedReads bool
 	}{
 		{
 			name:     "provider",
@@ -503,6 +505,17 @@ func TestHandlers_ResourceUpdateExhaustedConflictReturnsConflict(t *testing.T) {
 				app.Put("/tools/:name", handlers.UpdateTool)
 			},
 		},
+		{
+			name:     "substrate actor pool",
+			path:     "/substrate-actor-pools/pool",
+			resource: "substrateactorpools",
+			object:   &corev1alpha1.SubstrateActorPool{ObjectMeta: metav1.ObjectMeta{Name: "pool", Namespace: "default"}},
+			body:     map[string]any{"spec": map[string]any{"targetActors": 2}},
+			register: func(app *fiber.App, handlers *Handlers) {
+				app.Put("/substrate-actor-pools/:name", handlers.UpdateSubstrateActorPool)
+			},
+			cachedReads: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -533,7 +546,9 @@ func TestHandlers_ResourceUpdateExhaustedConflictReturnsConflict(t *testing.T) {
 			resp := testJSONRequest(t, app, http.MethodPut, tt.path, tt.body)
 			require.Equal(t, http.StatusConflict, resp.StatusCode)
 			require.Greater(t, updateCalls, 1)
-			require.Equal(t, updateCalls, reader.getCalls)
+			if !tt.cachedReads {
+				require.Equal(t, updateCalls, reader.getCalls)
+			}
 		})
 	}
 }

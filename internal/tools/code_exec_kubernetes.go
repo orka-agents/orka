@@ -1152,7 +1152,9 @@ func extractKubernetesCodeExecLogSection(rawLogs, startMarker, endMarker, trunca
 	section := rawLogs[sectionStart : sectionStart+endOffset]
 	section, wrapperTruncated := stripKubernetesCodeExecTruncationMarker(section, truncatedMarker, outputLimitBytes)
 	if wrapperTruncated.truncated {
-		return section + formatCodeExecTruncationMessage(wrapperTruncated.limit, wrapperTruncated.omitted), true, true
+		kept := trimPartialRune(section)
+		omitted := wrapperTruncated.omitted + int64(len(section)-len(kept))
+		return kept + formatCodeExecTruncationMessage(wrapperTruncated.limit, omitted), true, true
 	}
 	buf := newCappedBuffer(outputLimitBytes)
 	_, _ = buf.Write([]byte(section))
@@ -1166,12 +1168,13 @@ type kubernetesCodeExecTruncation struct {
 }
 
 func stripKubernetesCodeExecTruncationMarker(section, truncatedMarker string, outputLimitBytes int64) (string, kubernetesCodeExecTruncation) {
-	lastLineStart := strings.LastIndex(section, "\n")
-	lastLine := section
+	marked := strings.TrimSuffix(section, "\n")
+	lastLineStart := strings.LastIndex(marked, "\n")
+	lastLine := marked
 	content := ""
 	if lastLineStart >= 0 {
-		lastLine = section[lastLineStart+1:]
-		content = section[:lastLineStart]
+		lastLine = marked[lastLineStart+1:]
+		content = marked[:lastLineStart]
 	}
 	if !strings.HasPrefix(lastLine, truncatedMarker+" ") {
 		return section, kubernetesCodeExecTruncation{}

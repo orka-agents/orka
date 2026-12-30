@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -73,16 +74,42 @@ type agentListResponse struct {
 }
 
 func (c *Client) ListAgents(ctx context.Context, namespace string) ([]AgentSummary, error) {
-	resp, err := getJSON[agentListResponse](ctx, c, "/api/v1/agents", map[string]string{"namespace": namespace})
+	items, err := collectPages(func(continueToken string) ([]AgentDetail, string, error) {
+		page, err := getJSON[agentListResponse](ctx, c, "/api/v1/agents", map[string]string{"namespace": namespace, "continue": continueToken})
+		if err != nil {
+			return nil, "", err
+		}
+		return page.Items, page.Metadata.Continue, nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	summaries := make([]AgentSummary, 0, len(resp.Items))
-	for _, item := range resp.Items {
+	summaries := make([]AgentSummary, 0, len(items))
+	for _, item := range items {
 		summaries = append(summaries, extractAgentSummary(item))
 	}
 	return summaries, nil
+}
+
+func collectPages[T any](fetch func(continueToken string) ([]T, string, error)) ([]T, error) {
+	items := []T{}
+	seen := map[string]bool{}
+	for continueToken := ""; ; {
+		page, next, err := fetch(continueToken)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, page...)
+		if next == "" {
+			return items, nil
+		}
+		if seen[next] {
+			return nil, errors.New("the server repeated a continue token; the list could not be read completely")
+		}
+		seen[next] = true
+		continueToken = next
+	}
 }
 
 func (c *Client) GetAgent(ctx context.Context, name string) (*AgentDetail, error) {
@@ -266,7 +293,7 @@ func (c *Client) Stream(ctx context.Context, path string, query map[string]strin
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(body))
+		return nil, &HTTPResponseError{StatusCode: resp.StatusCode, body: string(body)}
 	}
 	return resp.Body, nil
 }
@@ -330,6 +357,9 @@ func extractAgentSummary(item AgentDetail) AgentSummary {
 		}
 		if rt, ok := spec["runtime"].(map[string]any); ok {
 			s.Runtime = stringVal(rt["type"])
+			if s.Runtime == "" {
+				s.Runtime = StringField(rt, "runtimeRef", "name")
+			}
 		}
 	}
 
@@ -525,6 +555,21 @@ func (c *Client) ListTasksPage(ctx context.Context, opts ListTasksOptions) (*Lis
 	}, nil
 }
 
+func (c *Client) CountTasks(ctx context.Context) (map[string]int, error) {
+	resp, err := getJSON[struct {
+		Counts struct {
+			Phases map[string]int `json:"phases"`
+		} `json:"counts"`
+	}](ctx, c, "/api/v1/tasks", map[string]string{"view": "counts"})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Counts.Phases == nil {
+		return nil, errors.New("the server does not report task counts")
+	}
+	return resp.Counts.Phases, nil
+}
+
 func (c *Client) GetTask(ctx context.Context, name string) (*TaskDetail, error) {
 	return getJSON[TaskDetail](ctx, c, "/api/v1/tasks/"+url.PathEscape(name), nil)
 }
@@ -558,11 +603,13 @@ type skillListResponse struct {
 }
 
 func (c *Client) ListSkills(ctx context.Context) ([]SkillSummary, error) {
-	resp, err := getJSON[skillListResponse](ctx, c, "/api/v1/skills", nil)
-	if err != nil {
-		return nil, err
-	}
-	return resp.Items, nil
+	return collectPages(func(continueToken string) ([]SkillSummary, string, error) {
+		page, err := getJSON[skillListResponse](ctx, c, "/api/v1/skills", map[string]string{"continue": continueToken})
+		if err != nil {
+			return nil, "", err
+		}
+		return page.Items, page.Metadata.Continue, nil
+	})
 }
 
 func (c *Client) GetSkill(ctx context.Context, name string) (*SkillDetail, error) {
@@ -617,7 +664,7 @@ func (c *Client) StreamTaskLogs(ctx context.Context, name string, opts StreamLog
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(body))
+		return &HTTPResponseError{StatusCode: resp.StatusCode, body: string(body)}
 	}
 
 	w := opts.Writer
@@ -633,7 +680,9 @@ func (c *Client) StreamTaskLogs(ctx context.Context, name string, opts StreamLog
 	for scanner.Scan() {
 		line := scanner.Text()
 		if after, ok := strings.CutPrefix(line, "data: "); ok {
-			fmt.Fprintln(w, after) //nolint:errcheck
+			if _, err := fmt.Fprintln(w, after); err != nil {
+				return fmt.Errorf("write task logs: %w", err)
+			}
 		}
 	}
 	return scanner.Err()
@@ -704,7 +753,7 @@ func (c *Client) DownloadArtifact(ctx context.Context, taskName, filename string
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, "", fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(body))
+		return nil, "", &HTTPResponseError{StatusCode: resp.StatusCode, body: string(body)}
 	}
 
 	body, err := io.ReadAll(resp.Body)

@@ -1020,6 +1020,38 @@ func TestConnectionUpdateRequiresModeAndRetriesConsent(t *testing.T) {
 	}
 }
 
+func TestConnectionUpdateReportsConcurrentChanges(t *testing.T) {
+	t.Parallel()
+	h := newConnectorTestHarness(t, acceptedTestProvider())
+	created := h.create("readOnly")
+	h.link(created)
+	resource := schema.GroupResource{Group: corev1alpha1.GroupVersion.Group, Resource: "connections"}
+	for _, failure := range []struct {
+		err  error
+		want int
+	}{
+		{apierrors.NewConflict(resource, created.Connection.Name, errors.New("the object has been modified")), http.StatusConflict},
+		{apierrors.NewNotFound(resource, created.Connection.Name), http.StatusNotFound},
+	} {
+		h.handlers.client = interceptor.NewClient(h.client.(client.WithWatch), interceptor.Funcs{
+			Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
+				return failure.err
+			},
+		})
+		for _, request := range []struct {
+			method, path string
+			body         map[string]string
+		}{
+			{http.MethodPut, "/api/v1/connections/" + created.Connection.Name, map[string]string{"mode": "readWrite"}},
+			{http.MethodPost, "/api/v1/connections", map[string]string{"provider": "github", "mode": "readWrite"}},
+		} {
+			if resp, raw := h.do(request.method, request.path, request.body); resp.StatusCode != failure.want {
+				t.Fatalf("%s %s = %d %s, want %d", request.method, request.path, resp.StatusCode, raw, failure.want)
+			}
+		}
+	}
+}
+
 func TestConnectionCallbackRefusesPartialScopeGrants(t *testing.T) {
 	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
