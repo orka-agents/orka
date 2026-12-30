@@ -7,6 +7,7 @@ MIT License - see LICENSE file for details.
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -268,5 +269,42 @@ func TestFollowAcceptsTheEventTypesThatEventsAccepts(t *testing.T) {
 		if len(types) != 1 {
 			t.Fatalf("%s follow opened a stream for an unknown type", resource)
 		}
+	}
+}
+
+func TestFollowNamesTheResumePointWhenTheStreamEndsEarly(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const event = "event: execution_event\ndata: {\"seq\":7,\"type\":\"ModelMessage\"}\n\n"
+	const hint = "The event stream ended early. Resume with --after 7\n"
+	for _, tc := range []struct {
+		name, stream string
+		want         string
+		drop         bool
+	}{
+		{name: "server closed the stream", stream: event, want: hint},
+		{name: "connection dropped", stream: event, want: hint, drop: true},
+		{name: "stream completed", stream: event + "event: stream_complete\ndata: {\"lastSeq\":7}\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, tc.stream)
+				if tc.drop {
+					_ = http.NewResponseController(w).Flush()
+					panic(http.ErrAbortHandler)
+				}
+			}))
+			defer srv.Close()
+			root := newRootCmd()
+			var stderr bytes.Buffer
+			root.SetOut(io.Discard)
+			root.SetErr(&stderr)
+			root.SetArgs([]string{"task", "follow", "demo", "--server", srv.URL})
+			if err := root.Execute(); (err != nil) != tc.drop {
+				t.Fatalf("follow error = %v, want an error: %v", err, tc.drop)
+			}
+			if stderr.String() != tc.want {
+				t.Fatalf("stderr = %q, want %q", stderr.String(), tc.want)
+			}
+		})
 	}
 }

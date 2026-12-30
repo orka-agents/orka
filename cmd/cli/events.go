@@ -640,6 +640,9 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 					break
 				}
 			}
+			if !streamCompleted && ctx.Err() == nil {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "The event stream ended early. Resume with --after %d\n", lastSeq)
+			}
 			if ctx.Err() != nil {
 				osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: args[0]})
 				fmt.Fprintf(cmd.ErrOrStderr(), "Resume with --after %d\n", lastSeq) //nolint:errcheck
