@@ -19,6 +19,20 @@ var (
 	_ store.SessionTurnCommitter = (*Store)(nil)
 )
 
+const (
+	sessionMessageByID = ` WHERE namespace = ? AND session_name = ? AND message_id = ? AND message_id <> ''`
+
+	sessionMessageOrderSQL  = `SELECT sort_order FROM session_messages` + sessionMessageByID
+	storedSessionMessageSQL = `SELECT sort_order, role, content, name, input, tool_calls, tool_call_id,
+		source_type, source_ref, metadata_json, created_at FROM session_messages` + sessionMessageByID
+	sessionMessageMetadataSQL       = `SELECT metadata_json FROM session_messages` + sessionMessageByID
+	updateSessionMessageMetadataSQL = `UPDATE session_messages SET metadata_json = ?` + sessionMessageByID
+	suppressedSessionMessageSQL     = `SELECT role, content, metadata_json FROM session_messages` + sessionMessageByID
+
+	lastSessionMessageOrderSQL = `SELECT COALESCE(MAX(sort_order), 0) FROM session_messages
+		WHERE namespace = ? AND session_name = ? AND sort_order > 0`
+)
+
 func (s *Store) CreateSession(ctx context.Context, session *store.SessionRecord) error {
 	return writeOperationErr(ctx, s, "CreateSession", func(ctx context.Context) error {
 		return s.createSessionWrite(ctx, session)
@@ -1119,8 +1133,7 @@ func (s *Store) loadTranscriptThroughUnfenced(
 	var messages []store.SessionMessage
 	err := s.readSnapshot(ctx, func(q taskDataExecutor) error {
 		var throughOrder int64
-		if err := q.QueryRowContext(ctx, `SELECT sort_order FROM session_messages
-			WHERE namespace = ? AND session_name = ? AND message_id = ?`,
+		if err := q.QueryRowContext(ctx, sessionMessageOrderSQL,
 			namespace, name, throughMessageID,
 		).Scan(&throughOrder); errors.Is(err, sql.ErrNoRows) {
 			return store.ErrNotFound
@@ -1237,9 +1250,7 @@ func sessionMessageMatchesTx(
 	var storedTimestamp time.Time
 	var storedRole, storedContent, storedSourceType, storedSourceRef, storedMetadata string
 	var storedName, storedInput, storedToolCalls, storedToolCallID sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT sort_order, role, content, name, input, tool_calls, tool_call_id,
-		source_type, source_ref, metadata_json, created_at FROM session_messages
-		WHERE namespace = ? AND session_name = ? AND message_id = ?`, namespace, name, messageID).Scan(
+	err := tx.QueryRowContext(ctx, storedSessionMessageSQL, namespace, name, messageID).Scan(
 		&storedOrder, &storedRole, &storedContent, &storedName, &storedInput, &storedToolCalls, &storedToolCallID,
 		&storedSourceType, &storedSourceRef, &storedMetadata, &storedTimestamp,
 	)
@@ -1298,8 +1309,7 @@ func encodeSessionMessagePayload(msg store.SessionMessage) (*string, *string, st
 
 func nextSessionMessageOrderTx(ctx context.Context, tx *sql.Tx, namespace, name string) (int64, error) {
 	var current int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), 0) FROM session_messages
-		WHERE namespace = ? AND session_name = ?`, namespace, name).Scan(&current); err != nil {
+	if err := tx.QueryRowContext(ctx, lastSessionMessageOrderSQL, namespace, name).Scan(&current); err != nil {
 		return 0, err
 	}
 	return current + 2, nil
