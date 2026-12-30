@@ -280,9 +280,9 @@ the required system Secrets and digest-pinned controller, Publisher, Codex,
 Claude, Copilot, and OpenCode images before applying the overlay. `make deploy` validates those image
 references and applies the equivalent resource set.
 
-The overlay contains no CRDs. Install the shared CRDs from `config/crd` — all 29 production
+The overlay contains no CRDs. Install the shared CRDs from `config/crd` — all 30 production
 CRDs, without the two development-only `fake.workspace.orka.ai` CRDs — through your cluster's
-designated CRD owner before deploying workloads. The Helm chart carries the same 29.
+designated CRD owner before deploying workloads. The Helm chart carries the same 30.
 `make deploy` checks that the required shared CRDs are already established.
 
 ### ACP storage split
