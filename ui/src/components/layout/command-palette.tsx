@@ -23,9 +23,10 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
   }, [activeItem, baseId])
 
   const trimmed = query.trim()
-  const status = flat.length === 0
-    ? `No matches for “${trimmed}”`
-    : `${flat.length} ${flat.length === 1 ? 'result' : 'results'}`
+  const problems = groups.flatMap((group) => group.problem ?? [])
+  const emptyText = groups.some((group) => group.pending) ? 'Searching…' : `No matches for “${trimmed}”`
+  const count = flat.length === 0 ? emptyText : `${flat.length} ${flat.length === 1 ? 'result' : 'results'}`
+  const status = [count, ...problems].join('. ')
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -100,12 +101,15 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         </div>
         {flat.length === 0 && (
           <div className="px-4 py-6 text-center text-sm text-muted-foreground">
-            <p>No matches for “{trimmed}”</p>
+            <p>{emptyText}</p>
             {anyTruncated.map((group) => (
               <p key={group.label} className="mt-1 text-xs">{group.truncatedNote}</p>
             ))}
           </div>
         )}
+        {problems.map((problem) => (
+          <p key={problem} className="border-t border-border px-4 py-2 text-xs text-status-failed">{problem}</p>
+        ))}
       </div>
       <div role="status" aria-live="polite" className="sr-only">{status}</div>
     </>

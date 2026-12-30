@@ -50,6 +50,18 @@ describe('CommandPalette', () => {
     expect(select).toHaveBeenCalledWith('t2')
   })
 
+  it('does not claim there are no matches while a search is running or after it failed', async () => {
+    groups.value = [{ label: 'Tasks', items: [], pending: true }, { label: 'Commands', items: [] }]
+    const { rerender } = render(<CommandPalette open onOpenChange={() => {}} />)
+    expect(await screen.findByRole('status')).toHaveTextContent('Searching…')
+    expect(screen.queryByText(/No matches/)).not.toBeInTheDocument()
+
+    groups.value = [{ label: 'Tasks', items: [], problem: 'Could not search tasks.' }, { label: 'Commands', items: [item('c1', 'New task')] }]
+    rerender(<CommandPalette open onOpenChange={() => {}} />)
+    expect(screen.getByText('Could not search tasks.')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('1 result. Could not search tasks.')
+  })
+
   it('shows the no-match message and announces it', async () => {
     const user = userEvent.setup()
     groups.value = [{ label: 'Commands', items: [] }]
