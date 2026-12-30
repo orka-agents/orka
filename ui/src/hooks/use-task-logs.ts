@@ -120,6 +120,10 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
       if (controller.signal.aborted) return
       armIdleTimeout()
 
+      if (response.status === 403) {
+        setLogs([])
+        setForbidden(true)
+      }
       if (!response.ok) {
         const detail = apiErrorMessage(await response.text().catch(() => ''))
         if (controller.signal.aborted) return
@@ -127,10 +131,6 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
           setError(null)
           setUnavailable(detail || 'No logs are available for this task yet')
           return
-        }
-        if (response.status === 403) {
-          setLogs([])
-          setForbidden(true)
         }
         throw new Error(`Failed to fetch logs: ${detail || response.statusText}`)
       }

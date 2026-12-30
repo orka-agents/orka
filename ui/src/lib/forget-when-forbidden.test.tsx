@@ -6,6 +6,8 @@ import { useTaskApprovals, useTaskTrace } from '@/hooks/use-execution-events'
 import { usePatchProposals } from '@/hooks/use-security'
 import { useTaskArtifacts } from '@/hooks/use-task-artifacts'
 import { useTaskResult } from '@/hooks/use-tasks'
+import { ApiError } from '@/lib/api-client'
+import { forgetWhenForbidden } from '@/lib/forget-when-forbidden'
 import { server } from '@/test/mocks/server'
 
 const task = '/api/v1/tasks/tk'
@@ -40,5 +42,26 @@ describe('forgetWhenForbidden', () => {
     expect(result.current.data).toBeUndefined()
     await respondWith(200)
     expect(result.current.data).toBeDefined()
+  })
+
+  it('leaves the data of a query that replaced the denied one', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const queryKey = ['result']
+    const response = Promise.withResolvers<string>()
+    const request = Promise.withResolvers<string>()
+    void client.fetchQuery({
+      queryKey,
+      queryFn: () => {
+        const load = forgetWhenForbidden(client, queryKey, () => response.promise)
+        request.resolve(load)
+        return load
+      },
+    }).catch(() => {})
+    client.clear()
+    client.setQueryData(queryKey, 'for the new account')
+
+    response.reject(new ApiError(403, 'denied'))
+    await expect(request.promise).rejects.toThrow('denied')
+    expect(client.getQueryData(queryKey)).toBe('for the new account')
   })
 })

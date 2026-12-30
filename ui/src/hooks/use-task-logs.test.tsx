@@ -90,6 +90,18 @@ describe('useTaskLogs', () => {
     expect(result.current.logs).toEqual(['allowed again'])
   })
 
+  it('drops the loaded lines as soon as a request is forbidden, before its body arrives', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{"logs":"secret line"}', { status: 200 }))
+      .mockResolvedValue(new Response(new ReadableStream({ start() {} }), { status: 403 }))
+    const { result } = renderHook(() => useTaskLogs('one', true, 'Running'))
+    await waitFor(() => expect(result.current.logs).toEqual(['secret line']))
+
+    act(() => { void result.current.refetch() })
+    await waitFor(() => expect(result.current.forbidden).toBe(true))
+    expect(result.current.logs).toEqual([])
+  })
+
   it('reports the server reason for a 404 as unavailable logs, not an error', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: { code: 404, message: 'no pods found for task job' } }), {
