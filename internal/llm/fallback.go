@@ -148,15 +148,9 @@ func (f *FallbackProvider) Stream(ctx context.Context, req *CompletionRequest) (
 		f.tracker.Reset(c.CooldownKey)
 		providerName := ProviderTelemetryName(c.Provider)
 		modelName := requestModel(callReq)
-		outCh := make(chan StreamChunk)
-		go func() {
-			defer close(outCh)
-			outCh <- withStreamTelemetry(firstChunk, providerName, modelName)
-			for chunk := range innerCh {
-				outCh <- withStreamTelemetry(chunk, providerName, modelName)
-			}
-		}()
-		return outCh, nil
+		return relayStream(ctx, firstChunk, innerCh, func(chunk StreamChunk) StreamChunk {
+			return withStreamTelemetry(chunk, providerName, modelName)
+		}), nil
 	}
 
 	ch := make(chan StreamChunk, 1)
