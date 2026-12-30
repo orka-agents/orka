@@ -24,6 +24,10 @@ func TestResolveWebhookTargetNamesServiceReadFailure(t *testing.T) {
 		want string
 	}{
 		"timeout": {context.DeadlineExceeded, `validating webhook service "hooks.default.svc": request timed out`},
+		"transport timeout": {
+			&url.Error{Op: "Get", URL: "https://10.0.0.1:443/api/v1/services", Err: &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}},
+			`validating webhook service "hooks.default.svc": request timed out`,
+		},
 		"refused": {
 			&url.Error{Op: "Get", URL: "https://10.0.0.1:443/api/v1/services", Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}},
 			`validating webhook service "hooks.default.svc": connection refused`,

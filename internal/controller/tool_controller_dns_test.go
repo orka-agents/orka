@@ -10,11 +10,14 @@ import (
 func TestValidateToolHTTPURLStopsLookupWhenCanceled(t *testing.T) {
 	previous := net.DefaultResolver
 	t.Cleanup(func() { net.DefaultResolver = previous })
-	started := make(chan struct{}, 16)
+	started := make(chan struct{}, 1)
 	net.DefaultResolver = &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			started <- struct{}{}
+			select {
+			case started <- struct{}{}:
+			default:
+			}
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},
