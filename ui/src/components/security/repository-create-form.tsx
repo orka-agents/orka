@@ -12,6 +12,8 @@ import { PageHeader } from '@/components/layout/page-header'
 import { useCreateRepositoryScan } from '@/hooks/use-security'
 import { useAgentListAll } from '@/hooks/use-agents'
 import { everyScheduleError, isCredentialFreeGitHubRepositoryURL, isCronSchedule } from '@/lib/repository-form-validation'
+import { useNamespacedState } from '@/hooks/use-namespaced-state'
+import { loadProblem, loadProblemText } from '@/lib/load-problem'
 import { useUIStore } from '@/stores/ui'
 import type { Agent } from '@/schemas/agent'
 
@@ -36,10 +38,11 @@ export function RepositoryCreateForm() {
   const namespace = useUIStore((s) => s.namespace)
   const setNamespace = useUIStore((s) => s.setNamespace)
   const createRepository = useCreateRepositoryScan()
-  const { data: agents, isLoading: agentsLoading } = useAgentListAll()
+  const { data: agents, isLoading: agentsLoading, error: agentsError } = useAgentListAll()
+  const agentsProblem = loadProblem(agentsError, agents !== undefined)
   const namespaceAgentCount = agents?.items.length ?? 0
-  const currentAgents = (agents?.items ?? []).filter(hasRuntime)
-  const shouldCheckSystemAgents = namespace !== 'orka-system' && currentAgents.length === 0
+  const currentAgents = (agentsProblem ? [] : agents?.items ?? []).filter(hasRuntime)
+  const shouldCheckSystemAgents = namespace !== 'orka-system' && !agentsProblem && currentAgents.length === 0
   const { data: systemAgents } = useAgentListAll({ namespace: 'orka-system', enabled: shouldCheckSystemAgents })
   const systemAgentCount = (systemAgents?.items ?? []).filter(hasRuntime).length
   const noAgentsInNamespace = !agentsLoading && currentAgents.length === 0
@@ -51,9 +54,9 @@ export function RepositoryCreateForm() {
   const [schedule, setSchedule] = useState('0 */6 * * *')
   const [historyDays, setHistoryDays] = useState('30')
   const [validationMode, setValidationMode] = useState('light')
-  const [analysisAgentRef, setAnalysisAgentRef] = useState('')
-  const [patchAgentRef, setPatchAgentRef] = useState('')
-  const [gitSecretRef, setGitSecretRef] = useState('')
+  const [analysisAgentRef, setAnalysisAgentRef] = useNamespacedState('')
+  const [patchAgentRef, setPatchAgentRef] = useNamespacedState('')
+  const [gitSecretRef, setGitSecretRef] = useNamespacedState('')
 
   const handleSubmit = async (event: React.SubmitEvent) => {
     event.preventDefault()
@@ -183,7 +186,9 @@ export function RepositoryCreateForm() {
               <p className="text-[13px] text-muted-foreground">
                 Showing agents with a runtime from the <span className="font-medium text-foreground">{namespace}</span> namespace; scans run as agent Tasks.
               </p>
-              {noAgentsInNamespace ? (
+              {agentsProblem ? (
+                <p role="alert" className="text-[13px] text-destructive">{loadProblemText('agents', agentsProblem)}</p>
+              ) : noAgentsInNamespace ? (
                 <div className="space-y-2 text-[13px] text-muted-foreground">
                   {namespaceAgentCount > 0 ? (
                     <p>
@@ -201,7 +206,7 @@ export function RepositoryCreateForm() {
                       </Button>
                     </div>
                   ) : (
-                    <p>Create agents in this namespace or switch namespaces from the header.</p>
+                    <p>Create agents in this namespace or switch namespaces from the sidebar.</p>
                   )}
                 </div>
               ) : null}

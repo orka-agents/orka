@@ -47,6 +47,15 @@ describe('ChatMessageList', () => {
     render(<ChatMessageList />)
     expect(screen.getByText('Hello')).toBeInTheDocument()
     expect(screen.getByText('Hi there!')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Conversation' })).toHaveAttribute('tabindex', '0')
+  })
+
+  it('announces replies as they arrive', () => {
+    useChatStore.setState({ messages: [{ id: 'msg-1', role: 'user', content: 'Hello', timestamp: new Date().toISOString() }] })
+    render(<ChatMessageList />)
+    const log = screen.getByRole('log', { name: 'Messages' })
+    act(() => useChatStore.getState().addMessage({ id: 'msg-2', role: 'assistant', content: 'Hi there!', timestamp: new Date().toISOString() }))
+    expect(log).toContainElement(screen.getByText('Hi there!'))
   })
 
   it('streaming indicator shown when isStreaming is true', () => {

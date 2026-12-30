@@ -36,10 +36,10 @@ export function GatewayPage() {
       />
 
       <SignalRail
-        visibleEvents={eventItems.length}
-        queuedOnPage={queued}
-        tasksOnPage={activeTasks}
-        pendingDeliveriesOnPage={pendingDeliveries}
+        visibleEvents={events.data ? eventItems.length : undefined}
+        queuedOnPage={events.data ? queued : undefined}
+        tasksOnPage={events.data ? activeTasks : undefined}
+        pendingDeliveriesOnPage={deliveries.data ? pendingDeliveries : undefined}
       />
 
       <Tabs defaultValue="gateways" className="gap-6">
@@ -186,10 +186,10 @@ export function GatewayPage() {
 }
 
 function SignalRail({ visibleEvents, queuedOnPage, tasksOnPage, pendingDeliveriesOnPage }: {
-  visibleEvents: number
-  queuedOnPage: number
-  tasksOnPage: number
-  pendingDeliveriesOnPage: number
+  visibleEvents?: number
+  queuedOnPage?: number
+  tasksOnPage?: number
+  pendingDeliveriesOnPage?: number
 }) {
   const stages = [
     { label: 'Ingress', value: visibleEvents, note: 'messages admitted' },
@@ -204,10 +204,10 @@ function SignalRail({ visibleEvents, queuedOnPage, tasksOnPage, pendingDeliverie
           <Stat
             key={label}
             className="flex-[1_1_170px]"
-            value={value}
+            value={value ?? '—'}
             label={`${String(index + 1).padStart(2, '0')} · ${label}`}
             note={note}
-            tone={index === stages.length - 1 && value > 0 ? 'pending' : 'default'}
+            tone={index === stages.length - 1 && value ? 'pending' : 'default'}
           />
         ))}
       </StatStrip>

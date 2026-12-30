@@ -93,7 +93,11 @@ export function TaskYaml({ task, load = loadYaml }: { task: Task; load?: () => P
   const text = useMemo(() => stringify?.(displayedTaskResource(task)) ?? null, [stringify, task])
 
   const copy = () => {
-    if (!text || !navigator.clipboard?.writeText) return
+    if (!text) return
+    if (!navigator.clipboard?.writeText) {
+      toast.error('Copying needs HTTPS or localhost. Select the YAML and copy it by hand.')
+      return
+    }
     void navigator.clipboard
       .writeText(text)
       .then(() => toast.success('Copied the Task YAML'))

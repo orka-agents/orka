@@ -47,6 +47,11 @@ describe('KanbanCard', () => {
     expect(screen.getByText('Waiting for approval')).toBeInTheDocument()
   })
 
+  it('does not show negative time when the browser clock is behind the server', () => {
+    render(<KanbanCard task={makeTask({ status: { phase: 'Running', startTime: new Date(Date.now() + 30_000).toISOString() } })} />)
+    expect(screen.getByTestId('elapsed-time')).toHaveTextContent(/^0s$/)
+  })
+
   it('renders namespace', () => {
     render(<KanbanCard task={makeTask({ metadata: { name: 'ns-task', namespace: 'staging', uid: 'u2' } })} />)
     expect(screen.getByText('staging')).toBeInTheDocument()

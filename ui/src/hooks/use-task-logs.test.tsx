@@ -56,6 +56,71 @@ describe('useTaskLogs', () => {
     expect(result.current.isStreaming).toBe(false)
   })
 
+  it('is loading only until the first request for a task settles', async () => {
+    const pending: Array<(response: Response) => void> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise((resolve) => { pending.push(resolve) }))
+    const { result, rerender } = renderHook(({ id }) => useTaskLogs(id, true, 'Running'), { initialProps: { id: 'one' } })
+
+    expect(result.current.isLoading).toBe(true)
+    await act(async () => pending[0](new Response('{"logs":""}', { status: 200 })))
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    act(() => { void result.current.refetch() })
+    expect(result.current.isStreaming).toBe(true)
+    expect(result.current.isLoading).toBe(false)
+
+    rerender({ id: 'two' })
+    expect(result.current.isLoading).toBe(true)
+  })
+
+  it('drops the loaded lines when a later request is forbidden', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{"logs":"secret line"}', { status: 200 }))
+      .mockResolvedValueOnce(new Response('{"error":{"code":403,"message":"not authorized"}}', { status: 403 }))
+      .mockResolvedValue(new Response('{"logs":"allowed again"}', { status: 200 }))
+    const { result } = renderHook(() => useTaskLogs('one', true, 'Running'))
+    await waitFor(() => expect(result.current.logs).toEqual(['secret line']))
+
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.forbidden).toBe(true)
+    expect(result.current.logs).toEqual([])
+    expect(result.current.error).toBe('Failed to fetch logs: not authorized')
+
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.forbidden).toBe(false)
+    expect(result.current.logs).toEqual(['allowed again'])
+  })
+
+  it('stays forbidden until a later response has been read', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{"logs":"secret line"}', { status: 200 }))
+      .mockResolvedValueOnce(new Response('denied', { status: 403 }))
+      .mockResolvedValueOnce(new Response('not json', { status: 200 }))
+      .mockResolvedValue(new Response('{"logs":"allowed again"}', { status: 200 }))
+    const { result } = renderHook(() => useTaskLogs('one', true, 'Running'))
+    await waitFor(() => expect(result.current.logs).toEqual(['secret line']))
+
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.forbidden).toBe(true)
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.error).toMatch(/JSON/)
+    expect(result.current.forbidden).toBe(true)
+    await act(async () => { await result.current.refetch() })
+    expect(result.current.forbidden).toBe(false)
+    expect(result.current.logs).toEqual(['allowed again'])
+  })
+
+  it('drops the loaded lines as soon as a request is forbidden, before its body arrives', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{"logs":"secret line"}', { status: 200 }))
+      .mockResolvedValue(new Response(new ReadableStream({ start() {} }), { status: 403 }))
+    const { result } = renderHook(() => useTaskLogs('one', true, 'Running'))
+    await waitFor(() => expect(result.current.logs).toEqual(['secret line']))
+
+    act(() => { void result.current.refetch() })
+    await waitFor(() => expect(result.current.forbidden).toBe(true))
+    expect(result.current.logs).toEqual([])
+  })
+
   it('reports the server reason for a 404 as unavailable logs, not an error', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: { code: 404, message: 'no pods found for task job' } }), {

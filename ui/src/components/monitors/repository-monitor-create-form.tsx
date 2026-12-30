@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/layout/page-header'
 import { useAgentList } from '@/hooks/use-agents'
 import { useCreateRepositoryMonitor } from '@/hooks/use-monitors'
 import { everyScheduleError, isCredentialFreeGitHubRepositoryURL, isCronSchedule } from '@/lib/repository-form-validation'
+import { useNamespacedState } from '@/hooks/use-namespaced-state'
 import { useUIStore } from '@/stores/ui'
 
 const REVIEW_EVENTS = ['COMMENT', 'APPROVE', 'REQUEST_CHANGES'] as const
@@ -64,7 +65,7 @@ export function RepositoryMonitorCreateForm() {
   const [branch, setBranch] = useState('main')
   const [schedule, setSchedule] = useState('*/30 * * * *')
   const [reviewerAgentName, setReviewerAgentName] = useState('')
-  const [gitSecretName, setGitSecretName] = useState('')
+  const [gitSecretName, setGitSecretName] = useNamespacedState('')
   const [includeDrafts, setIncludeDrafts] = useState(false)
   const [maxPRsPerRun, setMaxPRsPerRun] = useState('20')
   const [reviewEvent, setReviewEvent] = useState<ReviewEvent>('COMMENT')

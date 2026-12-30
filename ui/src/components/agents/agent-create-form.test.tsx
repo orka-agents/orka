@@ -89,6 +89,31 @@ describe('AgentCreateForm', () => {
     expect(screen.getByLabelText('Soul (optional)')).toBeInTheDocument()
   })
 
+  it('does not send a Secret picked in another namespace', async () => {
+    let body: { namespace?: string; spec?: Record<string, unknown> } = {}
+    server.use(
+      http.get('/api/v1/secrets', ({ request }) => HttpResponse.json({
+        items: new URL(request.url).searchParams.get('namespace') === 'default' ? [{ name: 'default-key', namespace: 'default', type: 'Opaque' }] : [],
+      })),
+      http.post('/api/v1/agents', async ({ request }) => {
+        body = await request.json() as typeof body
+        return HttpResponse.json({ metadata: { name: 'helper', namespace: 'staging' }, spec: {} })
+      }),
+    )
+    render(<AgentCreateForm />)
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'helper' } })
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Secret reference' })).toBeEnabled())
+    await pickOption(screen.getByRole('combobox', { name: 'Secret reference' }), 'default-key')
+
+    act(() => useUIStore.setState({ namespace: 'staging' }))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Provider' })).toBeEnabled())
+    await pickOption(screen.getByRole('combobox', { name: 'Provider' }), /anthropic-prod/)
+    fireEvent.click(screen.getByRole('button', { name: 'Create agent' }))
+
+    await waitFor(() => expect(body.namespace).toBe('staging'))
+    expect(body.spec?.secretRef).toBeUndefined()
+  })
+
   it('shows all built-in ACP runtime options', async () => {
     useStateModeOverride = 'runtime'
     const user = userEvent.setup()

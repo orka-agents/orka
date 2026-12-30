@@ -27,11 +27,12 @@ vi.mock('@tanstack/react-router', async () => {
 const mockDetailQuery = vi.fn()
 const mockRunsResult: { current: unknown } = { current: null }
 const mockItemsResult: { current: unknown } = { current: null }
+const mockEmptyResult: { current: unknown } = { current: { data: { items: [] } } }
 
 vi.mock('@/hooks/use-monitors', () => {
   const empty = (name: string) => {
     mockDetailQuery(name)
-    return { data: { items: [] } }
+    return mockEmptyResult.current
   }
   return {
     useRepositoryMonitor: () => mockUseRepositoryMonitor(),
@@ -62,6 +63,7 @@ describe('RepositoryMonitorDetail', () => {
     mockDetailQuery.mockReset()
     mockRunsResult.current = null
     mockItemsResult.current = null
+    mockEmptyResult.current = { data: { items: [] } }
     useUIStore.setState({ namespace: 'default', sidebarCollapsed: false, theme: 'light' })
     mockUseRepositoryMonitor.mockReturnValue({ isLoading: false, data: readyMonitor })
     vi.mocked(toast.success).mockClear()
@@ -141,6 +143,16 @@ describe('RepositoryMonitorDetail', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('does not claim sections are empty while they load', () => {
+    const { unmount } = render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
+    expect(screen.getAllByText(/^No .* yet\.$/)).toHaveLength(7)
+    unmount()
+
+    mockEmptyResult.current = { data: undefined, isLoading: true }
+    render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
+    expect(screen.queryByText(/^No .* yet\.$/)).not.toBeInTheDocument()
+  })
+
   it('shows a failed PR queue request instead of claiming no pull requests were recorded', () => {
     mockItemsResult.current = { error: new ApiError(500, '{"error":{"code":500,"message":"item store unavailable"}}') }
     render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
@@ -193,12 +205,24 @@ describe('RepositoryMonitorDetail', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
+  it('names each command after the pull request it acts on', () => {
+    mockItemsResult.current = { data: { items: [
+      { itemKey: 'pr-1', number: 1, title: 'One', headSHA: 'aaaaaaaa' },
+      { itemKey: 'pr-2', number: 2, title: 'Two', headSHA: 'bbbbbbbb' },
+    ] } }
+    render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
+
+    for (const action of ['Review', 'Fix', 'Fix CI', 'Update branch']) {
+      expect(screen.getByRole('button', { name: `${action} pull request #2` })).toHaveTextContent(action)
+    }
+  })
+
   it('confirms a queued item command', async () => {
     mockCommandMutate.mockImplementation((_command, options) => options.onSuccess())
     const user = userEvent.setup()
     render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
 
-    await user.click(screen.getByRole('button', { name: 'Triage' }))
+    await user.click(screen.getByRole('button', { name: 'Triage issue #7' }))
 
     expect(mockCommandMutate).toHaveBeenCalledWith({ kind: 'issue', number: 7, intent: 'triage' }, expect.any(Object))
     expect(toast.success).toHaveBeenCalledWith('Queued triage for #7')
@@ -210,7 +234,7 @@ describe('RepositoryMonitorDetail', () => {
     const user = userEvent.setup()
     render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
 
-    await user.click(screen.getByRole('button', { name: 'Research' }))
+    await user.click(screen.getByRole('button', { name: 'Research issue #7' }))
 
     expect(toast.error).toHaveBeenCalledWith('Failed to queue research: not authorized to command monitors')
   })

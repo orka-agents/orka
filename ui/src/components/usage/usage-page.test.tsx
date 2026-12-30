@@ -303,6 +303,18 @@ describe('UsagePage', () => {
     expect(params.get('kind')).toBe('pull_request')
   })
 
+  it('uses the singular for a period with one request', async () => {
+    const report = reportFixture()
+    const summary = { ...report.summary, workRequests: 1, unfinishedWork: 1, prsMerged: 1, prsClosed: 1, prsAssisted: 1, calls: 1, attempts: 1, measurements: 1, reportedMeasurements: 1 }
+    server.use(http.get('/api/v1/usage', () => HttpResponse.json({ ...report, summary })))
+    render(<UsagePage />)
+
+    expect(await screen.findByText(/recorded tokens across 1 request, including/)).toBeInTheDocument()
+    expect(screen.getByText('12,000,000 tokens / 1 merged PR')).toBeInTheDocument()
+    expect(screen.getByText(/^1 request unfinished\. 1 PR closed without merge\. 1 developer-created PR with/)).toBeInTheDocument()
+    expect(screen.getByText(/1 of 1 measurement contains usage\. 1 model call and 1 agent attempt;/)).toBeInTheDocument()
+  })
+
   it('shows denied access as an error', async () => {
     server.use(http.get('/api/v1/usage', () => HttpResponse.json({ error: { message: 'not authorized' } }, { status: 403 })))
     render(<UsagePage />)

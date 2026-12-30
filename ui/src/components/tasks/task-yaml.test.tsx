@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import { fireEvent, render, screen, waitFor } from '@/test/test-utils'
 import type { Task } from '@/schemas/task'
 import { TaskYaml } from './task-yaml'
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const task = {
   metadata: { name: 'triage', namespace: 'default' },
@@ -59,5 +62,13 @@ describe('TaskYaml', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalled())
     expect(writeText.mock.calls[0][0]).toContain('apiVersion: core.orka.ai/v1alpha1')
     expect(writeText.mock.calls[0][0]).not.toContain('sk-live')
+  })
+
+  it('says why Copy cannot work on a plain HTTP address', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    render(<TaskYaml task={task} />)
+    await screen.findByRole('region', { name: 'Task YAML' })
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Copying needs HTTPS or localhost'))
   })
 })

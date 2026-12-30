@@ -47,12 +47,12 @@ function HighlightedText({ text, search }: { text: string; search: string }) {
 }
 
 export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; taskPhase?: TaskPhase }) {
-  const { logs, isStreaming, isLive, error, unavailable, refetch, clear } = useTaskLogs(taskId, true, taskPhase)
+  const { logs, isLoading, isStreaming, isLive, error, forbidden, unavailable, refetch, clear } = useTaskLogs(taskId, true, taskPhase)
   const [search, setSearch] = useState('')
   const [pinToBottom, setPinToBottom] = useState(true)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const [frozen, setFrozen] = useState<{ taskId: string; lines: string[] } | null>(null)
-  const frozenLines = !pinToBottom && frozen?.taskId === taskId ? frozen.lines : null
+  const frozenLines = !forbidden && !pinToBottom && frozen?.taskId === taskId ? frozen.lines : null
   const shownLogs = frozenLines ?? logs
   const newLinesWaiting = frozenLines !== null && !sameLines(frozenLines, logs)
 
@@ -94,7 +94,7 @@ export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; tas
         <div>
           <EmptyState
             headline="No pod logs for this task"
-            hint={`${unavailable.charAt(0).toUpperCase()}${unavailable.slice(1)}. Logs appear once the task's pod starts; tasks that only schedule child tasks or run on an agent runtime pool may have none. The Runtime and Timeline tabs show their activity.`}
+            hint={`${unavailable.charAt(0).toUpperCase()}${unavailable.slice(1)}. Logs appear once the task's pod starts; tasks that only schedule child tasks or run on an agent runtime pool may have none. The Overview and Activity tabs show what they did.`}
             icon={ScrollText}
             action={
               <Button variant="outline" size="sm" onClick={refetch} disabled={isStreaming}>
@@ -107,13 +107,13 @@ export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; tas
     )
   }
 
-  if (!shownLogs.length && !isStreaming && !error) {
+  if (!shownLogs.length && !error) {
     return (
       <section className="space-y-4">
         <SectionHeader title="Logs" />
         <div>
-          {isStreaming ? (
-            <div className="space-y-2">
+          {isLoading ? (
+            <div role="status" aria-label="Loading logs" className="space-y-2">
               <Skeleton className="h-4 w-full" />
               <Skeleton className="h-4 w-3/4" />
               <Skeleton className="h-4 w-5/6" />
@@ -126,7 +126,7 @@ export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; tas
     )
   }
 
-  if (error) {
+  if (error && !shownLogs.length) {
     return (
       <section className="space-y-4">
         <SectionHeader title="Logs" />
@@ -152,6 +152,14 @@ export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; tas
             : `(${filteredLogs.length} line${filteredLogs.length !== 1 ? 's' : ''})`
         }
       />
+      {error && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-status-failed">
+          <span>{error}. Showing the last loaded lines.</span>
+          <Button variant="outline" size="sm" onClick={refetch}>
+            <RefreshCw className="mr-1 h-3 w-3" /> Retry
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex items-center gap-3">
           {isLive && (

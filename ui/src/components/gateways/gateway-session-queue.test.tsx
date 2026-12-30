@@ -19,6 +19,21 @@ function event(overrides: Partial<GatewayEvent> & Pick<GatewayEvent, 'id' | 'ext
 }
 
 describe('GatewaySessionQueue', () => {
+  it.each([
+    [1, '1 event loaded', '1 active record', '1 Session visible'],
+    [2, '2 events loaded', '2 active records', '2 Sessions visible'],
+  ])('agrees its counts with %i', (count, ...labels) => {
+    render(
+      <GatewaySessionQueue
+        loading={false}
+        events={Array.from({ length: count }, (_, i) =>
+          event({ id: `e${i}`, externalEventId: `x${i}`, state: 'Queued', sessionName: `s${i}`, receivedAt: '2026-07-18T10:00:00Z' }))}
+      />,
+    )
+    const summary = screen.getByText('Current page only').parentElement!
+    for (const label of labels) expect(within(summary).getByText((_, el) => el?.textContent === label)).toBeInTheDocument()
+  })
+
   it('groups active records by Session and orders each visible queue oldest first', () => {
     render(
       <GatewaySessionQueue

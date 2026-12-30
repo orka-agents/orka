@@ -31,12 +31,12 @@ export function RepositoryMonitorList() {
         title="Monitors"
         description="Orka watches these repositories on a schedule, reviews new pull requests and repairs the ones that break."
         action={
-          <Link to="/monitors/create/new">
-            <Button>
+          <Button asChild>
+            <Link to="/monitors/create/new">
               <Plus className="mr-2 h-4 w-4" />
               New monitor
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         }
       />
 
@@ -56,12 +56,12 @@ export function RepositoryMonitorList() {
           headline="No repository monitors configured."
           hint="Create a monitor to review GitHub pull requests from the dashboard."
           action={
-            <Link to="/monitors/create/new">
-              <Button>
+            <Button asChild>
+              <Link to="/monitors/create/new">
                 <Plus className="mr-2 h-4 w-4" />
                 Create repository monitor
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           }
         />
       ) : (
@@ -136,10 +136,10 @@ function RepositoryMonitorRow({ monitor }: { monitor: RepositoryMonitor }) {
       </TableCell>
       <TableCell>
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/monitors/$monitorId" params={{ monitorId: monitor.metadata.name }}>
-            <Button variant="outline" size="sm">Open</Button>
-          </Link>
-          <Button variant="secondary" size="sm" onClick={run} disabled={runMonitor.isPending}>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/monitors/$monitorId" params={{ monitorId: monitor.metadata.name }} aria-label={`Open ${monitor.metadata.name}`}>Open</Link>
+          </Button>
+          <Button variant="secondary" size="sm" onClick={run} disabled={runMonitor.isPending} aria-label={`Run ${monitor.metadata.name}`}>
             <Play className="mr-2 h-4 w-4" />
             Run
           </Button>

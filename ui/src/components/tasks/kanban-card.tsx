@@ -3,18 +3,10 @@ import { Timer, GitBranch } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { phaseStyle, typeStyle } from '@/lib/task-status'
+import { timeAgo } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import type { Task } from '@/schemas/task'
 import { TaskStateBadges } from './task-state-badges'
-
-function elapsed(startTime?: string): string {
-  if (!startTime) return ''
-  const s = Math.floor((Date.now() - new Date(startTime).getTime()) / 1000)
-  if (s < 60) return `${s}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m`
-  if (s < 86400) return `${Math.floor(s / 3600)}h`
-  return `${Math.floor(s / 86400)}d`
-}
 
 export function KanbanCard({ task }: { task: Task }) {
   const childCount = task.status?.childTasks?.length ?? 0
@@ -50,7 +42,7 @@ export function KanbanCard({ task }: { task: Task }) {
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             {isRunning && task.status?.startTime && (
               <span data-testid="elapsed-time" className="inline-flex items-center gap-1 tabular-nums">
-                <Timer className="size-3" aria-hidden="true" /> {elapsed(task.status.startTime)}
+                <Timer className="size-3" aria-hidden="true" /> {timeAgo(task.status.startTime, { compact: true })}
               </span>
             )}
             {childCount > 0 && (

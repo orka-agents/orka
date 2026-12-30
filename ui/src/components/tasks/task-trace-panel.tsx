@@ -5,7 +5,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Network, RefreshCw } from 'lucide-react'
 import { TaskTraceView } from '@/components/events/task-trace-view'
 import { useTaskTrace } from '@/hooks/use-execution-events'
-import { ApiError } from '@/lib/api-client'
+import { ApiError, isForbiddenError } from '@/lib/api-client'
 
 export function TaskTracePanel({ taskId, taskUid }: { taskId: string; taskUid?: string }) {
   const { data: trace, isLoading, error, refetch, isFetching } = useTaskTrace(taskId, true, taskUid)
@@ -20,7 +20,7 @@ export function TaskTracePanel({ taskId, taskUid }: { taskId: string; taskUid?: 
     )
   }
 
-  if (error) {
+  if (error && (isForbiddenError(error) || !trace)) {
     const notImplemented = error instanceof ApiError && error.status === 501
     return (
       <EmptyState
@@ -58,6 +58,9 @@ export function TaskTracePanel({ taskId, taskUid }: { taskId: string; taskUid?: 
           </Button>
         }
       />
+      {error && (
+        <p role="status" className="text-sm text-status-failed">Couldn't refresh the trace ({error.message}). Showing the last loaded one.</p>
+      )}
       <TaskTraceView trace={trace} />
     </div>
   )

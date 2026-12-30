@@ -193,6 +193,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="PR queue" count={items.data ? prItems.length : undefined}>
         {items.error && (isForbiddenError(items.error) || !items.data) ? (
           <ListAccessError error={items.error} resource="pull requests" />
+        ) : items.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : prItems.length === 0 ? (
           <EmptyText>No pull requests recorded yet.</EmptyText>
         ) : (
@@ -214,6 +216,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
                 const queue = (intent: 'review' | 'fix' | 'fix_ci' | 'update_branch') =>
                   sendCommand({ kind: 'pull_request', number: item.number ?? 0, intent, targetSHA: item.headSHA ?? '' })
                 const disabled = createCommand.isPending || !item.number || !item.headSHA
+                const target = `pull request #${item.number ?? item.itemKey}`
                 const publishBadge = (
                   <Badge variant={publishBadgeVariant(item.lastPublishPhase)}>{publishLabel(item.lastPublishPhase, item.lastPublishReason)}</Badge>
                 )
@@ -232,10 +235,10 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
                     <TableCell label="Repair"><Badge variant="outline">{item.repairState || 'none'}</Badge></TableCell>
                     <TableCell label="Commands">
                       <CommandButtons>
-                        <Button size="sm" variant="outline" onClick={() => queue('review')} disabled={disabled}>Review</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('fix')} disabled={disabled}>Fix</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('fix_ci')} disabled={disabled}>Fix CI</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('update_branch')} disabled={disabled}>Update branch</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('review')} disabled={disabled} aria-label={`Review ${target}`}>Review</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('fix')} disabled={disabled} aria-label={`Fix ${target}`}>Fix</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('fix_ci')} disabled={disabled} aria-label={`Fix CI ${target}`}>Fix CI</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('update_branch')} disabled={disabled} aria-label={`Update branch ${target}`}>Update branch</Button>
                       </CommandButtons>
                     </TableCell>
                   </TableRow>
@@ -249,6 +252,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Issue inventory" count={issueItems.data ? issues.length : undefined}>
         {issueItems.error && (isForbiddenError(issueItems.error) || !issueItems.data) ? (
           <ListAccessError error={issueItems.error} resource="issues" />
+        ) : issueItems.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : issues.length === 0 ? (
           <EmptyText>No issues recorded yet.</EmptyText>
         ) : (
@@ -268,6 +273,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
                 const queue = (intent: 'triage' | 'research' | 'plan' | 'implement' | 'decompose' | 'stop' | 'resume') =>
                   sendCommand({ kind: 'issue', number: item.number ?? 0, intent })
                 const disabled = createCommand.isPending || !item.number
+                const target = `issue #${item.number ?? item.itemKey}`
                 return (
                   <TableRow key={item.itemKey}>
                     <TableCell className="font-mono font-semibold">#{item.number ?? item.itemKey}</TableCell>
@@ -277,13 +283,13 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
                     <TableCell label="Skip reason" className="whitespace-normal">{item.skipReason || '-'}</TableCell>
                     <TableCell label="Commands">
                       <CommandButtons>
-                        <Button size="sm" variant="outline" onClick={() => queue('triage')} disabled={disabled}>Triage</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('research')} disabled={disabled}>Research</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('plan')} disabled={disabled}>Plan</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('implement')} disabled={disabled}>Implement</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('decompose')} disabled={disabled}>Decompose</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('stop')} disabled={disabled}>Stop</Button>
-                        <Button size="sm" variant="outline" onClick={() => queue('resume')} disabled={disabled}>Resume</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('triage')} disabled={disabled} aria-label={`Triage ${target}`}>Triage</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('research')} disabled={disabled} aria-label={`Research ${target}`}>Research</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('plan')} disabled={disabled} aria-label={`Plan ${target}`}>Plan</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('implement')} disabled={disabled} aria-label={`Implement ${target}`}>Implement</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('decompose')} disabled={disabled} aria-label={`Decompose ${target}`}>Decompose</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('stop')} disabled={disabled} aria-label={`Stop ${target}`}>Stop</Button>
+                        <Button size="sm" variant="outline" onClick={() => queue('resume')} disabled={disabled} aria-label={`Resume ${target}`}>Resume</Button>
                       </CommandButtons>
                     </TableCell>
                   </TableRow>
@@ -308,6 +314,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Actions" count={actions.data ? actionRows.length : undefined}>
         {actions.error && (isForbiddenError(actions.error) || !actions.data) ? (
           <ListAccessError error={actions.error} resource="monitor actions" />
+        ) : actions.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : actionRows.length === 0 ? (
           <EmptyText>No actions recorded yet.</EmptyText>
         ) : (
@@ -329,6 +337,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Commands" count={commands.data ? commandRows.length : undefined}>
         {commands.error && (isForbiddenError(commands.error) || !commands.data) ? (
           <ListAccessError error={commands.error} resource="monitor commands" />
+        ) : commands.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : commandRows.length === 0 ? (
           <EmptyText>No commands recorded yet.</EmptyText>
         ) : (
@@ -350,6 +360,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Workflow timeline" count={workActions.data ? workRows.length : undefined}>
         {workActions.error && (isForbiddenError(workActions.error) || !workActions.data) ? (
           <ListAccessError error={workActions.error} resource="work actions" />
+        ) : workActions.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : workRows.length === 0 ? (
           <EmptyText>No workflow actions queued yet.</EmptyText>
         ) : (
@@ -374,6 +386,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Implementation jobs" count={implementationJobs.data ? jobRows.length : undefined}>
         {implementationJobs.error && (isForbiddenError(implementationJobs.error) || !implementationJobs.data) ? (
           <ListAccessError error={implementationJobs.error} resource="implementation jobs" />
+        ) : implementationJobs.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : jobRows.length === 0 ? (
           <EmptyText>No implementation jobs yet.</EmptyText>
         ) : (
@@ -398,6 +412,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="GitHub mutations" count={mutations.data ? mutationRows.length : undefined}>
         {mutations.error && (isForbiddenError(mutations.error) || !mutations.data) ? (
           <ListAccessError error={mutations.error} resource="mutations" />
+        ) : mutations.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : mutationRows.length === 0 ? (
           <EmptyText>No GitHub mutations recorded yet.</EmptyText>
         ) : (
