@@ -60,3 +60,9 @@ func TestUsageReportFindsTasksThroughTheirWork(t *testing.T) {
 	require.Contains(t, plan, "idx_usage_tasks_work (namespace=? AND <expr>=?)")
 	require.Contains(t, plan, "idx_usage_tasks_pr (namespace=? AND <expr>=? AND <expr>=?)")
 }
+
+func TestUsageReportListsLinkedPullRequestsOnce(t *testing.T) {
+	t.Parallel()
+	s := setupTestStore(t)
+	require.NotContains(t, queryPlan(t, s, usageCohortQuery), "CORRELATED LIST SUBQUERY")
+}

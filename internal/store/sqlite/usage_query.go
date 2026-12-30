@@ -135,10 +135,10 @@ const usageCohortQuery = `WITH
      (SELECT MAX(latest.observed_at) FROM usage_pull_requests latest
       WHERE latest.namespace = p.namespace AND latest.namespace_uid = p.namespace_uid
         AND latest.repository = p.repository AND latest.number = p.number AND latest.observed_at <= f.as_of))
-   AND (p.repository, p.number) IN
-   (SELECT l.repository, l.number FROM usage_pr_links l WHERE l.namespace = f.namespace AND l.work_id IN (SELECT id FROM selected_works)
-     AND orka_usage_link_at_or_before(json_extract(l.data, '$.linkedAt'), f.as_of)
-     AND COALESCE(json_extract(l.data, '$.namespaceUID'), '') = p.namespace_uid)
+   AND (p.repository, p.number, p.namespace_uid) IN
+   (SELECT l.repository, l.number, COALESCE(json_extract(l.data, '$.namespaceUID'), '') FROM usage_pr_links l, selection s
+     WHERE l.namespace = s.namespace AND l.work_id IN (SELECT id FROM selected_works)
+     AND orka_usage_link_at_or_before(json_extract(l.data, '$.linkedAt'), s.as_of))
  ORDER BY kind, observed_at, row_order LIMIT (SELECT record_limit FROM selection)`
 
 func loadUsageNamespace(ctx context.Context, db taskDataExecutor, namespace string, filter store.UsageFilter, result *store.UsageData) error {
