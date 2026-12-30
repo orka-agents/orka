@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -239,6 +240,35 @@ func TestListTasksTool_Execute_KeepsTheNewestTasksWithinTheLimit(t *testing.T) {
 	}
 	if want := []string{"task-29", "task-28", "task-27"}; !slices.Equal(names, want) {
 		t.Errorf("tasks = %v, want the newest three %v", names, want)
+	}
+}
+
+func TestListTasksTool_Execute_RejectsUnknownStatus(t *testing.T) {
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "task-1", Namespace: defaultNamespace},
+		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseCancelled},
+	}
+	ctx := WithToolContext(context.Background(), &ToolContext{Client: newFakeClient(task), Namespace: defaultNamespace})
+	tool := &ListTasksTool{}
+
+	for status, wantSuccess := range map[string]bool{"completed": false, "cancelled": true} {
+		result, err := tool.Execute(ctx, json.RawMessage(fmt.Sprintf(`{"status":%q}`, status)))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var res ChatToolResult
+		if err := json.Unmarshal([]byte(result), &res); err != nil {
+			t.Fatalf("failed to parse result: %v", err)
+		}
+		if res.Success != wantSuccess {
+			t.Errorf("status %q success = %v, want %v: %s", status, res.Success, wantSuccess, result)
+		}
+		if !wantSuccess && (res.ErrorType != errTypeInvalidArgs || !strings.Contains(res.Suggestion, string(corev1alpha1.TaskPhaseCancelled))) {
+			t.Errorf("status %q result = %s, want invalid_arguments listing every status", status, result)
+		}
+	}
+	if !strings.Contains(string(tool.Parameters()), string(corev1alpha1.TaskPhaseCancelled)) {
+		t.Error("status description does not list Cancelled")
 	}
 }
 
