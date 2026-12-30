@@ -572,22 +572,6 @@ func directCredentialHTTPClient(
 	return &client, nil
 }
 
-func exactEndpointDialContext(endpoint *neturl.URL) func(context.Context, string, string) (net.Conn, error) {
-	expectedAuthority := normalizedHTTPHost(endpoint)
-	scheme := ""
-	if endpoint != nil {
-		scheme = strings.ToLower(endpoint.Scheme)
-	}
-	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		actual := &neturl.URL{Scheme: scheme, Host: address}
-		if expectedAuthority == "" || normalizedHTTPHost(actual) != expectedAuthority {
-			return nil, errors.New("direct outbound access refused an unexpected endpoint authority")
-		}
-		dialer := &net.Dialer{}
-		return dialer.DialContext(ctx, network, address)
-	}
-}
-
 var allowPrivateToolEndpoints atomic.Bool
 
 func SetAllowPrivateToolEndpoints(allowed bool) { allowPrivateToolEndpoints.Store(allowed) }
