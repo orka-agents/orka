@@ -126,7 +126,7 @@ SHA256 digest. A digest takes precedence over the tag.
 The development chart uses version and image tag `0.0.0-dev`, selecting the latest
 validated `main` build. For an exact checkout, use its `sha-<full-commit>` tags or
 the digest-pinned `values.json` from the Development Images workflow artifact.
-The workflow validates all nine images before updating rolling aliases; use
+The workflow validates all eight images before updating rolling aliases; use
 pinned values to avoid mixing images during those individual tag updates.
 
 Tagged controller, Publisher, and native worker images use `Always` pull policy.
