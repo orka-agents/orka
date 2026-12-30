@@ -120,6 +120,38 @@ describe('RepositoryDetail', () => {
     await waitFor(() => expect(card).toHaveTextContent('—'), { timeout: 10_000 })
   }, 15_000)
 
+  it('shows a dash, not zero, for stat cards that are still loading', async () => {
+    serveRepository(repository({ phase: 'Ready' }))
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    server.use(...['slices', 'scans', 'dropped-findings'].map((collection) =>
+      http.get(`${repositoryPath}/${collection}`, async () => {
+        await held
+        return HttpResponse.json({ items: [] })
+      })))
+
+    render(<RepositoryDetail repositoryName="payments-main" />)
+
+    await screen.findByText('Review slices')
+    const cards = ['Review slices', 'Accepted output', 'Dropped output'].map((label) => screen.getByText(label).closest('[data-slot="stat"]'))
+    for (const card of cards) expect(card).toHaveTextContent(/^—/)
+    release()
+    for (const card of cards) await waitFor(() => expect(card).toHaveTextContent(/^0/))
+  })
+
+  it('shows zero when the server returns null instead of an empty list', async () => {
+    serveRepository(repository({ phase: 'Ready' }))
+    server.use(...['slices', 'scans', 'dropped-findings'].map((collection) =>
+      http.get(`${repositoryPath}/${collection}`, () => HttpResponse.json({ items: null }))))
+
+    render(<RepositoryDetail repositoryName="payments-main" />)
+
+    await screen.findByText('Review slices')
+    for (const label of ['Review slices', 'Accepted output', 'Dropped output']) {
+      await waitFor(() => expect(screen.getByText(label).closest('[data-slot="stat"]')).toHaveTextContent(/^0/))
+    }
+  })
+
   it('renders a titled not-found page and sends no detail requests for a missing repository', async () => {
     const requests: string[] = []
     server.use(http.all('/api/v1/security/*', ({ request }) => {

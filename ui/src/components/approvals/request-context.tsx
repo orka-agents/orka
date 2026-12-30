@@ -33,7 +33,7 @@ export function RequestContext({ item, task, approval }: { item: AttentionItem; 
             <ChevronRight aria-hidden="true" className="size-4 transition-transform group-open:rotate-90" />
             Proposed inputs
           </summary>
-          <pre className="max-h-56 overflow-auto rounded-md bg-well p-4 font-mono text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <pre tabIndex={0} role="region" aria-label="Proposed inputs" className="max-h-56 overflow-auto rounded-md bg-well p-4 font-mono text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-ring">
             {JSON.stringify(inputs, null, 2)}
           </pre>
         </details>

@@ -44,6 +44,27 @@ describe('StructuredLogViewer', () => {
     expect(screen.getByText('No logs available yet.')).toBeInTheDocument()
   })
 
+  it.each([
+    { isLoading: true, empty: false },
+    { isLoading: false, empty: true },
+  ])('shows a placeholder for the first request and a steady empty state for later polls (loading $isLoading)', ({ isLoading, empty }) => {
+    mockedUseTaskLogs.mockReturnValue({
+      logs: [],
+      isLoading,
+      isStreaming: true,
+      isLive: true,
+      error: null,
+      unavailable: null,
+      refetch: vi.fn(),
+      clear: vi.fn(),
+    })
+
+    render(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    expect(screen.queryAllByRole('status', { name: 'Loading logs' })).toHaveLength(empty ? 0 : 1)
+    expect(screen.queryAllByText('No logs available yet.')).toHaveLength(empty ? 1 : 0)
+    expect(screen.queryByRole('region', { name: 'Log output' })).not.toBeInTheDocument()
+  })
+
   it('renders log lines', () => {
     mockedUseTaskLogs.mockReturnValue({
       logs: ['[INFO] Starting process', '[ERROR] Something failed', '[DEBUG] Trace info'],
@@ -213,6 +234,38 @@ describe('StructuredLogViewer', () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
   })
 
+  it('keeps the loaded lines and the filter when a later poll fails', async () => {
+    const user = userEvent.setup()
+    const result = { logs: ['alpha', 'beta'], isStreaming: false, isLive: true, unavailable: null, refetch: vi.fn(), clear: vi.fn() }
+    mockedUseTaskLogs.mockReturnValue({ ...result, error: null })
+    const { rerender } = render(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    await user.type(screen.getByRole('textbox', { name: 'Filter logs' }), 'beta')
+
+    mockedUseTaskLogs.mockReturnValue({ ...result, error: 'Failed to fetch logs: bad gateway' })
+    rerender(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    expect(screen.getByRole('status')).toHaveTextContent('Failed to fetch logs: bad gateway. Showing the last loaded lines.')
+    expect(screen.getAllByTestId('log-line').map((line) => line.textContent)).toEqual(['2beta'])
+    expect(screen.getByRole('textbox', { name: 'Filter logs' })).toHaveFocus()
+  })
+
+  it('hides paused lines once the logs are forbidden', () => {
+    const result = { isStreaming: false, isLive: true, unavailable: null, refetch: vi.fn(), clear: vi.fn() }
+    mockedUseTaskLogs.mockReturnValue({ ...result, logs: ['secret line'], error: null, forbidden: false })
+    const { rerender } = render(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    const output = screen.getByRole('region', { name: 'Log output' })
+    Object.defineProperties(output, { scrollHeight: { value: 1000 }, clientHeight: { value: 100 } })
+    fireEvent.scroll(output)
+
+    mockedUseTaskLogs.mockReturnValue({ ...result, logs: ['next line'], error: null, forbidden: false })
+    rerender(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    expect(screen.getByText('secret line')).toBeInTheDocument()
+
+    mockedUseTaskLogs.mockReturnValue({ ...result, logs: [], error: 'Failed to fetch logs: not authorized', forbidden: true })
+    rerender(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    expect(screen.queryByText('secret line')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+  })
+
   it('explains a task with no pod logs instead of showing an error with Retry', async () => {
     const refetchFn = vi.fn()
     mockedUseTaskLogs.mockReturnValue({
@@ -227,7 +280,7 @@ describe('StructuredLogViewer', () => {
 
     render(<StructuredLogViewer taskId="task-1" />)
     expect(screen.getByText('No pod logs for this task')).toBeInTheDocument()
-    expect(screen.getByText(/No pods found for task job\. Logs appear once the task's pod starts/)).toBeInTheDocument()
+    expect(screen.getByText(/No pods found for task job\. Logs appear once the task's pod starts.*The Overview and Activity tabs show what they did\./)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument()
     screen.getByRole('button', { name: /check again/i }).click()
     expect(refetchFn).toHaveBeenCalled()

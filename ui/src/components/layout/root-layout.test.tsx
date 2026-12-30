@@ -6,13 +6,15 @@ vi.mock('zustand/middleware', () => ({
   persist: (fn: unknown) => fn,
 }))
 
+const location = vi.hoisted(() => ({ current: { pathname: '/', searchStr: '' } }))
+
 vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual('@tanstack/react-router')
   return {
     ...actual,
     Link: ({ children, to, ...props }: any) => <a href={to} {...props}>{children}</a>,
     useNavigate: () => vi.fn(),
-    useLocation: () => ({ pathname: '/' }),
+    useLocation: () => location.current,
     Outlet: () => <div data-testid="outlet" />,
   }
 })
@@ -30,6 +32,7 @@ describe('RootLayout', () => {
   beforeEach(() => {
     useUIStore.setState({ sidebarCollapsed: false, theme: 'light', namespace: 'default' })
     useAuthStore.setState({ token: 'test-token' })
+    location.current = { pathname: '/', searchStr: '' }
   })
 
   it('contains sidebar, header, and main content area', () => {
@@ -43,6 +46,21 @@ describe('RootLayout', () => {
   it('positions main so sr-only text in horizontal scrollers cannot widen the page', () => {
     render(<RootLayout />)
     expect(screen.getByRole('main')).toHaveClass('relative')
+  })
+
+  it('starts a new page at the top but keeps the position when only the tab changes', () => {
+    location.current = { pathname: '/tasks', searchStr: '' }
+    const { rerender } = render(<RootLayout />)
+    screen.getByRole('main').scrollTop = 900
+
+    location.current = { pathname: '/tasks/build-1', searchStr: '' }
+    rerender(<RootLayout />)
+    expect(screen.getByRole('main').scrollTop).toBe(0)
+
+    screen.getByRole('main').scrollTop = 300
+    location.current = { pathname: '/tasks/build-1', searchStr: '?tab=logs' }
+    rerender(<RootLayout />)
+    expect(screen.getByRole('main').scrollTop).toBe(300)
   })
 
   it('makes the page content inert while the mobile navigation drawer is open', () => {

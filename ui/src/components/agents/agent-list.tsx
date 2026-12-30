@@ -97,9 +97,9 @@ export function AgentList() {
         title="Agents"
         description="Who can be handed work: the model each one uses, how it runs and what it may touch."
         action={
-          <Link to="/agents/new">
-            <Button><Plus className="mr-2 h-4 w-4" />New agent</Button>
-          </Link>
+          <Button asChild>
+            <Link to="/agents/new"><Plus className="mr-2 h-4 w-4" />New agent</Link>
+          </Button>
         }
       />
 

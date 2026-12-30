@@ -119,6 +119,22 @@ describe('GatewayPage', () => {
     expect(screen.queryByText('Ready')).not.toBeInTheDocument()
   })
 
+  it('shows a dash, not zero, for ledger counts that did not load', async () => {
+    server.use(
+      http.get('/api/v1/gateways', () => list([])),
+      http.get('/api/v1/gatewaybindings', () => list([])),
+      http.get('/api/v1/gateway-events', () => HttpResponse.text('ledger unavailable', { status: 500 })),
+      http.get('/api/v1/gateway-deliveries', () => list([])),
+    )
+    render(<GatewayPage />)
+
+    const stat = (note: string) => screen.getByText(note).closest('[data-slot="stat"]')
+    await waitFor(() => expect(stat('reply still pending')).toHaveTextContent(/^0/))
+    for (const note of ['messages admitted', 'waiting in session order', 'being worked on']) {
+      expect(stat(note)).toHaveTextContent(/^—/)
+    }
+  })
+
   it('renders inventory failures instead of an empty-state claim', async () => {
     server.use(
       http.get('/api/v1/gateways', () => HttpResponse.text('inventory unavailable', { status: 500 })),

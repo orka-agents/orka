@@ -9,7 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ShieldCheck, Check, X, Clock, RefreshCw } from 'lucide-react'
 import { useTaskApprovals, useDecideApproval } from '@/hooks/use-execution-events'
-import { ApiError } from '@/lib/api-client'
+import { ApiError, isForbiddenError } from '@/lib/api-client'
 import type { Approval } from '@/schemas/execution-event'
 import type { TaskPhase } from '@/schemas/task'
 import { formatTimestamp } from '@/lib/time'
@@ -123,7 +123,7 @@ function ApprovalCard({
         {approval.targetArgsPreview !== undefined && (
           <div className="space-y-1 text-xs">
             <p className="label-mono">Proposed inputs{approval.targetTool ? ` for ${approval.targetTool}` : ''}</p>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-code p-4 font-mono text-[13px] leading-[1.65] text-code-foreground [overflow-wrap:anywhere]">
+            <pre tabIndex={0} role="region" aria-label={`Proposed inputs for ${approval.targetTool || approval.action || approval.id}`} className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-code p-4 font-mono text-[13px] leading-[1.65] text-code-foreground [overflow-wrap:anywhere]">
               {JSON.stringify(approval.targetArgsPreview, null, 2)}
             </pre>
             <p className="text-muted-foreground">Sensitive values are hidden. Approval applies to this exact call.</p>
@@ -241,7 +241,7 @@ export function TaskApprovalPanel({
     )
   }
 
-  if (error) {
+  if (error && (isForbiddenError(error) || !data?.approvals?.length)) {
     const notImplemented = error instanceof ApiError && error.status === 501
     return (
       <EmptyState
@@ -299,6 +299,9 @@ export function TaskApprovalPanel({
           )
         }
       />
+      {error && (
+        <p role="status" className="text-sm text-status-failed">Couldn't refresh approvals ({error.message}). Showing the last loaded list.</p>
+      )}
       {approvals.map((approval) => (
         <ApprovalCard
           key={JSON.stringify([taskUid ?? data?.taskUID, approval.id])}

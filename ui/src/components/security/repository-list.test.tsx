@@ -164,6 +164,22 @@ describe('RepositoryList', () => {
     expect(screen.getByText('2 high')).toHaveAttribute('data-variant', 'destructive')
   })
 
+  it('renders link actions as one tab stop', () => {
+    mockUseRepositoryScans.mockReturnValue({ isLoading: false, data: { items: [repository()] } })
+    const { container } = render(<RepositoryList />)
+
+    expect(screen.getByRole('link', { name: 'Add repository' })).toHaveAttribute('href', '/security/new')
+    expect(container.querySelectorAll('a button')).toHaveLength(0)
+  })
+
+  it('names row actions after their repository', () => {
+    mockUseRepositoryScans.mockReturnValue({ isLoading: false, data: { items: [repository({ metadata: { name: 'api' } }), repository({ metadata: { name: 'web' } })] } })
+    render(<RepositoryList />)
+
+    expect(screen.getByRole('link', { name: 'Open web' })).toHaveTextContent('Open')
+    expect(screen.getByRole('button', { name: 'Scan now web' })).toHaveTextContent('Scan now')
+  })
+
   it('confirms a started scan', () => {
     const mutate = vi.fn((_vars: unknown, options: { onSuccess: () => void }) => options.onSuccess())
     mockUseRunSecurityScan.mockReturnValue({ mutate, isPending: false })

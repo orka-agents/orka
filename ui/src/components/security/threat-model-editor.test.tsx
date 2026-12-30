@@ -195,6 +195,29 @@ describe('ThreatModelEditor', () => {
     expect(puts).toHaveLength(0)
   })
 
+  it('loads the other namespace\'s model instead of saving this one over it', async () => {
+    const byNamespace: Record<string, string> = { default: 'Default model', staging: 'Staging model' }
+    const saves: Array<{ namespace: string | null; content: string }> = []
+    server.use(
+      http.get(threatModelPath, ({ request }) =>
+        HttpResponse.json(threatModel(3, byNamespace[new URL(request.url).searchParams.get('namespace') ?? '']))),
+      http.put(threatModelPath, async ({ request }) => {
+        const body = await request.json() as { content: string }
+        saves.push({ namespace: new URL(request.url).searchParams.get('namespace'), content: body.content })
+        return HttpResponse.json(threatModel(4, body.content))
+      }),
+    )
+    const user = userEvent.setup()
+    render(<ThreatModelEditor repositoryName="payments" />)
+
+    await screen.findByDisplayValue('Default model')
+    act(() => useUIStore.setState({ namespace: 'staging' }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Threat model' })).toHaveValue('Staging model'))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(saves).toEqual([{ namespace: 'staging', content: 'Staging model' }]))
+  })
+
   it('reports other save failures with the server message', async () => {
     server.use(http.put(threatModelPath, () => HttpResponse.json({ error: { code: 403, message: 'not authorized' } }, { status: 403 })))
     const user = userEvent.setup()

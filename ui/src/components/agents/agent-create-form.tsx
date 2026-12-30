@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/layout/page-header'
 import { useCreateAgent } from '@/hooks/use-agents'
 import { useProviderList } from '@/hooks/use-providers'
 import { SecretNameField } from '@/components/ui/secret-name-field'
+import { useNamespacedState } from '@/hooks/use-namespaced-state'
 import { useUIStore } from '@/stores/ui'
 import { toast } from 'sonner'
 import {
@@ -45,7 +46,7 @@ export function AgentCreateForm() {
   const [temperature, setTemperature] = useState('')
   const [contextWindow, setContextWindow] = useState('')
   const [maxTokens, setMaxTokens] = useState('')
-  const [secretRef, setSecretRef] = useState('')
+  const [secretRef, setSecretRef] = useNamespacedState('')
   const [systemPrompt, setSystemPrompt] = useState('')
   const [soul, setSoul] = useState('')
 

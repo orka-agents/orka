@@ -56,14 +56,14 @@ export function ChatMessageList() {
   }
 
   return (
-    <ScrollArea className="min-h-0 flex-1" viewportClassName="[&>div]:block!" ref={scrollAreaRef}>
-      <div className="mx-auto max-w-3xl space-y-2 px-4 py-4">
+    <ScrollArea scrollRegionLabel="Conversation" className="min-h-0 flex-1" viewportClassName="[&>div]:block!" ref={scrollAreaRef}>
+      <div role="log" aria-label="Messages" className="mx-auto max-w-3xl space-y-2 px-4 py-4">
         {messages.map((msg) => (
           <ChatMessage key={msg.id} message={msg} />
         ))}
         {isStreaming && (
           <div className="flex items-center gap-2 py-2 font-mono text-[11px] text-muted-foreground">
-            <Loader2 className="h-3 w-3 animate-spin" />
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
             <span>Thinking...</span>
           </div>
         )}

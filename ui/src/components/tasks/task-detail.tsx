@@ -624,7 +624,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
                       <p className="mb-1 text-xs font-medium text-muted-foreground">
                         Plan document
                       </p>
-                      <pre className="rounded-md bg-muted p-4 whitespace-pre-wrap break-words max-h-[600px] overflow-auto text-xs">
+                      <pre tabIndex={0} role="region" aria-label="Plan document" className="rounded-md bg-muted p-4 whitespace-pre-wrap break-words max-h-[600px] overflow-auto text-xs">
                         {plan.planDocument}
                       </pre>
                     </div>

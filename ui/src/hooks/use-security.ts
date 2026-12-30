@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, isForbiddenError, isNotFoundError } from '@/lib/api-client'
+import { forgetWhenForbidden } from '@/lib/forget-when-forbidden'
 import { pollUnlessForbidden, retryUnlessForbidden, walkAllPages, type ListResponse } from '@/lib/list-api'
 import { useUIStore } from '@/stores/ui'
 import type { DroppedFinding, PatchProposal, RepositoryScan, ReviewSlice, ScanRun, SecurityFinding, ThreatModel } from '@/schemas/security'
@@ -229,7 +230,8 @@ export function usePatchProposals(id: string) {
   const namespace = useUIStore((s) => s.namespace)
   return useQuery({
     queryKey: ['security', 'patches', namespace, id],
-    queryFn: () => api.get<ListResponse<PatchProposal>>(`/security/findings/${id}/patches`, { namespace }),
+    queryFn: ({ client, queryKey }) => forgetWhenForbidden(client, queryKey, () =>
+      api.get<ListResponse<PatchProposal>>(`/security/findings/${id}/patches`, { namespace })),
     enabled: !!id,
     refetchInterval: 10000,
   })

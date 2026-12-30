@@ -5,6 +5,7 @@ import { DefinitionList } from '@/components/ui/definition-list'
 import { cn } from '@/lib/utils'
 import { TaskStatusBadge } from './task-status-badge'
 import type { Task, ExecutionEvent } from '@/schemas/task'
+import { formatElapsed } from '@/lib/runtime-activity'
 import { latestModelContextEvent, latestModelUsageEvents } from '@/lib/execution-events'
 
 const steps = ['Pending', 'Running', 'Completed'] as const
@@ -93,10 +94,7 @@ function ElapsedTime({ startTime, completionTime }: { startTime?: string; comple
 
     function update() {
       const end = completionTime ? new Date(completionTime).getTime() : Date.now()
-      const seconds = Math.floor((end - start) / 1000)
-      if (seconds < 60) setElapsed(`${seconds}s`)
-      else if (seconds < 3600) setElapsed(`${Math.floor(seconds / 60)}m ${seconds % 60}s`)
-      else setElapsed(`${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`)
+      setElapsed(formatElapsed(Math.max(0, Math.floor((end - start) / 1000))))
     }
 
     update()

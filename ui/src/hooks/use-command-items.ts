@@ -23,6 +23,8 @@ export interface CommandGroup {
   label: CommandGroupLabel
   items: CommandItem[]
   truncatedNote?: string
+  pending?: boolean
+  problem?: string
 }
 
 const PAGES = [
@@ -54,6 +56,8 @@ const searchDebounceMs = 150
 
 const truncatedNote = (noun: string) => `Showing matches from the loaded ${noun} only.`
 
+const problemNote = (noun: string) => `Could not search ${noun}.`
+
 export function useCommandItems(query: string, onDone: () => void): CommandGroup[] {
   const navigate = useNavigate()
   const setTheme = useUIStore((s) => s.setTheme)
@@ -67,6 +71,12 @@ export function useCommandItems(query: string, onDone: () => void): CommandGroup
   const connectorsOff = chatConfig.data?.connectorsEnabled === false
 
   const taskItems = tasks.error ? undefined : tasks.data?.items
+  const tasksFailed = Boolean(tasks.error)
+  const tasksPending = !tasksFailed && (normalizeTaskSearch(query) !== taskSearch || !tasks.data || tasks.isPlaceholderData)
+  const agentsFailed = agents.isError
+  const agentsPending = agents.isLoading
+  const toolsFailed = tools.isError
+  const toolsPending = tools.isLoading
   const taskTruncated = Boolean(tasks.data?.metadata?.continue)
   const agentItems = agents.isError ? undefined : agents.data?.items
   const agentTruncated = Boolean(agents.data?.truncated || agents.data?.metadata?.continue)
@@ -116,6 +126,8 @@ export function useCommandItems(query: string, onDone: () => void): CommandGroup
         onSelect: done(() => void navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })),
       })),
       truncatedNote: taskTruncated ? truncatedNote('tasks') : undefined,
+      pending: tasksPending,
+      problem: tasksFailed ? problemNote('tasks') : undefined,
     })
 
     const agentMatches = rankMatches(agentItems ?? [], query, (agent) => ({ primary: agent.metadata.name }))
@@ -127,6 +139,8 @@ export function useCommandItems(query: string, onDone: () => void): CommandGroup
         onSelect: done(() => void navigate({ to: '/agents/$agentId', params: { agentId: agent.metadata.name } })),
       })),
       truncatedNote: agentTruncated ? truncatedNote('agents') : undefined,
+      pending: agentsPending,
+      problem: agentsFailed ? problemNote('agents') : undefined,
     })
 
     const toolMatches = rankMatches(toolItems ?? [], query, (tool) => ({ primary: tool.name }))
@@ -138,11 +152,13 @@ export function useCommandItems(query: string, onDone: () => void): CommandGroup
         onSelect: done(() => void navigate({ to: '/tools/$toolName', params: { toolName: tool.name } })),
       })),
       truncatedNote: toolTruncated ? truncatedNote('tools') : undefined,
+      pending: toolsPending,
+      problem: toolsFailed ? problemNote('tools') : undefined,
     })
 
     const commandMatches = rankMatches(commands, query, (command) => ({ primary: command.label }))
     groups.push({ label: 'Commands', items: commandMatches.items })
 
     return groups
-  }, [query, onDone, navigate, setTheme, startTour, demo, connectorsOff, taskItems, taskTruncated, agentItems, agentTruncated, toolItems, toolTruncated])
+  }, [query, onDone, navigate, setTheme, startTour, demo, connectorsOff, taskItems, taskTruncated, tasksPending, tasksFailed, agentItems, agentTruncated, agentsPending, agentsFailed, toolItems, toolTruncated, toolsPending, toolsFailed])
 }

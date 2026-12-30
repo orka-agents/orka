@@ -34,9 +34,9 @@ export function RepositoryList() {
         title="Security"
         description="Scans, threat models and findings for each repository. Worst first."
         action={
-          <Link to="/security/new">
-            <Button><Plus className="mr-2 h-4 w-4" />Add repository</Button>
-          </Link>
+          <Button asChild>
+            <Link to="/security/new"><Plus className="mr-2 h-4 w-4" />Add repository</Link>
+          </Button>
         }
       />
 
@@ -123,9 +123,9 @@ function RepositoryRow({ repo }: { repo: RepositoryScan }) {
       <TableCell>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="outline" size="sm">
-            <Link to="/security/$repoId" params={{ repoId: repo.metadata.name }}>Open</Link>
+            <Link to="/security/$repoId" params={{ repoId: repo.metadata.name }} aria-label={`Open ${repo.metadata.name}`}>Open</Link>
           </Button>
-          <Button variant="secondary" size="sm" onClick={scanNow} disabled={runScan.isPending}>
+          <Button variant="secondary" size="sm" onClick={scanNow} disabled={runScan.isPending} aria-label={`Scan now ${repo.metadata.name}`}>
             <RefreshCcw className="mr-2 h-4 w-4" />
             Scan now
           </Button>

@@ -12,7 +12,7 @@ interface DiffLine {
 }
 
 function parseDiff(diff: string): DiffLine[] {
-  const lines = diff.split('\n')
+  const lines = diff.replace(/\n$/, '').split('\n')
   const result: DiffLine[] = []
   let oldLine = 0
   let newLine = 0
@@ -45,8 +45,8 @@ function parseDiff(diff: string): DiffLine[] {
       result.push({ type: 'deletion', content: line, oldLine })
       oldLine++
       oldLinesRemaining = Math.max(0, oldLinesRemaining - 1)
-    } else if (line.startsWith(' ')) {
-      result.push({ type: 'context', content: line, oldLine, newLine })
+    } else if (line.startsWith(' ') || (line === '' && inHunk)) {
+      result.push({ type: 'context', content: line || ' ', oldLine, newLine })
       oldLine++
       newLine++
       oldLinesRemaining = Math.max(0, oldLinesRemaining - 1)
@@ -77,7 +77,7 @@ export function DiffViewer({ diff }: DiffViewerProps) {
   const lines = parseDiff(diff)
 
   return (
-    <ScrollArea className="max-h-[500px] rounded-lg border">
+    <ScrollArea scrollRegionLabel="Diff" className="max-h-[500px] rounded-lg border">
       <div className="font-mono text-xs" data-testid="diff-viewer">
         {lines.map((line, i) => (
           <div key={i} className={`flex ${lineStyles[line.type]}`}>

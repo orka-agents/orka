@@ -48,6 +48,23 @@ describe('TaskTracePanel', () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
   })
 
+  it('keeps the loaded trace when a refresh fails', async () => {
+    let calls = 0
+    server.use(
+      http.get(`${API}/tasks/:id/trace`, () => {
+        calls += 1
+        return calls === 1
+          ? HttpResponse.json(makeTrace({ latestSeq: 2, toolCalls: [{ id: 't1', name: 'web_fetch', status: 'completed', startSeq: 1, endSeq: 2 }] }))
+          : new HttpResponse('boom', { status: 500 })
+      }),
+    )
+    const user = userEvent.setup()
+    render(<TaskTracePanel taskId="tk" />)
+    await user.click(await screen.findByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText(/Couldn't refresh the trace \(boom\)/)).toBeInTheDocument()
+    expect(screen.getByText('web_fetch')).toBeInTheDocument()
+  })
+
   it('shows a clear message when execution events are not enabled (501)', async () => {
     server.use(
       http.get(`${API}/tasks/:id/trace`, () => new HttpResponse('not enabled', { status: 501 })),

@@ -114,6 +114,7 @@ describe('ApprovalsInbox', () => {
     expect(screen.getByText('Visible to the team.')).toBeVisible()
     await user.click(screen.getByText('Proposed inputs'))
     expect(screen.getByText(/"channel": "releases"/)).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Proposed inputs' })).toHaveAttribute('tabindex', '0')
     expect(screen.getByRole('link', { name: 'Review and approve' })).toHaveAttribute('href', '/tasks/second')
     const queue = within(screen.getByRole('list', { name: 'Pending approvals' }))
     const selected = queue.getByRole('button', { pressed: true })

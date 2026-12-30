@@ -6,8 +6,14 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ListAccessError } from '@/components/ui/list-access-error'
 import { useThreatModel, useUpdateThreatModel } from '@/hooks/use-security'
 import { isConflictError, isNotFoundError } from '@/lib/api-client'
+import { useUIStore } from '@/stores/ui'
 
 export function ThreatModelEditor({ repositoryName }: { repositoryName: string }) {
+  const namespace = useUIStore((s) => s.namespace)
+  return <ThreatModelEditorContent key={`${namespace}/${repositoryName}`} repositoryName={repositoryName} />
+}
+
+function ThreatModelEditorContent({ repositoryName }: { repositoryName: string }) {
   const { data, isLoading, error, refetch } = useThreatModel(repositoryName)
   const updateThreatModel = useUpdateThreatModel(repositoryName)
   const [content, setContent] = useState('')

@@ -1,7 +1,8 @@
 import { Download, FileText, AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTaskArtifacts, downloadTaskArtifact } from '@/hooks/use-task-artifacts'
-import { ApiError } from '@/lib/api-client'
+import { ApiError, isForbiddenError } from '@/lib/api-client'
+import { actionErrorMessage } from './action-error'
 import type { ArtifactMetadata } from '@/schemas/artifact'
 import { useUIStore } from '@/stores/ui'
 import { Badge } from '@/components/ui/badge'
@@ -27,14 +28,17 @@ export function TaskArtifactsPanel({
   refetchInterval?: number | false
 }) {
   const namespace = useUIStore((s) => s.namespace)
-  const { data, isLoading, error } = useTaskArtifacts(taskId, true, taskUid, refetchInterval)
+  const { data, isLoading, isFetching, error, refetch } = useTaskArtifacts(taskId, true, taskUid, refetchInterval)
   const artifacts = data?.artifacts ?? []
   const isUnsupported = error instanceof ApiError && error.status === 501
-  const failed = error && !isUnsupported
+  const failed = error && !isUnsupported && (isForbiddenError(error) || !data)
 
   return (
     <section className="space-y-4">
       <SectionHeader title="Artifacts" count={artifacts.length > 0 ? artifacts.length : undefined} />
+      {error && !isUnsupported && !failed && (
+        <p role="status" className="text-sm text-status-failed">Couldn't refresh artifacts ({error.message}). Showing the last loaded list.</p>
+      )}
       <div>
         {isLoading ? (
           <div className="space-y-2">
@@ -46,7 +50,10 @@ export function TaskArtifactsPanel({
           <EmptyState
             icon={AlertTriangle}
             headline="Couldn't load artifacts"
-            hint="The artifact list failed to load — this is a backend/permission error, not an empty result. Retry from the runtime controls."
+            hint="The artifact list failed to load — this is a backend/permission error, not an empty result."
+            action={
+              <Button variant="outline" size="sm" onClick={() => void refetch()} disabled={isFetching}>Retry</Button>
+            }
           />
         ) : artifacts.length === 0 ? (
           <EmptyState
@@ -78,9 +85,10 @@ export function TaskArtifactsPanel({
                   <Button
                     size="sm"
                     variant="outline"
+                    aria-label={`Download ${artifact.filename}`}
                     onClick={() =>
-                      downloadTaskArtifact(taskId, artifact.filename, namespace).catch(() =>
-                        toast.error(`Failed to download ${artifact.filename}`),
+                      downloadTaskArtifact(taskId, artifact.filename, namespace).catch((err: unknown) =>
+                        toast.error(actionErrorMessage(`Failed to download ${artifact.filename}`, err)),
                       )
                     }
                   >

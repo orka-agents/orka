@@ -23,8 +23,9 @@ vi.mock('@/hooks/use-security', async (importOriginal) => {
 
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
+import { toast } from 'sonner'
 import userEvent from '@testing-library/user-event'
-import { render, screen, waitFor } from '@/test/test-utils'
+import { act, render, screen, waitFor } from '@/test/test-utils'
 import { ApiError } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth'
 import { useUIStore } from '@/stores/ui'
@@ -133,6 +134,19 @@ describe('FindingDetail', () => {
     }
   })
 
+  it('says why an evidence download failed', async () => {
+    server.use(http.get('/api/v1/tasks/:id/artifacts/:file', () =>
+      HttpResponse.json({ error: { code: 404, message: 'artifact expired' } }, { status: 404 })))
+    findingQuery.current = {
+      isLoading: false,
+      error: null,
+      data: { ...finding, evidence: [{ kind: 'artifact', taskName: 'scan', name: 'report.json', label: 'Report' }] },
+    }
+    render(<FindingDetail findingId="f-1" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Report' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to download report.json: artifact expired'))
+  })
+
   it('keeps line breaks in evidence quotes', () => {
     findingQuery.current = {
       isLoading: false,
@@ -143,6 +157,7 @@ describe('FindingDetail', () => {
     render(<FindingDetail findingId="f-1" />)
 
     expect(screen.getByText(/rows, _ := db.Query/)).toHaveClass('whitespace-pre-wrap')
+    expect(screen.getByRole('region', { name: 'Quote from internal/search.go' })).toHaveAttribute('tabindex', '0')
   })
 
   it('labels each evidence location with its attack-path role', () => {
@@ -155,6 +170,38 @@ describe('FindingDetail', () => {
     render(<FindingDetail findingId="f-1" />)
 
     expect(screen.getByText('root control')).toBeInTheDocument()
+  })
+
+  it('shows a failed patch request instead of claiming there are no proposals', async () => {
+    findingQuery.current = { isLoading: false, data: finding, error: null }
+    server.use(http.get('/api/v1/security/findings/:id/patches', () =>
+      HttpResponse.json({ error: { code: 500, message: 'patch store unavailable' } }, { status: 500 })))
+
+    render(<FindingDetail findingId="f-1" />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Could not load patch proposals')
+    expect(alert).toHaveTextContent('patch store unavailable')
+    expect(screen.queryByText('No patch proposals yet.')).not.toBeInTheDocument()
+  })
+
+  it('reports a failed poll over an empty proposal list', async () => {
+    findingQuery.current = { isLoading: false, data: finding, error: null }
+    let failing = false
+    server.use(http.get('/api/v1/security/findings/:id/patches', () => failing
+      ? HttpResponse.json({ error: { code: 500, message: 'patch store unavailable' } }, { status: 500 })
+      : HttpResponse.json({ items: [] })))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(<FindingDetail findingId="f-1" />)
+      await screen.findByText('No patch proposals yet.')
+      failing = true
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_500) })
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not load patch proposals')
+      expect(screen.queryByText('No patch proposals yet.')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps showing a loaded finding when a refetch fails', () => {

@@ -66,7 +66,9 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
   const [logs, setLogs] = useState<string[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [isLive, setIsLive] = useState(false)
+  const [settled, setSettled] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [forbidden, setForbidden] = useState(false)
   const [unavailable, setUnavailable] = useState<string | null>(null)
   const inFlightRef = useRef<InFlightLogRequest | null>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -92,6 +94,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
         controller.abort()
         setError('Log request timed out')
         setIsStreaming(false)
+        setSettled(true)
       }, taskLogRequestIdleTimeoutMs)
     }
 
@@ -100,7 +103,6 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
 
     try {
       setIsStreaming(true)
-      setError(null)
 
       const params = new URLSearchParams({ namespace })
       if (running) {
@@ -118,10 +120,15 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
       if (controller.signal.aborted) return
       armIdleTimeout()
 
+      if (response.status === 403) {
+        setLogs([])
+        setForbidden(true)
+      }
       if (!response.ok) {
         const detail = apiErrorMessage(await response.text().catch(() => ''))
         if (controller.signal.aborted) return
         if (response.status === 404) {
+          setError(null)
           setUnavailable(detail || 'No logs are available for this task yet')
           return
         }
@@ -133,12 +140,16 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
         const data = (await response.json()) as LogsPayload
         if (controller.signal.aborted) return
         setLogs(splitLogLines(data.logs ?? ''))
+        setForbidden(false)
+        setError(null)
         setIsLive(true)
         return
       }
       const reader = response.body?.getReader()
       setLogs(reader ? linesFromStream(await readStreamLines(reader, armIdleTimeout)) : linesFromText(await response.text()))
       if (controller.signal.aborted) return
+      setForbidden(false)
+      setError(null)
       setIsLive(false)
     } catch (err) {
       if (!controller.signal.aborted && err instanceof Error && err.name !== 'AbortError') {
@@ -152,6 +163,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
       if (inFlightRef.current === request) {
         inFlightRef.current = null
         setIsStreaming(false)
+        setSettled(true)
       }
     }
   }, [taskId, enabled, taskPhase, namespace])
@@ -161,7 +173,9 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
     setLogs([])
     setIsStreaming(false)
     setIsLive(false)
+    setSettled(false)
     setError(null)
+    setForbidden(false)
     setUnavailable(null)
   }, [taskScope])
 
@@ -211,9 +225,11 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
 
   return {
     logs: isCurrentScope ? logs : [],
+    isLoading: enabled && Boolean(taskId) && !(isCurrentScope && settled),
     isStreaming: isCurrentScope ? isStreaming : false,
     isLive: isCurrentScope ? isLive : false,
     error: isCurrentScope ? error : null,
+    forbidden: isCurrentScope && forbidden,
     unavailable: isCurrentScope ? unavailable : null,
     refetch: fetchLogs,
     clear,

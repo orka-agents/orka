@@ -6,6 +6,7 @@ import { SectionHeader } from '@/components/ui/section-header'
 import { DefinitionList } from '@/components/ui/definition-list'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ListAccessError } from '@/components/ui/list-access-error'
 import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { AccessErrorView, NotFoundView } from '@/components/common/not-found-page'
@@ -263,7 +264,7 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
                   {item.symbol && <span className="text-xs">Symbol: {item.symbol}</span>}
                   {item.taskName && <span className="text-xs">Task: {item.taskName}</span>}
                 </div>
-                {item.quote && <pre className={codeClassName}>{item.quote}</pre>}
+                {item.quote && <pre tabIndex={0} role="region" aria-label={`Quote from ${item.path || item.label || item.name || 'evidence'}`} className={codeClassName}>{item.quote}</pre>}
               </div>
             ))}
           </div>
@@ -334,14 +335,16 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
               )}
 
               {!parsedValidation && (
-                <pre className={codeClassName}>{finding.validationJSON}</pre>
+                <pre tabIndex={0} role="region" aria-label="Validation output" className={codeClassName}>{finding.validationJSON}</pre>
               )}
             </div>
           </Panel>
         )}
 
         <Panel title="Patch proposals" count={patchItems.length > 0 ? patchItems.length : undefined}>
-          {patches.isLoading ? (
+          {patches.error && (isForbiddenError(patches.error) || patchItems.length === 0) ? (
+            <ListAccessError error={patches.error} resource="patch proposals" />
+          ) : patches.isLoading ? (
             <Skeleton className="h-24 w-full" />
           ) : patchItems.length === 0 ? (
             <div className="text-sm text-muted-foreground">No patch proposals yet.</div>
@@ -386,7 +389,9 @@ function ArtifactDownloadLink({ taskName, filename, namespace, className, childr
       type="button"
       className={`text-left text-primary hover:underline ${className ?? ''}`}
       onClick={() => {
-        downloadTaskArtifact(taskName, filename, namespace).catch(() => toast.error(`Failed to download ${filename}`))
+        downloadTaskArtifact(taskName, filename, namespace).catch((error: unknown) => {
+          toast.error(`Failed to download ${filename}: ${error instanceof Error ? error.message : 'Unknown error'}`)
+        })
       }}
     >
       {children}

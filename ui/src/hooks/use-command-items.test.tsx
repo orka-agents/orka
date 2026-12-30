@@ -81,4 +81,23 @@ describe('useCommandItems', () => {
     const { result } = renderHook(() => useCommandItems('zzz', vi.fn()))
     expect(result.current.every((group) => group.items.length === 0)).toBe(true)
   })
+
+  it('reports lists that are still searching or could not be searched', () => {
+    const group = (groups: ReturnType<typeof useCommandItems>, label: string) => groups.find((entry) => entry.label === label)
+    taskState.data = undefined
+    const { result, rerender } = renderHook(() => useCommandItems('deploy', vi.fn()))
+    expect(group(result.current, 'Tasks')?.pending).toBe(true)
+
+    taskState.error = new Error('boom')
+    agentState.isError = true
+    try {
+      rerender()
+      expect(group(result.current, 'Tasks')).toMatchObject({ pending: false, problem: 'Could not search tasks.' })
+      expect(group(result.current, 'Agents')?.problem).toBe('Could not search agents.')
+      expect(group(result.current, 'Tools')?.problem).toBeUndefined()
+    } finally {
+      taskState.error = null
+      agentState.isError = false
+    }
+  })
 })

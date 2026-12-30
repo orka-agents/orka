@@ -13,6 +13,7 @@ import {
   useDecideApproval,
   useForkTask,
 } from './use-execution-events'
+import { taskListSettleDelayMs } from './use-tasks'
 
 const API = '/api/v1'
 
@@ -441,6 +442,23 @@ describe('use-execution-events hooks', () => {
     expect(keys).toContain('taskEventsPage')
     expect(keys).toContain('taskEvents')
     spy.mockRestore()
+  })
+
+  it('useForkTask reloads task lists again once the new task can be listed', async () => {
+    server.use(http.post(`${API}/tasks/:id/fork`, () => HttpResponse.json({ newTaskName: 'tk-fork', afterSeq: 1 }, { status: 201 })))
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    const listReloads = () => spy.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["tasks"]').length
+    const spy = vi.spyOn(client, 'invalidateQueries')
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { result } = renderHook(() => useForkTask('tk'), { wrapper: createWrapper(client) })
+      await result.current.mutateAsync({ afterSeq: 1 })
+      expect(listReloads()).toBe(1)
+      await vi.advanceTimersByTimeAsync(taskListSettleDelayMs)
+      expect(listReloads()).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('useForkTask invalidates the trace query so fork provenance refreshes', async () => {

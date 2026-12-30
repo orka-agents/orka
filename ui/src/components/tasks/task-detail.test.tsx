@@ -1167,6 +1167,7 @@ describe('TaskDetail', () => {
     await userEvent.click(screen.getByRole('tab', { name: /plan/i }))
     expect(await screen.findByRole('progressbar', { name: /goal progress/i })).toBeInTheDocument()
     expect(screen.getByText('Plan document')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Plan document' })).toHaveAttribute('tabindex', '0')
     const document = screen.getByText((_, element) => element?.tagName.toLowerCase() === 'pre')
     expect(document).toHaveTextContent('# Plan')
     expect(document).toHaveTextContent('- inspect')
