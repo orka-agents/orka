@@ -389,7 +389,9 @@ function ArtifactDownloadLink({ taskName, filename, namespace, className, childr
       type="button"
       className={`text-left text-primary hover:underline ${className ?? ''}`}
       onClick={() => {
-        downloadTaskArtifact(taskName, filename, namespace).catch(() => toast.error(`Failed to download ${filename}`))
+        downloadTaskArtifact(taskName, filename, namespace).catch((error: unknown) => {
+          toast.error(`Failed to download ${filename}: ${error instanceof Error ? error.message : 'Unknown error'}`)
+        })
       }}
     >
       {children}

@@ -2,9 +2,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, waitFor } from '@/test/test-utils'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
+import { toast } from 'sonner'
 import { server } from '@/test/mocks/server'
 
 vi.mock('zustand/middleware', () => ({ persist: (fn: unknown) => fn }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
@@ -53,6 +55,19 @@ describe('TaskArtifactsPanel', () => {
     expect(screen.getByText(/load artifacts/i)).toBeInTheDocument()
     expect(screen.queryByText('No artifacts')).not.toBeInTheDocument()
     spy.mockRestore()
+  })
+
+  it.each([
+    [() => HttpResponse.json({ error: { code: 403, message: 'not authorized to read artifacts' } }, { status: 403 }), 'not authorized to read artifacts'],
+    [() => new HttpResponse(null, { status: 502 }), 'HTTP 502'],
+  ])('says why a download failed (%#)', async (response, reason) => {
+    server.use(
+      http.get('/api/v1/tasks/:id/artifacts', () => HttpResponse.json({ artifacts: [{ filename: 'report.json', size: 10 }] })),
+      http.get('/api/v1/tasks/:id/artifacts/:file', response),
+    )
+    render(<TaskArtifactsPanel taskId="task-1" />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Download report.json' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`Failed to download report.json: ${reason}`))
   })
 
   it('retries a failed list from the panel itself', async () => {

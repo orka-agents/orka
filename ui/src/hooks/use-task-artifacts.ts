@@ -18,7 +18,7 @@ export async function downloadTaskArtifact(taskId: string, filename: string, nam
   const res = await fetch(taskArtifactDownloadUrl(taskId, filename, namespace), {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   })
-  if (!res.ok) throw new ApiError(res.status, `failed to download ${filename}`)
+  if (!res.ok) throw new ApiError(res.status, (await res.text().catch(() => '')) || `HTTP ${res.status}`)
   const blob = await res.blob()
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

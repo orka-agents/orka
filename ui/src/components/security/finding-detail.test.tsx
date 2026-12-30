@@ -23,6 +23,7 @@ vi.mock('@/hooks/use-security', async (importOriginal) => {
 
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
+import { toast } from 'sonner'
 import userEvent from '@testing-library/user-event'
 import { render, screen, waitFor } from '@/test/test-utils'
 import { ApiError } from '@/lib/api-client'
@@ -131,6 +132,19 @@ describe('FindingDetail', () => {
     } finally {
       createUrl.mockRestore(); revoke.mockRestore(); click.mockRestore()
     }
+  })
+
+  it('says why an evidence download failed', async () => {
+    server.use(http.get('/api/v1/tasks/:id/artifacts/:file', () =>
+      HttpResponse.json({ error: { code: 404, message: 'artifact expired' } }, { status: 404 })))
+    findingQuery.current = {
+      isLoading: false,
+      error: null,
+      data: { ...finding, evidence: [{ kind: 'artifact', taskName: 'scan', name: 'report.json', label: 'Report' }] },
+    }
+    render(<FindingDetail findingId="f-1" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Report' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to download report.json: artifact expired'))
   })
 
   it('keeps line breaks in evidence quotes', () => {

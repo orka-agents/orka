@@ -2,6 +2,7 @@ import { Download, FileText, AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTaskArtifacts, downloadTaskArtifact } from '@/hooks/use-task-artifacts'
 import { ApiError, isForbiddenError } from '@/lib/api-client'
+import { actionErrorMessage } from './action-error'
 import type { ArtifactMetadata } from '@/schemas/artifact'
 import { useUIStore } from '@/stores/ui'
 import { Badge } from '@/components/ui/badge'
@@ -86,8 +87,8 @@ export function TaskArtifactsPanel({
                     variant="outline"
                     aria-label={`Download ${artifact.filename}`}
                     onClick={() =>
-                      downloadTaskArtifact(taskId, artifact.filename, namespace).catch(() =>
-                        toast.error(`Failed to download ${artifact.filename}`),
+                      downloadTaskArtifact(taskId, artifact.filename, namespace).catch((err: unknown) =>
+                        toast.error(actionErrorMessage(`Failed to download ${artifact.filename}`, err)),
                       )
                     }
                   >
