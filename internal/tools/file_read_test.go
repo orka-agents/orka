@@ -285,7 +285,7 @@ func TestFileReadTool_Execute_NextOffsetReadsTheWholeFile(t *testing.T) {
 	}
 	tool := &FileReadTool{workDir: tmpDir, maxFileSize: 1024 * 1024, allowedPaths: []string{tmpDir}}
 
-	for _, limit := range []int64{4, 5, 7, 16} {
+	for _, limit := range []int64{1, 2, 3, 4, 5, 7, 16} {
 		var got strings.Builder
 		offset, reads := int64(0), 0
 		for {

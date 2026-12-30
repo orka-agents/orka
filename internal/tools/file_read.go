@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/orka-agents/orka/internal/workerenv"
 )
@@ -147,18 +148,20 @@ func (t *FileReadTool) Execute(ctx context.Context, args json.RawMessage) (strin
 		return "", fmt.Errorf("invalid file read limit")
 	}
 
-	content := make([]byte, int(limit))
+	content := make([]byte, int(max(limit, utf8.UTFMax)))
 	n, err := file.Read(content)
 	if err != nil && err != io.EOF {
 		return "", fmt.Errorf("failed to read file: %w", err)
 	}
+	_, firstRune := utf8.DecodeRune(content[:n])
+	kept := min(n, max(int(limit), firstRune))
 
 	remaining := max(info.Size()-readArgs.Offset, 0)
 	result := FileReadResult{
-		Content:   string(content[:n]),
+		Content:   string(content[:kept]),
 		Path:      readArgs.Path,
 		Size:      info.Size(),
-		Truncated: int64(n) < remaining,
+		Truncated: int64(kept) < remaining,
 	}
 	if result.Truncated {
 		if whole := trimPartialRune(result.Content); whole != "" {
