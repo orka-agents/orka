@@ -282,6 +282,9 @@ func copyOutOfWorkspace(ctx context.Context, cmd *cobra.Command, copyFrom copyFr
 	if info, err := os.Stat(local); err == nil && info.IsDir() {
 		local = filepath.Join(local, filepath.Base(filepath.FromSlash(path)))
 	}
+	if info, err := os.Stat(local); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file; use - to copy to stdout", local)
+	}
 	temporary, err := os.CreateTemp(filepath.Dir(local), "."+filepath.Base(local)+".orka-cp-*")
 	if err != nil {
 		return fmt.Errorf("create local file: %w", err)
