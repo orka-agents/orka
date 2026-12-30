@@ -123,6 +123,35 @@ func TestGatewayIngressRateLimitCannotRotateGatewayNames(t *testing.T) {
 	}
 }
 
+func TestGatewayIngressClientOverItsLimitSparesOtherClients(t *testing.T) {
+	t.Parallel()
+	h := NewHandlers(HandlersConfig{
+		GatewayService: &gatewayruntime.Service{Config: gatewayruntime.Config{Enabled: false}},
+	})
+	h.gatewayIngressLimiter = newGatewayIngressLimiterWithLimits(0.0001, 5, 0.0001, 1, 10, time.Minute)
+	app := fiber.New(fiber.Config{TrustProxy: true, TrustProxyConfig: fiber.TrustProxyConfig{Proxies: []string{"0.0.0.0"}}, ProxyHeader: fiber.HeaderXForwardedFor})
+	app.Post("/api/v1/gateways/:namespace/:name/events", h.HandleGatewayEvent)
+	send := func(address string) int {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/gateways/default/chat/events", strings.NewReader(`{}`))
+		request.Header.Set(fiber.HeaderXForwardedFor, address)
+		response, err := app.Test(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close() //nolint:errcheck
+		return response.StatusCode
+	}
+	send("192.0.2.1")
+	for range 20 {
+		if status := send("192.0.2.1"); status != http.StatusTooManyRequests {
+			t.Fatalf("flooding client status = %d, want 429", status)
+		}
+	}
+	if status := send("192.0.2.2"); status != http.StatusServiceUnavailable {
+		t.Fatalf("second client status = %d, want service 503 after limiter allowance", status)
+	}
+}
+
 func TestGatewayIngressRejectsOversizedBodyAtTransport(t *testing.T) {
 	t.Parallel()
 	h := NewHandlers(HandlersConfig{

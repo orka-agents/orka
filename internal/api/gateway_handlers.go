@@ -45,7 +45,7 @@ func (h *Handlers) HandleGatewayEvent(c fiber.Ctx) error {
 		return err
 	}
 	limiterKey := c.IP()
-	if h.gatewayIngressLimiter != nil && !h.gatewayIngressLimiter.Allow(limiterKey, time.Now()) {
+	if h.gatewayIngressLimiter != nil && !h.gatewayIngressLimiter.AllowClientFirst(limiterKey, time.Now()) {
 		c.RequestCtx().SetConnectionClose()
 		return fiber.NewError(fiber.StatusTooManyRequests, "gateway ingress rate limit exceeded")
 	}
