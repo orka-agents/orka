@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/orka-agents/orka/internal/workerenv"
 
@@ -663,6 +664,9 @@ func (e *InProcessCodeExecutor) runCommand(ctx context.Context, cmd *exec.Cmd, w
 			result.Error = appendCodeExecError(result.Error, "execution timed out")
 		} else if exitErr, ok := err.(*exec.ExitError); ok {
 			result.ExitCode = exitErr.ExitCode()
+			if !exitErr.Exited() {
+				result.Error = appendCodeExecError(result.Error, exitErr.Error())
+			}
 		} else {
 			result.ExitCode = -1
 			if result.Error == "" {
@@ -863,7 +867,21 @@ func (b *cappedBuffer) String() string {
 	if !b.truncated {
 		return b.buf.String()
 	}
-	return b.buf.String() + fmt.Sprintf("\n[truncated after %d bytes; %d bytes omitted]", b.limit, b.total-int64(b.buf.Len()))
+	kept := trimPartialRune(b.buf.String())
+	return kept + formatCodeExecTruncationMessage(b.limit, b.total-int64(len(kept)))
+}
+
+func trimPartialRune(value string) string {
+	for start := len(value) - 1; start >= max(0, len(value)-utf8.UTFMax); start-- {
+		if !utf8.RuneStart(value[start]) {
+			continue
+		}
+		if !utf8.FullRuneInString(value[start:]) {
+			return value[:start]
+		}
+		break
+	}
+	return value
 }
 
 func (b *cappedBuffer) Len() int {

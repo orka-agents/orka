@@ -1063,6 +1063,23 @@ func TestWaitForTasksTool_Execute_FetchResultNon200(t *testing.T) {
 	}
 }
 
+func TestFetchTaskResultReadsTheLargestStoredResult(t *testing.T) {
+	want := strings.Repeat("\n", store.MaxResultBytes)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"result": want})
+	}))
+	defer server.Close()
+	t.Setenv(envOrkaControllerURL, server.URL)
+
+	got, err := fetchTaskResult(t.Context(), "child")
+	if err != nil {
+		t.Fatalf("fetchTaskResult() error = %v", err)
+	}
+	if got != want {
+		t.Errorf("fetchTaskResult() returned %d bytes, want %d", len(got), len(want))
+	}
+}
+
 func TestWaitForTasksTool_Execute_FetchResultInvalidJSON(t *testing.T) {
 	t.Setenv(envOrkaTaskNamespace, testNamespace)
 

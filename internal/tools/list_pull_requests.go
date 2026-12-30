@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -43,6 +44,7 @@ type PRSummary struct {
 type ListPullRequestsResult struct {
 	PullRequests []PRSummary `json:"pull_requests"`
 	TotalCount   int         `json:"total_count"`
+	HasNextPage  bool        `json:"has_next_page"`
 }
 
 func NewListPullRequestsTool(k8sClient client.Client) *ListPullRequestsTool {
@@ -57,7 +59,8 @@ func (t *ListPullRequestsTool) Name() string {
 
 func (t *ListPullRequestsTool) Description() string {
 	return "List open pull requests in a GitHub repository. " +
-		"Returns PR numbers, titles, authors, branches, labels, and URLs. " +
+		"Returns one page of PR numbers, titles, authors, branches, labels, and URLs; total_count counts that page, " +
+		"and has_next_page says whether to request the next one. " +
 		"Use this to scan a repo for PRs that need review or to find specific pull requests."
 }
 
@@ -164,6 +167,7 @@ func (t *ListPullRequestsTool) Execute(ctx context.Context, argsJSON json.RawMes
 	result := ListPullRequestsResult{
 		PullRequests: summaries,
 		TotalCount:   len(summaries),
+		HasNextPage:  strings.Contains(strings.Join(resp.Header.Values("Link"), ","), `rel="next"`),
 	}
 	resultJSON, _ := json.Marshal(result)
 	return string(resultJSON), nil

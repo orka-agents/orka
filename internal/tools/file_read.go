@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/orka-agents/orka/internal/workerenv"
 )
@@ -32,10 +33,11 @@ type FileReadArgs struct {
 }
 
 type FileReadResult struct {
-	Content   string `json:"content"`
-	Path      string `json:"path"`
-	Size      int64  `json:"size"`
-	Truncated bool   `json:"truncated"`
+	Content    string `json:"content"`
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	Truncated  bool   `json:"truncated"`
+	NextOffset int64  `json:"next_offset,omitempty"`
 }
 
 func NewFileReadTool() *FileReadTool {
@@ -72,7 +74,7 @@ func (t *FileReadTool) Parameters() json.RawMessage {
 			},
 			"offset": {
 				"type": "integer",
-				"description": "Byte offset to start reading from (default: 0)"
+				"description": "Byte offset to start reading from (default: 0). When a result is truncated, continue from its next_offset."
 			},
 			"limit": {
 				"type": "integer",
@@ -146,18 +148,25 @@ func (t *FileReadTool) Execute(ctx context.Context, args json.RawMessage) (strin
 		return "", fmt.Errorf("invalid file read limit")
 	}
 
-	content := make([]byte, int(limit))
-	n, err := file.Read(content)
-	if err != nil && err != io.EOF {
+	content, err := io.ReadAll(io.LimitReader(file, max(limit, utf8.UTFMax)))
+	if err != nil {
 		return "", fmt.Errorf("failed to read file: %w", err)
 	}
+	_, firstRune := utf8.DecodeRune(content)
+	kept := min(len(content), max(int(limit), firstRune))
 
 	remaining := max(info.Size()-readArgs.Offset, 0)
 	result := FileReadResult{
-		Content:   string(content[:n]),
+		Content:   string(content[:kept]),
 		Path:      readArgs.Path,
 		Size:      info.Size(),
-		Truncated: int64(n) < remaining,
+		Truncated: int64(kept) < remaining,
+	}
+	if result.Truncated {
+		if whole := trimPartialRune(result.Content); whole != "" {
+			result.Content = whole
+		}
+		result.NextOffset = readArgs.Offset + int64(len(result.Content))
 	}
 	output, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {

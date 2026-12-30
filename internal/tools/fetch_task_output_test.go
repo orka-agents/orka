@@ -205,6 +205,64 @@ func TestFetchTaskOutputTool_Execute(t *testing.T) {
 	}
 }
 
+func TestFetchTaskOutputTool_Execute_MissingResultSuggestion(t *testing.T) {
+	for phase, want := range map[corev1alpha1.TaskPhase]string{
+		corev1alpha1.TaskPhaseRunning:   "Wait for the task to complete",
+		corev1alpha1.TaskPhaseFailed:    "already ended as Failed",
+		corev1alpha1.TaskPhaseCancelled: "already ended as Cancelled",
+	} {
+		task := &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{Name: testMyTaskName, Namespace: defaultNamespace},
+			Status:     corev1alpha1.TaskStatus{Phase: phase},
+		}
+		ctx := WithToolContext(context.Background(), &ToolContext{
+			Client: newFakeClient(task), Namespace: defaultNamespace, ResultStore: &fakeResultStore{},
+		})
+		result, err := (&FetchTaskOutputTool{}).Execute(ctx, json.RawMessage(`{"name":"my-task"}`))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var res ChatToolResult
+		if err := json.Unmarshal([]byte(result), &res); err != nil {
+			t.Fatalf("failed to parse result: %v", err)
+		}
+		if res.ErrorType != errTypeNotFound || !strings.Contains(res.Suggestion, want) {
+			t.Errorf("phase %s result = %s, want a suggestion containing %q", phase, result, want)
+		}
+	}
+}
+
+func TestFetchTaskOutputTool_Execute_TruncatesByCharacter(t *testing.T) {
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: testMyTaskName, Namespace: defaultNamespace},
+		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded, ResultRef: &corev1alpha1.ResultReference{Available: true}},
+	}
+	for chars, want := range map[int]string{
+		2048: strings.Repeat("界", 2048),
+		2049: strings.Repeat("界", 2048) + " [truncated, full output: 2049 chars]",
+	} {
+		ctx := WithToolContext(context.Background(), &ToolContext{
+			Client: newFakeClient(task), Namespace: defaultNamespace,
+			ResultStore: &fakeResultStore{data: map[string][]byte{"default/my-task": []byte(strings.Repeat("界", chars))}},
+		})
+		result, err := (&FetchTaskOutputTool{}).Execute(ctx, json.RawMessage(`{"name":"my-task"}`))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var res struct {
+			Data struct {
+				Output string `json:"output"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(result), &res); err != nil {
+			t.Fatalf("failed to parse result: %v", err)
+		}
+		if res.Data.Output != want {
+			t.Errorf("output for %d characters has %d bytes ending %q, want %d bytes", chars, len(res.Data.Output), res.Data.Output[max(0, len(res.Data.Output)-60):], len(want))
+		}
+	}
+}
+
 func TestFetchTaskOutputTool_Execute_NilResultStore(t *testing.T) {
 	tool := &FetchTaskOutputTool{}
 

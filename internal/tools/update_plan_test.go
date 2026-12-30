@@ -241,6 +241,22 @@ func TestUpdatePlanTool_Execute_ConnectionRefused(t *testing.T) {
 	}
 }
 
+func TestUpdatePlanTool_Execute_ReportsWhyThePlanWasRejected(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotImplemented)
+		_, _ = w.Write([]byte(`{"error":"plan storage not enabled"}`))
+	}))
+	defer server.Close()
+	t.Setenv(envOrkaControllerURL, server.URL)
+	t.Setenv(envOrkaTaskName, testMyTaskName)
+	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
+
+	_, err := NewUpdatePlanTool().Execute(t.Context(), json.RawMessage(`{"summary":"s","plan_document":"# Plan"}`))
+	if err == nil || !strings.Contains(err.Error(), "HTTP 501") || !strings.Contains(err.Error(), "plan storage not enabled") {
+		t.Fatalf("Execute() error = %v, want the controller's reason", err)
+	}
+}
+
 func TestUpdatePlanTool_Execute_NoAuthHeaderWhenNoToken(t *testing.T) {
 	var receivedAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

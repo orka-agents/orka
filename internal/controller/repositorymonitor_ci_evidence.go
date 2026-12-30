@@ -481,7 +481,7 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorActionsJobLog(ctx co
 		if err != nil {
 			return "", false, err
 		}
-		return "", false, &repositoryMonitorGitHubAPIError{Operation: "fetch Actions job log", StatusCode: resp.StatusCode, Body: string(body)}
+		return "", false, &repositoryMonitorGitHubAPIError{Operation: "fetch Actions job log", StatusCode: resp.StatusCode, Body: string(body), RateLimited: repositoryMonitorGitHubHeadersRateLimited(resp.Header)}
 	}
 	return readRepositoryMonitorLogTail(resp.Body, repositoryMonitorCIEvidenceJobLogTailWindow, repositoryMonitorCIEvidenceJobLogMaxRead)
 }
@@ -645,7 +645,7 @@ func repositoryMonitorEvidenceEncodedSize(value any) int {
 func repositoryMonitorEvidenceErrorAvailability(err error) (string, string) {
 	var apiErr *repositoryMonitorGitHubAPIError
 	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusTooManyRequests ||
-		apiErr.StatusCode == http.StatusForbidden && repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body)) {
+		apiErr.StatusCode == http.StatusForbidden && (apiErr.RateLimited || repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body))) {
 		return repositoryMonitorEvidenceRateLimited, repositoryMonitorReviewContextErrorClass(err)
 	}
 	if errors.Is(err, errRepositoryMonitorCIIncomplete) {
