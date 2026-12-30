@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -916,6 +917,22 @@ func TestStreamTaskLogs(t *testing.T) {
 				t.Errorf("output = %q, want %q", buf.String(), tt.wantOut)
 			}
 		})
+	}
+}
+
+type failingLogWriter struct{}
+
+func (failingLogWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+func TestStreamTaskLogsFailsWhenLogsCannotBeWritten(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("data: line\n\n"))
+	}))
+	defer srv.Close()
+
+	err := New(srv.URL, "").StreamTaskLogs(context.Background(), "t1", StreamLogsOptions{Writer: failingLogWriter{}})
+	if err == nil || !strings.Contains(err.Error(), "no space left on device") {
+		t.Fatalf("err = %v, want the write error", err)
 	}
 }
 

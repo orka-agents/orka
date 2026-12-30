@@ -633,7 +633,9 @@ func (c *Client) StreamTaskLogs(ctx context.Context, name string, opts StreamLog
 	for scanner.Scan() {
 		line := scanner.Text()
 		if after, ok := strings.CutPrefix(line, "data: "); ok {
-			fmt.Fprintln(w, after) //nolint:errcheck
+			if _, err := fmt.Fprintln(w, after); err != nil {
+				return fmt.Errorf("write task logs: %w", err)
+			}
 		}
 	}
 	return scanner.Err()

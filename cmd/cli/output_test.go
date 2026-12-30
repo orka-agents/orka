@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -185,6 +186,43 @@ func TestInvalidOutputFormatStopsBeforeAnyRequest(t *testing.T) {
 		}
 		if got := requests.Load(); got != 0 {
 			t.Fatalf("%v sent %d request(s) before rejecting -o xml", args, got)
+		}
+	}
+}
+
+type failingOutput struct{}
+
+func (failingOutput) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+func TestReadCommandsFailWhenTheirOutputCannotBeWritten(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/skills/demo/content":
+			_, _ = w.Write([]byte("# Demo\n"))
+		case "/api/v1/tasks/demo/result":
+			_, _ = w.Write([]byte(`{"result":"done"}`))
+		case "/api/v1/tasks/demo/artifacts":
+			_, _ = w.Write([]byte(`{"artifacts":[{"filename":"report.md"}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"demo"}}]}`))
+		}
+	}))
+	defer srv.Close()
+	for _, args := range [][]string{
+		{"agent", "list"},
+		{"agent", "list", "-o", "json"},
+		{"tool", "list", "-o", "yaml"},
+		{"task", "artifacts", "demo"},
+		{"task", "result", "demo"},
+		{"skill", "content", "demo"},
+	} {
+		root := newRootCmd()
+		root.SetOut(failingOutput{})
+		root.SetErr(io.Discard)
+		root.SetArgs(append(args, "--server", srv.URL))
+		if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "no space left on device") {
+			t.Fatalf("%v with a full disk = %v, want the write error", args, err)
 		}
 	}
 }

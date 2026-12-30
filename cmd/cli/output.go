@@ -97,13 +97,17 @@ func printStructuredTo(w io.Writer, format string, value any) error {
 		if err != nil {
 			return fmt.Errorf("formatting json output: %w", err)
 		}
-		fmt.Fprintln(w, string(out)) //nolint:errcheck
+		if _, err := fmt.Fprintln(w, string(out)); err != nil {
+			return fmt.Errorf("writing json output: %w", err)
+		}
 	case outputYAML:
 		out, err := sigsyaml.Marshal(value)
 		if err != nil {
 			return fmt.Errorf("formatting yaml output: %w", err)
 		}
-		fmt.Fprint(w, string(out)) //nolint:errcheck
+		if _, err := fmt.Fprint(w, string(out)); err != nil {
+			return fmt.Errorf("writing yaml output: %w", err)
+		}
 	default:
 		return fmt.Errorf("unsupported output format %q", format)
 	}

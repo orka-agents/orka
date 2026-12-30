@@ -84,8 +84,7 @@ func newSkillListCmd() *cobra.Command {
 				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.Name, displayName, version, phase, tags) //nolint:errcheck
 			}
-			w.Flush() //nolint:errcheck
-			return nil
+			return w.Flush()
 		},
 	}
 	addOutputFlag(cmd, outputTable)
@@ -122,11 +121,11 @@ func newSkillContentCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, _ = cmd.OutOrStdout().Write(body)
 			if len(body) == 0 || body[len(body)-1] != '\n' {
-				fmt.Fprintln(cmd.OutOrStdout()) //nolint:errcheck
+				body = append(body, '\n')
 			}
-			return nil
+			_, err = cmd.OutOrStdout().Write(body)
+			return err
 		},
 	}
 }
