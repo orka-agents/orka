@@ -2126,6 +2126,7 @@ func sealChildTaskViaController(ctx context.Context, _ client.Client, task *core
 			continue
 		}
 		status := resp.StatusCode
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
 		if status >= 200 && status < 300 {
 			return nil
