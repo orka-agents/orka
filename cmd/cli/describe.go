@@ -243,6 +243,14 @@ func formatTimestamp(value string) string {
 	return fmt.Sprintf("%s (%s ago)", t.Local().Format("2006-01-02 15:04:05"), formatAge(value))
 }
 
+func formatScheduledTime(value string, now time.Time) string {
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(value))
+	if err != nil || !t.After(now) {
+		return formatTimestamp(value)
+	}
+	return fmt.Sprintf("%s (in %s)", t.Local().Format("2006-01-02 15:04:05"), formatDurationShort(t.Sub(now)))
+}
+
 func formatUntil(value string, now time.Time) string {
 	value = strings.TrimSpace(value)
 	if value == "" {

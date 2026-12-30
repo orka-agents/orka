@@ -532,7 +532,7 @@ func gatewayDeliveryDescribeRows(delivery map[string]any) []describeRow {
 		{Label: labelTask, Value: firstString(delivery, "taskName")},
 		{Label: labelSession, Value: firstString(delivery, "sessionName")},
 		{Label: "Attempts", Value: joinNonEmpty(anyString(delivery["attemptCount"]), anyString(delivery["maxAttempts"]), " of ")},
-		{Label: "Next attempt", Value: formatTimestamp(firstString(delivery, "nextAttemptAt"))},
+		{Label: "Next attempt", Value: formatScheduledTime(firstString(delivery, "nextAttemptAt"), time.Now())},
 		{Label: labelUpdated, Value: formatTimestamp(firstString(delivery, "updatedAt"))},
 	}
 }

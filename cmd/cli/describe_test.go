@@ -132,6 +132,29 @@ func TestKeyValuePairsSortsAndQuotes(t *testing.T) {
 	}
 }
 
+func TestFormatScheduledTime(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		value, want string
+	}{
+		{value: now.Add(5*time.Minute + time.Second).Format(time.RFC3339Nano), want: "(in 5m)"},
+		{value: now.Add(-2 * time.Hour).Format(time.RFC3339Nano), want: "(2h ago)"},
+	} {
+		if got := formatScheduledTime(tc.value, now); !strings.HasSuffix(got, tc.want) {
+			t.Fatalf("formatScheduledTime(%q) = %q, want suffix %q", tc.value, got, tc.want)
+		}
+	}
+	if got := formatScheduledTime("", now); got != "" {
+		t.Fatalf("an unset time = %q, want nothing", got)
+	}
+	next := now.Add(10*time.Minute + 30*time.Second).Format(time.RFC3339Nano)
+	for _, row := range gatewayDeliveryDescribeRows(map[string]any{"nextAttemptAt": next}) {
+		if row.Label == "Next attempt" && !strings.HasSuffix(row.Value, "(in 10m)") {
+			t.Fatalf("Next attempt = %q, want a time ahead", row.Value)
+		}
+	}
+}
+
 func TestFormatUntil(t *testing.T) {
 	now := time.Date(2026, 9, 23, 8, 25, 0, 0, time.UTC)
 	if got := formatUntil("2026-09-23T08:34:29Z", now); got != "in 9m" {
