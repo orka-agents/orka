@@ -53,7 +53,11 @@ func (t *FetchTaskOutputTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 
 	if task.Status.ResultRef == nil || !task.Status.ResultRef.Available {
-		return ChatToolErrorResult(errTypeNotFound, "task has no result yet", "Wait for the task to complete, then try again")
+		suggestion := "Wait for the task to complete, then try again"
+		if task.Status.Phase.IsTerminal() {
+			suggestion = fmt.Sprintf("The task already ended as %s, so waiting will not produce a result; use %s to see why", task.Status.Phase, checkTaskProgressToolName)
+		}
+		return ChatToolErrorResult(errTypeNotFound, "task has no result yet", suggestion)
 	}
 
 	if tc.ResultStore == nil {

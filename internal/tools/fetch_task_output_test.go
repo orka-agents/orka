@@ -205,6 +205,33 @@ func TestFetchTaskOutputTool_Execute(t *testing.T) {
 	}
 }
 
+func TestFetchTaskOutputTool_Execute_MissingResultSuggestion(t *testing.T) {
+	for phase, want := range map[corev1alpha1.TaskPhase]string{
+		corev1alpha1.TaskPhaseRunning:   "Wait for the task to complete",
+		corev1alpha1.TaskPhaseFailed:    "already ended as Failed",
+		corev1alpha1.TaskPhaseCancelled: "already ended as Cancelled",
+	} {
+		task := &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{Name: testMyTaskName, Namespace: defaultNamespace},
+			Status:     corev1alpha1.TaskStatus{Phase: phase},
+		}
+		ctx := WithToolContext(context.Background(), &ToolContext{
+			Client: newFakeClient(task), Namespace: defaultNamespace, ResultStore: &fakeResultStore{},
+		})
+		result, err := (&FetchTaskOutputTool{}).Execute(ctx, json.RawMessage(`{"name":"my-task"}`))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var res ChatToolResult
+		if err := json.Unmarshal([]byte(result), &res); err != nil {
+			t.Fatalf("failed to parse result: %v", err)
+		}
+		if res.ErrorType != errTypeNotFound || !strings.Contains(res.Suggestion, want) {
+			t.Errorf("phase %s result = %s, want a suggestion containing %q", phase, result, want)
+		}
+	}
+}
+
 func TestFetchTaskOutputTool_Execute_NilResultStore(t *testing.T) {
 	tool := &FetchTaskOutputTool{}
 
