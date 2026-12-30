@@ -129,9 +129,15 @@ func relayStream(
 	out := make(chan StreamChunk)
 	go func() {
 		defer close(out)
-		for chunk, ok := first, true; ok; chunk, ok = <-inner {
+		chunk, ok := first, true
+		for ok {
 			select {
 			case out <- transform(chunk):
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case chunk, ok = <-inner:
 			case <-ctx.Done():
 				return
 			}

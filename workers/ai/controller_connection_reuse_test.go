@@ -17,7 +17,7 @@ func TestControllerCallsReuseOneConnection(t *testing.T) {
 	var connections atomic.Int32
 	controller := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/v1/tasks/default/parent/children/child/requester-stamp" {
-			w.WriteHeader(http.StatusNoContent)
+			_, _ = w.Write([]byte(`{"sealed":true}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"result":"ok"}`))
