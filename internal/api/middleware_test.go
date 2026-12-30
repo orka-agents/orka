@@ -8,6 +8,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/orka-agents/orka/internal/store"
 	tracingpkg "github.com/orka-agents/orka/internal/tracing"
 	tracingtest "github.com/orka-agents/orka/internal/tracing/testutil"
 )
@@ -250,12 +252,14 @@ func TestEffectiveStatusCodeMapsHandlerErrors(t *testing.T) {
 	}{
 		{"fiber error keeps its code", fiber.NewError(fiber.StatusServiceUnavailable, "not configured"), fiber.StatusServiceUnavailable},
 		{"plain error maps to 500", errors.New("boom"), fiber.StatusInternalServerError},
+		{"temporary storage error maps to 503", fmt.Errorf("list: %w", store.ErrUnavailable), fiber.StatusServiceUnavailable},
+		{"unknown storage outcome maps to 409", fmt.Errorf("save: %w", store.ErrOutcomeUnknown), fiber.StatusConflict},
 		{"no error keeps response code", nil, fiber.StatusOK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got int
-			app := fiber.New()
+			app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
 			app.Use(func(c fiber.Ctx) error {
 				err := c.Next()
 				got = effectiveStatusCode(c, err)
@@ -267,8 +271,13 @@ func TestEffectiveStatusCodeMapsHandlerErrors(t *testing.T) {
 				}
 				return c.SendString("OK")
 			})
-			if _, err := app.Test(httptest.NewRequest(http.MethodGet, "/probe", nil)); err != nil {
+			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/probe", nil))
+			if err != nil {
 				t.Fatalf("Test request failed: %v", err)
+			}
+			defer resp.Body.Close() //nolint:errcheck
+			if resp.StatusCode != tt.want {
+				t.Fatalf("client status = %d, want %d", resp.StatusCode, tt.want)
 			}
 			if got != tt.want {
 				t.Fatalf("effectiveStatusCode = %d, want %d", got, tt.want)

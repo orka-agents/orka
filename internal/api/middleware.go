@@ -7,7 +7,6 @@ MIT License - see LICENSE file for details.
 package api
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -104,11 +103,7 @@ func NewTracingMiddleware() fiber.Handler {
 func effectiveStatusCode(c fiber.Ctx, err error) int {
 	status := c.Response().StatusCode()
 	if err != nil && status < fiber.StatusBadRequest {
-		if fiberErr, ok := errors.AsType[*fiber.Error](err); ok {
-			status = fiberErr.Code
-		} else {
-			status = fiber.StatusInternalServerError
-		}
+		status, _ = apiErrorStatus(err)
 	}
 	if status == fiber.StatusNotFound && dashboardServed(c) && spaFallbackEligible(c.Path()) {
 		if _, ok := embeddedSPAIndexPage(); ok {
