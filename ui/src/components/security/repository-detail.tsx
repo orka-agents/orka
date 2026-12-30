@@ -74,9 +74,9 @@ function RepositoryDetailContent({ repositoryName, repo }: { repositoryName: str
 
   const problem = statusProblem(repo.status)
 
-  const sliceCount = reviewSlices.error && !reviewSlices.data ? '—' : reviewSlices.data?.items?.length ?? 0
-  const acceptedCount = scanRuns.error && !scanRuns.data ? '—' : scanRuns.data?.items?.[0]?.acceptedFindings ?? 0
-  const droppedCount = droppedFindings.error && !droppedFindings.data && !scanRuns.data ? '—' : droppedFindings.data?.items?.length ?? scanRuns.data?.items?.[0]?.droppedFindings ?? 0
+  const sliceCount = reviewSlices.data ? reviewSlices.data.items.length : '—'
+  const acceptedCount = scanRuns.data ? scanRuns.data.items[0]?.acceptedFindings ?? 0 : '—'
+  const droppedCount = !droppedFindings.data && !scanRuns.data ? '—' : droppedFindings.data?.items?.length ?? scanRuns.data?.items?.[0]?.droppedFindings ?? 0
   const tile = 'flex-[1_1_90px] px-4'
 
   return (

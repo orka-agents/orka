@@ -27,11 +27,12 @@ vi.mock('@tanstack/react-router', async () => {
 const mockDetailQuery = vi.fn()
 const mockRunsResult: { current: unknown } = { current: null }
 const mockItemsResult: { current: unknown } = { current: null }
+const mockEmptyResult: { current: unknown } = { current: { data: { items: [] } } }
 
 vi.mock('@/hooks/use-monitors', () => {
   const empty = (name: string) => {
     mockDetailQuery(name)
-    return { data: { items: [] } }
+    return mockEmptyResult.current
   }
   return {
     useRepositoryMonitor: () => mockUseRepositoryMonitor(),
@@ -62,6 +63,7 @@ describe('RepositoryMonitorDetail', () => {
     mockDetailQuery.mockReset()
     mockRunsResult.current = null
     mockItemsResult.current = null
+    mockEmptyResult.current = { data: { items: [] } }
     useUIStore.setState({ namespace: 'default', sidebarCollapsed: false, theme: 'light' })
     mockUseRepositoryMonitor.mockReturnValue({ isLoading: false, data: readyMonitor })
     vi.mocked(toast.success).mockClear()
@@ -139,6 +141,16 @@ describe('RepositoryMonitorDetail', () => {
     render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('does not claim sections are empty while they load', () => {
+    const { unmount } = render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
+    expect(screen.getAllByText(/^No .* yet\.$/)).toHaveLength(7)
+    unmount()
+
+    mockEmptyResult.current = { data: undefined, isLoading: true }
+    render(<RepositoryMonitorDetail monitorName="repo-monitor" />)
+    expect(screen.queryByText(/^No .* yet\.$/)).not.toBeInTheDocument()
   })
 
   it('shows a failed PR queue request instead of claiming no pull requests were recorded', () => {

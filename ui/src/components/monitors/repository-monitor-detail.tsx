@@ -193,6 +193,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="PR queue" count={items.data ? prItems.length : undefined}>
         {items.error && (isForbiddenError(items.error) || !items.data) ? (
           <ListAccessError error={items.error} resource="pull requests" />
+        ) : items.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : prItems.length === 0 ? (
           <EmptyText>No pull requests recorded yet.</EmptyText>
         ) : (
@@ -249,6 +251,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Issue inventory" count={issueItems.data ? issues.length : undefined}>
         {issueItems.error && (isForbiddenError(issueItems.error) || !issueItems.data) ? (
           <ListAccessError error={issueItems.error} resource="issues" />
+        ) : issueItems.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : issues.length === 0 ? (
           <EmptyText>No issues recorded yet.</EmptyText>
         ) : (
@@ -308,6 +312,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Actions" count={actions.data ? actionRows.length : undefined}>
         {actions.error && (isForbiddenError(actions.error) || !actions.data) ? (
           <ListAccessError error={actions.error} resource="monitor actions" />
+        ) : actions.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : actionRows.length === 0 ? (
           <EmptyText>No actions recorded yet.</EmptyText>
         ) : (
@@ -329,6 +335,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Commands" count={commands.data ? commandRows.length : undefined}>
         {commands.error && (isForbiddenError(commands.error) || !commands.data) ? (
           <ListAccessError error={commands.error} resource="monitor commands" />
+        ) : commands.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : commandRows.length === 0 ? (
           <EmptyText>No commands recorded yet.</EmptyText>
         ) : (
@@ -350,6 +358,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Workflow timeline" count={workActions.data ? workRows.length : undefined}>
         {workActions.error && (isForbiddenError(workActions.error) || !workActions.data) ? (
           <ListAccessError error={workActions.error} resource="work actions" />
+        ) : workActions.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : workRows.length === 0 ? (
           <EmptyText>No workflow actions queued yet.</EmptyText>
         ) : (
@@ -374,6 +384,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="Implementation jobs" count={implementationJobs.data ? jobRows.length : undefined}>
         {implementationJobs.error && (isForbiddenError(implementationJobs.error) || !implementationJobs.data) ? (
           <ListAccessError error={implementationJobs.error} resource="implementation jobs" />
+        ) : implementationJobs.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : jobRows.length === 0 ? (
           <EmptyText>No implementation jobs yet.</EmptyText>
         ) : (
@@ -398,6 +410,8 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
       <Section title="GitHub mutations" count={mutations.data ? mutationRows.length : undefined}>
         {mutations.error && (isForbiddenError(mutations.error) || !mutations.data) ? (
           <ListAccessError error={mutations.error} resource="mutations" />
+        ) : mutations.isLoading ? (
+          <Skeleton className="h-24 w-full" />
         ) : mutationRows.length === 0 ? (
           <EmptyText>No GitHub mutations recorded yet.</EmptyText>
         ) : (
