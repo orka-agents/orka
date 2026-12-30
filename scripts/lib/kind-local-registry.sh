@@ -46,17 +46,21 @@ orka_kind_registry_start() {
     sleep 1
   done
 
-  local node registry_dir
+  local node nodes registry_dir
+  nodes="$("${kind_bin}" get nodes --name "${cluster}")" || {
+    echo "could not list the nodes of Kind cluster ${cluster} to configure its registry" >&2
+    return 1
+  }
   while IFS= read -r node; do
     [[ -n "${node}" ]] || continue
     registry_dir="/etc/containerd/certs.d/${ORKA_KIND_REGISTRY_ADDR}"
-    docker exec "${node}" mkdir -p "${registry_dir}"
-    docker exec -i "${node}" sh -c "cat > '${registry_dir}/hosts.toml'" <<HOSTS
+    docker exec "${node}" mkdir -p "${registry_dir}" || return 1
+    docker exec -i "${node}" sh -c "cat > '${registry_dir}/hosts.toml'" <<HOSTS || return 1
 server = "http://${ORKA_KIND_REGISTRY_ADDR}"
 [host."http://${ORKA_KIND_REGISTRY_NAME}:5000"]
   capabilities = ["pull", "resolve"]
 HOSTS
-  done < <("${kind_bin}" get nodes --name "${cluster}")
+  done <<<"${nodes}"
 
   export ORKA_KIND_REGISTRY_NAME ORKA_KIND_REGISTRY_ADDR
 }
