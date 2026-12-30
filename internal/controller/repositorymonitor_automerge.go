@@ -92,7 +92,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCIAwaitingApproval(ctx co
 	if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, endpoint, token, &response); err != nil {
 		var apiErr *repositoryMonitorGitHubAPIError
 		if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound ||
-			apiErr.StatusCode == http.StatusForbidden && !repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body)) {
+			apiErr.StatusCode == http.StatusForbidden && !apiErr.RateLimited && !repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body)) {
 			return false, nil
 		}
 		return false, err
