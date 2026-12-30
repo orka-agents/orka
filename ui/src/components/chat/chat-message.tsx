@@ -6,12 +6,9 @@ import { StatusDot } from '@/components/ui/status-dot'
 import { useTask } from '@/hooks/use-tasks'
 import type { ChatMessage as ChatMessageType } from '@/schemas/chat'
 import { isTaskTerminal } from '@/lib/task-phase'
+import { plural } from '@/lib/utils'
 
 const TASK_CHIP_POLL_MS = 10_000
-
-function plural(count: number, singular: string, pluralForm = `${singular}s`) {
-  return `${count} ${count === 1 ? singular : pluralForm}`
-}
 
 function TaskChip({ name }: { name: string }) {
   const [polling, setPolling] = useState(true)

@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, isNotFoundError } from '@/lib/api-client'
 import { recordedTokens, usageNumber, type UsageOther, type UsageOtherSummary, type UsagePage as UsagePagination, type UsageReport, type UsageSelection, type UsageSummary, type UsageTask, type UsageTotals, type UsageWork, type UsageWorkSummary } from '@/lib/usage'
+import { plural } from '@/lib/utils'
 import { useUIStore } from '@/stores/ui'
 import { ChevronRight } from 'lucide-react'
 import { Page } from '@/components/layout/page'
@@ -157,8 +158,8 @@ function OutcomeSummary({ summary }: { summary: UsageSummary }) {
         <p className="font-mono text-[40px] leading-[0.95] font-extrabold tracking-[-0.04em] [overflow-wrap:anywhere] min-[700px]:text-[56px]">
           {summary.prsMerged === 0 ? 'No PRs merged yet' : summary.tokensPerPRMerged == null ? 'Usage unavailable' : usageNumber(summary.tokensPerPRMerged)}
         </p>
-        <p className="text-sm leading-normal text-code-foreground/70">{recordedTokens(summary)}{summary.completeness !== 'unavailable' && ' recorded tokens'} across {summary.workRequests} requests, including unsuccessful work.</p>
-        {summary.tokensPerPRMerged != null && <p className="font-mono text-xs text-code-foreground/70">{usageNumber(summary.totalTokens)} tokens / {summary.prsMerged} merged PRs</p>}
+        <p className="text-sm leading-normal text-code-foreground/70">{recordedTokens(summary)}{summary.completeness !== 'unavailable' && ' recorded tokens'} across {plural(summary.workRequests, 'request')}, including unsuccessful work.</p>
+        {summary.tokensPerPRMerged != null && <p className="font-mono text-xs text-code-foreground/70">{usageNumber(summary.totalTokens)} tokens / {plural(summary.prsMerged, 'merged PR')}</p>}
       </div>
       <dl className="grid min-w-[min(100%,260px)] flex-[1_1_360px] grid-cols-3">
         <div className="flex flex-col gap-1.5 border-l border-code-foreground/20 px-4"><dt className="label-mono text-code-foreground/70">Opened</dt><dd className="font-mono text-[32px] leading-none font-extrabold">{summary.prsOpened}</dd></div>
@@ -166,7 +167,7 @@ function OutcomeSummary({ summary }: { summary: UsageSummary }) {
         <div className="flex flex-col gap-1.5 border-l border-code-foreground/20 px-4"><dt className="label-mono text-code-foreground/70">Merged</dt><dd className="font-mono text-[32px] leading-none font-extrabold">{summary.prsMerged}</dd></div>
       </dl>
     </div>
-    <p className="-mt-4 text-[13px] leading-normal text-muted-foreground">{summary.unfinishedWork} requests unfinished. {summary.prsClosed} PRs closed without merge. {summary.prsAssisted} developer-created PRs with linked assistance.
+    <p className="-mt-4 text-[13px] leading-normal text-muted-foreground">{plural(summary.unfinishedWork, 'request')} unfinished. {plural(summary.prsClosed, 'PR')} closed without merge. {plural(summary.prsAssisted, 'developer-created PR')} with linked assistance.
       {' '}Opened and merged are historical counts; ready is current. These counts overlap.</p>
     <StatStrip>
       <Stat label="Tokens / opened PR" value={<span className="font-mono text-[28px] [overflow-wrap:anywhere]">{usageNumber(summary.tokensPerPROpened)}</span>} />
@@ -181,8 +182,8 @@ function OutcomeSummary({ summary }: { summary: UsageSummary }) {
 
 function MeasurementCoverage({ usage }: { usage: UsageTotals }) {
   return <p className="rounded-[10px] border-[1.5px] border-foreground px-4 py-3 text-sm leading-normal" role="status">
-    Measurement {usage.completeness}. {usage.reportedMeasurements} of {usage.measurements} measurements contain usage.
-    {' '}{usage.calls} model calls and {usage.attempts} agent attempts; attempt reports do not establish call counts.
+    Measurement {usage.completeness}. {usage.reportedMeasurements} of {plural(usage.measurements, 'measurement')} {usage.reportedMeasurements === 1 ? 'contains' : 'contain'} usage.
+    {' '}{plural(usage.calls, 'model call')} and {plural(usage.attempts, 'agent attempt')}; attempt reports do not establish call counts.
     {' '}{usage.missingMeasurements} missing, {usage.partialMeasurements} partial. Missing usage is excluded from recorded totals and may increase the ratios.
     {usage.estimatedTokens > 0 && ` ${usageNumber(usage.estimatedTokens)} tokens are estimates.`}
   </p>

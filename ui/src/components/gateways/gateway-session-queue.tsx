@@ -32,9 +32,9 @@ export function GatewaySessionQueue({ events, loading }: { events: GatewayEvent[
       />
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted-foreground">
         <Badge variant="outline" className="shrink-0">Current page only</Badge>
-        <span><strong className="font-mono text-foreground">{events.length}</strong> events loaded</span>
-        <span><strong className="font-mono text-foreground">{activeRecords}</strong> active records</span>
-        <span><strong className="font-mono text-foreground">{assignedSessions}</strong> Sessions visible</span>
+        <span><strong className="font-mono text-foreground">{events.length}</strong> {events.length === 1 ? 'event' : 'events'} loaded</span>
+        <span><strong className="font-mono text-foreground">{activeRecords}</strong> active {activeRecords === 1 ? 'record' : 'records'}</span>
+        <span><strong className="font-mono text-foreground">{assignedSessions}</strong> {assignedSessions === 1 ? 'Session' : 'Sessions'} visible</span>
       </div>
 
       {loading ? (
