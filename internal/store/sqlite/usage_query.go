@@ -57,13 +57,13 @@ const usageCohortQuery = `WITH
  ),
  work_tasks AS (
    SELECT w.id AS work_id, t.task_uid FROM candidate_works w, selection f
-   JOIN usage_tasks t INDEXED BY idx_usage_tasks_work ON t.namespace = f.namespace AND json_extract(t.data, '$.workID') = w.id
+   JOIN usage_tasks t INDEXED BY idx_usage_tasks_work ON t.namespace = f.namespace AND json_extract(t.data, '$.workID') = +w.id
    WHERE t.started_at <= f.as_of AND (f.namespace_uid IS NULL OR json_extract(t.data, '$.namespaceUID') = f.namespace_uid)
    UNION
    SELECT w.id, t.task_uid FROM candidate_works w, selection f
    JOIN usage_pr_links l ON l.namespace = f.namespace AND l.work_id = w.id
-   JOIN usage_tasks t INDEXED BY idx_usage_tasks_pr ON t.namespace = f.namespace AND json_extract(t.data, '$.repository') = l.repository
-     AND json_extract(t.data, '$.prNumber') = l.number
+   JOIN usage_tasks t INDEXED BY idx_usage_tasks_pr ON t.namespace = f.namespace AND json_extract(t.data, '$.repository') = +l.repository
+     AND json_extract(t.data, '$.prNumber') = +l.number
      AND COALESCE(json_extract(t.data, '$.namespaceUID'), '') = COALESCE(json_extract(l.data, '$.namespaceUID'), '')
    WHERE t.started_at <= f.as_of
      AND orka_usage_link_at_or_before(json_extract(l.data, '$.linkedAt'), f.as_of)

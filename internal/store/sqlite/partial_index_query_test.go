@@ -52,3 +52,11 @@ func TestGatewayDeliveryClaimReadsOnlyUnsettledPredecessors(t *testing.T) {
 	plan := queryPlan(t, s, claimableGatewayDeliverySQL)
 	require.Contains(t, plan, "SEARCH earlier USING INDEX idx_gateway_deliveries_send (state=?)")
 }
+
+func TestUsageReportFindsTasksThroughTheirWork(t *testing.T) {
+	t.Parallel()
+	s := setupTestStore(t)
+	plan := queryPlan(t, s, usageCohortQuery)
+	require.Contains(t, plan, "idx_usage_tasks_work (namespace=? AND <expr>=?)")
+	require.Contains(t, plan, "idx_usage_tasks_pr (namespace=? AND <expr>=? AND <expr>=?)")
+}
