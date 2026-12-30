@@ -112,6 +112,11 @@ describe('TaskExecutionPanel', () => {
     expect(elapsed.textContent).toMatch(/\d+s/)
   })
 
+  it('does not show negative time when the browser clock is behind the server', () => {
+    render(<TaskExecutionPanel task={makeTask({ status: { phase: 'Running', attempts: 1, startTime: new Date(Date.now() + 30_000).toISOString() } })} />)
+    expect(screen.getByTestId('elapsed-time')).toHaveTextContent(/^0s$/)
+  })
+
   it('keeps a Finalizing task on the in-progress Running step', () => {
     const { container } = render(
       <TaskExecutionPanel
