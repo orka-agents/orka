@@ -28,13 +28,13 @@ import (
 
 func TestValidateToolHTTPURLPrivateConnectorEndpoints(t *testing.T) {
 	r := &ToolReconciler{}
-	if err := r.validateToolHTTPURL("https://10.96.0.10:8443/api/items", false); err == nil || !strings.Contains(err.Error(), "private/loopback") {
+	if err := r.validateToolHTTPURL(t.Context(), "https://10.96.0.10:8443/api/items", false); err == nil || !strings.Contains(err.Error(), "private/loopback") {
 		t.Fatalf("without the allowance a private endpoint must be refused: %v", err)
 	}
-	if err := r.validateToolHTTPURL("https://10.96.0.10:8443/api/items", true); err != nil {
+	if err := r.validateToolHTTPURL(t.Context(), "https://10.96.0.10:8443/api/items", true); err != nil {
 		t.Fatalf("with the allowance a private endpoint is accepted: %v", err)
 	}
-	if err := r.validateToolHTTPURL("https://127.0.0.1:8443/api/items", true); err != nil {
+	if err := r.validateToolHTTPURL(t.Context(), "https://127.0.0.1:8443/api/items", true); err != nil {
 		t.Fatalf("loopback under the allowance: %v", err)
 	}
 	for _, url := range []string{
@@ -42,11 +42,11 @@ func TestValidateToolHTTPURLPrivateConnectorEndpoints(t *testing.T) {
 		"https://KUBERNETES.DEFAULT.SVC/api", "https://kubernetes.default.svc./api", "https://Metadata.Google.Internal./",
 		"https://kubernetes.default.svc.cluster.local/api", "https://[fd00:ec2::254]/latest", "https://metadata/computeMetadata/v1/",
 	} {
-		if err := r.validateToolHTTPURL(url, true); err == nil || !strings.Contains(err.Error(), "not allowed") {
+		if err := r.validateToolHTTPURL(t.Context(), url, true); err == nil || !strings.Contains(err.Error(), "not allowed") {
 			t.Fatalf("%s under the allowance: %v", url, err)
 		}
 	}
-	if err := r.validateToolHTTPURL("https://user:pw@10.96.0.10/api", true); err == nil || !strings.Contains(err.Error(), "embedded credentials") {
+	if err := r.validateToolHTTPURL(t.Context(), "https://user:pw@10.96.0.10/api", true); err == nil || !strings.Contains(err.Error(), "embedded credentials") {
 		t.Fatalf("embedded credentials under the allowance: %v", err)
 	}
 }
