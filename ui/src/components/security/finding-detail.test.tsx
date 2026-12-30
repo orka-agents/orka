@@ -157,6 +157,19 @@ describe('FindingDetail', () => {
     expect(screen.getByText('root control')).toBeInTheDocument()
   })
 
+  it('shows a failed patch request instead of claiming there are no proposals', async () => {
+    findingQuery.current = { isLoading: false, data: finding, error: null }
+    server.use(http.get('/api/v1/security/findings/:id/patches', () =>
+      HttpResponse.json({ error: { code: 500, message: 'patch store unavailable' } }, { status: 500 })))
+
+    render(<FindingDetail findingId="f-1" />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Could not load patch proposals')
+    expect(alert).toHaveTextContent('patch store unavailable')
+    expect(screen.queryByText('No patch proposals yet.')).not.toBeInTheDocument()
+  })
+
   it('keeps showing a loaded finding when a refetch fails', () => {
     findingQuery.current = { isLoading: false, data: finding, error: new ApiError(500, '{"error":{"code":500,"message":"security store unavailable"}}') }
 

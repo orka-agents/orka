@@ -6,6 +6,7 @@ import { SectionHeader } from '@/components/ui/section-header'
 import { DefinitionList } from '@/components/ui/definition-list'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ListAccessError } from '@/components/ui/list-access-error'
 import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { AccessErrorView, NotFoundView } from '@/components/common/not-found-page'
@@ -341,7 +342,9 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
         )}
 
         <Panel title="Patch proposals" count={patchItems.length > 0 ? patchItems.length : undefined}>
-          {patches.isLoading ? (
+          {patches.error && (isForbiddenError(patches.error) || !patches.data) ? (
+            <ListAccessError error={patches.error} resource="patch proposals" />
+          ) : patches.isLoading ? (
             <Skeleton className="h-24 w-full" />
           ) : patchItems.length === 0 ? (
             <div className="text-sm text-muted-foreground">No patch proposals yet.</div>
