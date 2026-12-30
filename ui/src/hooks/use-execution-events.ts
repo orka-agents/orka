@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '@/lib/api-client'
 import { executionEventApiPath } from '@/lib/execution-events'
 import { useUIStore } from '@/stores/ui'
+import { refreshTaskLists } from './use-tasks'
 import type {
   ListExecutionEventsResponse,
   TaskTrace,
@@ -149,7 +150,7 @@ export function useForkTask(taskId: string) {
         idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       ),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      refreshTaskLists(queryClient)
       void queryClient.invalidateQueries({ queryKey: [TASK_EVENTS_PAGE_KEY, taskId, namespace] })
       void queryClient.invalidateQueries({ queryKey: ['taskEvents', taskId, namespace] })
       void queryClient.invalidateQueries({ queryKey: ['taskTrace', taskId, namespace] })

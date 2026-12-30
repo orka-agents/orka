@@ -9,7 +9,7 @@ import { useStickyQueryError } from './use-sticky-query-error'
 
 export const taskListSettleDelayMs = 1000
 
-function refreshTaskLists(queryClient: QueryClient) {
+export function refreshTaskLists(queryClient: QueryClient) {
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['tasks'] })
   window.setTimeout(refresh, taskListSettleDelayMs)
   refresh()
