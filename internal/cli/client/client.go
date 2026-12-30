@@ -552,6 +552,21 @@ func (c *Client) ListTasksPage(ctx context.Context, opts ListTasksOptions) (*Lis
 	}, nil
 }
 
+func (c *Client) CountTasks(ctx context.Context) (map[string]int, error) {
+	resp, err := getJSON[struct {
+		Counts struct {
+			Phases map[string]int `json:"phases"`
+		} `json:"counts"`
+	}](ctx, c, "/api/v1/tasks", map[string]string{"view": "counts"})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Counts.Phases == nil {
+		return nil, errors.New("the server does not report task counts")
+	}
+	return resp.Counts.Phases, nil
+}
+
 func (c *Client) GetTask(ctx context.Context, name string) (*TaskDetail, error) {
 	return getJSON[TaskDetail](ctx, c, "/api/v1/tasks/"+url.PathEscape(name), nil)
 }

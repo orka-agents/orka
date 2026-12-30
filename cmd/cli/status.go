@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/cli/client"
 )
 
@@ -67,11 +68,17 @@ func runStatusAPI(ctx context.Context, apiClient *client.Client, stdout, stderr 
 	_, _ = fmt.Fprintln(stdout, "  API:     ✓ Reachable")
 	_, _ = fmt.Fprintln(stdout)
 
-	tasks, err := apiClient.ListTasks(ctx, client.ListTasksOptions{Namespace: apiClient.Namespace, Limit: 100})
+	tasks, err := apiClient.ListTasksPage(ctx, client.ListTasksOptions{Namespace: apiClient.Namespace, Limit: 100})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "  Tasks:   ✗ Error (%v)\n", err)
 	} else {
-		printStatusTasks(stdout, tasks)
+		var counts map[string]int
+		if tasks.Continue != "" {
+			if counts, err = apiClient.CountTasks(ctx); err != nil {
+				_, _ = fmt.Fprintf(stderr, "  Tasks:   counting only the first %d (%v)\n", len(tasks.Items), err)
+			}
+		}
+		printStatusTasks(stdout, tasks.Items, counts)
 	}
 	_, _ = fmt.Fprintln(stdout)
 
@@ -115,18 +122,22 @@ func statusProbeResult(ok bool, err error, success, failure string) string {
 	return failure
 }
 
-func printStatusTasks(stdout io.Writer, tasks []client.TaskSummary) {
-	counts := map[string]int{}
-	for _, task := range tasks {
-		counts[task.Phase]++
+func printStatusTasks(stdout io.Writer, tasks []client.TaskSummary, counts map[string]int) {
+	if counts == nil {
+		counts = map[string]int{}
+		for _, task := range tasks {
+			counts[task.Phase]++
+		}
 	}
 	_, _ = fmt.Fprintln(stdout, "  Tasks:")
 	_, _ = fmt.Fprintf(stdout, "    Pending:    %d\n", counts["Pending"])
 	_, _ = fmt.Fprintf(stdout, "    Running:    %d\n", counts["Running"])
 	_, _ = fmt.Fprintf(stdout, "    Succeeded:  %d\n", counts["Succeeded"])
 	_, _ = fmt.Fprintf(stdout, "    Failed:     %d\n", counts["Failed"])
-	if counts["Scheduled"] > 0 {
-		_, _ = fmt.Fprintf(stdout, "    Scheduled:  %d\n", counts["Scheduled"])
+	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseCancelled, corev1alpha1.TaskPhaseScheduled} {
+		if count := counts[string(phase)]; count > 0 {
+			_, _ = fmt.Fprintf(stdout, "    %-11s %d\n", phase+":", count)
+		}
 	}
 
 	var printedHeader bool
