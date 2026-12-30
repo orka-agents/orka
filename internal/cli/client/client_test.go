@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -611,6 +612,39 @@ func TestListAgents(t *testing.T) {
 	}
 }
 
+func TestListAgentsAndSkillsReadEveryPage(t *testing.T) {
+	repeat := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("namespace") != "team-a" {
+			t.Errorf("namespace = %q, want team-a", r.URL.Query().Get("namespace"))
+		}
+		name, next := "first", "page-2"
+		if r.URL.Query().Get("continue") == "page-2" {
+			name = "second"
+			if !repeat {
+				next = ""
+			}
+		}
+		fmt.Fprintf(w, `{"items":[{"name":%q,"metadata":{"name":%q}}],"metadata":{"continue":%q}}`, name, name, next) //nolint:errcheck
+	}))
+	defer srv.Close()
+	c := NewWithNamespace(srv.URL, "", "team-a")
+
+	agents, err := c.ListAgents(t.Context(), "team-a")
+	if err != nil || len(agents) != 2 || agents[1].Name != "second" {
+		t.Fatalf("ListAgents = %+v, %v, want both pages", agents, err)
+	}
+	skills, err := c.ListSkills(t.Context())
+	if err != nil || len(skills) != 2 || skills[1].Name != "second" {
+		t.Fatalf("ListSkills = %+v, %v, want both pages", skills, err)
+	}
+
+	repeat = true
+	if _, err := c.ListSkills(t.Context()); err == nil || !strings.Contains(err.Error(), "repeated a continue token") {
+		t.Fatalf("ListSkills with a repeated token = %v, want an error", err)
+	}
+}
+
 func TestGetAgent(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -919,6 +953,22 @@ func TestStreamTaskLogs(t *testing.T) {
 	}
 }
 
+type failingLogWriter struct{}
+
+func (failingLogWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+func TestStreamTaskLogsFailsWhenLogsCannotBeWritten(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("data: line\n\n"))
+	}))
+	defer srv.Close()
+
+	err := New(srv.URL, "").StreamTaskLogs(context.Background(), "t1", StreamLogsOptions{Writer: failingLogWriter{}})
+	if err == nil || !strings.Contains(err.Error(), "no space left on device") {
+		t.Fatalf("err = %v, want the write error", err)
+	}
+}
+
 func TestStreamTaskLogs_NilWriter(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -1073,6 +1123,15 @@ func TestExtractAgentSummary(t *testing.T) {
 	}
 }
 
+func TestExtractAgentSummaryNamesAReferencedRuntime(t *testing.T) {
+	s := extractAgentSummary(AgentDetail{"spec": map[string]any{
+		"runtime": map[string]any{"runtimeRef": map[string]any{"name": "team-harness"}},
+	}})
+	if s.Runtime != "team-harness" {
+		t.Errorf("Runtime = %q, want the referenced AgentRuntime", s.Runtime)
+	}
+}
+
 func TestExtractAgentSummary_MissingFields(t *testing.T) {
 	item := AgentDetail{"metadata": map[string]any{"name": testAgentName}}
 	s := extractAgentSummary(item)
@@ -1158,5 +1217,30 @@ func TestDoJSONAndTxnToken(t *testing.T) {
 	}
 	if gotNamespace != "team-a" {
 		t.Fatalf("namespace query = %q, want team-a", gotNamespace)
+	}
+}
+
+func TestEveryRequestExplainsHowToSignIn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("token expired"))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "expired")
+	for name, call := range map[string]func() error{
+		"get":      func() error { _, err := c.GetTask(t.Context(), "t1"); return err },
+		"follow":   func() error { _, err := c.Stream(t.Context(), "/api/v1/tasks/t1/stream", nil); return err },
+		"logs":     func() error { return c.StreamTaskLogs(t.Context(), "t1", StreamLogsOptions{}) },
+		"download": func() error { _, _, err := c.DownloadArtifact(t.Context(), "t1", "report.md"); return err },
+		"copy":     func() error { _, err := c.OperatorCopyFrom(t.Context(), "t1", "main.go", 0, io.Discard); return err },
+	} {
+		err := call()
+		var responseErr *HTTPResponseError
+		if !errors.As(err, &responseErr) || responseErr.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s error = %v, want a typed HTTP 401", name, err)
+		}
+		if !strings.Contains(err.Error(), "token expired") || !strings.Contains(err.Error(), "run 'orka auth login'") {
+			t.Fatalf("%s error = %q, want the reason and how to sign in", name, err)
+		}
 	}
 }

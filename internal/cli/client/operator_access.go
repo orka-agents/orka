@@ -77,7 +77,7 @@ func operatorAPIError(response *http.Response, fallback error) error {
 	if message == "" {
 		message = http.StatusText(response.StatusCode)
 	}
-	return fmt.Errorf("API error (HTTP %d): %s", response.StatusCode, message)
+	return &HTTPResponseError{StatusCode: response.StatusCode, body: message}
 }
 
 func (c *Client) OperatorExec(ctx context.Context, taskName string, options operatoraccess.ExecOptions, streams OperatorExecStreams) (operatoraccess.Status, error) {

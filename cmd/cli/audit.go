@@ -62,8 +62,7 @@ func newAuditTraceCmd() *cobra.Command {
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", //nolint:errcheck
 					task.Name, task.Namespace, task.Type, task.Phase, displayParent(task.ParentTask), formatAge(task.Age))
 			}
-			w.Flush() //nolint:errcheck
-			return nil
+			return w.Flush()
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 100, "Maximum number of matching tasks to show")

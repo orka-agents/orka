@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -171,4 +172,55 @@ func TestRunStatusProbesSurviveExpiredAPIDeadline(t *testing.T) {
 	require.Contains(t, stdout.String(), "Health:  ✓ Healthy")
 	require.Contains(t, stdout.String(), "Ready:   ✓ Ready")
 	require.Contains(t, stderr.String(), "Could not complete the API identity check")
+}
+
+func TestStatusReadsTheSelectedNamespace(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	namespaces := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		namespaces[r.URL.Path] = r.URL.Query().Get("namespace")
+		_, _ = io.WriteString(w, `{"items":[]}`)
+	}))
+	defer srv.Close()
+	root := newRootCmd()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"status", "-n", "team-a", "--server", srv.URL})
+	require.NoError(t, root.Execute())
+	require.Equal(t, "team-a", namespaces[tasksAPIPath])
+	require.Equal(t, "team-a", namespaces["/api/v1/agents"])
+}
+
+func TestStatusCountsTasksBeyondTheFirstPage(t *testing.T) {
+	for _, tc := range []struct {
+		name, counts, want, wantErr string
+	}{
+		{
+			name: "server counts", counts: `{"items":[],"counts":{"phases":{"Running":7,"Succeeded":240,"Finalizing":2,"Cancelled":3}}}`,
+			want: "    Running:    7\n    Succeeded:  240\n    Failed:     0\n    Finalizing: 2\n    Cancelled:  3\n",
+		},
+		{
+			name: "older server", counts: `{"items":[]}`,
+			want:    "    Running:    1\n    Succeeded:  0\n    Failed:     0\n    Cancelled:  1\n",
+			wantErr: "counting only the first 2 (the server does not report task counts)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body := `{"items":[]}`
+				if r.URL.Path == tasksAPIPath {
+					body = `{"items":[{"status":{"phase":"Running"}},{"status":{"phase":"Cancelled"}}],"metadata":{"continue":"page-2"}}`
+					if r.URL.Query().Get("view") == "counts" {
+						body = tc.counts
+					}
+				}
+				_, _ = io.WriteString(w, body)
+			}))
+			defer srv.Close()
+			var stdout, stderr bytes.Buffer
+			runStatus(t.Context(), client.NewWithNamespace(srv.URL, "", ""), &stdout, &stderr)
+			require.Contains(t, stdout.String(), tc.want)
+			require.Contains(t, stderr.String(), tc.wantErr)
+		})
+	}
 }

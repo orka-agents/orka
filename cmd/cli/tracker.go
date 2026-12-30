@@ -164,15 +164,20 @@ func (t *tracker) handleEvent(evt client.SSEEvent) {
 		}
 		if t.verbosity >= VerbosityVV {
 			t.mu.Lock()
-			truncated := string(data.Result)
-			if len(truncated) > 200 {
-				truncated = truncated[:200] + "..."
-			}
+			truncated := trackerPreview(string(data.Result), 200)
 			fmt.Fprintf(t.w, "%s tool_result: %s %s\n", //nolint:errcheck
 				t.dimStyle.Render("│"), data.Name, t.dimStyle.Render(truncated))
 			t.mu.Unlock()
 		}
 	}
+}
+
+func trackerPreview(value string, limit int) string {
+	runes := []rune(oneLine(value))
+	if len(runes) <= limit {
+		return string(runes)
+	}
+	return string(runes[:limit]) + "..."
 }
 
 func (t *tracker) addAgent(data client.SSEEventData) {
@@ -193,10 +198,7 @@ func (t *tracker) addAgent(data client.SSEEventData) {
 			taskName = name
 		}
 		if p, ok := args["prompt"].(string); ok {
-			prompt = p
-			if len(prompt) > 80 {
-				prompt = prompt[:80] + "..."
-			}
+			prompt = trackerPreview(p, 80)
 		}
 	}
 

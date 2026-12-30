@@ -3,8 +3,11 @@
 package main
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"k8s.io/client-go/tools/clientcmd"
@@ -25,6 +28,36 @@ func TestNewRootCmd_Subcommands(t *testing.T) {
 		if !subNames[want] {
 			t.Errorf("missing subcommand %q", want)
 		}
+	}
+}
+
+func TestUnknownSubcommandFails(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"task", "creat", "write docs"}, want: "unknown command \"creat\" for \"orka task\"\n\nDid you mean this?\n\tcreate"},
+		{args: []string{"memory", "proposal", "xyz"}, want: "unknown command \"xyz\" for \"orka memory proposal\""},
+		{args: []string{"completion", "zhs"}, want: "unknown command \"zhs\" for \"orka completion\""},
+	} {
+		root := newRootCmd()
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		root.SetArgs(tc.args)
+		if err := root.Execute(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%v: error = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+
+	root := newRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"task"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("orka task: %v", err)
+	}
+	if !strings.Contains(out.String(), "Usage:\n  orka task [command]\n") {
+		t.Fatalf("orka task printed %q, want its help", out.String())
 	}
 }
 

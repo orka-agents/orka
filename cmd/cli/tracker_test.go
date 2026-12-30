@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/orka-agents/orka/internal/cli/client"
 )
@@ -136,6 +137,25 @@ func TestAddAgentLongPromptTruncated(t *testing.T) {
 
 	if len(tr.agents[0].prompt) != 83 {
 		t.Errorf("prompt length = %d, want 83", len(tr.agents[0].prompt))
+	}
+}
+
+func TestTrackerPreviewsStayOnOneValidLine(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTracker(&buf, VerbosityV, true)
+	prompt := "Fix the parser\n\nThen " + strings.Repeat("é", 100)
+	args, _ := json.Marshal(map[string]any{"agent": "worker", "prompt": prompt})
+	tr.addAgent(client.SSEEventData{Name: "delegate_task", Args: args})
+	tr.render()
+	tr.render()
+	if lines, cleared := strings.Count(buf.String(), "\n"), strings.Count(buf.String(), "\033[A"); lines != 2 || cleared != 2 {
+		t.Fatalf("two redraws printed %d lines and moved up %d, want one line each: %q", lines, cleared, buf.String())
+	}
+	if !utf8.ValidString(buf.String()) || !strings.Contains(buf.String(), "Fix the parser Then éé") {
+		t.Fatalf("redraw = %q, want the prompt on one line of valid UTF-8", buf.String())
+	}
+	if got := trackerPreview(strings.Repeat("é", 201), 200); got != strings.Repeat("é", 200)+"..." {
+		t.Fatalf("preview = %q, want 200 characters and an ellipsis", got)
 	}
 }
 

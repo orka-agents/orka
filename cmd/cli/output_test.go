@@ -2,7 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -153,5 +158,115 @@ func TestGenericRowStatusReadsFlatReadiness(t *testing.T) {
 	}
 	if got := genericRowStatus(map[string]any{"name": "p", "ready": false}); got != "NotReady" {
 		t.Fatalf("flat not ready = %q, want NotReady", got)
+	}
+}
+
+func TestInvalidOutputFormatStopsBeforeAnyRequest(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	for _, args := range [][]string{
+		{"task", "approve", "demo", "approval-1"},
+		{"task", "decline", "demo", "approval-1"},
+		{"task", "fork", "demo"},
+		{"gateway", "deliveries", "retry", "delivery-1"},
+		{"security", "finding", "patch", "finding-1"},
+	} {
+		root := newRootCmd()
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		root.SetArgs(append(args, "-o", "xml", "--server", srv.URL))
+		err := root.Execute()
+		if err == nil || !strings.Contains(err.Error(), `unsupported output format "xml" (must be table, json, or yaml)`) {
+			t.Fatalf("%v: error = %v, want the unsupported format", args, err)
+		}
+		if got := requests.Load(); got != 0 {
+			t.Fatalf("%v sent %d request(s) before rejecting -o xml", args, got)
+		}
+	}
+}
+
+type failingOutput struct{}
+
+func (failingOutput) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+func TestReadCommandsFailWhenTheirOutputCannotBeWritten(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/skills/demo/content":
+			_, _ = w.Write([]byte("# Demo\n"))
+		case "/api/v1/tasks/demo/result":
+			_, _ = w.Write([]byte(`{"result":"done"}`))
+		case "/api/v1/tasks/demo/artifacts":
+			_, _ = w.Write([]byte(`{"artifacts":[{"filename":"report.md"}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"demo"}}]}`))
+		}
+	}))
+	defer srv.Close()
+	for _, args := range [][]string{
+		{"agent", "list"},
+		{"agent", "list", "-o", "json"},
+		{"tool", "list", "-o", "yaml"},
+		{"task", "artifacts", "demo"},
+		{"task", "result", "demo"},
+		{"skill", "content", "demo"},
+	} {
+		root := newRootCmd()
+		root.SetOut(failingOutput{})
+		root.SetErr(io.Discard)
+		root.SetArgs(append(args, "--server", srv.URL))
+		if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "no space left on device") {
+			t.Fatalf("%v with a full disk = %v, want the write error", args, err)
+		}
+	}
+}
+
+func TestTruncatedListsNameTheNextPage(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/events"):
+			_, _ = w.Write([]byte(`{"latestSeq":9,"events":[{"seq":3,"type":"ModelMessage"},{"seq":4,"type":"ModelMessage"}]}`))
+		case r.URL.Query().Get("continue") != "":
+			_, _ = w.Write([]byte(`{"items":[{"name":"last"}],"metadata":{}}`))
+		default:
+			_, _ = w.Write([]byte(`{"items":[{"name":"first"}],"metadata":{"continue":"page-2"}}`))
+		}
+	}))
+	defer srv.Close()
+	const nextPage = "More results are available; rerun with --continue page-2 for the next page.\n"
+	const nextEvents = "Stopped at event 4 of 9; rerun with --after 4 to continue.\n"
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"provider", "list"}, want: nextPage},
+		{args: []string{"agent-runtime", "list"}, want: nextPage},
+		{args: []string{"security", "finding", "list", "demo"}, want: nextPage},
+		{args: []string{"security", "slice", "list", "demo"}, want: nextPage},
+		{args: []string{"provider", "list", "--continue", "page-2"}},
+		{args: []string{"provider", "list", "-o", "json"}},
+		{args: []string{"task", "events", "demo"}, want: nextEvents},
+		{args: []string{"session", "events", "demo", "--type", "ModelMessage", "--limit", "2"}, want: nextEvents},
+		{args: []string{"task", "events", "demo", "--type", "ModelMessage", "--limit", "3"}},
+		{args: []string{"task", "events", "demo", "--type", "ModelMessage", "--limit", "0"}},
+	} {
+		root := newRootCmd()
+		var stderr bytes.Buffer
+		root.SetOut(io.Discard)
+		root.SetErr(&stderr)
+		root.SetArgs(append(tc.args, "--server", srv.URL))
+		if err := root.Execute(); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if stderr.String() != tc.want {
+			t.Fatalf("%v stderr = %q, want %q", tc.args, stderr.String(), tc.want)
+		}
 	}
 }

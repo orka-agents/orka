@@ -23,8 +23,24 @@ const (
 	cliQueryTrue = "true"
 )
 
+type outputFormatValue string
+
+func (v *outputFormatValue) String() string { return string(*v) }
+
+func (v *outputFormatValue) Type() string { return "string" }
+
+func (v *outputFormatValue) Set(raw string) error {
+	format, err := parseOutputFormat(raw)
+	if err != nil {
+		return err
+	}
+	*v = outputFormatValue(format)
+	return nil
+}
+
 func addOutputFlag(cmd *cobra.Command, defaultValue string) {
-	cmd.Flags().StringP("output", "o", defaultValue, "Output format: table, json, yaml")
+	format := outputFormatValue(defaultValue)
+	cmd.Flags().VarP(&format, "output", "o", "Output format: table, json, yaml")
 	_ = cmd.RegisterFlagCompletionFunc("output", completeOutputFormat)
 }
 
@@ -47,6 +63,10 @@ func completeWithPrefix(prefix string, values ...string) []string {
 
 func outputFormat(cmd *cobra.Command) (string, error) {
 	format, _ := cmd.Flags().GetString("output")
+	return parseOutputFormat(format)
+}
+
+func parseOutputFormat(format string) (string, error) {
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format == "" {
 		format = outputTable
@@ -65,9 +85,23 @@ func printStructured(cmd *cobra.Command, value any) error {
 		return err
 	}
 	if format == outputTable {
-		return printGenericTable(cmd, value)
+		return printListTable(cmd, value, printGenericTable)
 	}
 	return printStructuredTo(cmd.OutOrStdout(), format, value)
+}
+
+func printListTable(cmd *cobra.Command, value any, table func(*cobra.Command, any) error) error {
+	if err := table(cmd, value); err != nil {
+		return err
+	}
+	if cmd.Flags().Lookup("continue") == nil {
+		return nil
+	}
+	list, _ := value.(map[string]any)
+	if token := oneLine(nestedString(list, "metadata", "continue")); token != "" {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "More results are available; rerun with --continue %s for the next page.\n", token)
+	}
+	return nil
 }
 
 func printStructuredTo(w io.Writer, format string, value any) error {
@@ -77,13 +111,17 @@ func printStructuredTo(w io.Writer, format string, value any) error {
 		if err != nil {
 			return fmt.Errorf("formatting json output: %w", err)
 		}
-		fmt.Fprintln(w, string(out)) //nolint:errcheck
+		if _, err := fmt.Fprintln(w, string(out)); err != nil {
+			return fmt.Errorf("writing json output: %w", err)
+		}
 	case outputYAML:
 		out, err := sigsyaml.Marshal(value)
 		if err != nil {
 			return fmt.Errorf("formatting yaml output: %w", err)
 		}
-		fmt.Fprint(w, string(out)) //nolint:errcheck
+		if _, err := fmt.Fprint(w, string(out)); err != nil {
+			return fmt.Errorf("writing yaml output: %w", err)
+		}
 	default:
 		return fmt.Errorf("unsupported output format %q", format)
 	}
