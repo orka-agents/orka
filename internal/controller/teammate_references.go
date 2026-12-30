@@ -60,7 +60,7 @@ func teammateHookError(err error, reason, message string) error {
 	if _, ok := errors.AsType[*TeammateBlockedError](err); ok {
 		return err
 	}
-	return teammateBlocked(reason, message)
+	return teammateBlockedBy(err, reason, message)
 }
 
 func (p *teammatePass) resolveReferences(ctx context.Context) (teammateReferences, error) {
@@ -218,7 +218,7 @@ func (p *teammatePass) resolveToolPolicy(ctx context.Context, references *teamma
 	}
 	projected, err := ProjectTeammateBrokerRuntime(ctx, p.reader(), p.teammate, references.agent, references.workspace)
 	if err != nil {
-		return teammateBlocked(teammateReasonRuntimeIncompatible, "The Agent cannot enforce this Teammate's read-only tool policy")
+		return teammateBlockedBy(err, teammateReasonRuntimeIncompatible, "The Agent cannot enforce this Teammate's read-only tool policy")
 	}
 	references.runtime = projected
 	if runtime.RuntimeRef == nil {
@@ -226,7 +226,7 @@ func (p *teammatePass) resolveToolPolicy(ctx context.Context, references *teamma
 	}
 	policy, err := agentruntimepolicy.ResolveRuntimeRefPolicy(ctx, p.reader(), p.teammate.Namespace, references.agent)
 	if err != nil || policy == nil {
-		return teammateBlocked(teammateReasonRuntimeIncompatible, "The registered AgentRuntime policy could not be resolved")
+		return teammateBlockedBy(err, teammateReasonRuntimeIncompatible, "The registered AgentRuntime policy could not be resolved")
 	}
 	exceeds := slices.ContainsFunc(policy.AllowedTools, func(tool string) bool { return !slices.Contains(projected.AllowedTools, tool) })
 	if policy.WorkspaceIntent != corev1alpha1.WorkspaceIntentRead || policy.AllowBash || exceeds {

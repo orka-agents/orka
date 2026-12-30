@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -78,12 +79,17 @@ type TeammateBlockedError struct {
 	Reason     string
 	Message    string
 	RetryAfter time.Duration
+	Cause      error
 }
 
 func (e *TeammateBlockedError) Error() string { return e.Message }
 
 func teammateBlocked(reason, message string) error {
 	return &TeammateBlockedError{Reason: reason, Message: message}
+}
+
+func teammateBlockedBy(cause error, reason, message string) error {
+	return &TeammateBlockedError{Reason: reason, Message: message, Cause: cause}
 }
 
 type TeammateEpochs interface {
@@ -253,6 +259,9 @@ func (p *teammatePass) publish(ctx context.Context, before *corev1alpha1.Teammat
 		p.setSuspendedCondition()
 	}
 	reason, message, retryAfter, returned := classifyTeammateError(cause)
+	if failure := teammateReadFailure(cause, reason); failure != nil {
+		log.FromContext(ctx).Error(failure, "Teammate is blocked", "reason", reason, "message", message)
+	}
 	ready := metav1.ConditionFalse
 	if cause == nil {
 		ready = metav1.ConditionTrue
@@ -300,6 +309,16 @@ func (p *teammatePass) setSuspendedCondition() {
 		p.setCondition(teammateConditionSuspended, metav1.ConditionFalse, teammateReasonNotSuspended,
 			"The Teammate is not suspended")
 	}
+}
+
+func teammateReadFailure(err error, reason string) error {
+	if blocked, ok := errors.AsType[*TeammateBlockedError](err); ok {
+		return blocked.Cause
+	}
+	if reason == teammateReasonStoreUnavailable {
+		return err
+	}
+	return nil
 }
 
 func classifyTeammateError(err error) (reason, message string, retryAfter time.Duration, returned error) {

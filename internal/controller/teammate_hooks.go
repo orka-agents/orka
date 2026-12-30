@@ -179,21 +179,21 @@ func (h *teammateHooks) inspectClaim(ctx context.Context, teammate *corev1alpha1
 func teammateInboxBlocked(err error) error {
 	reason, message, retryAfter, unclassified := classifyTeammateError(err)
 	if unclassified != nil {
-		return teammateBlocked(teammateReasonStoreUnavailable, "The private inbox could not be read")
+		return teammateBlockedBy(err, teammateReasonStoreUnavailable, "The private inbox could not be read")
 	}
-	return &TeammateBlockedError{Reason: reason, Message: message, RetryAfter: retryAfter}
+	return &TeammateBlockedError{Reason: reason, Message: message, RetryAfter: retryAfter, Cause: teammateReadFailure(err, reason)}
 }
 
 func teammateEligibilityBlocked(err error) error {
 	failure, ok := errors.AsType[*teammatepolicy.EligibilityError](err)
 	if !ok {
-		return teammateBlocked(teammateReasonEligibilityUnavailable, "Teammate eligibility could not be verified")
+		return teammateBlockedBy(err, teammateReasonEligibilityUnavailable, "Teammate eligibility could not be verified")
 	}
 	reason, known := teammateEligibilityReasons[failure.Reason]
 	if !known {
 		reason = teammateReasonEligibilityUnavailable
 	}
-	blocked := &TeammateBlockedError{Reason: reason, Message: failure.Message}
+	blocked := &TeammateBlockedError{Reason: reason, Message: failure.Message, Cause: errors.Unwrap(failure)}
 	if failure.Retryable() {
 		blocked.RetryAfter = teammatePollInterval
 	}
@@ -245,7 +245,7 @@ func (h *teammateHooks) resolve(ctx context.Context, kind, namespace, name strin
 		if apierrors.IsNotFound(err) {
 			return missing
 		}
-		return teammateBlocked(teammateReasonRuntimeUnavailable, fmt.Sprintf("%s %q could not be read", kind, name))
+		return teammateBlockedBy(err, teammateReasonRuntimeUnavailable, fmt.Sprintf("%s %q could not be read", kind, name))
 	}
 	return nil
 }
@@ -282,7 +282,7 @@ func (h *teammateHooks) runtimePlannable(
 		},
 	}, agent)
 	if plan.transientError != nil {
-		return teammateBlocked(teammateReasonRuntimeUnavailable, "The Agent runtime could not be read")
+		return teammateBlockedBy(plan.transientError, teammateReasonRuntimeUnavailable, "The Agent runtime could not be read")
 	}
 	if plan.path != agentExecutionPathACP && plan.path != agentExecutionPathExternal {
 		return teammateBlocked(teammateReasonRuntimeIncompatible, plan.rejectionReason)
