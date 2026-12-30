@@ -32,10 +32,11 @@ type FileReadArgs struct {
 }
 
 type FileReadResult struct {
-	Content   string `json:"content"`
-	Path      string `json:"path"`
-	Size      int64  `json:"size"`
-	Truncated bool   `json:"truncated"`
+	Content    string `json:"content"`
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	Truncated  bool   `json:"truncated"`
+	NextOffset int64  `json:"next_offset,omitempty"`
 }
 
 func NewFileReadTool() *FileReadTool {
@@ -72,7 +73,7 @@ func (t *FileReadTool) Parameters() json.RawMessage {
 			},
 			"offset": {
 				"type": "integer",
-				"description": "Byte offset to start reading from (default: 0)"
+				"description": "Byte offset to start reading from (default: 0). When a result is truncated, continue from its next_offset."
 			},
 			"limit": {
 				"type": "integer",
@@ -158,6 +159,12 @@ func (t *FileReadTool) Execute(ctx context.Context, args json.RawMessage) (strin
 		Path:      readArgs.Path,
 		Size:      info.Size(),
 		Truncated: int64(n) < remaining,
+	}
+	if result.Truncated {
+		if whole := trimPartialRune(result.Content); whole != "" {
+			result.Content = whole
+		}
+		result.NextOffset = readArgs.Offset + int64(len(result.Content))
 	}
 	output, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {

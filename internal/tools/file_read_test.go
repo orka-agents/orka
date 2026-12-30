@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -273,6 +274,45 @@ func TestFileReadTool_Execute_OffsetAndLimit(t *testing.T) {
 
 	if readResult.Content != "2345" {
 		t.Errorf("Content = %q, want %q", readResult.Content, "2345")
+	}
+}
+
+func TestFileReadTool_Execute_NextOffsetReadsTheWholeFile(t *testing.T) {
+	tmpDir := resolvedTempDir(t)
+	want := strings.Repeat("a界é🙂", 20)
+	if err := os.WriteFile(filepath.Join(tmpDir, "test.txt"), []byte(want), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tool := &FileReadTool{workDir: tmpDir, maxFileSize: 1024 * 1024, allowedPaths: []string{tmpDir}}
+
+	for _, limit := range []int64{4, 5, 7, 16} {
+		var got strings.Builder
+		offset, reads := int64(0), 0
+		for {
+			args, err := json.Marshal(FileReadArgs{Path: "test.txt", Offset: offset, Limit: limit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := tool.Execute(context.Background(), args)
+			if err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			var result FileReadResult
+			if err := json.Unmarshal([]byte(output), &result); err != nil {
+				t.Fatal(err)
+			}
+			got.WriteString(result.Content)
+			if !result.Truncated {
+				break
+			}
+			if reads++; result.NextOffset <= offset || reads > len(want) {
+				t.Fatalf("limit %d: next_offset = %d after offset %d, want progress", limit, result.NextOffset, offset)
+			}
+			offset = result.NextOffset
+		}
+		if got.String() != want {
+			t.Errorf("limit %d: joined reads = %q, want the file unchanged", limit, got.String())
+		}
 	}
 }
 
