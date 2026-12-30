@@ -66,6 +66,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
   const [logs, setLogs] = useState<string[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [isLive, setIsLive] = useState(false)
+  const [settled, setSettled] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState<string | null>(null)
   const inFlightRef = useRef<InFlightLogRequest | null>(null)
@@ -92,6 +93,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
         controller.abort()
         setError('Log request timed out')
         setIsStreaming(false)
+        setSettled(true)
       }, taskLogRequestIdleTimeoutMs)
     }
 
@@ -154,6 +156,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
       if (inFlightRef.current === request) {
         inFlightRef.current = null
         setIsStreaming(false)
+        setSettled(true)
       }
     }
   }, [taskId, enabled, taskPhase, namespace])
@@ -163,6 +166,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
     setLogs([])
     setIsStreaming(false)
     setIsLive(false)
+    setSettled(false)
     setError(null)
     setUnavailable(null)
   }, [taskScope])
@@ -213,6 +217,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
 
   return {
     logs: isCurrentScope ? logs : [],
+    isLoading: enabled && Boolean(taskId) && !(isCurrentScope && settled),
     isStreaming: isCurrentScope ? isStreaming : false,
     isLive: isCurrentScope ? isLive : false,
     error: isCurrentScope ? error : null,

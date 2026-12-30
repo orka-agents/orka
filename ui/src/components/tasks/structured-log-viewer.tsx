@@ -47,7 +47,7 @@ function HighlightedText({ text, search }: { text: string; search: string }) {
 }
 
 export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; taskPhase?: TaskPhase }) {
-  const { logs, isStreaming, isLive, error, unavailable, refetch, clear } = useTaskLogs(taskId, true, taskPhase)
+  const { logs, isLoading, isStreaming, isLive, error, unavailable, refetch, clear } = useTaskLogs(taskId, true, taskPhase)
   const [search, setSearch] = useState('')
   const [pinToBottom, setPinToBottom] = useState(true)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -107,13 +107,13 @@ export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; tas
     )
   }
 
-  if (!shownLogs.length && !isStreaming && !error) {
+  if (!shownLogs.length && !error) {
     return (
       <section className="space-y-4">
         <SectionHeader title="Logs" />
         <div>
-          {isStreaming ? (
-            <div className="space-y-2">
+          {isLoading ? (
+            <div role="status" aria-label="Loading logs" className="space-y-2">
               <Skeleton className="h-4 w-full" />
               <Skeleton className="h-4 w-3/4" />
               <Skeleton className="h-4 w-5/6" />

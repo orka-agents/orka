@@ -44,6 +44,27 @@ describe('StructuredLogViewer', () => {
     expect(screen.getByText('No logs available yet.')).toBeInTheDocument()
   })
 
+  it.each([
+    { isLoading: true, empty: false },
+    { isLoading: false, empty: true },
+  ])('shows a placeholder for the first request and a steady empty state for later polls (loading $isLoading)', ({ isLoading, empty }) => {
+    mockedUseTaskLogs.mockReturnValue({
+      logs: [],
+      isLoading,
+      isStreaming: true,
+      isLive: true,
+      error: null,
+      unavailable: null,
+      refetch: vi.fn(),
+      clear: vi.fn(),
+    })
+
+    render(<StructuredLogViewer taskId="task-1" taskPhase="Running" />)
+    expect(screen.queryAllByRole('status', { name: 'Loading logs' })).toHaveLength(empty ? 0 : 1)
+    expect(screen.queryAllByText('No logs available yet.')).toHaveLength(empty ? 1 : 0)
+    expect(screen.queryByRole('region', { name: 'Log output' })).not.toBeInTheDocument()
+  })
+
   it('renders log lines', () => {
     mockedUseTaskLogs.mockReturnValue({
       logs: ['[INFO] Starting process', '[ERROR] Something failed', '[DEBUG] Trace info'],
