@@ -67,7 +67,7 @@ func runStatusAPI(ctx context.Context, apiClient *client.Client, stdout, stderr 
 	_, _ = fmt.Fprintln(stdout, "  API:     ✓ Reachable")
 	_, _ = fmt.Fprintln(stdout)
 
-	tasks, err := apiClient.ListTasks(ctx, client.ListTasksOptions{Limit: 100})
+	tasks, err := apiClient.ListTasks(ctx, client.ListTasksOptions{Namespace: apiClient.Namespace, Limit: 100})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "  Tasks:   ✗ Error (%v)\n", err)
 	} else {
@@ -75,7 +75,7 @@ func runStatusAPI(ctx context.Context, apiClient *client.Client, stdout, stderr 
 	}
 	_, _ = fmt.Fprintln(stdout)
 
-	agents, err := apiClient.ListAgents(ctx, "")
+	agents, err := apiClient.ListAgents(ctx, apiClient.Namespace)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "  Agents:  ✗ Error (%v)\n", err)
 	} else {

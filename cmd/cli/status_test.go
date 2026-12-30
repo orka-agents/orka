@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -171,4 +172,21 @@ func TestRunStatusProbesSurviveExpiredAPIDeadline(t *testing.T) {
 	require.Contains(t, stdout.String(), "Health:  ✓ Healthy")
 	require.Contains(t, stdout.String(), "Ready:   ✓ Ready")
 	require.Contains(t, stderr.String(), "Could not complete the API identity check")
+}
+
+func TestStatusReadsTheSelectedNamespace(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	namespaces := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		namespaces[r.URL.Path] = r.URL.Query().Get("namespace")
+		_, _ = io.WriteString(w, `{"items":[]}`)
+	}))
+	defer srv.Close()
+	root := newRootCmd()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"status", "-n", "team-a", "--server", srv.URL})
+	require.NoError(t, root.Execute())
+	require.Equal(t, "team-a", namespaces[tasksAPIPath])
+	require.Equal(t, "team-a", namespaces["/api/v1/agents"])
 }
