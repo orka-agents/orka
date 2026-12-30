@@ -18,11 +18,11 @@ fail() {
 }
 
 expect_accept() {
-  local description="$1"
-  if k apply -f - >/dev/null 2>&1; then
+  local description="$1" output
+  if output=$(k apply -f - 2>&1); then
     pass "${description}"
   else
-    fail "${description} (expected acceptance)"
+    fail "${description} (expected acceptance: ${output})"
   fi
 }
 
