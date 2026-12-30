@@ -92,10 +92,11 @@ stringData:
 3. **ServiceAccount token and RBAC** for authentication and coordinator tools:
 
 Follow the [API-client setup](../getting-started.md#connect-to-the-api) to
-configure `orka-client` and its Task permissions. Coordinator Task creation requires
-`tasks/create`. Agent creation currently does not check a ServiceAccount caller's
-`agents/create` permission; see the [API authorization limitation](../operations/troubleshooting.md#i-get-403-from-the-api).
-Then create a token:
+configure `orka-client` and its permissions. A coordinator tool that creates a Task or an
+Agent requires `create` on `tasks` or `agents` for the calling ServiceAccount; without it
+the tool returns `permission_denied`. See
+[I get 403 from the API](../operations/troubleshooting.md#i-get-403-from-the-api) for the
+roles to bind. Then create a token:
 
 ```bash
 export ORKA_TOKEN="$(kubectl -n orka-system create token orka-client)"
