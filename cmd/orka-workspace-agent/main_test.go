@@ -72,6 +72,21 @@ func TestSafePathRejectsTraversal(t *testing.T) {
 	}
 }
 
+func TestReportedPathsAreRelativeToTheirRoot(t *testing.T) {
+	for path, want := range map[string]string{
+		"/workspace/src/main.go":  "src/main.go",
+		"/workspace/..data/token": "..data/token",
+		"/workspace/...":          "...",
+		"/workspace-other/file":   "workspace-other/file",
+		"/etc/passwd":             "etc/passwd",
+		"notes.md":                "notes.md",
+	} {
+		if got := cleanReportedPath(path); got != want {
+			t.Errorf("cleanReportedPath(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestWorkspaceAgentExecTruncatesOutput(t *testing.T) {
 	t.Setenv(envHandoffAuth, "secret")
 	server := newWorkspaceAgentServer()
