@@ -1555,8 +1555,7 @@ func (s *Store) markGatewayDeliveryDeliveredWrite(ctx context.Context, namespace
 			messageID = "gateway:" + delivery.EventID + ":assistant"
 		}
 		var metadataJSON string
-		err := tx.QueryRowContext(ctx, `SELECT metadata_json FROM session_messages
-			WHERE namespace = ? AND session_name = ? AND message_id = ?`,
+		err := tx.QueryRowContext(ctx, sessionMessageMetadataSQL,
 			namespace, delivery.SessionName, messageID,
 		).Scan(&metadataJSON)
 		if err == nil {
@@ -1572,8 +1571,7 @@ func (s *Store) markGatewayDeliveryDeliveredWrite(ctx context.Context, namespace
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE session_messages SET metadata_json = ?
-				WHERE namespace = ? AND session_name = ? AND message_id = ?`,
+			if _, err := tx.ExecContext(ctx, updateSessionMessageMetadataSQL,
 				metadataJSON, namespace, delivery.SessionName, messageID,
 			); err != nil {
 				return err

@@ -57,8 +57,7 @@ func checkSuppressedGatewayMessageTx(
 	ctx context.Context, tx *sql.Tx, event *store.GatewayEvent, message *store.SessionMessage,
 ) error {
 	var role, content, metadataJSON string
-	err := tx.QueryRowContext(ctx, `SELECT role, content, metadata_json FROM session_messages
-		WHERE namespace = ? AND session_name = ? AND message_id = ?`,
+	err := tx.QueryRowContext(ctx, suppressedSessionMessageSQL,
 		event.Namespace, event.SessionName, message.ID,
 	).Scan(&role, &content, &metadataJSON)
 	if errors.Is(err, sql.ErrNoRows) {
