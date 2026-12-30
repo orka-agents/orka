@@ -23,8 +23,24 @@ const (
 	cliQueryTrue = "true"
 )
 
+type outputFormatValue string
+
+func (v *outputFormatValue) String() string { return string(*v) }
+
+func (v *outputFormatValue) Type() string { return "string" }
+
+func (v *outputFormatValue) Set(raw string) error {
+	format, err := parseOutputFormat(raw)
+	if err != nil {
+		return err
+	}
+	*v = outputFormatValue(format)
+	return nil
+}
+
 func addOutputFlag(cmd *cobra.Command, defaultValue string) {
-	cmd.Flags().StringP("output", "o", defaultValue, "Output format: table, json, yaml")
+	format := outputFormatValue(defaultValue)
+	cmd.Flags().VarP(&format, "output", "o", "Output format: table, json, yaml")
 	_ = cmd.RegisterFlagCompletionFunc("output", completeOutputFormat)
 }
 
@@ -47,6 +63,10 @@ func completeWithPrefix(prefix string, values ...string) []string {
 
 func outputFormat(cmd *cobra.Command) (string, error) {
 	format, _ := cmd.Flags().GetString("output")
+	return parseOutputFormat(format)
+}
+
+func parseOutputFormat(format string) (string, error) {
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format == "" {
 		format = outputTable

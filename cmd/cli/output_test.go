@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -153,5 +157,34 @@ func TestGenericRowStatusReadsFlatReadiness(t *testing.T) {
 	}
 	if got := genericRowStatus(map[string]any{"name": "p", "ready": false}); got != "NotReady" {
 		t.Fatalf("flat not ready = %q, want NotReady", got)
+	}
+}
+
+func TestInvalidOutputFormatStopsBeforeAnyRequest(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	for _, args := range [][]string{
+		{"task", "approve", "demo", "approval-1"},
+		{"task", "decline", "demo", "approval-1"},
+		{"task", "fork", "demo"},
+		{"gateway", "deliveries", "retry", "delivery-1"},
+		{"security", "finding", "patch", "finding-1"},
+	} {
+		root := newRootCmd()
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		root.SetArgs(append(args, "-o", "xml", "--server", srv.URL))
+		err := root.Execute()
+		if err == nil || !strings.Contains(err.Error(), `unsupported output format "xml" (must be table, json, or yaml)`) {
+			t.Fatalf("%v: error = %v, want the unsupported format", args, err)
+		}
+		if got := requests.Load(); got != 0 {
+			t.Fatalf("%v sent %d request(s) before rejecting -o xml", args, got)
+		}
 	}
 }
