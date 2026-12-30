@@ -219,9 +219,11 @@ kubectl -n orka-system get deploy -l app.kubernetes.io/component=provider-auth-p
 
 See [Provider proxy](provider-proxy.md).
 
-**Codex with `allowBash: false`.** The Codex CLI has no reliable shell-disable mode, so
-Orka fails fast instead of pretending the restriction is enforced. Set
-`defaultAllowBash: true`.
+**Codex with `allowBash: false` or a restricted tool list.** Orka can enforce only one
+restricted tool set for Codex: exactly `Read`, `Glob`, and `Grep` from its own tools, on a
+workspace with `intent: read`. Any other restriction fails fast with `codex ACP runtime
+cannot exactly enforce provider-native tool restrictions`. Either allow exactly those three
+tools, or set `defaultAllowBash: true` and leave the tool list at its default.
 
 **OpenCode without `contextWindow` and `maxTokens`.** Both are required and must be set on
 the Agent.
