@@ -3,6 +3,10 @@ package controller
 import (
 	"context"
 	"errors"
+	"net"
+	"net/url"
+	"os"
+	"syscall"
 	"testing"
 
 	"k8s.io/client-go/kubernetes/scheme"
@@ -19,8 +23,12 @@ func TestResolveWebhookTargetNamesServiceReadFailure(t *testing.T) {
 		err  error
 		want string
 	}{
-		"timeout":     {context.DeadlineExceeded, `validating webhook service "hooks.default.svc": request timed out`},
-		"unreachable": {errors.New("dial tcp 10.0.0.1:443: connect: connection refused"), `validating webhook service "hooks.default.svc": request failed without an API status`},
+		"timeout": {context.DeadlineExceeded, `validating webhook service "hooks.default.svc": request timed out`},
+		"refused": {
+			&url.Error{Op: "Get", URL: "https://10.0.0.1:443/api/v1/services", Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}},
+			`validating webhook service "hooks.default.svc": connection refused`,
+		},
+		"other": {errors.New("tls: bad certificate for 10.0.0.1"), `validating webhook service "hooks.default.svc": request failed without an API status`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

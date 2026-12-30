@@ -22,7 +22,7 @@ func TestWatchMappersLogListFailures(t *testing.T) {
 			return errors.New("cache is not synced")
 		},
 	}).Build()
-	policy := &corev1alpha1.OutboundAccessPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "changed"}}
+	policy := &corev1alpha1.OutboundAccessPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "watch-source-7"}}
 	hosts := &AgentHostReconciler{Client: c}
 	providers := &ConnectorProviderReconciler{Client: c}
 	for name, mapper := range map[string]handler.MapFunc{
@@ -42,7 +42,7 @@ func TestWatchMappersLogListFailures(t *testing.T) {
 				t.Fatalf("requests = %v, want none", requests)
 			}
 			lines := strings.Join(logged.lines, "\n")
-			if !strings.Contains(lines, "cache is not synced") || !strings.Contains(lines, "changed") {
+			if !strings.Contains(lines, "cache is not synced") || !strings.Contains(lines, "watch-source-7") {
 				t.Fatalf("log = %q, want the list error and the changed object", lines)
 			}
 		})

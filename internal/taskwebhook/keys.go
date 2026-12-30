@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -166,6 +167,8 @@ func APIFailureReason(err error) string {
 		return "request timed out"
 	case errors.Is(err, context.Canceled):
 		return "request was canceled"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
 	default:
 		return "request failed without an API status"
 	}

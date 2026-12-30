@@ -83,7 +83,7 @@ func (r *SkillReconciler) validateSkill(skill *corev1alpha1.Skill) error {
 	for _, filePath := range slices.Sorted(maps.Keys(skill.Spec.Content.Files)) {
 		cleanPath := path.Clean(filePath)
 		if filePath == "" || strings.HasPrefix(filePath, "/") || cleanPath == "." || cleanPath == ".." || strings.HasPrefix(cleanPath, "../") {
-			return fmt.Errorf("invalid content.files path %q", filePath)
+			return fmt.Errorf("invalid content.files path %q", truncateUTF8(filePath, 1024))
 		}
 	}
 	return nil
