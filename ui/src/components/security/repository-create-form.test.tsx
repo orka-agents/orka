@@ -170,6 +170,7 @@ describe('RepositoryCreateForm', () => {
 
     expect(screen.getByText(/None of the 1 agent\(s\) in this namespace has a runtime/)).toBeInTheDocument()
     expect(screen.queryByText(/No agents are available in this namespace/)).not.toBeInTheDocument()
+    expect(screen.getByText(/switch namespaces from the sidebar/)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Analysis agent' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Register repository' })).toBeDisabled()
   })

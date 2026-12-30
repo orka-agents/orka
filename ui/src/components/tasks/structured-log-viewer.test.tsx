@@ -262,7 +262,7 @@ describe('StructuredLogViewer', () => {
 
     render(<StructuredLogViewer taskId="task-1" />)
     expect(screen.getByText('No pod logs for this task')).toBeInTheDocument()
-    expect(screen.getByText(/No pods found for task job\. Logs appear once the task's pod starts/)).toBeInTheDocument()
+    expect(screen.getByText(/No pods found for task job\. Logs appear once the task's pod starts.*The Overview and Activity tabs show what they did\./)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument()
     screen.getByRole('button', { name: /check again/i }).click()
     expect(refetchFn).toHaveBeenCalled()

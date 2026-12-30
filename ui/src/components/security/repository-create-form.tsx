@@ -206,7 +206,7 @@ export function RepositoryCreateForm() {
                       </Button>
                     </div>
                   ) : (
-                    <p>Create agents in this namespace or switch namespaces from the header.</p>
+                    <p>Create agents in this namespace or switch namespaces from the sidebar.</p>
                   )}
                 </div>
               ) : null}

@@ -54,6 +54,20 @@ describe('TaskArtifactsPanel', () => {
     spy.mockRestore()
   })
 
+  it('retries a failed list from the panel itself', async () => {
+    let calls = 0
+    server.use(http.get('/api/v1/tasks/:id/artifacts', () => {
+      calls += 1
+      return calls === 1
+        ? HttpResponse.json({ error: { message: 'not found' } }, { status: 404 })
+        : HttpResponse.json({ artifacts: [{ filename: 'report.json', size: 10 }] })
+    }))
+    render(<TaskArtifactsPanel taskId="task-1" />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('report.json')).toBeInTheDocument()
+    expect(screen.queryByText(/runtime controls/)).not.toBeInTheDocument()
+  })
+
   it('keeps the loaded list when a later poll fails', async () => {
     const { ApiError } = await import('@/lib/api-client')
     const mod = await import('@/hooks/use-task-artifacts')

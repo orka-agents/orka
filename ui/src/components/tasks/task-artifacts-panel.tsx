@@ -27,7 +27,7 @@ export function TaskArtifactsPanel({
   refetchInterval?: number | false
 }) {
   const namespace = useUIStore((s) => s.namespace)
-  const { data, isLoading, error } = useTaskArtifacts(taskId, true, taskUid, refetchInterval)
+  const { data, isLoading, isFetching, error, refetch } = useTaskArtifacts(taskId, true, taskUid, refetchInterval)
   const artifacts = data?.artifacts ?? []
   const isUnsupported = error instanceof ApiError && error.status === 501
   const failed = error && !isUnsupported && (isForbiddenError(error) || !data)
@@ -49,7 +49,10 @@ export function TaskArtifactsPanel({
           <EmptyState
             icon={AlertTriangle}
             headline="Couldn't load artifacts"
-            hint="The artifact list failed to load — this is a backend/permission error, not an empty result. Retry from the runtime controls."
+            hint="The artifact list failed to load — this is a backend/permission error, not an empty result."
+            action={
+              <Button variant="outline" size="sm" onClick={() => void refetch()} disabled={isFetching}>Retry</Button>
+            }
           />
         ) : artifacts.length === 0 ? (
           <EmptyState

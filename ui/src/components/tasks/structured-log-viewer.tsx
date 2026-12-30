@@ -94,7 +94,7 @@ export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; tas
         <div>
           <EmptyState
             headline="No pod logs for this task"
-            hint={`${unavailable.charAt(0).toUpperCase()}${unavailable.slice(1)}. Logs appear once the task's pod starts; tasks that only schedule child tasks or run on an agent runtime pool may have none. The Runtime and Timeline tabs show their activity.`}
+            hint={`${unavailable.charAt(0).toUpperCase()}${unavailable.slice(1)}. Logs appear once the task's pod starts; tasks that only schedule child tasks or run on an agent runtime pool may have none. The Overview and Activity tabs show what they did.`}
             icon={ScrollText}
             action={
               <Button variant="outline" size="sm" onClick={refetch} disabled={isStreaming}>
