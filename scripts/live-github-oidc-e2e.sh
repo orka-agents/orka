@@ -49,7 +49,10 @@ cleanup() {
       fi
     } | redact >&2
   fi
-  orka_kind_registry_stop
+  if ! orka_kind_registry_stop; then
+    log "The Kind registry for ${cluster} was not removed"
+    [[ ${status} -ne 0 ]] || status=1
+  fi
   kind delete cluster --name "${cluster}" >/dev/null 2>&1 || true
   rm -rf "${workdir}"
   exit "${status}"

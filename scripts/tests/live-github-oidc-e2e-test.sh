@@ -67,3 +67,30 @@ done
 grep -Fq 'github_oidc_e2e_require_token_absent "${token}"' "${script}"
 
 printf '%s\n' 'ok - live GitHub OIDC E2E fails when the token is logged or the logs cannot be read'
+
+cleanup_source="$(sed -n '/^cleanup() {$/,/^}$/p' "${script}")"
+[[ -n "${cleanup_source}" ]]
+mkdir "${work}/run"
+set +e
+# shellcheck disable=SC2034
+(
+  set -e
+  log() { :; }
+  orka_kind_registry_stop() { return 1; }
+  kind() { printf '%s\n' "$*" >"${work}/kind-calls"; }
+  api_pf_pid=""
+  backup="${work}/absent"
+  cluster=fixture-cluster
+  workdir="${work}/run"
+  eval "${cleanup_source}"
+  trap cleanup EXIT
+)
+cleanup_status=$?
+set -e
+if [[ "${cleanup_status}" -eq 0 || ! -f "${work}/kind-calls" || -d "${work}/run" ]]; then
+  echo 'a failed registry removal skipped the rest of the cleanup' >&2
+  exit 1
+fi
+grep -Fxq 'delete cluster --name fixture-cluster' "${work}/kind-calls"
+
+printf '%s\n' 'ok - live GitHub OIDC E2E deletes the cluster and work directory when registry removal fails'
