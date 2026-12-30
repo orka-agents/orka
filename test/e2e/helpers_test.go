@@ -141,12 +141,6 @@ var (
 	liveCopilotProxyClaudeModelPrefixes = []string{
 		"claude-",
 	}
-	liveCopilotProxyGeminiModelPreferences = []string{
-		"gemini-2.5-pro",
-	}
-	liveCopilotProxyGeminiModelPrefixes = []string{
-		"gemini-",
-	}
 )
 
 type apiTaskResultResponse struct {
@@ -421,23 +415,6 @@ func fetchTaskForACPAssertion(g Gomega, taskName string) corev1alpha1.Task {
 	return task
 }
 
-func verifyACPTaskTerminalStatus(
-	taskName string,
-	executionOutcome corev1alpha1.TaskExecutionOutcome,
-	deliveryOutcomes []corev1alpha1.TaskDeliveryOutcome,
-	timeout time.Duration,
-) {
-	Eventually(func(g Gomega) {
-		task := fetchTaskForACPAssertion(g, taskName)
-		g.Expect(task.Status.Execution).NotTo(BeNil())
-		g.Expect(task.Status.Execution.Outcome).To(Equal(executionOutcome))
-		g.Expect(task.Status.Delivery).NotTo(BeNil())
-		if len(deliveryOutcomes) > 0 {
-			g.Expect(task.Status.Delivery.Outcome).To(BeElementOf(deliveryOutcomes))
-		}
-	}, timeout, time.Second).Should(Succeed())
-}
-
 func verifyNoJobForTask(taskName string, timeout time.Duration) {
 	Eventually(func(g Gomega) {
 		cmd := exec.Command("kubectl", "get", "jobs",
@@ -462,22 +439,6 @@ func verifyJobCreatedForTask(taskName string, timeout time.Duration) {
 		g.Expect(err).NotTo(HaveOccurred(), "Failed to get Job for task %s", taskName)
 		g.Expect(output).NotTo(BeEmpty(), "Job name should not be empty")
 	}, timeout, time.Second).Should(Succeed())
-}
-
-func getJobContainerImage(taskName string) string {
-	var image string
-	Eventually(func(g Gomega) {
-		cmd := exec.Command("kubectl", "get", "jobs",
-			"-l", fmt.Sprintf("orka.ai/task=%s", taskName),
-			"-o", "jsonpath={.items[0].spec.template.spec.containers[0].image}",
-			"-n", namespace,
-		)
-		output, err := utils.Run(cmd)
-		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(output).NotTo(BeEmpty())
-		image = output
-	}, 30*time.Second, time.Second).Should(Succeed())
-	return image
 }
 
 func createProviderCRD(name, providerType, secretName, secretKey, baseURL, model string) {
@@ -520,92 +481,6 @@ func createProviderCRD(name, providerType, secretName, secretKey, baseURL, model
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(output).To(Equal("true"), "Provider %s should be ready", name)
 	}, 30*time.Second, time.Second).Should(Succeed())
-}
-
-func discoverProxyModel(baseURL string) string {
-	var modelID string
-	Eventually(func(g Gomega) {
-		model, err := fetchProxyModel(baseURL)
-		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(model).NotTo(BeEmpty(), "proxy should return at least one model")
-		modelID = model
-	}, 2*time.Minute, 2*time.Second).Should(Succeed())
-	return modelID
-}
-
-func fetchProxyModel(baseURL string) (string, error) {
-	modelsURL := copilotProxyModelsURL(baseURL)
-	req, err := http.NewRequest(http.MethodGet, modelsURL, nil)
-	if err != nil {
-		return "", err
-	}
-
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := readResponseBody(resp)
-		return "", fmt.Errorf("unexpected status from %s: %s (%s)", modelsURL, resp.Status, strings.TrimSpace(body))
-	}
-
-	body, err := readResponseBody(resp)
-	if err != nil {
-		return "", err
-	}
-
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(body), &payload); err != nil {
-		return "", err
-	}
-
-	if model := firstModelFromPayload(payload); model != "" {
-		return model, nil
-	}
-
-	return "", fmt.Errorf("no models returned from %s", modelsURL)
-}
-
-func copilotProxyModelsURL(baseURL string) string {
-	baseURL = strings.TrimRight(baseURL, "/")
-	if strings.HasSuffix(baseURL, "/v1") {
-		return baseURL + "/models"
-	}
-	return baseURL + "/v1/models"
-}
-
-func readResponseBody(resp *http.Response) (string, error) {
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-	return string(body), nil
-}
-
-func firstModelFromPayload(payload map[string]any) string {
-	if data, ok := payload["data"].([]any); ok {
-		for _, item := range data {
-			if model := firstModelFromItem(item); model != "" {
-				return model
-			}
-		}
-	}
-
-	if models, ok := payload["models"].([]any); ok {
-		for _, item := range models {
-			if model := firstModelFromItem(item); model != "" {
-				return model
-			}
-		}
-	}
-
-	if id, ok := payload["id"].(string); ok {
-		return strings.TrimSpace(id)
-	}
-
-	return ""
 }
 
 func allModelsFromPayload(payload map[string]any) proxyModelCatalog {
@@ -851,17 +726,6 @@ func waitForProxyReadyViaServiceProxy(serviceNamespace, serviceName string, serv
 	return ready
 }
 
-func discoverProxyModelViaServiceProxy(serviceNamespace, serviceName string, servicePort int) string {
-	var modelID string
-	Eventually(func(g Gomega) {
-		catalog, err := fetchProxyModelCatalogViaServiceProxy(serviceNamespace, serviceName, servicePort)
-		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(catalog.FirstModelID).NotTo(BeEmpty(), "proxy service should return at least one model")
-		modelID = catalog.FirstModelID
-	}, 2*time.Minute, 2*time.Second).Should(Succeed())
-	return modelID
-}
-
 func fetchProxyModelCatalogViaServiceProxy(serviceNamespace, serviceName string, servicePort int) (proxyModelCatalog, error) {
 	body, err := fetchServiceProxyBody(serviceNamespace, serviceName, servicePort, "/v1/models")
 	if err != nil {
@@ -884,17 +748,6 @@ func fetchProxyModelCatalogViaServiceProxy(serviceNamespace, serviceName string,
 		serviceName,
 		servicePort,
 	)
-}
-
-func discoverProxyModelByFamilyViaServiceProxy(serviceNamespace, serviceName string, servicePort int, prefixes ...string) string {
-	var modelID string
-	Eventually(func(g Gomega) {
-		catalog, err := fetchProxyModelCatalogViaServiceProxy(serviceNamespace, serviceName, servicePort)
-		g.Expect(err).NotTo(HaveOccurred())
-		modelID = firstProxyModelMatchingPrefixes(catalog, prefixes...)
-		g.Expect(modelID).NotTo(BeEmpty(), "proxy service should expose a model matching %v", prefixes)
-	}, 2*time.Minute, 2*time.Second).Should(Succeed())
-	return modelID
 }
 
 func discoverPreferredProxyModelViaServiceProxy(serviceNamespace, serviceName string, servicePort int, preferredIDs []string, prefixes ...string) string {
@@ -1137,15 +990,6 @@ func liveCopilotProxyTaskFailedWithForbidden(taskName string) bool {
 	return isLiveCopilotProxyForbiddenText(output)
 }
 
-func firstProxyModelMatchingPrefixes(catalog proxyModelCatalog, prefixes ...string) string {
-	for _, modelID := range catalog.AllModelIDs {
-		if modelMatchesAnyPrefix(modelID, prefixes...) {
-			return modelID
-		}
-	}
-	return ""
-}
-
 func firstPreferredProxyModel(catalog proxyModelCatalog, preferredIDs []string, prefixes ...string) string {
 	candidates := preferredProxyModelCandidates(catalog, preferredIDs, prefixes...)
 	if len(candidates) == 0 {
@@ -1351,11 +1195,6 @@ func modelMatchesAnyPrefix(modelID string, prefixes ...string) bool {
 	return false
 }
 
-func liveCopilotProxyRootURL() string {
-	baseURL := strings.TrimRight(e2eLiveCopilotProxyBaseURL, "/")
-	return strings.TrimSuffix(baseURL, "/v1")
-}
-
 func liveCopilotProxyServiceNamespace() string {
 	if ns := strings.TrimSpace(firstSetEnv("E2E_LIVE_COPILOT_PROXY_SERVICE_NAMESPACE")); ns != "" {
 		return ns
@@ -1488,22 +1327,6 @@ func getJobEnvMap(taskName string) map[string]string {
 	return envMap
 }
 
-func getJobInitContainerNames(taskName string) []string {
-	var names []string
-	Eventually(func(g Gomega) {
-		cmd := exec.Command("kubectl", "get", "jobs",
-			"-l", fmt.Sprintf("orka.ai/task=%s", taskName),
-			"-o", "jsonpath={.items[0].spec.template.spec.initContainers[*].name}",
-			"-n", namespace,
-		)
-		output, err := utils.Run(cmd)
-		g.Expect(err).NotTo(HaveOccurred())
-		names = strings.Fields(output)
-	}, 30*time.Second, time.Second).Should(Succeed())
-
-	return names
-}
-
 func findStatusCondition(conditions []statusConditionSnapshot, conditionType string) *statusConditionSnapshot {
 	for i := range conditions {
 		if conditions[i].Type == conditionType {
@@ -1603,61 +1426,6 @@ func listDurableMemoriesViaAPI(apiBaseURL, token string, values url.Values) []st
 	return memories
 }
 
-func getDurableMemoryViaAPI(apiBaseURL, token, id string) store.Memory {
-	body, statusCode, err := doAuthorizedJSONRequest(
-		http.MethodGet,
-		apiEndpoint(apiBaseURL, "/api/v1/memories/"+url.PathEscape(id), apiValuesWithNamespace(nil)),
-		token,
-		"",
-		"",
-	)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(statusCode).To(Equal(http.StatusOK), "unexpected durable memory get response: %s", strings.TrimSpace(body))
-
-	var memory store.Memory
-	Expect(json.Unmarshal([]byte(body), &memory)).To(Succeed())
-	return memory
-}
-
-func updateDurableMemoryViaAPI(apiBaseURL, token, id string, memory store.Memory) store.Memory {
-	if strings.TrimSpace(memory.Namespace) == "" {
-		memory.Namespace = namespace
-	}
-	payload, err := json.Marshal(memory)
-	Expect(err).NotTo(HaveOccurred())
-
-	body, statusCode, err := doAuthorizedJSONRequest(
-		http.MethodPut,
-		apiEndpoint(apiBaseURL, "/api/v1/memories/"+url.PathEscape(id), apiValuesWithNamespace(nil)),
-		token,
-		string(payload),
-		"",
-	)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(statusCode).To(Equal(http.StatusOK), "unexpected durable memory update response: %s", strings.TrimSpace(body))
-
-	var updated store.Memory
-	Expect(json.Unmarshal([]byte(body), &updated)).To(Succeed())
-	return updated
-}
-
-func setDurableMemoryEnabledViaAPI(apiBaseURL, token, id string, enabled bool) store.Memory {
-	action := "enable"
-	if !enabled {
-		action = "disable"
-	}
-	body, statusCode, err := doAuthorizedJSONRequest(
-		http.MethodPost,
-		apiEndpoint(apiBaseURL, "/api/v1/memories/"+url.PathEscape(id)+"/"+action, apiValuesWithNamespace(nil)),
-		token,
-		"",
-		"",
-	)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(statusCode).To(Equal(http.StatusNoContent), "unexpected durable memory %s response: %s", action, strings.TrimSpace(body))
-	return getDurableMemoryViaAPI(apiBaseURL, token, id)
-}
-
 func tryDeleteDurableMemoryViaAPI(apiBaseURL, token, id string) error {
 	body, statusCode, err := doAuthorizedJSONRequest(
 		http.MethodDelete,
@@ -1675,36 +1443,10 @@ func tryDeleteDurableMemoryViaAPI(apiBaseURL, token, id string) error {
 	return nil
 }
 
-func deleteDurableMemoryViaAPI(apiBaseURL, token, id string) {
-	Expect(tryDeleteDurableMemoryViaAPI(apiBaseURL, token, id)).To(Succeed())
-}
-
 func cleanupDurableMemoryViaAPI(apiBaseURL, token, id string) {
 	if err := tryDeleteDurableMemoryViaAPI(apiBaseURL, token, id); err != nil {
 		_, _ = fmt.Fprintf(GinkgoWriter, "durable memory cleanup skipped: %v\n", err)
 	}
-}
-
-func createMemoryProposalViaAPI(apiBaseURL, token string, proposal store.MemoryProposal) store.MemoryProposal {
-	if strings.TrimSpace(proposal.Namespace) == "" {
-		proposal.Namespace = namespace
-	}
-	payload, err := json.Marshal(proposal)
-	Expect(err).NotTo(HaveOccurred())
-
-	body, statusCode, err := doAuthorizedJSONRequest(
-		http.MethodPost,
-		apiEndpoint(apiBaseURL, "/api/v1/memory-proposals", nil),
-		token,
-		string(payload),
-		"",
-	)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(statusCode).To(Equal(http.StatusCreated), "unexpected memory proposal create response: %s", strings.TrimSpace(body))
-
-	var created store.MemoryProposal
-	Expect(json.Unmarshal([]byte(body), &created)).To(Succeed())
-	return created
 }
 
 func listMemoryProposalsViaAPI(apiBaseURL, token string, values url.Values) []store.MemoryProposal {
@@ -1723,24 +1465,6 @@ func listMemoryProposalsViaAPI(apiBaseURL, token string, values url.Values) []st
 		var payload apiMemoryProposalListResponse
 		g.Expect(json.Unmarshal([]byte(body), &payload)).To(Succeed())
 		proposals = payload.Items
-	}, time.Minute, 2*time.Second).Should(Succeed())
-
-	return proposals
-}
-
-func fetchMemoryProposalsViaAPI(apiBaseURL, token, taskName, query string) []store.MemoryProposal {
-	values := url.Values{}
-	if strings.TrimSpace(taskName) != "" {
-		values.Set("taskName", taskName)
-	}
-	if strings.TrimSpace(query) != "" {
-		values.Set("query", query)
-	}
-
-	var proposals []store.MemoryProposal
-	Eventually(func(g Gomega) {
-		proposals = listMemoryProposalsViaAPI(apiBaseURL, token, values)
-		g.Expect(proposals).NotTo(BeEmpty(), "expected at least one memory proposal for task %s containing %s", taskName, query)
 	}, time.Minute, 2*time.Second).Should(Succeed())
 
 	return proposals
