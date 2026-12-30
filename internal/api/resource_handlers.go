@@ -719,6 +719,9 @@ func (h *Handlers) UpdateSubstrateActorPool(c fiber.Ctx) error {
 		updated = pool
 		return nil
 	}); err != nil {
+		if apierrors.IsConflict(err) {
+			return fiber.NewError(fiber.StatusConflict, "substrate actor pool was modified concurrently")
+		}
 		if invalid := invalidObjectError("substrate actor pool", err); invalid != nil {
 			return invalid
 		}

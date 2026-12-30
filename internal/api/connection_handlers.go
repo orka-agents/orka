@@ -519,7 +519,7 @@ func (h *Handlers) CreateConnection(c fiber.Ctx) error {
 		if changed {
 			connection.Spec.Mode = mode
 			if err := h.client.Update(ctx, connection); err != nil {
-				return fiber.NewError(fiber.StatusInternalServerError, "failed to update connection")
+				return connectionUpdateError(err, "failed to update connection")
 			}
 		}
 	}
@@ -598,7 +598,7 @@ func (h *Handlers) UpdateConnection(c fiber.Ctx) error {
 	if previous != mode {
 		connection.Spec.Mode = mode
 		if err := h.client.Update(ctx, connection); err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "failed to update connection mode")
+			return connectionUpdateError(err, "failed to update connection mode")
 		}
 	}
 	response := ConnectionAuthorizeResponse{Connection: connectionResponse(connection), AgentHost: connectionGetsAgentHost(provider, connection)}
@@ -616,6 +616,13 @@ func (h *Handlers) UpdateConnection(c fiber.Ctx) error {
 		response.Connection.Message = "Account linked"
 	}
 	return c.JSON(response)
+}
+
+func connectionUpdateError(err error, message string) error {
+	if apierrors.IsConflict(err) {
+		return fiber.NewError(fiber.StatusConflict, "the connection changed during the request; retry")
+	}
+	return fiber.NewError(fiber.StatusInternalServerError, message)
 }
 
 func (h *Handlers) DeleteConnection(c fiber.Ctx) error {
