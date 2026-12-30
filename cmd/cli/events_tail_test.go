@@ -8,8 +8,10 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -233,6 +235,38 @@ func TestTaskEventsRejectsUnknownTypeAndListsNamesInHelp(t *testing.T) {
 	for _, want := range []string{"ModelMessage", "ToolCallCompleted", "--tail"} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("help missing %q:\n%s", want, help)
+		}
+	}
+}
+
+func TestFollowAcceptsTheEventTypesThatEventsAccepts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var types [][]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		types = append(types, r.URL.Query()["type"])
+		_, _ = io.WriteString(w, "event: stream_complete\ndata: {}\n\n")
+	}))
+	defer srv.Close()
+	follow := func(resource, eventType string) error {
+		root := newRootCmd()
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		root.SetArgs([]string{resource, "follow", "demo", "--type", eventType, "--server", srv.URL})
+		return root.Execute()
+	}
+	for _, resource := range []string{"task", "session"} {
+		types = nil
+		if err := follow(resource, "modelmessage"); err != nil {
+			t.Fatalf("%s follow: %v", resource, err)
+		}
+		if len(types) != 1 || !slices.Equal(types[0], []string{"ModelMessage"}) {
+			t.Fatalf("%s follow sent types %v, want ModelMessage", resource, types)
+		}
+		if err := follow(resource, "Nope"); err == nil || !strings.Contains(err.Error(), "valid types: ") {
+			t.Fatalf("%s follow --type Nope = %v, want the valid types", resource, err)
+		}
+		if len(types) != 1 {
+			t.Fatalf("%s follow opened a stream for an unknown type", resource)
 		}
 	}
 }

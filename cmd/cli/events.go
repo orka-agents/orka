@@ -475,9 +475,7 @@ the filters, so "what did the agent say last?" is:
 	cmd.Flags().IntVar(&tail, "tail", 0, "Return only the last N matching events")
 	cmd.Flags().BoolVar(&wide, "wide", false, "Print full messages instead of cutting rows to the terminal width")
 	cmd.Flags().StringArrayVar(&eventTypes, "type", nil, "Filter by event type (repeatable; see --help for the names)")
-	_ = cmd.RegisterFlagCompletionFunc("type", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return completeWithPrefix(toComplete, events.ExecutionEventTypes()...), cobra.ShellCompDirectiveNoFileComp
-	})
+	_ = cmd.RegisterFlagCompletionFunc("type", completeEventType)
 	addOutputFlag(cmd, outputTable)
 	return cmd
 }
@@ -492,6 +490,10 @@ func noteLaterEvents(cmd *cobra.Command, value any, limit int, filtered bool) {
 	if last < latest {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Stopped at event %d of %d; rerun with --after %d to continue.\n", last, latest, last)
 	}
+}
+
+func completeEventType(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	return completeWithPrefix(toComplete, events.ExecutionEventTypes()...), cobra.ShellCompDirectiveNoFileComp
 }
 
 func canonicalEventTypes(values []string) ([]string, error) {
@@ -556,6 +558,10 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			canonical, err := canonicalEventTypes(eventTypes)
+			if err != nil {
+				return err
+			}
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			c := newClientFromCmd(cmd)
@@ -574,17 +580,15 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 				if seq > 0 {
 					argv = append(argv, "--after", strconv.FormatInt(seq, 10))
 				}
-				for _, typ := range eventTypes {
-					if strings.TrimSpace(typ) != "" {
-						argv = append(argv, "--type", strings.TrimSpace(typ))
-					}
+				for _, typ := range canonical {
+					argv = append(argv, "--type", typ)
 				}
 				argv = appendSafeGlobalResumeFlags(cmd, argv)
 				osc.ReportResume(argv)
 			}
 			query := map[string]string{queryAfter: strconv.FormatInt(after, 10)}
 			path := basePath + "/" + url.PathEscape(args[0]) + "/stream"
-			body, err := c.Stream(ctx, appendRepeatedTypes(path, query, eventTypes), nil)
+			body, err := c.Stream(ctx, appendRepeatedTypes(path, query, canonical), nil)
 			if err != nil {
 				return err
 			}
@@ -655,6 +659,7 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 	}
 	cmd.Flags().Int64Var(&after, "after", 0, "Resume after this sequence")
 	cmd.Flags().StringArrayVar(&eventTypes, "type", nil, "Filter by event type (repeatable)")
+	_ = cmd.RegisterFlagCompletionFunc("type", completeEventType)
 	return cmd
 }
 
