@@ -91,8 +91,31 @@ func newRootCmd() *cobra.Command {
 	cmd.AddCommand(newSubstrateCmd())
 	cmd.AddCommand(newGatewayCmd())
 	cmd.AddCommand(newTeammateCmd())
+	rejectUnknownSubcommands(cmd)
+	cmd.SetUsageTemplate(strings.Replace(cmd.UsageTemplate(), "{{if .Runnable}}", "{{if and .Runnable (not .HasAvailableSubCommands)}}", 1))
 
 	return cmd
+}
+
+func rejectUnknownSubcommands(parent *cobra.Command) {
+	for _, cmd := range parent.Commands() {
+		if cmd.HasSubCommands() && !cmd.Runnable() {
+			cmd.RunE = unknownSubcommand
+		}
+		rejectUnknownSubcommands(cmd)
+	}
+}
+
+func unknownSubcommand(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return cmd.Help()
+	}
+	message := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+	cmd.SuggestionsMinimumDistance = 2
+	if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+		message += "\n\nDid you mean this?\n\t" + strings.Join(suggestions, "\n\t")
+	}
+	return fmt.Errorf("%s\n\nRun '%s --help' for usage", message, cmd.CommandPath())
 }
 
 var serviceAccountTokenFunc = createServiceAccountToken
