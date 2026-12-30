@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1082,19 +1083,36 @@ func (m *mcpServer) toolListPendingApprovals(call *mcpCall, raw json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]mcpApprovalSummary, 0, len(listed.Approvals))
-	for _, approval := range listed.Approvals {
-		if approval.Status == approvals.StatusPending || args.IncludeDecided.value {
-			result = append(result, summarizeMCPApproval(approval))
-		}
-		if len(result) == mcpMaxCollectionEntries {
-			break
-		}
+	selected, truncated := boundMCPApprovals(listed.Approvals, args.IncludeDecided.value)
+	result := make([]mcpApprovalSummary, 0, len(selected))
+	for _, approval := range selected {
+		result = append(result, summarizeMCPApproval(approval))
 	}
 	return map[string]any{
 		"task": listed.TaskName, "namespace": listed.Namespace, "taskPhase": listed.TaskPhase,
-		"taskDeleting": listed.TaskDeleting, "approvals": result,
+		"taskDeleting": listed.TaskDeleting, "approvals": result, "truncated": truncated,
 	}, nil
+}
+
+func boundMCPApprovals(listed []approvals.Approval, includeDecided bool) ([]approvals.Approval, bool) {
+	selected := make([]approvals.Approval, 0, len(listed))
+	for _, approval := range listed {
+		if approval.Status == approvals.StatusPending || includeDecided {
+			selected = append(selected, approval)
+		}
+	}
+	excess := len(selected) - mcpMaxCollectionEntries
+	if excess <= 0 {
+		return selected, false
+	}
+	selected = slices.DeleteFunc(selected, func(approval approvals.Approval) bool {
+		if excess == 0 || approval.Status == approvals.StatusPending {
+			return false
+		}
+		excess--
+		return true
+	})
+	return selected[:mcpMaxCollectionEntries], true
 }
 
 func validateMCPApprovalID(id string) error {

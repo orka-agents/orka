@@ -244,9 +244,13 @@ func (h *OpenAICompatHandler) HandleChatCompletions(c fiber.Ctx) error {
 			return openAIContextTokenAuthorizationError(c, err)
 		}
 		oaiLog.Error(err, "failed to resolve provider", chatModelKey, req.Model)
-		return c.Status(400).JSON(OAIError{Error: OAIErrorDetail{
+		status, errType := providerResolutionStatus(err), OAIErrorTypeInvalidRequest
+		if status != fiber.StatusBadRequest {
+			errType = responsesServerError
+		}
+		return c.Status(status).JSON(OAIError{Error: OAIErrorDetail{
 			Message: "failed to resolve provider: " + err.Error(),
-			Type:    OAIErrorTypeInvalidRequest,
+			Type:    errType,
 		}})
 	}
 

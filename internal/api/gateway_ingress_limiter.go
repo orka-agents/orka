@@ -80,22 +80,6 @@ func newGatewayIngressLimiterWithLimits(
 	}
 }
 
-func (l *gatewayIngressLimiter) Allow(key string, now time.Time) bool {
-	if l == nil || !l.global.AllowN(now, 1) {
-		return false
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	entry := l.clients[key]
-	if entry == nil {
-		l.evictStaleOrOldest(now)
-		entry = &gatewayIngressClientLimiter{limiter: rate.NewLimiter(l.clientRate, l.burst)}
-		l.clients[key] = entry
-	}
-	entry.lastSeen = now
-	return entry.limiter.AllowN(now, 1)
-}
-
 func (l *gatewayIngressLimiter) AllowClientFirst(key string, now time.Time) bool {
 	if l == nil {
 		return false

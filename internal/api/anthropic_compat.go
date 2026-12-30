@@ -7,6 +7,7 @@ MIT License - see LICENSE file for details.
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -208,6 +209,8 @@ func parseAnthropicSystem(raw json.RawMessage) (string, error) {
 	return strings.Join(parts, "\n"), nil
 }
 
+const anthropicErrorTypeAPI = "api_error"
+
 func (h *AnthropicCompatHandler) HandleMessages(c fiber.Ctx) error {
 	start := time.Now()
 
@@ -260,7 +263,11 @@ func (h *AnthropicCompatHandler) HandleMessages(c fiber.Ctx) error {
 			return anthropicContextTokenAuthorizationError(c, err)
 		}
 		anthropicLog.Error(err, "failed to resolve provider", chatModelKey, req.Model)
-		return anthropicError(c, 400, "invalid_request_error", "failed to resolve provider: "+err.Error())
+		status, errType := providerResolutionStatus(err), "invalid_request_error"
+		if status != fiber.StatusBadRequest {
+			errType = anthropicErrorTypeAPI
+		}
+		return anthropicError(c, status, errType, "failed to resolve provider: "+err.Error())
 	}
 
 	ctx = usageRequestContext(ctx, h.resultStore, uncachedReaderOr(h.apiReader, h.client), namespace, "")
@@ -333,14 +340,14 @@ func (h *AnthropicCompatHandler) HandleMessages(c fiber.Ctx) error {
 		resp, err = runNonStreamingToolLoop(ctx, provider, compReq, model, h.config, proxyToolCtx)
 		if err != nil {
 			anthropicLog.Error(err, "tool loop failed")
-			return anthropicError(c, 500, "api_error", "completion failed: "+err.Error())
+			return anthropicError(c, 500, anthropicErrorTypeAPI, "completion failed: "+err.Error())
 		}
 		resp = stripGoalStateSentinelFromResponse(resp)
 	} else {
 		resp, err = provider.Complete(ctx, compReq)
 		if err != nil {
 			anthropicLog.Error(err, "completion failed")
-			return anthropicError(c, 500, "api_error", "completion failed: "+err.Error())
+			return anthropicError(c, 500, anthropicErrorTypeAPI, "completion failed: "+err.Error())
 		}
 	}
 	stopReason, ok := mapAnthropicCompletionStopReason(resp)
@@ -349,7 +356,7 @@ func (h *AnthropicCompatHandler) HandleMessages(c fiber.Ctx) error {
 		if resp != nil && strings.TrimSpace(resp.StopReason) != "" {
 			message = fmt.Sprintf("provider returned non-success outcome %q", resp.StopReason)
 		}
-		return anthropicError(c, fiber.StatusBadGateway, "api_error", message)
+		return anthropicError(c, fiber.StatusBadGateway, anthropicErrorTypeAPI, message)
 	}
 
 	user := ""
@@ -388,7 +395,7 @@ func (h *AnthropicCompatHandler) HandleListModels(c fiber.Ctx) error {
 	}
 	if err := h.client.List(ctx, providerList, listOpts...); err != nil {
 		anthropicLog.Error(err, "failed to list providers")
-		return anthropicError(c, 500, "api_error", "failed to list providers")
+		return anthropicError(c, 500, anthropicErrorTypeAPI, "failed to list providers")
 	}
 
 	now := time.Now().Unix()
@@ -551,11 +558,15 @@ func convertToAnthropicResponse(resp *llm.CompletionResponse, model, stopReason 
 		})
 	}
 	for _, tc := range resp.ToolCalls {
+		input := tc.Arguments
+		if len(bytes.TrimSpace(input)) == 0 {
+			input = json.RawMessage("{}")
+		}
 		content = append(content, AnthropicContentBlock{
 			Type:  oaiStopReasonToolUse,
 			ID:    tc.ID,
 			Name:  tc.Name,
-			Input: tc.Arguments,
+			Input: input,
 		})
 	}
 

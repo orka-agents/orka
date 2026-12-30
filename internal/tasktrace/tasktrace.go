@@ -354,14 +354,18 @@ func BuildTaskTrace(meta TaskMetadata, input []store.ExecutionEvent, generatedAt
 			trace.Warnings = append(trace.Warnings, TraceIssue{Seq: trace.ModelRequests[idx].StartSeq, Type: events.ExecutionEventTypeModelRequestStarted, Message: "model request start has no completion/failure event"})
 		}
 	}
+	open := make([]int, 0, len(toolByID))
 	for _, ids := range openToolByName {
 		for _, id := range ids {
 			if idx, ok := toolByID[id]; ok && trace.ToolCalls[idx].Status == StatusRunning {
-				trace.Warnings = append(trace.Warnings, TraceIssue{Seq: trace.ToolCalls[idx].StartSeq, Type: events.ExecutionEventTypeToolCallStarted, Message: "tool call start has no completion/failure event"})
+				open = append(open, idx)
 			}
 		}
 	}
-
+	sort.Ints(open)
+	for _, idx := range open {
+		trace.Warnings = append(trace.Warnings, TraceIssue{Seq: trace.ToolCalls[idx].StartSeq, Type: events.ExecutionEventTypeToolCallStarted, Message: "tool call start has no completion/failure event"})
+	}
 	return trace
 }
 

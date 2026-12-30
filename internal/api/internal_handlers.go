@@ -291,7 +291,7 @@ func (h *InternalHandlers) GetSessionTranscript(c fiber.Ctx) error {
 				}
 			case errors.Is(eventErr, store.ErrNotFound):
 			default:
-				return fiber.NewError(fiber.StatusInternalServerError, "failed to load gateway transcript ownership")
+				return storageFailure(eventErr, "failed to load gateway transcript ownership")
 			}
 		}
 		if !gatewayOwned && !callerOwnsSession {
@@ -303,7 +303,7 @@ func (h *InternalHandlers) GetSessionTranscript(c fiber.Ctx) error {
 			if errors.Is(err, store.ErrNotFound) {
 				return fiber.NewError(fiber.StatusNotFound, "session not found")
 			}
-			return fiber.NewError(fiber.StatusInternalServerError, "failed to load session transcript policy")
+			return storageFailure(err, "failed to load session transcript policy")
 		}
 		if sessionType == store.SessionTypeGateway {
 			if h.gatewayEventStore == nil {
@@ -333,7 +333,7 @@ func (h *InternalHandlers) GetSessionTranscript(c fiber.Ctx) error {
 			if errors.Is(err, store.ErrNotFound) {
 				return fiber.NewError(fiber.StatusNotFound, "session not found")
 			}
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load transcript: %v", err))
+			return storageFailure(err, fmt.Sprintf("failed to load transcript: %v", err))
 		}
 		return nil
 	}); err != nil {
@@ -421,7 +421,7 @@ func (h *InternalHandlers) SearchTranscript(c fiber.Ctx) error {
 			MaxSnippetLength:   maxSnippetLength,
 		}, allowedSessions)
 		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to search transcript: %v", err))
+			return storageFailure(err, fmt.Sprintf("failed to search transcript: %v", err))
 		}
 		return nil
 	}); err != nil {
@@ -565,7 +565,7 @@ func (h *InternalHandlers) GetPlan(c fiber.Ctx) error {
 			if errors.Is(err, store.ErrNotFound) {
 				return fiber.NewError(fiber.StatusNotFound, "plan not found")
 			}
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get plan: %v", err))
+			return storageFailure(err, fmt.Sprintf("failed to get plan: %v", err))
 		}
 		return nil
 	}); err != nil {

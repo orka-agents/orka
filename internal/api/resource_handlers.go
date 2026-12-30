@@ -454,6 +454,9 @@ func (h *Handlers) DeleteProvider(c fiber.Ctx) error {
 		return err
 	}
 	if err := h.client.Delete(c.Context(), provider); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fiber.NewError(fiber.StatusNotFound, "provider not found")
+		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to delete provider: %v", err))
 	}
 	return c.SendStatus(fiber.StatusNoContent)
@@ -608,6 +611,9 @@ func (h *Handlers) DeleteTool(c fiber.Ctx) error {
 		return err
 	}
 	if err := h.client.Delete(c.Context(), tool); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fiber.NewError(fiber.StatusNotFound, "tool not found")
+		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to delete tool: %v", err))
 	}
 	return c.SendStatus(fiber.StatusNoContent)
@@ -719,6 +725,12 @@ func (h *Handlers) UpdateSubstrateActorPool(c fiber.Ctx) error {
 		updated = pool
 		return nil
 	}); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fiber.NewError(fiber.StatusNotFound, "substrate actor pool not found")
+		}
+		if apierrors.IsConflict(err) {
+			return fiber.NewError(fiber.StatusConflict, "substrate actor pool was modified concurrently")
+		}
 		if invalid := invalidObjectError("substrate actor pool", err); invalid != nil {
 			return invalid
 		}
@@ -739,6 +751,9 @@ func (h *Handlers) DeleteSubstrateActorPool(c fiber.Ctx) error {
 		return err
 	}
 	if err := h.client.Delete(c.Context(), pool); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fiber.NewError(fiber.StatusNotFound, "substrate actor pool not found")
+		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to delete substrate actor pool: %v", err))
 	}
 	return c.SendStatus(fiber.StatusNoContent)

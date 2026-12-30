@@ -95,7 +95,7 @@ func (h *InternalHandlers) SubmitExecutionEvent(c fiber.Ctx) error {
 		if writerTask != nil {
 			expectedSessionName, err := executionEventSessionName(c.Context(), h.sessionStore, namespace, writerTask)
 			if err != nil {
-				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get session: %v", err))
+				return storageFailure(err, fmt.Sprintf("failed to get session: %v", err))
 			}
 			if event.SessionName != "" && event.SessionName != expectedSessionName {
 				return fiber.NewError(fiber.StatusBadRequest, "sessionName does not match task session")

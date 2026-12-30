@@ -43,14 +43,14 @@ func (h *Handlers) GetTaskTrace(c fiber.Ctx) error {
 
 	latestSeq, err := h.executionEventStore.GetLatestExecutionEventSeq(c.Context(), namespace, events.ExecutionEventStreamTypeTask, taskName)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get latest execution event sequence: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get latest execution event sequence: %v", err))
 	}
 	listed, err := listAllTaskEventsThrough(c.Context(), h.executionEventStore, namespace, taskName, latestSeq, maxTaskTraceEvents)
 	if err != nil {
 		if errors.Is(err, errTaskTraceTooLarge) {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, fmt.Sprintf("task trace exceeds %d events", maxTaskTraceEvents))
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list execution events: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list execution events: %v", err))
 	}
 	if err := access.confirmCurrent(c, task); err != nil {
 		return err

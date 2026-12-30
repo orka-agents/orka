@@ -67,6 +67,25 @@ func TestBuildTaskTraceExplicitToolCompletionDequeuesOpenCall(t *testing.T) {
 	}
 }
 
+func TestBuildTaskTraceListsOpenToolCallsInStartOrder(t *testing.T) {
+	names := []string{"web_search", "file_read", "code_exec", "web_fetch", "file_write", "list_tasks"}
+	input := make([]store.ExecutionEvent, 0, len(names))
+	for i, name := range names {
+		input = append(input, store.ExecutionEvent{Seq: int64(i + 1), Type: events.ExecutionEventTypeToolCallStarted, ToolName: name, ToolCallID: name})
+	}
+	for range 20 {
+		warnings := BuildTaskTrace(TaskMetadata{Name: "task"}, input, time.Now()).Warnings
+		if len(warnings) != len(names) {
+			t.Fatalf("warnings = %#v, want one per open tool call", warnings)
+		}
+		for i, warning := range warnings {
+			if warning.Seq != int64(i+1) {
+				t.Fatalf("warnings = %#v, want start order", warnings)
+			}
+		}
+	}
+}
+
 func TestBuildTaskTraceCoalescesRepeatedToolStartUpdates(t *testing.T) {
 	trace := BuildTaskTrace(TaskMetadata{Name: "task"}, []store.ExecutionEvent{
 		{Seq: 1, Type: events.ExecutionEventTypeToolCallStarted, ToolName: "tool", ToolCallID: "tool-1", Summary: "pending"},
