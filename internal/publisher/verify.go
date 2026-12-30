@@ -45,6 +45,9 @@ func (p *Publisher) Verify(ctx context.Context, request VerifyRequest) (Verifica
 			}
 			return receipt, verificationReceiptError(receipt)
 		}
+		if err := ctx.Err(); err != nil {
+			return VerificationReceipt{}, err
+		}
 		lastError = verifyErr
 		if attempt+1 < p.verifyAttempts {
 			timer := time.NewTimer(p.verifyBackoff)
