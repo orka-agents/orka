@@ -619,6 +619,9 @@ func (h *Handlers) UpdateConnection(c fiber.Ctx) error {
 }
 
 func connectionUpdateError(err error, message string) error {
+	if apierrors.IsNotFound(err) {
+		return fiber.NewError(fiber.StatusNotFound, "connection not found")
+	}
 	if apierrors.IsConflict(err) {
 		return fiber.NewError(fiber.StatusConflict, "the connection changed during the request; retry")
 	}
