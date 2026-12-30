@@ -141,7 +141,7 @@ func validateClusterServiceWebhook(ctx context.Context, kubeClient ctrlclient.Re
 		if apierrors.IsNotFound(err) {
 			return nil, fmt.Errorf("webhook URL host %q does not reference an existing service", host)
 		}
-		return nil, fmt.Errorf("validating webhook service %q: %s", host, apierrors.ReasonForError(err))
+		return nil, fmt.Errorf("validating webhook service %q: %s", host, taskwebhook.APIFailureReason(err))
 	}
 
 	if service.Spec.Type == corev1.ServiceTypeExternalName {
