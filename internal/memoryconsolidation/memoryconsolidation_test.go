@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -208,6 +209,14 @@ func TestValidateKeepsOnlyOperationsThatMatchTheInput(t *testing.T) {
 	require.Contains(t, reasons[10], "unknown operation type")
 	require.Len(t, rejected, 9)
 	require.Equal(t, []Conflict{{MemoryIDs: []string{"mem-d"}, Note: "These disagree"}}, conflicts)
+}
+
+func TestValidateNamesEachConflictingMemoryOnce(t *testing.T) {
+	repeated := slices.Repeat([]string{"mem-a"}, store.MaxMemoryProposalTargets)
+	_, _, conflicts := Validate(Submission{Conflicts: []Conflict{
+		{MemoryIDs: append(repeated, "mem-b"), Note: "These disagree"},
+	}}, validationInput(), nil, 10)
+	require.Equal(t, []Conflict{{MemoryIDs: []string{"mem-a", "mem-b"}, Note: "These disagree"}}, conflicts)
 }
 
 func TestValidateBoundsOperationsAndRetirement(t *testing.T) {

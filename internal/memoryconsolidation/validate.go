@@ -316,7 +316,7 @@ func validConflicts(conflicts []Conflict, generations map[string]uint64) []Confl
 		}
 		var ids []string
 		for _, id := range conflict.MemoryIDs {
-			if _, read := generations[id]; read && len(ids) < store.MaxMemoryProposalTargets {
+			if _, read := generations[id]; read && !slices.Contains(ids, id) && len(ids) < store.MaxMemoryProposalTargets {
 				ids = append(ids, id)
 			}
 		}
