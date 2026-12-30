@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/orka-agents/orka/internal/workerenv"
 )
@@ -313,7 +314,11 @@ func TruncateSummary(summary string, limit int) string {
 	if len(summary) <= limit {
 		return summary
 	}
-	return summary[:limit] + fmt.Sprintf(
+	end := limit
+	for end > 0 && !utf8.RuneStart(summary[end]) {
+		end--
+	}
+	return summary[:end] + fmt.Sprintf(
 		"\n[summary truncated, full summary: %d chars]",
 		len(summary),
 	)

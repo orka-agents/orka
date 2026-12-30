@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 func estimateTokens(text string) int {
@@ -128,7 +129,11 @@ func truncateValue(s string) string {
 	if len(s) <= maxValueLen {
 		return s
 	}
-	return s[:maxValueLen] + "…"
+	end := maxValueLen
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + "…"
 }
 
 func extractDroppedSummary(dropped []messageBlock) string {
