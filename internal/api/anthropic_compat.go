@@ -7,6 +7,7 @@ MIT License - see LICENSE file for details.
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -551,11 +552,15 @@ func convertToAnthropicResponse(resp *llm.CompletionResponse, model, stopReason 
 		})
 	}
 	for _, tc := range resp.ToolCalls {
+		input := tc.Arguments
+		if len(bytes.TrimSpace(input)) == 0 {
+			input = json.RawMessage("{}")
+		}
 		content = append(content, AnthropicContentBlock{
 			Type:  oaiStopReasonToolUse,
 			ID:    tc.ID,
 			Name:  tc.Name,
-			Input: tc.Arguments,
+			Input: input,
 		})
 	}
 
