@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -98,11 +99,7 @@ func (p *Provider) Complete(ctx context.Context, req *llm.CompletionRequest) (*l
 		return acc.failed(stalledStreamError())
 	}
 	if err := stream.Err(); err != nil {
-		pe := toProviderError(err)
-		if acc.started && pe.StatusCode == 0 && ctx.Err() == nil {
-			pe.StatusCode = http.StatusBadGateway
-		}
-		return acc.failed(pe)
+		return acc.failed(streamProviderError(ctx, err, acc.started))
 	}
 	if !acc.completed {
 		return acc.failed(&llm.ProviderError{
@@ -489,7 +486,7 @@ func (p *Provider) Stream(ctx context.Context, req *llm.CompletionRequest) (<-ch
 			return
 		}
 		if err := stream.Err(); err != nil {
-			send(llm.StreamChunk{Error: toProviderError(err), Done: true})
+			send(llm.StreamChunk{Error: streamProviderError(ctx, err, usage.Provider != ""), Done: true})
 		}
 	}()
 
@@ -514,6 +511,15 @@ var streamErrorStatus = map[shared.ErrorType]int{
 	shared.ErrorTypeAPIError:            http.StatusInternalServerError,
 	shared.ErrorTypeTimeoutError:        http.StatusBadGateway,
 	shared.ErrorTypeOverloadedError:     529,
+}
+
+func streamProviderError(ctx context.Context, err error, started bool) *llm.ProviderError {
+	pe := toProviderError(err)
+	_, connectionFailed := errors.AsType[*url.Error](err)
+	if pe.StatusCode == 0 && ctx.Err() == nil && (started || connectionFailed) {
+		pe.StatusCode = http.StatusBadGateway
+	}
+	return pe
 }
 
 func toProviderError(err error) *llm.ProviderError {
