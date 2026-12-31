@@ -713,10 +713,21 @@ func TestLoadCustomToolsSkipsToolWhenOutboundApprovalBindingFails(t *testing.T) 
 			URL:                     "https://tools.example.test",
 			OutboundAccessPolicyRef: &corev1alpha1.LocalObjectReference{Name: "missing-policy"},
 		}},
+		Status: validatedToolStatus(0),
 	}
 	fakeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(tool).Build()
-	got, _ := loadCustomTools(context.Background(), fakeClient, "default", []string{tool.Name})
-	if len(got) != 0 {
-		t.Fatalf("loaded tools = %#v, want fail-closed omission", got)
+	got, err := loadCustomTools(t.Context(), fakeClient, tool.Namespace, []string{tool.Name})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("loaded tools = %#v, err = %v, want fail-closed omission", got, err)
+	}
+	policy := &corev1alpha1.OutboundAccessPolicy{ObjectMeta: metav1.ObjectMeta{
+		Name: tool.Spec.HTTP.OutboundAccessPolicyRef.Name, Namespace: tool.Namespace,
+	}}
+	if err := fakeClient.Create(t.Context(), policy); err != nil {
+		t.Fatal(err)
+	}
+	got, err = loadCustomTools(t.Context(), fakeClient, tool.Namespace, []string{tool.Name})
+	if err != nil || got[tool.Name] == nil {
+		t.Fatalf("loaded tools = %#v, err = %v, want tool after policy is available", got, err)
 	}
 }

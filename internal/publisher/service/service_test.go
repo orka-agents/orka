@@ -478,7 +478,10 @@ func TestOperationAuthorizationBodyBindingAndNoSecretEcho(t *testing.T) {
 		}
 	}
 
-	duplicate := strings.Replace(string(canonical), `"sourceRef":`, `"sourceRef":testMainRef,"sourceRef":`, 1)
+	duplicate := strings.Replace(string(canonical), `"sourceRef":`, `"sourceRef":"`+testMainRef+`","sourceRef":`, 1)
+	if !json.Valid([]byte(duplicate)) || strings.Count(duplicate, `"sourceRef":`) != 2 {
+		t.Fatal("expected valid JSON with two sourceRef keys")
+	}
 	httpRequest, _ = http.NewRequest(http.MethodPost, fixture.httpServer.URL+WorkspacePreparePath, strings.NewReader(duplicate))
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+string(fixture.bearer))
