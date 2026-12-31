@@ -43,6 +43,9 @@ func ParseTeammateSchedule(expression, timeZone string) (cron.Schedule, *time.Lo
 	if _, relative := schedule.(cron.ConstantDelaySchedule); relative {
 		return nil, nil, errors.New("the schedule must name fixed times")
 	}
+	if schedule.Next(time.Unix(0, 0).UTC()).IsZero() {
+		return nil, nil, errors.New("the schedule never matches a date")
+	}
 	location, err := time.LoadLocation(strings.TrimSpace(timeZone))
 	if err != nil {
 		return nil, nil, err

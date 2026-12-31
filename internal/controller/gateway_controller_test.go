@@ -219,6 +219,8 @@ func TestGatewayBindingReconcilerIgnoresUnprogrammableOverlappingPeer(t *testing
 	t.Parallel()
 	scheme := newGatewayBindingTestScheme(t)
 	current := gatewayBindingTestObject("current", "current-agent")
+	explicit := gatewayBindingTestObject("explicit", "current-agent")
+	explicit.Spec.ExplicitRepliesOnly = true
 	peer := gatewayBindingTestObject("peer", "missing-agent")
 	peer.Status = gatewayv1alpha1.GatewayBindingStatus{
 		Accepted: true, ObservedGeneration: peer.Generation,
@@ -229,6 +231,7 @@ func TestGatewayBindingReconcilerIgnoresUnprogrammableOverlappingPeer(t *testing
 			gatewayBindingTestGateway(),
 			&corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "current-agent", Namespace: "default"}},
 			current,
+			explicit,
 			peer,
 		).Build()
 	reconciler := &GatewayBindingReconciler{Client: fakeClient, Scheme: scheme}

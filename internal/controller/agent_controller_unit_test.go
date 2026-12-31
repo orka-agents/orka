@@ -1385,18 +1385,30 @@ func TestUpdateStatus_RechecksFailedValidation(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
-	agent := baseAgent("status-missing-secret")
+	for _, ttl := range []time.Duration{0, time.Hour, 15 * time.Second} {
+		t.Run(ttl.String(), func(t *testing.T) {
+			agent := baseAgent("status-missing-secret")
+			if ttl > 0 {
+				agent.Spec.TTLAfterLastTask = &metav1.Duration{Duration: ttl}
+				now := metav1.Now()
+				agent.Status.LastUsed = &now
+			}
+			fc := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(agent).
+				WithStatusSubresource(agent).Build()
+			r := &AgentReconciler{Client: fc, Scheme: scheme}
 
-	fc := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(agent).
-		WithStatusSubresource(agent).Build()
-	r := &AgentReconciler{Client: fc, Scheme: scheme}
-
-	result, err := r.updateStatus(context.Background(), agent, 0, errors.New(`referenced secret "later" not found`), nil, agentIdentityState{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.RequeueAfter != agentValidationRecheckInterval {
-		t.Errorf("RequeueAfter = %v, want %v", result.RequeueAfter, agentValidationRecheckInterval)
+			result, err := r.updateStatus(context.Background(), agent, 0, errors.New(`referenced secret "later" not found`), nil, agentIdentityState{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ttl > 0 && ttl < agentValidationRecheckInterval {
+				if result.RequeueAfter <= 0 || result.RequeueAfter > ttl {
+					t.Errorf("RequeueAfter = %v, want a recheck by expiry", result.RequeueAfter)
+				}
+			} else if result.RequeueAfter != agentValidationRecheckInterval {
+				t.Errorf("RequeueAfter = %v, want %v", result.RequeueAfter, agentValidationRecheckInterval)
+			}
+		})
 	}
 }
 

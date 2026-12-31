@@ -748,6 +748,14 @@ func TestTeammateWakeDueSkipsMissedInstants(t *testing.T) {
 	}
 }
 
+func TestParseTeammateScheduleChecksCalendarDates(t *testing.T) {
+	t.Parallel()
+	_, _, err := ParseTeammateSchedule("0 0 31 2 *", "UTC")
+	require.ErrorContains(t, err, "never matches a date")
+	_, _, err = ParseTeammateSchedule("0 0 29 2 *", "UTC")
+	require.NoError(t, err)
+}
+
 func TestParseTeammateScheduleRejectsAmbiguousTimes(t *testing.T) {
 	t.Parallel()
 	for _, expression := range []string{"@every 5m", "CRON_TZ=UTC 0 * * * *", "not a schedule"} {
