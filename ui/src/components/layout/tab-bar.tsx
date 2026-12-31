@@ -12,8 +12,8 @@ const TABS = [
 ] as const
 
 function useApprovalCount() {
-  const { data, isLoading } = usePendingApprovals()
-  if (isLoading || !data) return 0
+  const { data, isLoading, isError } = usePendingApprovals()
+  if (isLoading || isError || !data) return 0
   const first = data.pages[0]
   const loaded = new Set(data.pages.flatMap((page) => page.items.map((item) => item.id))).size
   return Math.max(first?.total ?? 0, loaded)
