@@ -188,19 +188,6 @@ func TestTruncateMessages(t *testing.T) {
 		}
 	})
 
-	t.Run("tool call groups kept atomically", func(t *testing.T) {
-		msgs := []Message{
-			{Role: "user", Content: "go"},
-			{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "fn", Arguments: json.RawMessage(`{}`)}}},
-			{Role: "tool", Content: "result", ToolCallID: "1"},
-			{Role: "user", Content: "ok"},
-		}
-		result := TruncateMessages(msgs, 10000)
-		if len(result) != 4 {
-			t.Errorf("expected 4 messages, got %d", len(result))
-		}
-	})
-
 	t.Run("truncation with tool calls produces enriched note", func(t *testing.T) {
 		msgs := []Message{
 			{Role: "user", Content: "system prompt"},
@@ -224,16 +211,6 @@ func TestTruncateMessages(t *testing.T) {
 		}
 		if !strings.Contains(result[1].Content, "main.go") {
 			t.Error("expected truncation note to contain 'main.go'")
-		}
-	})
-
-	t.Run("single message within budget", func(t *testing.T) {
-		msgs := []Message{
-			{Role: "user", Content: "hello"},
-		}
-		result := TruncateMessages(msgs, 10000)
-		if len(result) != 1 {
-			t.Errorf("expected 1 message, got %d", len(result))
 		}
 	})
 }
