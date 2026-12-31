@@ -288,6 +288,8 @@ func (m *SessionManager) AppendMessages(ctx context.Context, task *corev1alpha1.
 		data, err := resultStore.GetResult(ctx, task.Namespace, task.Name)
 		if err == nil {
 			response = string(data)
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("read available task result for session transcript: %w", store.ErrUnavailable)
 		}
 	}
 
