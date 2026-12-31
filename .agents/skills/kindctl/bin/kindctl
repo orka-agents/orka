@@ -136,13 +136,10 @@ kindctl_normalize_tag() {
   printf '%s\n' "$tag"
 }
 
-kindctl_derive_name_for_root_tag() {
-  local root raw_tag hash tag suffix base_cap raw_base base
-  root="$1"; raw_tag="${2:-}"
+kindctl_derive_name_for_registry_tag() {
+  local root tag hash suffix base_cap raw_base base
+  root="$1"; tag="${2:-}"
   hash="$(kindctl_hash6 "$root")"
-  if ! tag="$(kindctl_normalize_tag "$raw_tag")"; then
-    return 2
-  fi
   suffix="-${hash}"
   [ -n "$tag" ] && suffix="${suffix}-${tag}"
   base_cap=$((50 - ${#suffix}))
@@ -849,7 +846,7 @@ kindctl_cmd_doctor() {
       chmod 600 "$kubeconfig" 2>/dev/null || true
     fi
     if [ -n "$root" ]; then
-      expected_name="$(kindctl_derive_name_for_root_tag "$root" "$tag" || true)"
+      expected_name="$(kindctl_derive_name_for_registry_tag "$root" "$tag" || true)"
       if [ -n "$expected_name" ]; then
         if [ "$expected_name" != "$name" ]; then
           printf 'name-drift: %s expected=%s root=%s tag=%s\n' "$name" "$expected_name" "$root" "$tag"
