@@ -30,6 +30,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -970,6 +972,38 @@ func TestWrapWithRetryAndFallback(t *testing.T) {
 		result, err := ch.wrapWithRetryAndFallback(context.Background(), nil, primary, ProviderResolutionInfo{Name: "primary", Namespace: "default"}, ChatRequest{AgentRef: "no-fallback-agent"}, "default")
 		require.NoError(t, err)
 		assert.NotNil(t, result)
+	})
+
+	t.Run("reports unavailable fallbacks and keeps the primary", func(t *testing.T) {
+		agent := &corev1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "backup-agent", Namespace: "default"},
+			Spec: corev1alpha1.AgentSpec{Model: &corev1alpha1.ModelConfig{
+				Fallbacks: []corev1alpha1.ModelFallback{
+					{ProviderRef: "missing-provider"},
+					{ProviderRef: "unconfigured"},
+					{ProviderRef: "unsupported"},
+				},
+			}},
+		}
+		objects := providerCRD("unsupported", "default", "unknown-type", "fb-model")
+		objects = append(objects, agent, providerCRD("unconfigured", "default", "test-type", "fb-model")[0])
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objects...).Build()
+		ch := newTestChatHandler(t, fakeClient, newTestSessionStore(t), newTestResultStore(t), DefaultChatConfig())
+		primary := &chatMockProvider{name: "primary"}
+		for _, ref := range []string{agent.Name, "missing-agent"} {
+			var logs bytes.Buffer
+			ctx := logf.IntoContext(t.Context(), zap.New(zap.WriteTo(&logs)))
+			result, err := ch.wrapWithRetryAndFallback(ctx, nil, primary, ProviderResolutionInfo{}, ChatRequest{AgentRef: ref}, "default")
+			require.NoError(t, err)
+			assert.Equal(t, primary.Name(), result.Name())
+			assert.Contains(t, logs.String(), ref)
+			if ref == agent.Name {
+				for _, fb := range agent.Spec.Model.Fallbacks {
+					assert.Contains(t, logs.String(), fb.ProviderRef)
+				}
+				assert.NotContains(t, logs.String(), "test-key")
+			}
+		}
 	})
 
 	t.Run("agent with fallbacks wraps with fallback provider", func(t *testing.T) {

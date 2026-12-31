@@ -1595,8 +1595,10 @@ func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx
 		return resultProvider, nil
 	}
 
+	fallbackLog := logf.FromContext(ctx, "namespace", namespace, "agent", req.AgentRef)
 	agent := &corev1alpha1.Agent{}
 	if err := ch.client.Get(ctx, types.NamespacedName{Name: req.AgentRef, Namespace: namespace}, agent); err != nil {
+		fallbackLog.Info("skipping chat fallbacks: could not read Agent", "error", err.Error())
 		return resultProvider, nil
 	}
 	if agent.Spec.Model == nil || len(agent.Spec.Model.Fallbacks) == 0 {
@@ -1610,6 +1612,7 @@ func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx
 		}
 		fbProviderCRD, err := ch.resolver.LookupProvider(ctx, fb.ProviderRef, namespace)
 		if err != nil {
+			fallbackLog.Info("skipping chat fallback: could not find Provider", chatProviderKey, fb.ProviderRef, "error", err.Error())
 			continue
 		}
 
@@ -1627,11 +1630,13 @@ func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx
 
 		fbConfig, err := ch.resolver.ProviderConfig(ctx, fbProviderCRD)
 		if err != nil {
+			fallbackLog.Info("skipping chat fallback: could not configure Provider", chatProviderKey, fb.ProviderRef, "error", err.Error())
 			continue
 		}
 
 		fbProvider, err := llm.NewProvider(string(fbProviderCRD.Spec.Type), fbConfig)
 		if err != nil {
+			fallbackLog.Info("skipping chat fallback: could not create Provider", chatProviderKey, fb.ProviderRef, "error", err.Error())
 			continue
 		}
 
