@@ -410,7 +410,7 @@ func TestSchemaVersion1StoreUpgradesInPlace(t *testing.T) {
 				require.NoError(t, err)
 				after := readVersion1StoreState(t, s.db, path)
 				require.Equal(t, version1StoreState{
-					fingerprint:  schema181,
+					fingerprint:  schema182,
 					version:      SchemaVersion,
 					origin:       state.origin,
 					complete:     state.complete,
@@ -555,7 +555,7 @@ func TestSchemaVersion2StoreUpgradesInPlace(t *testing.T) {
 				s, err := OpenLockedStore(path)
 				require.NoError(t, err)
 				require.Equal(t, version1StoreState{
-					fingerprint:  schema181,
+					fingerprint:  schema182,
 					version:      SchemaVersion,
 					origin:       state.origin,
 					complete:     state.complete,
@@ -698,7 +698,7 @@ func TestSchemaVersion3StoreUpgradesInPlace(t *testing.T) {
 				s, err := OpenLockedStore(path)
 				require.NoError(t, err)
 				require.Equal(t, version1StoreState{
-					fingerprint:  schema181,
+					fingerprint:  schema182,
 					version:      SchemaVersion,
 					origin:       state.origin,
 					complete:     state.complete,
@@ -767,7 +767,7 @@ func TestSchemaVersion3UpgradeFailureRollsBack(t *testing.T) {
 	s, err := OpenLockedStore(path)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, s.close()) }()
-	require.Equal(t, schema181, readVersion1StoreState(t, s.db, path).fingerprint)
+	require.Equal(t, schema182, readVersion1StoreState(t, s.db, path).fingerprint)
 	binding, err := readDatasetBinding(t.Context(), s.db)
 	require.NoError(t, err)
 	require.Equal(t, beforeBinding, binding)
@@ -810,7 +810,7 @@ func TestSchemaVersion4StoreUpgradesInPlace(t *testing.T) {
 				s, err := OpenLockedStore(path)
 				require.NoError(t, err)
 				require.Equal(t, version1StoreState{
-					fingerprint:  schema181,
+					fingerprint:  schema182,
 					version:      SchemaVersion,
 					origin:       state.origin,
 					complete:     state.complete,
@@ -882,7 +882,7 @@ func TestAHPSchemaVersion7StoreUpgradesInPlace(t *testing.T) {
 				s, err := OpenLockedStore(path)
 				require.NoError(t, err)
 				require.Equal(t, version1StoreState{
-					fingerprint:  schema181,
+					fingerprint:  schema182,
 					version:      SchemaVersion,
 					origin:       state.origin,
 					complete:     state.complete,
@@ -953,7 +953,7 @@ func TestSignInSchemaVersion8StoreUpgradesInPlace(t *testing.T) {
 				s, err := OpenLockedStore(path)
 				require.NoError(t, err)
 				require.Equal(t, version1StoreState{
-					fingerprint:  schema181,
+					fingerprint:  schema182,
 					version:      SchemaVersion,
 					origin:       state.origin,
 					complete:     state.complete,
@@ -1047,7 +1047,7 @@ func TestSchemaVersion9StoreUpgradesInPlace(t *testing.T) {
 				s, err := OpenLockedStore(path)
 				require.NoError(t, err)
 				require.Equal(t, version1StoreState{
-					fingerprint:  schema181,
+					fingerprint:  schema182,
 					version:      SchemaVersion,
 					origin:       state.origin,
 					complete:     state.complete,
@@ -1120,7 +1120,7 @@ func TestSchemaVersion9UpgradeFailureRollsBack(t *testing.T) {
 	s, err := OpenLockedStore(path)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, s.close()) }()
-	require.Equal(t, schema181, readVersion1StoreState(t, s.db, path).fingerprint)
+	require.Equal(t, schema182, readVersion1StoreState(t, s.db, path).fingerprint)
 	binding, err := readDatasetBinding(t.Context(), s.db)
 	require.NoError(t, err)
 	require.Equal(t, beforeBinding, binding)

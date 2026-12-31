@@ -18,7 +18,7 @@ func TestTeammateLayout(t *testing.T) {
 	s := setupTestStore(t)
 	schema, err := readSchema(s.db)
 	require.NoError(t, err)
-	require.Equal(t, schema181, schemaFingerprint(schema))
+	require.Equal(t, schema182, schemaFingerprint(schema))
 }
 
 func TestTeammateUpgradeFromVersion10(t *testing.T) {
@@ -38,7 +38,7 @@ func TestTeammateUpgradeFromVersion10(t *testing.T) {
 		require.NoError(t, err)
 		state := readVersion1StoreState(t, s.db, path)
 		require.Equal(t, SchemaVersion, state.version)
-		require.Equal(t, schema181, state.fingerprint)
+		require.Equal(t, schema182, state.fingerprint)
 		current, err := readDatasetBinding(t.Context(), s.db)
 		require.NoError(t, err)
 		require.Equal(t, binding, current)
