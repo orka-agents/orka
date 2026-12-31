@@ -122,7 +122,7 @@ export function TaskEventTimeline({ taskId, taskPhase, taskUid }: TaskEventTimel
         onRetry={() => initial.refetch()}
         following={following}
         onToggleFollow={toggleFollow}
-        onFork={forkAvailable ? (event) => setForkEvent(event) : undefined}
+        onFork={forkAvailable ? setForkEvent : undefined}
         emptyMessage="No execution events recorded for this task yet."
       />
       <ForkDialog

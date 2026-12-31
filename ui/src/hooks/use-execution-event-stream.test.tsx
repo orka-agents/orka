@@ -94,6 +94,23 @@ describe('useExecutionEventStream', () => {
     expect(result.current.events.map((e) => e.seq)).toEqual([1, 2])
   })
 
+  it('orders and dedupes events that arrive in one chunk and drops any after stream_complete', async () => {
+    const conn = makeStreamResponse()
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(conn.response)
+
+    const { result } = renderHook(() =>
+      useExecutionEventStream({ url: '/api/v1/tasks/tk/stream', enabled: true }),
+    )
+    await waitFor(() => expect(result.current.status).toBe('streaming'))
+
+    conn.push(eventFrame(5))
+    await waitFor(() => expect(result.current.events).toHaveLength(1))
+    conn.push(eventFrame(3) + eventFrame(1) + eventFrame(3) + ': heartbeat\n\n' + eventFrame(6) + completeFrame(6) + eventFrame(7))
+    await waitFor(() => expect(result.current.status).toBe('complete'))
+    expect(result.current.events.map((e) => e.seq)).toEqual([1, 3, 5, 6])
+    expect(result.current.lastSeq).toBe(6)
+  })
+
   it('stops following on stream_complete and exposes terminal info', async () => {
     const conn = makeStreamResponse()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(conn.response)

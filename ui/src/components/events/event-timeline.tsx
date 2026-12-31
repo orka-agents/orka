@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { Search, X, Inbox, FilterX } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -53,7 +53,7 @@ function copyEventJson(event: ExecutionEvent) {
 }
 
 export function EventTimeline({
-  events,
+  events: liveEvents,
   streamStatus,
   lastSeq,
   isLoading,
@@ -71,6 +71,9 @@ export function EventTimeline({
   const [severityFilter, setSeverityFilter] = useState<ExecutionEventSeverityLevel | 'all'>('all')
   const [categoryFilter, setCategoryFilter] = useState<ExecutionEventCategory | 'all'>('all')
 
+  const events = useDeferredValue(liveEvents)
+  const query = useDeferredValue(search)
+
   const presentCategories = useMemo(() => {
     const set = new Set<ExecutionEventCategory>()
     for (const e of events) set.add(executionEventCategory(e.type))
@@ -78,7 +81,7 @@ export function EventTimeline({
   }, [events])
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
+    const q = query.trim().toLowerCase()
     return events.filter((e) => {
       if (severityFilter !== 'all' && normalizeSeverity(e.severity) !== severityFilter) return false
       if (categoryFilter !== 'all' && executionEventCategory(e.type) !== categoryFilter) return false
@@ -88,7 +91,7 @@ export function EventTimeline({
       }
       return true
     })
-  }, [events, search, severityFilter, categoryFilter])
+  }, [events, query, severityFilter, categoryFilter])
 
   const live = streamStatus === 'streaming' || streamStatus === 'connecting'
   const completed = streamStatus === 'complete'
@@ -177,7 +180,7 @@ export function EventTimeline({
       )}
 
       {!error && events.length === 0 && (
-        isLoading ? (
+        isLoading || liveEvents.length > 0 ? (
           <div className="rounded-md border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
             Loading events…
           </div>
@@ -189,7 +192,7 @@ export function EventTimeline({
       {filtered.length > 0 && (
         <ul className="border-t border-border" aria-label="Event timeline">
           {filtered.map((event) => (
-            <li key={`${event.streamID}:${event.seq}`}>
+            <li key={`${event.streamID}:${event.seq}`} className="[contain-intrinsic-block-size:auto_6rem] [content-visibility:auto]">
               <EventRow
                 event={event}
                 showTask={showTask}

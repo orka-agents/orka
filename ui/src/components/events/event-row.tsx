@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { memo, useId, useState } from 'react'
 import { ChevronRight, GitFork } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { SeverityIcon } from './severity-icon'
@@ -9,11 +9,13 @@ import {
 } from '@/lib/execution-events'
 import type { ExecutionEvent } from '@/schemas/execution-event'
 
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: 'numeric', second: 'numeric', hour12: false })
+
 function formatTime(ts?: string): string {
   if (!ts) return ''
   const d = new Date(ts)
   if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleTimeString(undefined, { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0')
+  return timeFormat.format(d) + '.' + String(d.getMilliseconds()).padStart(3, '0')
 }
 
 function stringifyContent(event: ExecutionEvent): string | null {
@@ -47,7 +49,7 @@ export interface EventRowProps {
   onCopy?: (event: ExecutionEvent) => void
 }
 
-export function EventRow({ event, showTask, taskLink, onFork, onCopy }: EventRowProps) {
+function EventRowView({ event, showTask, taskLink, onFork, onCopy }: EventRowProps) {
   const [expanded, setExpanded] = useState(false)
   const payloadId = useId()
   const category = executionEventCategory(event.type)
@@ -142,3 +144,5 @@ export function EventRow({ event, showTask, taskLink, onFork, onCopy }: EventRow
     </div>
   )
 }
+
+export const EventRow = memo(EventRowView)
