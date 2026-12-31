@@ -51,6 +51,7 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/tools"
+	orkatracing "github.com/orka-agents/orka/internal/tracing"
 )
 
 const (
@@ -7895,7 +7896,8 @@ func (d *ACPDispatcher) requeueReservedTask(
 	stage acpReservedRetryStage,
 	cause error,
 ) error {
-	_ = cause
+	logf.FromContext(ctx).V(1).Info("Retrying ACP runtime admission",
+		"namespace", task.Namespace, "task", task.Name, "stage", stage, "errorClass", orkatracing.ErrorType(cause))
 	return d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
 		status.Reason = corev1alpha1.TaskExecutionReasonAtCapacity
 		status.Message = fmt.Sprintf("runtime admission will be retried (stage: %s)", stage)

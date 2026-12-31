@@ -9,6 +9,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -169,11 +170,11 @@ func TestACPSessionSpanRecordsCreationFailure(t *testing.T) {
 	}
 	harness := tracingtest.NewSpanHarness(t)
 	_, sessionTrace := startACPSessionSpan(context.Background(), nil)
-	sessionTrace.End(&harnessv2.ClientError{
+	sessionTrace.End(fmt.Errorf("create session: %w", &harnessv2.ClientError{
 		StatusCode: http.StatusBadRequest,
 		Code:       harnessv2.ErrorCodeInvalidRequest,
 		Kind:       harnessv2.ClientErrorValidation,
-	})
+	}))
 
 	sessionSpan := tracingtest.SpanNamed(harness.Recorder.Ended(), acpSessionCreateSpanName)
 	if sessionSpan == nil {
@@ -182,8 +183,9 @@ func TestACPSessionSpanRecordsCreationFailure(t *testing.T) {
 	if got := sessionSpan.Status().Code; got != codes.Error {
 		t.Fatalf("acp.session.create status = %s, want %s", got, codes.Error)
 	}
-	if got := tracingtest.AttributeMap(sessionSpan)["error.type"].AsString(); got == "" {
-		t.Fatal("acp.session.create error.type is empty")
+	want := fmt.Sprintf("%T", &harnessv2.ClientError{})
+	if got := tracingtest.AttributeMap(sessionSpan)["error.type"].AsString(); got != want || sessionSpan.Status().Description != want {
+		t.Fatalf("expected wrapped client error type %q in the attribute and status, got type %q", want, got)
 	}
 }
 
