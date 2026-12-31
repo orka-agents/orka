@@ -439,12 +439,16 @@ func nextSQLiteSessionExecutionEventSeq(ctx context.Context, conn sqliteExecutio
 	return next, nil
 }
 
+const latestSessionExecutionEventSeqSQL = `SELECT MAX(
+	COALESCE((SELECT session_seq FROM execution_events
+		WHERE namespace = ?1 AND session_name = ?2 AND session_seq > 0 ORDER BY session_seq DESC LIMIT 1), 0),
+	COALESCE((SELECT rowid FROM execution_events
+		WHERE namespace = ?1 AND session_name = ?2 AND session_seq = 0 ORDER BY rowid DESC LIMIT 1), 0))`
+
 func latestSQLiteSessionExecutionEventSeq(ctx context.Context, q taskDataExecutor, namespace, sessionName string) (int64, error) {
 	eventSeq := int64(0)
 	if err := q.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(CASE WHEN session_seq > 0 THEN session_seq ELSE rowid END), 0)
-		 FROM execution_events
-		 WHERE namespace = ? AND session_name = ?`,
+		latestSessionExecutionEventSeqSQL,
 		namespace, sessionName,
 	).Scan(&eventSeq); err != nil {
 		return 0, err
@@ -551,40 +555,42 @@ func (s *Store) listExecutionEventsUnfenced(ctx context.Context, filter store.Ex
 	return out, nil
 }
 
+func sessionExecutionEventsQuery(filter store.SessionExecutionEventFilter) (string, []any) {
+	args := []any{filter.Namespace, filter.SessionName, filter.AfterSeq, filter.Limit}
+	typeFilter := ""
+	if len(filter.EventTypes) > 0 {
+		placeholders := make([]string, len(filter.EventTypes))
+		for i, typ := range filter.EventTypes {
+			args = append(args, typ)
+			placeholders[i] = fmt.Sprintf("?%d", len(args))
+		}
+		typeFilter = " AND type IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	return `WITH page(event_rowid, effective_session_seq) AS (
+		SELECT * FROM (
+			SELECT rowid, session_seq FROM execution_events
+			WHERE namespace = ?1 AND session_name = ?2 AND session_seq > MAX(?3, 0)` + typeFilter + `
+			ORDER BY session_seq LIMIT ?4)
+		UNION ALL
+		SELECT * FROM (
+			SELECT rowid, rowid FROM execution_events
+			WHERE namespace = ?1 AND session_name = ?2 AND session_seq = 0 AND rowid > ?3` + typeFilter + `
+			ORDER BY rowid LIMIT ?4)
+	)
+	SELECT page.effective_session_seq, id, namespace, stream_type, stream_id, seq, type, severity, task_name, session_name,
+		agent_name, tool_name, tool_call_id, summary, content_json, content_text, truncation_json, created_at
+	FROM page CROSS JOIN execution_events ON execution_events.rowid = page.event_rowid
+	ORDER BY page.effective_session_seq ASC
+	LIMIT ?4`, args
+}
+
 func (s *Store) ListSessionExecutionEvents(ctx context.Context, filter store.SessionExecutionEventFilter) ([]store.SessionExecutionEvent, int64, error) {
 	filter = filter.Normalized()
 	if err := filter.Validate(); err != nil {
 		return nil, 0, err
 	}
 
-	baseArgs := []any{filter.Namespace, filter.SessionName}
-
-	outerWhere := []string{"effective_session_seq > ?"}
-	queryArgs := append([]any{}, baseArgs...)
-	queryArgs = append(queryArgs, filter.AfterSeq)
-	if len(filter.EventTypes) > 0 {
-		placeholders := make([]string, len(filter.EventTypes))
-		for i, typ := range filter.EventTypes {
-			placeholders[i] = "?"
-			queryArgs = append(queryArgs, typ)
-		}
-		outerWhere = append(outerWhere, "type IN ("+strings.Join(placeholders, ",")+")")
-	}
-	queryArgs = append(queryArgs, filter.Limit)
-
-	query := `WITH ordered AS (
-		SELECT CASE WHEN session_seq > 0 THEN session_seq ELSE rowid END AS effective_session_seq,
-			id, namespace, stream_type, stream_id, seq, type, severity, task_name, session_name,
-			agent_name, tool_name, tool_call_id, summary, content_json, content_text, truncation_json, created_at
-		FROM execution_events
-		WHERE namespace = ? AND session_name = ?
-	)
-	SELECT effective_session_seq, id, namespace, stream_type, stream_id, seq, type, severity, task_name, session_name,
-		agent_name, tool_name, tool_call_id, summary, content_json, content_text, truncation_json, created_at
-	FROM ordered
-	WHERE ` + strings.Join(outerWhere, " AND ") + `
-	ORDER BY effective_session_seq ASC
-	LIMIT ?`
+	query, queryArgs := sessionExecutionEventsQuery(filter)
 	out := []store.SessionExecutionEvent{}
 	var latestSeq int64
 	if err := s.readSnapshot(ctx, func(q taskDataExecutor) error {
