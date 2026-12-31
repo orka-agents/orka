@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -259,14 +260,13 @@ func extractText(body []byte) string {
 	s = scriptRe.ReplaceAllString(s, " ")
 	s = styleRe.ReplaceAllString(s, " ")
 	s = tagRe.ReplaceAllString(s, " ")
-	s = strings.ReplaceAll(s, "&amp;", "&")
-	s = strings.ReplaceAll(s, "&lt;", "<")
-	s = strings.ReplaceAll(s, "&gt;", ">")
-	s = strings.ReplaceAll(s, "&quot;", `"`)
-	s = strings.ReplaceAll(s, "&#39;", "'")
-	s = strings.ReplaceAll(s, "&nbsp;", " ")
+	s = decodeHTMLEntities(s)
 	s = whitespaceRe.ReplaceAllString(s, " ")
 	return strings.TrimSpace(s)
+}
+
+func decodeHTMLEntities(s string) string {
+	return strings.ReplaceAll(html.UnescapeString(s), "\u00a0", " ")
 }
 
 var _ Tool = (*WebFetchTool)(nil)

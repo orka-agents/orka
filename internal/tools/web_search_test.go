@@ -697,6 +697,7 @@ func TestStripHTMLTags(t *testing.T) {
 		expect string
 	}{
 		{"<b>bold</b>", "bold"},
+		{"<b>It&#8217;s&nbsp;&mdash; &amp;lt;div&amp;gt;</b>", "It’s — &lt;div&gt;"},
 		{"no tags", "no tags"},
 		{"<a href='#'>link &amp; text</a>", "link & text"},
 		{"<span>a</span> <span>b</span>", "a b"},
