@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,6 +106,30 @@ func TestLoginSignsInLinksGitHubAndWaitsForTheHost(t *testing.T) {
 	if cfg.Server != orka.URL || cfg.SessionServer != orka.URL || cfg.Token != "orka_s_session" || cfg.TokenKind != tokenKindGitHubSession ||
 		cfg.TokenExpiresAt == nil || cfg.Namespace != "orka-system" || cfg.SessionLogin != "alice" || cfg.SessionSubject != "1001" {
 		t.Fatalf("config = %+v", cfg)
+	}
+}
+
+func TestLoginLoopbackAddresses(t *testing.T) {
+	for _, tc := range []struct {
+		host  string
+		local bool
+	}{
+		{"LOCALHOST", true},
+		{"127.0.0.2", true},
+		{"[0:0:0:0:0:0:0:1]", true},
+		{"192.0.2.1", false},
+		{"127.0.0.1.example", false},
+	} {
+		endpoint := "http://" + tc.host + ":8080"
+		if err := sessionServerAllowed(endpoint); (err == nil) != tc.local {
+			t.Errorf("session server %s: local=%t, got %v", endpoint, tc.local, err)
+		}
+		if err := oidcEndpointAllowed(endpoint); (err == nil) != tc.local {
+			t.Errorf("OIDC endpoint %s: local=%t, got %v", endpoint, tc.local, err)
+		}
+		if _, local := authorizeCallbackIsLocalhost("https://login.example/?redirect_uri=" + url.QueryEscape(endpoint)); local != tc.local {
+			t.Errorf("callback %s: local=%t, want %t", endpoint, local, tc.local)
+		}
 	}
 }
 

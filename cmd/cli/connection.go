@@ -168,7 +168,7 @@ func authorizeCallbackIsLocalhost(authorizeURL string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if isLoopbackHostname(cb.Hostname()) {
+	if isLoopbackHost(cb.Hostname()) {
 		return cb.Host, true
 	}
 	return "", false
