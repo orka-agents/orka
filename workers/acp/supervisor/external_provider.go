@@ -153,15 +153,16 @@ func (a externalACPAdapter) adapterDigests() map[string]string {
 
 func providerCapabilities(provider, model string) harnessv2.ProviderCapabilities {
 	capabilities := harnessv2.ProviderCapabilities{
-		ProviderKinds:                []string{provider},
-		Models:                       []string{model},
-		SupportsPermissions:          true,
-		SupportsCancel:               true,
-		SupportsTools:                true,
-		SupportsImages:               true,
-		SupportsEmbeddedResources:    true,
-		SupportsNativePermissionAsk:  acp.BuiltInRuntimeSupportsNativePermissionAsk(provider),
-		SupportsToolOutputTokenLimit: acp.BuiltInRuntimeSupportsToolOutputTokenLimit(provider),
+		ProviderKinds:                 []string{provider},
+		Models:                        []string{model},
+		SupportsPermissions:           true,
+		SupportsCancel:                true,
+		SupportsTools:                 true,
+		SupportsImages:                true,
+		SupportsEmbeddedResources:     true,
+		SupportsNativePermissionAsk:   acp.BuiltInRuntimeSupportsNativePermissionAsk(provider),
+		SupportsToolOutputTokenLimit:  acp.BuiltInRuntimeSupportsToolOutputTokenLimit(provider),
+		SupportsAutoCompactTokenLimit: acp.BuiltInRuntimeSupportsAutoCompactTokenLimit(provider),
 	}
 	if isExternalACPProvider(provider) {
 		capabilities.SupportsPermissions = false

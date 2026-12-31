@@ -108,10 +108,8 @@ func (v *AgentContractValidator) Handle(ctx context.Context, req ctrladmission.R
 			return ctrladmission.Denied("an external Agent cannot be reclassified as a built-in runtime")
 		}
 	}
-	if object.Spec.Model != nil && object.Spec.Model.ToolOutputTokenLimit != nil &&
-		(!agentUsesBuiltInRuntime(object) || object.Spec.Runtime.RuntimeRef != nil ||
-			!acp.BuiltInRuntimeSupportsToolOutputTokenLimit(string(object.Spec.Runtime.Type))) {
-		return ctrladmission.Denied("spec.model.toolOutputTokenLimit is only supported by built-in ACP runtimes that advertise it")
+	if message := unsupportedRuntimeModelControl(object); message != "" {
+		return ctrladmission.Denied(message)
 	}
 	if !agentUsesBuiltInRuntime(object) {
 		return ctrladmission.Allowed("Agent derives its contract from AgentRuntime")
@@ -310,4 +308,22 @@ func taskSpecUnchangedForAuthority(oldObject, object *corev1alpha1.Task) bool {
 		return reflect.DeepEqual(oldObject.Spec, object.Spec)
 	}
 	return reflect.DeepEqual(oldObject.Spec.ExecutionInputs(), object.Spec.ExecutionInputs())
+}
+
+func unsupportedRuntimeModelControl(object *corev1alpha1.Agent) string {
+	if object.Spec.Model == nil {
+		return ""
+	}
+	builtIn := agentUsesBuiltInRuntime(object) && object.Spec.Runtime.RuntimeRef == nil
+	provider := ""
+	if builtIn {
+		provider = string(object.Spec.Runtime.Type)
+	}
+	if object.Spec.Model.ToolOutputTokenLimit != nil && (!builtIn || !acp.BuiltInRuntimeSupportsToolOutputTokenLimit(provider)) {
+		return "spec.model.toolOutputTokenLimit is only supported by built-in ACP runtimes that advertise it"
+	}
+	if object.Spec.Model.AutoCompactTokenLimit != nil && (!builtIn || !acp.BuiltInRuntimeSupportsAutoCompactTokenLimit(provider)) {
+		return "spec.model.autoCompactTokenLimit is only supported by built-in ACP runtimes that advertise it"
+	}
+	return ""
 }

@@ -406,6 +406,15 @@ type ModelConfig struct {
 	// +optional
 	ToolOutputTokenLimit *int32 `json:"toolOutputTokenLimit,omitempty"`
 
+	// AutoCompactTokenLimit is the context size in tokens at which a built-in
+	// ACP runtime compacts its conversation history. Only runtimes that
+	// advertise supportsAutoCompactTokenLimit accept it. Unset keeps the
+	// runtime default.
+	// +kubebuilder:validation:Minimum=16384
+	// +kubebuilder:validation:Maximum=1000000
+	// +optional
+	AutoCompactTokenLimit *int32 `json:"autoCompactTokenLimit,omitempty"`
+
 	// Fallbacks defines alternative providers to try when the primary fails.
 	// Each fallback specifies a Provider CRD and optional model override.
 	// +optional

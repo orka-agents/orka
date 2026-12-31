@@ -120,6 +120,9 @@ const (
 	MinToolOutputTokenLimit int32 = 256
 	MaxToolOutputTokenLimit int32 = 32768
 
+	MinAutoCompactTokenLimit int32 = 16384
+	MaxAutoCompactTokenLimit int32 = 1000000
+
 	providerKindCodex     = "codex"
 	providerKindClaude    = "claude"
 	providerKindCopilot   = "copilot"
@@ -140,6 +143,8 @@ type AgentSessionConfiguration struct {
 	SystemPrompt    string `json:"systemPrompt,omitempty"`
 
 	ToolOutputTokenLimit int32 `json:"toolOutputTokenLimit,omitempty"`
+
+	AutoCompactTokenLimit int32 `json:"autoCompactTokenLimit,omitempty"`
 }
 
 func (c AgentSessionConfiguration) Validate() error {
@@ -161,6 +166,9 @@ func (c AgentSessionConfiguration) Validate() error {
 	if err := validateToolOutputTokenLimit(c.ProviderKind, c.ToolOutputTokenLimit); err != nil {
 		return err
 	}
+	if err := validateAutoCompactTokenLimit(c.ProviderKind, c.AutoCompactTokenLimit); err != nil {
+		return err
+	}
 	return validateBoundedString("agent system prompt", c.SystemPrompt, false, MaxAgentSystemPromptBytes)
 }
 
@@ -173,6 +181,19 @@ func validateToolOutputTokenLimit(providerKind string, limit int32) error {
 	}
 	if providerKind != providerKindCodex {
 		return fmt.Errorf("provider %q does not support a tool output token limit", providerKind)
+	}
+	return nil
+}
+
+func validateAutoCompactTokenLimit(providerKind string, limit int32) error {
+	if limit == 0 {
+		return nil
+	}
+	if limit < MinAutoCompactTokenLimit || limit > MaxAutoCompactTokenLimit {
+		return fmt.Errorf("auto compact token limit must be in range %d..%d", MinAutoCompactTokenLimit, MaxAutoCompactTokenLimit)
+	}
+	if providerKind != providerKindCodex {
+		return fmt.Errorf("provider %q does not support an auto compact token limit", providerKind)
 	}
 	return nil
 }

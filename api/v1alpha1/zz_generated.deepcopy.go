@@ -2764,6 +2764,11 @@ func (in *ModelConfig) DeepCopyInto(out *ModelConfig) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.AutoCompactTokenLimit != nil {
+		in, out := &in.AutoCompactTokenLimit, &out.AutoCompactTokenLimit
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Fallbacks != nil {
 		in, out := &in.Fallbacks, &out.Fallbacks
 		*out = make([]ModelFallback, len(*in))
