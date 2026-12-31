@@ -1381,8 +1381,9 @@ func (s *Service) projectTerminalEvents(ctx context.Context, events []store.Gate
 					ctx, event, "", "The task cleanup deadline was exceeded.", now, true,
 				); err != nil && !errors.Is(err, store.ErrConflict) {
 					errs = append(errs, err)
+				} else if err == nil {
+					gatewayDeadLettersTotal.WithLabelValues("event").Inc()
 				}
-				gatewayDeadLettersTotal.WithLabelValues("event").Inc()
 				continue
 			}
 			s.deferProjection(ctx, event, now)
@@ -1541,30 +1542,18 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 	err = s.freshReader().Get(ctx, client.ObjectKey{Namespace: delivery.Namespace, Name: delivery.GatewayName}, object)
 	if apierrors.IsNotFound(err) {
 		gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
-		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(
-			ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered,
-			"Gateway no longer exists", time.Now().UTC(),
-		)
+		return s.deadLetterDelivery(ctx, delivery, "Gateway no longer exists", time.Now().UTC())
 	}
 	if err != nil {
 		return s.retryOrDeadLetterDelivery(ctx, delivery, "Gateway is unavailable", time.Now().UTC())
 	}
 	if string(object.UID) != delivery.GatewayUID {
 		gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
-		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(
-			ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered,
-			"Gateway identity changed", time.Now().UTC(),
-		)
+		return s.deadLetterDelivery(ctx, delivery, "Gateway identity changed", time.Now().UTC())
 	}
 	if delivery.GatewayGeneration <= 0 || object.Generation != delivery.GatewayGeneration {
 		gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
-		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(
-			ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered,
-			"Gateway generation changed", time.Now().UTC(),
-		)
+		return s.deadLetterDelivery(ctx, delivery, "Gateway generation changed", time.Now().UTC())
 	}
 	if !object.Status.Ready || object.Status.ObservedGeneration != object.Generation {
 		return s.retryOrDeadLetterDelivery(ctx, delivery, "Gateway is not ready for delivery", time.Now().UTC())
@@ -1594,8 +1583,7 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 		if checkedRouteTemporary(err) {
 			return s.retryOrDeadLetterDelivery(ctx, delivery, replyDenied, time.Now().UTC())
 		}
-		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, replyDenied, time.Now().UTC())
+		return s.deadLetterDelivery(ctx, delivery, replyDenied, time.Now().UTC())
 	}
 	stampChatDelivery(object, &request)
 	if delivery.TaskName == "" {
@@ -1606,7 +1594,7 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 	}
 	if err := protocol.ValidateDeliveryRequest(&request); err != nil {
 		gatewayDeliveryTotal.WithLabelValues("invalid").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, "delivery validation failed", time.Now().UTC())
+		return s.deadLetterDelivery(ctx, delivery, "delivery validation failed", time.Now().UTC())
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
@@ -1617,9 +1605,7 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 			var httpErr *HTTPError
 			if errors.As(err, &httpErr) && httpErr.Code != http.StatusServiceUnavailable {
 				gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
-				gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-				return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner,
-					store.GatewayDeliveryDeadLettered, httpErr.Message, time.Now().UTC())
+				return s.deadLetterDelivery(ctx, delivery, httpErr.Message, time.Now().UTC())
 			}
 			return s.retryOrDeadLetterDelivery(ctx, delivery, "gateway message eligibility is unavailable", time.Now().UTC())
 		}
@@ -1663,8 +1649,7 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 			return s.retryOrDeadLetterDelivery(ctx, delivery, fmt.Sprintf("adapter returned HTTP %d", response.StatusCode), outcomeAt)
 		}
 		gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
-		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, fmt.Sprintf("adapter returned HTTP %d", response.StatusCode), outcomeAt)
+		return s.deadLetterDelivery(ctx, delivery, fmt.Sprintf("adapter returned HTTP %d", response.StatusCode), outcomeAt)
 	}
 	adapterResult, err := protocol.DecodeDeliveryResponse(responseBody)
 	if err != nil {
@@ -1679,8 +1664,7 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 		return s.retryOrDeadLetterDelivery(ctx, delivery, deliveryErrorMessage(adapterResult, request), outcomeAt)
 	case protocol.DeliveryStatusNonRetryableError:
 		gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
-		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, deliveryErrorMessage(adapterResult, request), outcomeAt)
+		return s.deadLetterDelivery(ctx, delivery, deliveryErrorMessage(adapterResult, request), outcomeAt)
 	default:
 		return s.retryOrDeadLetterDelivery(ctx, delivery, "adapter returned an unsupported result", outcomeAt)
 	}
@@ -2073,11 +2057,20 @@ func (s *Service) retryEvent(ctx context.Context, event *store.GatewayEvent, rea
 	_ = s.EventStore.RetryGatewayEvent(ctx, event.Namespace, event.ID, s.Owner, protocol.SanitizeMessage(reason, 1024), time.Now().UTC().Add(delay))
 }
 
+func (s *Service) deadLetterDelivery(ctx context.Context, delivery *store.GatewayDelivery, reason string, now time.Time) error {
+	if err := s.DeliveryStore.MarkGatewayDeliveryTerminal(
+		ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, reason, now,
+	); err != nil {
+		return err
+	}
+	gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
+	return nil
+}
+
 func (s *Service) retryOrDeadLetterDelivery(ctx context.Context, delivery *store.GatewayDelivery, reason string, now time.Time) error {
 	reason = protocol.SanitizeMessage(reason, 1024)
 	if delivery.AttemptCount >= delivery.MaxAttempts || !now.Add(deliveryBackoff(delivery.AttemptCount)).Before(delivery.ExpiresAt) {
-		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, reason, now)
+		return s.deadLetterDelivery(ctx, delivery, reason, now)
 	}
 	return s.DeliveryStore.ScheduleGatewayDeliveryRetry(ctx, delivery.Namespace, delivery.ID, s.Owner, reason, now.Add(deliveryBackoff(delivery.AttemptCount)))
 }

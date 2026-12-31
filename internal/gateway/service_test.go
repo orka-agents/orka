@@ -1635,6 +1635,51 @@ func TestDeliveryDoesNotCrossGatewayGeneration(t *testing.T) {
 	}
 }
 
+func TestDeliveryDeadLetterCountRequiresOwnedClaim(t *testing.T) {
+	s, db, _, _, task := newGatewayMessageFixture(t)
+	ctx := t.Context()
+	_, err := s.EnqueueTaskMessage(ctx, task.Namespace, task.Name, string(task.UID), "request", "update")
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	delivery, err := db.ClaimNextGatewayDelivery(ctx, task.Namespace, s.Owner, now, time.Minute)
+	require.NoError(t, err)
+	delivery.AttemptCount = delivery.MaxAttempts
+	counter := gatewayDeadLettersTotal.WithLabelValues("delivery")
+	before := gatewayMessageCounterValue(t, counter)
+	require.NoError(t, s.retryOrDeadLetterDelivery(ctx, delivery, "failed", now))
+	require.Equal(t, before+1, gatewayMessageCounterValue(t, counter))
+	require.ErrorIs(t, s.retryOrDeadLetterDelivery(ctx, delivery, "failed", now), store.ErrNotFound)
+	require.Equal(t, before+1, gatewayMessageCounterValue(t, counter))
+}
+
+type failingExpiryStore struct {
+	store.GatewayEventStore
+	err error
+}
+
+func (s failingExpiryStore) ExpireGatewayEventWithDelivery(context.Context, store.GatewayExpiryProjection) (*store.GatewayDelivery, bool, error) {
+	return nil, false, s.err
+}
+
+func TestEventDeadLetterCountRequiresSuccessfulCleanupExpiry(t *testing.T) {
+	s, db, _, event, task := newGatewayMessageFixture(t)
+	s.APIReader = &staleDeletingTaskClient{Client: s.Client, taskName: task.Name, deletedAt: metav1.NewTime(event.ExpiresAt)}
+	project := func() error {
+		return s.projectTerminalEvents(t.Context(), []store.GatewayEvent{*event}, event.ExpiresAt.Add(gatewayTaskCleanupGrace))
+	}
+	counter := gatewayDeadLettersTotal.WithLabelValues("event")
+	before := gatewayMessageCounterValue(t, counter)
+	s.EventStore = failingExpiryStore{db, store.ErrConflict}
+	require.NoError(t, project())
+	require.Equal(t, before, gatewayMessageCounterValue(t, counter))
+	s.EventStore = failingExpiryStore{db, store.ErrNotFound}
+	require.ErrorIs(t, project(), store.ErrNotFound)
+	require.Equal(t, before, gatewayMessageCounterValue(t, counter))
+	s.EventStore = db
+	require.NoError(t, project())
+	require.Equal(t, before+1, gatewayMessageCounterValue(t, counter))
+}
+
 func TestExpiredLinkedTaskReleasesSessionWithVisibleError(t *testing.T) {
 	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
