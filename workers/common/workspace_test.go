@@ -99,7 +99,7 @@ func TestPreparePullRequestReviewContextWritesIgnoredDiffFiles(t *testing.T) {
 
 	cloneDir := filepath.Join(t.TempDir(), "clone")
 	runGitWS(t, t.TempDir(),
-		"clone", "--branch", workspaceTestFeatureBranch, "--single-branch", "file://"+bareDir, cloneDir,
+		"clone", "--depth=1", "--branch", workspaceTestFeatureBranch, "--single-branch", "file://"+bareDir, cloneDir,
 	)
 	if err := PreparePullRequestReviewContext(cloneDir, &WorkspaceConfig{PRBaseBranch: "main"}); err != nil {
 		t.Fatalf("PreparePullRequestReviewContext() error = %v", err)
@@ -163,7 +163,7 @@ func TestPreparePullRequestReviewContextFetchesBaseFromTrustedRepo(t *testing.T)
 
 	cloneDir := filepath.Join(t.TempDir(), "fork-clone")
 	runGitWS(t, t.TempDir(),
-		"clone", "--branch", workspaceTestFeatureBranch, "--single-branch", "file://"+forkBareDir, cloneDir,
+		"clone", "--depth=1", "--branch", workspaceTestFeatureBranch, "--single-branch", "file://"+forkBareDir, cloneDir,
 	)
 	if err := PreparePullRequestReviewContext(cloneDir, &WorkspaceConfig{
 		PRBaseBranch: "main",

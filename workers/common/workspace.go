@@ -154,14 +154,14 @@ func PreparePullRequestReviewContext(workDir string, cfg *WorkspaceConfig) error
 				baseRef = baseBranchRef
 			}
 		}
-		if err := ensurePullRequestReviewMergeBase(workDir, fetchSource, baseBranch, baseRef); err != nil {
-			return err
-		}
 	} else {
 		baseRef = baseBranchRef
 		if err := fetchPullRequestReviewBaseBranch(workDir, fetchSource, baseBranch, baseRef); err != nil {
 			return err
 		}
+	}
+	if err := ensurePullRequestReviewMergeBase(workDir, fetchSource, baseBranch, baseRef); err != nil {
+		return err
 	}
 	if err := workspaceRoot.MkdirAll(pullRequestReviewContextDir, 0o755); err != nil {
 		return fmt.Errorf("create pull request review context directory: %w", err)
@@ -315,19 +315,31 @@ func ensurePullRequestReviewMergeBase(workDir, fetchSource, baseBranch, baseRef 
 	if pullRequestReviewMergeBaseExists(workDir, baseRef) {
 		return nil
 	}
+	baseBranchRef := pullRequestReviewBaseBranchRef(fetchSource, baseBranch)
+	deepenSource, deepenRef := fetchSource, baseRef
+	if baseRef == baseBranchRef {
+		shallow, err := execGit(workDir, "rev-parse", "--is-shallow-repository")
+		if err != nil || strings.TrimSpace(shallow) != "true" {
+			return fmt.Errorf("resolve merge base between PR base %q and HEAD failed", baseRef)
+		}
+		head, err := execGitOutputContext(context.Background(), workDir, "rev-parse", "HEAD")
+		if err != nil {
+			return fmt.Errorf("resolve PR head: %w", err)
+		}
+		deepenSource, deepenRef = gitOriginRemote, head
+	}
 	for _, deepen := range []string{"64", "256", "1024"} {
-		_, err := execGit(workDir, "fetch", "--deepen="+deepen, fetchSource, baseRef)
+		_, err := execGit(workDir, "fetch", "--deepen="+deepen, deepenSource, deepenRef)
 		if err != nil && !commitExists(workDir, baseRef) {
-			return fmt.Errorf("deepen PR base SHA %q failed: %w", shortGitSHA(baseRef), err)
+			return fmt.Errorf("deepen PR history at %q failed: %w", shortGitSHA(deepenRef), err)
 		}
 		if pullRequestReviewMergeBaseExists(workDir, baseRef) {
 			return nil
 		}
 	}
 
-	baseBranchRef := "refs/remotes/origin/" + baseBranch
-	if fetchSource != "origin" {
-		baseBranchRef = "refs/remotes/orka-base/" + baseBranch
+	if baseRef == baseBranchRef {
+		return fmt.Errorf("resolve merge base between PR base %q and HEAD failed", baseRef)
 	}
 	refspec := "+refs/heads/" + baseBranch + ":" + baseBranchRef
 	if _, err := execGit(workDir, "fetch", fetchSource, refspec); err != nil {
