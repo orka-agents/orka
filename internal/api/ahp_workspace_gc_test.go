@@ -403,6 +403,16 @@ func TestAHPTerminalDisposalFailsUntilTheShellIsStopped(t *testing.T) {
 	env.backend.shells[key] = term
 	env.backend.mu.Unlock()
 
+	readErr := errors.New("workspace Pod lookup failed")
+	env.backend.h.apiReader = interceptor.NewClient(env.kube.(client.WithWatch), interceptor.Funcs{
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return readErr
+		},
+	})
+	require.ErrorIs(t, env.backend.DisposeTerminal(t.Context(), alice, channel), readErr)
+	require.Same(t, term, env.backend.terminal(alice.UserKey, channel))
+	env.backend.h.apiReader = env.kube
+
 	require.Error(t, env.backend.DisposeTerminal(context.Background(), alice, channel))
 	require.Same(t, term, env.backend.terminal(alice.UserKey, channel), "the terminal is kept")
 	env.backend.mu.Lock()
