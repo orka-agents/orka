@@ -1006,6 +1006,9 @@ func (h *Handlers) UpdateRepositoryScan(c fiber.Ctx) error {
 		return err
 	}
 	if err := h.client.Update(c.Context(), updated); err != nil {
+		if apierrors.IsConflict(err) {
+			return fiber.NewError(fiber.StatusConflict, "repository scan was modified concurrently")
+		}
 		if invalid := invalidObjectError("repository scan", err); invalid != nil {
 			return invalid
 		}

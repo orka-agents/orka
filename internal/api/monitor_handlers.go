@@ -860,6 +860,9 @@ func (h *Handlers) UpdateRepositoryMonitor(c fiber.Ctx) error {
 		return err
 	}
 	if err := h.client.Update(c.Context(), updated); err != nil {
+		if apierrors.IsConflict(err) {
+			return fiber.NewError(fiber.StatusConflict, "repository monitor was modified concurrently")
+		}
 		if invalid := invalidObjectError("repository monitor", err); invalid != nil {
 			return invalid
 		}

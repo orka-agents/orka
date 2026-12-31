@@ -2137,6 +2137,9 @@ func (h *Handlers) UpdateSkill(c fiber.Ctx) error {
 
 	skill.Spec = req.Spec
 	if err := h.client.Update(ctx, skill); err != nil {
+		if apierrors.IsConflict(err) {
+			return fiber.NewError(fiber.StatusConflict, "skill was modified concurrently")
+		}
 		if invalid := invalidObjectError("skill", err); invalid != nil {
 			return invalid
 		}
