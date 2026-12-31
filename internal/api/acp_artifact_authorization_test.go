@@ -576,10 +576,19 @@ func TestACPArtifactAuthorizationBrokerRejectsStaleCachedRevocationState(t *test
 
 	tests := []struct {
 		name           string
+		wantStatus     int
 		currentObjects func() []client.Object
 	}{
 		{
-			name: "runtime pool replacement",
+			name:       "unchanged state",
+			wantStatus: http.StatusOK,
+			currentObjects: func() []client.Object {
+				return []client.Object{pool.DeepCopy(), authSecret.DeepCopy(), task.DeepCopy()}
+			},
+		},
+		{
+			name:       "runtime pool replacement",
+			wantStatus: http.StatusForbidden,
 			currentObjects: func() []client.Object {
 				replacementPool := pool.DeepCopy()
 				replacementPool.UID = "replacement-pool-uid"
@@ -590,7 +599,8 @@ func TestACPArtifactAuthorizationBrokerRejectsStaleCachedRevocationState(t *test
 			},
 		},
 		{
-			name: "runtime pool auth Secret replacement",
+			name:       "runtime pool auth Secret replacement",
+			wantStatus: http.StatusForbidden,
 			currentObjects: func() []client.Object {
 				replacementSecret := authSecret.DeepCopy()
 				replacementSecret.UID = artifactAuthorizationReplacementSecretUID
@@ -602,7 +612,8 @@ func TestACPArtifactAuthorizationBrokerRejectsStaleCachedRevocationState(t *test
 			},
 		},
 		{
-			name: "Task cancellation",
+			name:       "Task cancellation",
+			wantStatus: http.StatusForbidden,
 			currentObjects: func() []client.Object {
 				cancelledTask := task.DeepCopy()
 				cancelledTask.Status.Execution.State = corev1alpha1.TaskExecutionStateCancelled
@@ -614,18 +625,22 @@ func TestACPArtifactAuthorizationBrokerRejectsStaleCachedRevocationState(t *test
 		t.Run(test.name, func(t *testing.T) {
 			apiReader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(test.currentObjects()...).Build()
 			app := fiber.New()
-			server := &Server{app: app, client: cachedClient, config: ServerConfig{APIReader: apiReader}}
+			server := &Server{app: app, client: cachedClient, config: ServerConfig{
+				APIReader: apiReader, ArtifactReservations: &recordingCapabilityReservations{},
+			}}
 			server.installACPArtifactAuthorizationBroker()
 			httpRequest := httptest.NewRequest(http.MethodPost, acpArtifactAuthorizationPath, bytes.NewReader(body))
 			httpRequest.Header.Set("Content-Type", "application/json")
 			httpRequest.Header.Set("Authorization", "Bearer "+controllerToken)
 			httpRequest.Header.Set(harnessv2.OperationCapabilityHeader, capability)
+			httpRequest.Header.Set(harnessv2.MCPBrokerPoolNamespaceHeader, pool.Namespace)
+			httpRequest.Header.Set(harnessv2.MCPBrokerPoolUIDHeader, string(poolUID))
 			response, err := app.Test(httpRequest)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if response.StatusCode != http.StatusForbidden {
-				t.Fatalf("status=%d, want %d", response.StatusCode, http.StatusForbidden)
+			if response.StatusCode != test.wantStatus {
+				t.Fatalf("status=%d, want %d", response.StatusCode, test.wantStatus)
 			}
 		})
 	}
