@@ -38,6 +38,28 @@ func streamedData(t *testing.T, handler fiber.Handler) []string {
 	return data
 }
 
+func TestOpenAICoordinatorStreamEndsWithUsage(t *testing.T) {
+	t.Parallel()
+	handler, _ := setupTestOpenAIHandler()
+	provider := &oaiMockProvider{resp: &llm.CompletionResponse{
+		Content: goalStateSentinel + "\nDone", StopReason: oaiStopReasonEndTurn, InputTokens: 13, OutputTokens: 5,
+	}}
+	data := streamedData(t, func(c fiber.Ctx) error {
+		return handler.handleStreamingToolLoop(c, t.Context(), provider, &llm.CompletionRequest{Model: "test-model"},
+			"completion-1", "test-model", 1700000000, &StreamOptions{IncludeUsage: true}, nil)
+	})
+	require.GreaterOrEqual(t, len(data), 3)
+	require.Equal(t, "[DONE]", data[len(data)-1])
+	var finish, usage OAIResponse
+	require.NoError(t, json.Unmarshal([]byte(data[len(data)-3]), &finish))
+	require.NoError(t, json.Unmarshal([]byte(data[len(data)-2]), &usage))
+	require.Len(t, finish.Choices, 1)
+	require.Equal(t, new("stop"), finish.Choices[0].FinishReason)
+	require.Nil(t, finish.Usage)
+	require.Equal(t, []OAIChoice{}, usage.Choices)
+	require.Equal(t, &OAIUsage{PromptTokens: 13, CompletionTokens: 5, TotalTokens: 18}, usage.Usage)
+}
+
 func TestOpenAIStreamKeepsParallelToolCallsApartAndEndsWithUsage(t *testing.T) {
 	t.Parallel()
 	calls := []llm.ToolCall{

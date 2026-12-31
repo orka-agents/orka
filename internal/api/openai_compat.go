@@ -499,26 +499,7 @@ func (h *OpenAICompatHandler) handleStreamingToolLoop(
 			return
 		}
 
-		finishChunk := OAIResponse{
-			ID:      completionID,
-			Object:  oaiChatCompletionChunk,
-			Created: created,
-			Model:   model,
-			Choices: []OAIChoice{{
-				Index:        0,
-				Delta:        &OAIMessage{},
-				FinishReason: &finishReason,
-			}},
-		}
-		if resp != nil && streamOpts != nil && streamOpts.IncludeUsage {
-			finishChunk.Usage = &OAIUsage{
-				PromptTokens:     resp.PromptTokens(),
-				CompletionTokens: resp.OutputTokens,
-				TotalTokens:      resp.PromptTokens() + resp.OutputTokens,
-			}
-		}
-		_ = writeStreamChunk(w, finishChunk)
-		_ = writeStreamDone(w)
+		writeOpenAICompletionEnd(w, completionID, created, model, resp, finishReason, streamOpts)
 	})
 }
 
@@ -763,6 +744,18 @@ func writeOpenAICompletionAsStream(
 		_ = writeOpenAIToolCallChunk(w, completionID, created, model, i, tc)
 	}
 
+	writeOpenAICompletionEnd(w, completionID, created, model, resp, finishReason, streamOpts)
+}
+
+func writeOpenAICompletionEnd(
+	w *bufio.Writer,
+	completionID string,
+	created int64,
+	model string,
+	resp *llm.CompletionResponse,
+	finishReason string,
+	streamOpts *StreamOptions,
+) {
 	_ = writeOpenAIFinishChunk(w, completionID, created, model, finishReason)
 
 	if streamOpts != nil && streamOpts.IncludeUsage {
