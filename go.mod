@@ -13,7 +13,7 @@ require (
 	github.com/distribution/reference v0.6.0
 	github.com/go-logr/logr v1.4.4
 	github.com/gofiber/fiber/v3 v3.7.0
-	github.com/google/jsonschema-go v0.4.3
+	github.com/google/jsonschema-go v0.4.4
 	github.com/google/uuid v1.6.0
 	github.com/lestrrat-go/jwx/v3 v3.5.1
 	github.com/microsoft/agent-host-protocol/clients/go v1.0.0
