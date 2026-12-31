@@ -1,10 +1,18 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
+	"testing/synctest"
 )
 
 func TestValidatedURLAllowsPinnedGitHubReleaseRedirects(t *testing.T) {
@@ -66,5 +74,73 @@ func TestRedactDownloadErrorRemovesSignedQuery(t *testing.T) {
 	}
 	if !strings.Contains(original.URL, "alpha=opaque-marker") {
 		t.Fatal("redaction mutated the original url.Error")
+	}
+}
+
+type artifactTransport func(*http.Request) (*http.Response, error)
+
+func (f artifactTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestDownloadRetriesOnlyTransientFailures(t *testing.T) {
+	const source = "https://raw.githubusercontent.com/example/repo/rev/file"
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	for _, tc := range []struct {
+		name     string
+		statuses []int
+		wantErr  string
+	}{
+		{"recovers", []int{503, 502, 200}, ""},
+		{"dropped body", []int{0, 200}, ""},
+		{"dropped connection", []int{-1, 200}, ""},
+		{"bounded", []int{503, 503, 503}, "HTTP 503"},
+		{"not found", []int{404}, "HTTP 404"},
+		{"invalid contents", []int{200}, "SHA-256 mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "artifact")
+			attempts := 0
+			synctest.Test(t, func(t *testing.T) {
+				http.DefaultTransport = artifactTransport(func(req *http.Request) (*http.Response, error) {
+					if req.URL.String() != source || attempts >= len(tc.statuses) {
+						t.Fatalf("unexpected request on attempt %d", attempts+1)
+					}
+					status := tc.statuses[attempts]
+					attempts++
+					if status == -1 {
+						return nil, io.EOF
+					}
+					if status == 0 {
+						body := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF))
+						return &http.Response{StatusCode: 200, Body: io.NopCloser(body)}, nil
+					}
+					body := "unavailable"
+					if status == 200 && tc.wantErr == "" {
+						body = "verified"
+					}
+					return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+				})
+				err := download(source, fmt.Sprintf("%x", sha256.Sum256([]byte("verified"))), output, 64)
+				if tc.wantErr == "" && err != nil {
+					t.Fatal(err)
+				}
+				if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+					t.Fatalf("download error = %v, want %q", err, tc.wantErr)
+				}
+			})
+			if attempts != len(tc.statuses) {
+				t.Fatalf("attempts = %d, want %d", attempts, len(tc.statuses))
+			}
+			data, err := os.ReadFile(output)
+			if tc.wantErr != "" {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("artifact published on failure: %v", err)
+				}
+			} else if err != nil || string(data) != "verified" {
+				t.Fatalf("unexpected output %q, error %v", data, err)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -79,20 +81,56 @@ func download(rawURL, expectedHex, output string, maxBytes int64) error {
 		return err
 	}
 	client := &http.Client{
-		Timeout: 15 * time.Minute,
 		CheckRedirect: func(request *http.Request, _ []*http.Request) error {
 			_, err := validatedURL(request.URL.String())
 			return err
 		},
 	}
-	response, err := client.Get(parsed.String())
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
-		return fmt.Errorf("download %s%s: %w", parsed.Hostname(), parsed.EscapedPath(), redactDownloadError(err))
+		return errors.New("invalid download request")
+	}
+	for attempt := 0; ; attempt++ {
+		err = downloadOnce(client, request, expected, output, maxBytes)
+		if attempt == 2 || !errors.Is(err, errTransientDownload) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second << attempt):
+		}
+	}
+}
+
+var errTransientDownload = errors.New("transient download failure")
+
+func downloadOnce(client *http.Client, request *http.Request, expected []byte, output string, maxBytes int64) error {
+	parsed := request.URL
+	response, err := client.Do(request)
+	if err != nil {
+		failure := fmt.Errorf("download %s%s: %w", parsed.Hostname(), parsed.EscapedPath(), redactDownloadError(err))
+		if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return fmt.Errorf("%w: %w", errTransientDownload, failure)
+		}
+		return failure
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s%s: HTTP %d", parsed.Hostname(), parsed.EscapedPath(), response.StatusCode)
+		failure := fmt.Errorf("download %s%s: HTTP %d", parsed.Hostname(), parsed.EscapedPath(), response.StatusCode)
+		switch response.StatusCode {
+		case http.StatusInternalServerError, http.StatusBadGateway,
+			http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return fmt.Errorf("%w: %w", errTransientDownload, failure)
+		}
+		return failure
 	}
+	return saveArtifact(parsed, response, expected, output, maxBytes)
+}
+
+func saveArtifact(parsed *url.URL, response *http.Response, expected []byte, output string, maxBytes int64) error {
 	if response.ContentLength > maxBytes {
 		return fmt.Errorf("download content length %d exceeds %d bytes", response.ContentLength, maxBytes)
 	}
@@ -119,6 +157,9 @@ func download(rawURL, expectedHex, output string, maxBytes int64) error {
 	hash := sha256.New()
 	written, err := io.Copy(io.MultiWriter(temporary, hash), io.LimitReader(response.Body, maxBytes+1))
 	if err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
+			return fmt.Errorf("%w: %w", errTransientDownload, err)
+		}
 		return fmt.Errorf("write artifact: %w", err)
 	}
 	if written > maxBytes {
@@ -131,6 +172,7 @@ func download(rawURL, expectedHex, output string, maxBytes int64) error {
 		return fmt.Errorf("close artifact: %w", err)
 	}
 	actual := hash.Sum(nil)
+	expectedHex := hex.EncodeToString(expected)
 	if !equalBytes(actual, expected) {
 		return fmt.Errorf("SHA-256 mismatch: expected %s, got %s", expectedHex, hex.EncodeToString(actual))
 	}
