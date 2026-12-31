@@ -50,15 +50,18 @@ if [[ "${AGENTIC}" == "1" ]]; then
 fi
 
 registry_cluster=""
-if command -v kind >/dev/null 2>&1 && kind get clusters 2>/dev/null | grep -qx "${cluster_name}"; then
+kind_clusters=""
+if command -v kind >/dev/null 2>&1; then
+  kind_clusters="$(kind get clusters)" || die "cannot list kind clusters"
+fi
+if grep -Fxq -- "${cluster_name}" <<<"${kind_clusters}"; then
   log "Selecting kubectl context kind-${cluster_name}"
   kubectl config use-context "kind-${cluster_name}" >/dev/null
   registry_cluster="${cluster_name}"
 else
   current_context="$(kubectl config current-context)"
   log "kind cluster ${cluster_name} not found; using current context ${current_context}"
-  if [[ "${current_context}" == kind-* ]] && command -v kind >/dev/null 2>&1 \
-     && kind get clusters 2>/dev/null | grep -qx "${current_context#kind-}"; then
+  if [[ "${current_context}" == kind-* ]] && grep -Fxq -- "${current_context#kind-}" <<<"${kind_clusters}"; then
     registry_cluster="${current_context#kind-}"
   fi
 fi

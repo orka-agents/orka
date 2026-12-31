@@ -334,6 +334,7 @@ kind_calls="${work_dir}/kind-calls"
 kind_mode="collision"
 kind() {
   if [[ "$1 $2" == "get clusters" ]]; then
+    if [[ "${kind_mode}" == "listing-fails" ]]; then return 1; fi
     if [[ "${kind_mode}" == "collision" || "${kind_mode}" == "appeared-after-create-failure" ]]; then
       printf '%s\n' "${kind_cluster}"
     fi
@@ -350,6 +351,14 @@ kind() {
 
 kind_cluster="security-scan-collision"
 kind_cleanup_armed="0"
+kind_mode="listing-fails"
+listing_status=0
+kind_cluster_exists || listing_status=$?
+if [[ "${listing_status}" != 2 ]] || (setup_kind_cluster >/dev/null 2>&1) || [[ -s "${kind_calls}" ]]; then
+  echo "a failed cluster listing did not stop the setup" >&2
+  exit 1
+fi
+kind_mode="collision"
 if (setup_kind_cluster >/dev/null 2>&1); then
   echo "SecurityScan harness reused a pre-existing Kind cluster" >&2
   exit 1

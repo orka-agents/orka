@@ -8,7 +8,7 @@ Usage: deploy_orka_kind.sh [--repo PATH] [--cluster NAME] [--context NAME] [--co
 
 Rebuild all Orka images, load them into a local kind cluster, publish them to
 its local registry, and deploy digest-pinned workloads. Bootstrap test-only
-admission TLS when absent and wait for all five Deployments to roll out.
+admission TLS when absent. make deploy waits for all five Deployments.
 
 Pass --cluster or --context explicitly; current-context is never used.
 When --cluster is provided without --context, the script uses the standard
@@ -145,7 +145,8 @@ elif [[ -z "$context_kind_cluster" || "$context_kind_cluster" != "$cluster_name"
   exit 1
 fi
 
-if ! kind get clusters | grep -Fxq "$cluster_name"; then
+kind_clusters="$(kind get clusters)"
+if ! grep -Fxq -- "$cluster_name" <<<"$kind_clusters"; then
   echo "kind cluster '$cluster_name' not found" >&2
   exit 1
 fi
@@ -236,7 +237,4 @@ general_worker_ref="$(set -e; orka_kind_registry_push "$general_worker_image" or
     AI_WORKER_IMG="$ai_worker_ref" GENERAL_WORKER_IMG="$general_worker_ref"
 )
 
-for deployment in orka-controller-manager orka-workspace-publisher orka-provider-auth-proxy orka-scm-egress-proxy orka-admission; do
-  "${kube_cmd[@]}" -n "$namespace" rollout status "deployment/$deployment" --timeout=180s
-done
 "${kube_cmd[@]}" -n "$namespace" get pods,svc,deploy
