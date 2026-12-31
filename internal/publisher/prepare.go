@@ -550,8 +550,9 @@ func (p *Publisher) verifyPreparedCommit(ctx context.Context, box *sandbox, repo
 	}
 	if len(request.SigningKey) > 0 {
 		rawCommit, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "cat-file", "commit", commitOID)
-		if err != nil || !strings.Contains(rawCommit.stdout, "gpgsig "+sshSigArmorHeader) {
-			return operationError(ErrPreparedArtifactCorrupt, "verify prepared commit signature", "signed commit is missing gpgsig header", err)
+		header := gitSignatureHeader(treeOID)
+		if err != nil || !strings.Contains(rawCommit.stdout, header+" "+sshSigArmorHeader) {
+			return operationError(ErrPreparedArtifactCorrupt, "verify prepared commit signature", "signed commit is missing "+header+" header", err)
 		}
 	}
 	return nil

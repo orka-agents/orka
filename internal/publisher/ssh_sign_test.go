@@ -56,8 +56,13 @@ func TestValidateCommitIdentity(t *testing.T) {
 }
 
 func TestPrepareSignedCommitAndCustomIdentity(t *testing.T) {
+	t.Run("sha1", func(t *testing.T) { testPrepareSignedCommitAndCustomIdentity(t, gitObjectFormatSHA1, "gpgsig") })
+	t.Run("sha256", func(t *testing.T) { testPrepareSignedCommitAndCustomIdentity(t, "sha256", "gpgsig-sha256") })
+}
+
+func testPrepareSignedCommitAndCustomIdentity(t *testing.T, format, signatureHeader string) {
 	ctx := context.Background()
-	fixture := newRepositoryFixture(t, false)
+	fixture := newRepositoryFixtureWithFormat(t, false, format)
 	pub := newTestPublisher(t)
 	keyPEM, sshPub := generateTestEd25519KeyPEM(t)
 
@@ -99,7 +104,7 @@ func TestPrepareSignedCommitAndCustomIdentity(t *testing.T) {
 
 	verifyDir := t.TempDir()
 	verifyRepo := filepath.Join(verifyDir, "verify.git")
-	runTestGit(t, verifyDir, nil, "init", "--bare", verifyRepo)
+	runTestGit(t, verifyDir, nil, "init", "--bare", "--object-format="+format, verifyRepo)
 	runTestGit(t, verifyDir, nil, "--git-dir="+verifyRepo, "bundle", "unbundle", one.BundlePath)
 	runTestGit(t, verifyDir, nil, "--git-dir="+verifyRepo, "fsck", "--strict")
 
@@ -108,8 +113,8 @@ func TestPrepareSignedCommitAndCustomIdentity(t *testing.T) {
 		t.Fatalf("unexpected commit identity: %q", identity)
 	}
 	rawCommit := runTestGit(t, verifyDir, nil, "--git-dir="+verifyRepo, "cat-file", "commit", one.CommitOID)
-	if !strings.Contains(rawCommit, "gpgsig -----BEGIN SSH SIGNATURE-----") {
-		t.Fatalf("expected gpgsig SSH signature header in commit:\n%s", rawCommit)
+	if !strings.Contains(rawCommit, signatureHeader+" -----BEGIN SSH SIGNATURE-----") {
+		t.Errorf("expected %s SSH signature header in commit", signatureHeader)
 	}
 	if !strings.Contains(rawCommit, "Signed-off-by: Dynamo Bot <dynamo-bot@example.com>") {
 		t.Fatalf("expected DCO Signed-off-by trailer in commit:\n%s", rawCommit)
