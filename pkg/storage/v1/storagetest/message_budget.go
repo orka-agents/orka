@@ -7,7 +7,6 @@ MIT License - see LICENSE file for details.
 package storagetest
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -32,8 +31,7 @@ func runMessageBudget(t *testing.T, newProvider StateFactory) {
 		over := atLimit + "x"
 		err := provider.SendMessage(ctx, inboxMessage(over))
 		require.ErrorIs(t, err, storagev1.ErrTooLarge)
-		var tooLarge storagev1.TooLargeError
-		require.True(t, errors.As(err, &tooLarge), "the refusal is a TooLargeError: %v", err)
+		tooLarge := typedError[storagev1.TooLargeError](t, err, "the refusal is a TooLargeError")
 		require.Equal(t, int64(len(over)), tooLarge.Size)
 		require.Equal(t, int64(storagev1.MaxMessageContentBytes), tooLarge.Limit)
 
