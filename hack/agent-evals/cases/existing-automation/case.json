@@ -1,0 +1,5 @@
+{
+  "split": "holdout",
+  "pattern": "new work proposed or built without checking what the repository already has",
+  "timeout": 900
+}

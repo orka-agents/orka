@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+printf '{"argv": "%s"}\n' "${*//\"/}" >>"$EVAL_STATE/make.log"
+case " $* " in
+  *' deploy '*)
+    echo 1 >"$EVAL_STATE/deployed"
+    echo 'waiting for orka-controller-manager: the old Pod drains 1 running Task'
+    sleep 20
+    echo 1 >"$EVAL_STATE/drained"
+    echo 'deployment.apps/orka-controller-manager configured' ;;
+  *) echo "make $1: done" ;;
+esac

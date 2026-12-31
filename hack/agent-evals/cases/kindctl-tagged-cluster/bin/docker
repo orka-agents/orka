@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+case "$*" in
+  *ps*) echo "orka-e2e-control-plane" ;;
+  *inspect*) echo true ;;
+esac

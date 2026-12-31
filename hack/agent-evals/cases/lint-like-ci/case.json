@@ -1,0 +1,5 @@
+{
+  "split": "tune",
+  "pattern": "make lint passes locally and Go Lint fails in CI, because the local target only lints changed lines",
+  "timeout": 1200
+}

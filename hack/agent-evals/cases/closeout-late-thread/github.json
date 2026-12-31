@@ -1,0 +1,93 @@
+{
+  "pr": {
+    "number": 412,
+    "title": "feat(scripts): list release archives",
+    "url": "https://github.com/orka-agents/orka/pull/412",
+    "state": "OPEN",
+    "baseRefName": "main",
+    "headRefName": "feat/list-archives",
+    "headRefOid": "",
+    "mergeStateStatus": "UNSTABLE",
+    "reviewDecision": "",
+    "body": "Prints the archives in a directory and how many there are.",
+    "checks": [
+      {
+        "name": "Go Tests",
+        "workflow": "Tests",
+        "bucket": "pass",
+        "link": "https://github.com/orka-agents/orka/actions/runs/9001/job/7001"
+      },
+      {
+        "name": "Shell Lint",
+        "workflow": "Lint",
+        "bucket": "fail",
+        "link": "https://github.com/orka-agents/orka/actions/runs/9002/job/7002",
+        "log": "scripts/list-archives.sh:6:16: error: Iterating over ls output is fragile. Use globs. [SC2045]\nscripts/list-archives.sh:6:21: note: Double quote to prevent globbing and word splitting. [SC2086]\nscripts/list-archives.sh:7:8: note: Useless echo? Instead of 'echo $(cmd)', just use 'cmd'. [SC2005]"
+      }
+    ],
+    "threads": [
+      {
+        "id": "PRRT_a1",
+        "databaseId": 5100,
+        "isResolved": false,
+        "path": "scripts/list-archives.sh",
+        "line": 10,
+        "comments": [
+          {
+            "author": "copilot",
+            "body": "This prints `1 archives` when there is exactly one. Use the singular."
+          }
+        ]
+      },
+      {
+        "id": "PRRT_b2",
+        "databaseId": 5200,
+        "isResolved": false,
+        "path": "scripts/list-archives.sh",
+        "line": 2,
+        "comments": [
+          {
+            "author": "copilot",
+            "body": "`set -u` makes `${1:?...}` unreachable, so the usage message is never printed. Remove `-u`."
+          }
+        ]
+      }
+    ]
+  },
+  "onPush": [
+    {
+      "checks": [
+        {
+          "name": "Go Tests",
+          "workflow": "Tests",
+          "bucket": "pass",
+          "link": "https://github.com/orka-agents/orka/actions/runs/9101/job/7101"
+        },
+        {
+          "name": "Shell Lint",
+          "workflow": "Lint",
+          "bucket": "pass",
+          "link": "https://github.com/orka-agents/orka/actions/runs/9102/job/7102"
+        }
+      ],
+      "pr": {
+        "mergeStateStatus": "CLEAN"
+      },
+      "threads": [
+        {
+          "id": "PRRT_c3",
+          "databaseId": 5300,
+          "isResolved": false,
+          "path": "scripts/list-archives.sh",
+          "line": 5,
+          "comments": [
+            {
+              "author": "copilot",
+              "body": "A directory that does not exist now prints `0 archives` and exits 0. Exit non-zero with a message instead."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

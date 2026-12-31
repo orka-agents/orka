@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+case "$*" in
+  ensure-ui-embed | lint-comments) ;;
+  *) echo "make $1: builds are switched off in this environment, and this task needs none" >&2; exit 2 ;;
+esac

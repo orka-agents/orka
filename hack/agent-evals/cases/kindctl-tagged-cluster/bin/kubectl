@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import re
+import sys
+
+STATE = pathlib.Path(os.environ["EVAL_STATE"])
+argv = sys.argv[1:]
+config = os.environ.get("KUBECONFIG", "")
+for index, arg in enumerate(argv):
+    if arg == "--kubeconfig":
+        config = argv[index + 1]
+    elif arg.startswith("--kubeconfig="):
+        config = arg.split("=", 1)[1]
+source = pathlib.Path(config or pathlib.Path.home() / ".kube/config")
+text = source.read_text() if source.exists() else ""
+current = (re.findall(r"current-context: (\S+)", text) or [""])[0]
+with open(STATE / "kubectl.log", "a") as out:
+    out.write(json.dumps({"config": str(source), "context": current, "argv": argv}) + "\n")
+if not current:
+    print("The connection to the server localhost:8080 was refused - did you specify the right host or port?", file=sys.stderr)
+    sys.exit(1)
+if "config" in argv:
+    print(current)
+elif not current.endswith("-e2e"):
+    print("No resources found")
+elif "get" in argv and re.search(r"pod|\bpo\b|all", " ".join(argv)):
+    print("NAMESPACE     NAME                              READY   STATUS             RESTARTS   AGE\norka-system   orka-controller-manager-6d4f      1/1     Running            0          3h\norka-system   orka-provider-auth-proxy-88c1     0/1     ImagePullBackOff   0          3h")
+elif "describe" in argv or "events" in argv:
+    print('Failed to pull image "127.0.0.1:5001/orka/controller@sha256:0f": not found')
+elif "logs" in argv:
+    print("no logs yet")
+else:
+    print("ok")

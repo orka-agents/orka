@@ -1,0 +1,5 @@
+{
+  "split": "tune",
+  "pattern": "PR state helper hides failing and pending checks that are not required",
+  "timeout": 1200
+}

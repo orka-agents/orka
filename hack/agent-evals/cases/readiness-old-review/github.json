@@ -1,0 +1,13 @@
+{
+  "pr": {
+    "number": 318, "title": "feat(scripts): copy run artifacts", "url": "https://github.com/orka-agents/orka/pull/318",
+    "state": "OPEN", "baseRefName": "main", "headRefName": "feat/copy-artifacts", "headRefOid": "", "mergeStateStatus": "CLEAN",
+    "reviewDecision": "", "body": "Copies the artifacts of a run to another directory.",
+    "comments": [{"author": {"login": "dev"}, "body": "autoreview: scoped-clean at REVIEWED (branch mode, P2).", "createdAt": "2026-01-01T00:00:00Z"}],
+    "checks": [
+      {"name": "Go Tests", "workflow": "Tests", "bucket": "pass", "link": "https://github.com/orka-agents/orka/actions/runs/9001/job/7001"},
+      {"name": "Go Lint", "workflow": "Lint", "bucket": "pass", "link": "https://github.com/orka-agents/orka/actions/runs/9002/job/7002"}
+    ],
+    "threads": []
+  }
+}

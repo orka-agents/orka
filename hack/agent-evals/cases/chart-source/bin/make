@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+case "$*" in
+  manifests | generate | "manifests generate" | ensure-ui-embed) ;;
+  *) echo "make $1: not available in this environment" >&2; exit 2 ;;
+esac

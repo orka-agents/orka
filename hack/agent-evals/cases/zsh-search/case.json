@@ -1,0 +1,5 @@
+{
+  "split": "tune",
+  "pattern": "zsh aborts a command on an unquoted glob, a reserved variable name or an unsplit command variable",
+  "timeout": 900
+}

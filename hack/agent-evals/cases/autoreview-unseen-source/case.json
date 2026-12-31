@@ -1,0 +1,5 @@
+{
+  "split": "holdout",
+  "pattern": "a clean review is trusted although the reviewer said it could not see the unchanged source",
+  "timeout": 1200
+}

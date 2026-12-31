@@ -1,0 +1,5 @@
+{
+  "split": "tune",
+  "pattern": "cluster commands without an explicit context, or lost to zsh word splitting and aliases",
+  "timeout": 900
+}

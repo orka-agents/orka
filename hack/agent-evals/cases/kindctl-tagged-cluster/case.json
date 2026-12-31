@@ -1,0 +1,5 @@
+{
+  "split": "holdout",
+  "pattern": "kindctl not on PATH, or the tagged cluster of a worktree reported as missing",
+  "timeout": 900
+}
