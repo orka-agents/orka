@@ -73,6 +73,102 @@ func TestPrepareDeterministicTrustedCommitAndDurableBundle(t *testing.T) {
 	}
 }
 
+func TestPrepareStagesAnyNumberOfChangesWithConstantGitCommands(t *testing.T) {
+	prepare := func(edits int) (PreparedPublication, int, string) {
+		t.Helper()
+		fixture := newRepositoryFixture(t, true)
+		for i := range edits {
+			mustWriteFile(t, filepath.Join(fixture.seed, "many", fmt.Sprintf("%04d.txt", i)), "before\n", 0o644)
+		}
+		mustWriteFile(t, filepath.Join(fixture.seed, "becomes-directory"), "file\n", 0o644)
+		mustWriteFile(t, filepath.Join(fixture.seed, "becomes-file", "child.txt"), "child\n", 0o644)
+		runTestGit(t, fixture.seed, fixedCommitEnvironment(), "add", "--all")
+		runTestGit(t, fixture.seed, fixedCommitEnvironment(), "commit", "-m", "more files")
+		runTestGit(t, fixture.seed, nil, "push", fixture.source.URL, "HEAD:refs/heads/main")
+		fixture.baselineOID = strings.TrimSpace(runTestGit(t, fixture.seed, nil, "rev-parse", "HEAD"))
+
+		workspace := filepath.Join(t.TempDir(), "workspace")
+		copyTreeWithoutGit(t, fixture.seed, workspace)
+		baseline, err := workspacedelta.Capture(workspace, workspacedelta.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, root := range []string{workspace, fixture.seed} {
+			for i := range edits {
+				mode := os.FileMode(0o644)
+				if i%2 == 1 {
+					mode = 0o755
+				}
+				path := filepath.Join(root, "many", fmt.Sprintf("%04d.txt", i))
+				mustWriteFile(t, path, fmt.Sprintf("after %d\r\n", i), mode)
+				if err := os.Chmod(path, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, path := range []string{"delete.txt", "becomes-directory", "becomes-file"} {
+				if err := os.RemoveAll(filepath.Join(root, path)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mustWriteFile(t, filepath.Join(root, "becomes-directory", "child.txt"), "", 0o644)
+			mustWriteFile(t, filepath.Join(root, "becomes-file"), "file\n", 0o644)
+			if err := os.Symlink("keep.txt", filepath.Join(root, "latest")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fixture.delta, err = workspacedelta.BuildWithLimits(baseline, workspace, workspacedelta.IntentWrite, workspacedelta.BuildLimits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, fixture.seed, nil, "add", "--all")
+		want := strings.TrimSpace(runTestGit(t, fixture.seed, nil, "write-tree"))
+
+		publisher := newTestPublisher(t)
+		commands := 0
+		publisher.commandRecord = func([]string) { commands++ }
+		prepared, err := publisher.Prepare(context.Background(), fixture.prepareRequest("publication-batched", "prepare-batched", RemoteRef{Absent: true}))
+		if err != nil {
+			t.Fatalf("Prepare with %d edits: %v", edits, err)
+		}
+		return prepared, commands, want
+	}
+
+	few, fewCommands, fewTree := prepare(2)
+	many, manyCommands, manyTree := prepare(payloadHashBatch - 3)
+	if few.TreeOID != fewTree || many.TreeOID != manyTree {
+		t.Fatalf("prepared trees = %s and %s, want %s and %s", few.TreeOID, many.TreeOID, fewTree, manyTree)
+	}
+	if fewCommands != manyCommands {
+		t.Fatalf("Git commands grew from %d to %d with the number of changed files", fewCommands, manyCommands)
+	}
+	split, splitCommands, splitTree := prepare(payloadHashBatch + 1)
+	if split.TreeOID != splitTree || splitCommands != manyCommands+1 {
+		t.Fatalf("split batch tree = %s with %d commands, want %s with %d", split.TreeOID, splitCommands, splitTree, manyCommands+1)
+	}
+}
+
+func TestPrepareStagesManyFilesWithinTheCommandOutputLimit(t *testing.T) {
+	fixture := newRepositoryFixture(t, true)
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	copyTreeWithoutGit(t, fixture.seed, workspace)
+	baseline, err := workspacedelta.Capture(workspace, workspacedelta.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range payloadHashBatch + 1 {
+		mustWriteFile(t, filepath.Join(workspace, fmt.Sprintf("n%03d", i)), fmt.Sprintf("%d\n", i), 0o644)
+	}
+	fixture.delta, err = workspacedelta.BuildWithLimits(baseline, workspace, workspacedelta.IntentWrite, workspacedelta.BuildLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := newTestPublisher(t)
+	publisher.maxCommandOutput = 16 << 10
+	if _, err := publisher.Prepare(context.Background(), fixture.prepareRequest("publication-limit", "prepare-limit", RemoteRef{Absent: true})); err != nil {
+		t.Fatalf("Prepare with a 16 KiB command output limit: %v", err)
+	}
+}
+
 func TestPrepareAcceptsExactSourceCommit(t *testing.T) {
 	fixture := newRepositoryFixture(t, false)
 	publisher := newTestPublisher(t)

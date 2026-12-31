@@ -6,12 +6,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/orka-agents/orka/internal/workspacedelta"
+)
+
+const (
+	payloadHashBatch   = 512
+	maxObjectLineBytes = 65
 )
 
 type treeEntry struct {
@@ -488,45 +494,77 @@ func validateDeltaAgainstBaseline(delta parsedDelta, baseline map[string]treeEnt
 }
 
 func (p *Publisher) applyDelta(ctx context.Context, box *sandbox, repositoryPath string, indexEnv map[string]string, delta parsedDelta, baseline map[string]treeEntry) error {
+	var index bytes.Buffer
 	for _, deletion := range delta.deletions {
 		if deletion.Kind == workspacedelta.EntryDirectory {
 			continue
 		}
-		input := []byte("0 " + strings.Repeat("0", len(baseline[deletion.Path].oid)) + "\t" + deletion.Path + "\x00")
-		if _, err := p.runGit(ctx, box, box.root, indexEnv, input, "--git-dir="+repositoryPath, "update-index", "-z", "--index-info"); err != nil {
-			return fmt.Errorf("remove %q from clean publication index: %w", deletion.Path, err)
+		index.WriteString("0 " + strings.Repeat("0", len(baseline[deletion.Path].oid)) + "\t" + deletion.Path + "\x00")
+	}
+	payloads := make([]workspacedelta.Change, 0, len(delta.manifest.Entries))
+	for _, change := range delta.manifest.Entries {
+		if change.Kind != workspacedelta.EntryDirectory {
+			payloads = append(payloads, change)
 		}
 	}
-	for _, change := range delta.manifest.Entries {
-		var mode string
-		var content []byte
-		switch change.Kind {
-		case workspacedelta.EntryDirectory:
-			continue
-		case workspacedelta.EntryFile:
-			content = delta.files[change.Path]
-			mode = "100644"
-			if change.Mode&0o111 != 0 {
-				mode = "100755"
-			}
-		case workspacedelta.EntrySymlink:
-			content = []byte(change.Target)
-			mode = "120000"
-		}
-		hashed, err := p.runGit(ctx, box, box.root, nil, content, "--git-dir="+repositoryPath, "hash-object", "-w", "--stdin")
+	batchSize := max(1, min(payloadHashBatch, p.maxCommandOutput/maxObjectLineBytes))
+	for batch := range slices.Chunk(payloads, int(batchSize)) {
+		oids, err := p.hashPayloads(ctx, box, repositoryPath, delta, batch)
 		if err != nil {
-			return fmt.Errorf("hash clean payload for %q: %w", change.Path, err)
-		}
-		oid := strings.TrimSpace(hashed.stdout)
-		if err := validateObjectID("payload object", oid); err != nil {
 			return err
 		}
-		input := []byte(mode + " " + oid + "\t" + change.Path + "\x00")
-		if _, err := p.runGit(ctx, box, box.root, indexEnv, input, "--git-dir="+repositoryPath, "update-index", "-z", "--index-info"); err != nil {
-			return fmt.Errorf("stage clean payload for %q: %w", change.Path, err)
+		for position, change := range batch {
+			mode := "100644"
+			switch {
+			case change.Kind == workspacedelta.EntrySymlink:
+				mode = "120000"
+			case change.Mode&0o111 != 0:
+				mode = "100755"
+			}
+			index.WriteString(mode + " " + oids[position] + "\t" + change.Path + "\x00")
 		}
 	}
+	if index.Len() == 0 {
+		return nil
+	}
+	if _, err := p.runGit(ctx, box, box.root, indexEnv, index.Bytes(), "--git-dir="+repositoryPath, "update-index", "-z", "--index-info"); err != nil {
+		return fmt.Errorf("stage clean publication index: %w", err)
+	}
 	return nil
+}
+
+func (p *Publisher) hashPayloads(ctx context.Context, box *sandbox, repositoryPath string, delta parsedDelta, batch []workspacedelta.Change) ([]string, error) {
+	directory, err := os.MkdirTemp(box.root, "payloads-")
+	if err != nil {
+		return nil, fmt.Errorf("create clean payload directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(directory) }()
+	var names bytes.Buffer
+	for position, change := range batch {
+		content := delta.files[change.Path]
+		if change.Kind == workspacedelta.EntrySymlink {
+			content = []byte(change.Target)
+		}
+		name := strconv.Itoa(position)
+		if err := os.WriteFile(filepath.Join(directory, name), content, 0o600); err != nil {
+			return nil, fmt.Errorf("write clean payload for %q: %w", change.Path, err)
+		}
+		names.WriteString(name + "\n")
+	}
+	hashed, err := p.runGit(ctx, box, directory, nil, names.Bytes(), "--git-dir="+repositoryPath, "hash-object", "-w", "--no-filters", "--stdin-paths")
+	if err != nil {
+		return nil, fmt.Errorf("hash clean payloads: %w", err)
+	}
+	oids := strings.Fields(hashed.stdout)
+	if len(oids) != len(batch) {
+		return nil, operationError(ErrPreparedArtifactCorrupt, "hash clean payloads", fmt.Sprintf("expected %d objects, received %d", len(batch), len(oids)), nil)
+	}
+	for _, oid := range oids {
+		if err := validateObjectID("payload object", oid); err != nil {
+			return nil, err
+		}
+	}
+	return oids, nil
 }
 
 func (p *Publisher) verifyPreparedCommit(ctx context.Context, box *sandbox, repositoryPath, commitOID, treeOID, authorName, authorEmail string, request PrepareRequest) error {
