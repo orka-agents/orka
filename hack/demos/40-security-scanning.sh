@@ -37,41 +37,29 @@ _security_stage_status() {
               -l "orka.ai/security-target=${scan_name}" \
               -o custom-columns=STAGE:.metadata.labels.orka\\.ai/security-stage,PHASE:.status.phase \
               --no-headers 2>/dev/null || true)"
-    local th_total th_done di_total di_done val_total val_done patch_total patch_done
-    th_total=$(printf '%s\n'   "${data}" | awk '$1=="threat-model"{n++} END{print n+0}')
-    th_done=$(printf '%s\n'    "${data}" | awk '$1=="threat-model" && $2=="Succeeded"{n++} END{print n+0}')
-    di_total=$(printf '%s\n'   "${data}" | awk '$1=="discovery"{n++} END{print n+0}')
-    di_done=$(printf '%s\n'    "${data}" | awk '$1=="discovery" && $2=="Succeeded"{n++} END{print n+0}')
-    val_total=$(printf '%s\n'  "${data}" | awk '$1=="validation"{n++} END{print n+0}')
-    val_done=$(printf '%s\n'   "${data}" | awk '$1=="validation" && $2=="Succeeded"{n++} END{print n+0}')
-    patch_total=$(printf '%s\n' "${data}" | awk '$1=="patch"{n++} END{print n+0}')
-    patch_done=$(printf '%s\n' "${data}" | awk '$1=="patch" && $2=="Succeeded"{n++} END{print n+0}')
-
-    (( th_total  >= 1 )) && demo_announce_once "scan-tm-started"  "🧠" "Threat-model task started — building canonical repo context (longest single stage)"
-    (( th_done   >= 1 )) && demo_announce_once "scan-tm-done"     "✅" "Threat model complete — discovery agents will use it as canonical input"
-    (( di_total  >= 1 )) && demo_announce_once "scan-disc-start"  "🔍" "Discovery fan-out: parallel scope-focused passes across auth, data exposure, supply chain, app logic, recent commits"
-    (( di_total  >= 5 && di_done >= 5 )) && demo_announce_once "scan-disc-done" "✅" "Discovery complete — 5/5 scopes finished, validators will rank findings"
-    (( val_total >= 1 )) && demo_announce_once "scan-val-start"  "🧪" "Per-finding validators started — suppressing false positives before surfacing in the API"
-    (( patch_total >= 1 )) && demo_announce_once "scan-patch-start" "🛠️ " "Remediation Task started — drafting the fix on a new branch"
-    (( patch_done  >= 1 )) && demo_announce_once "scan-patch-done"  "✅" "Patch complete — branch + PR opened against ${DEMO_SECURITY_GIT_REPO}"
-
-    __demo_heartbeat 'scan/%s stages: threat-model %d/%d • discovery %d/%d • validation %d/%d • patch %d/%d • elapsed %ss' \
-      "${scan_name}" "${th_done}" "${th_total:-1}" "${di_done}" "${di_total:-0}" \
-      "${val_done}" "${val_total:-0}" "${patch_done}" "${patch_total:-0}" "${elapsed}"
+    local stages
+    stages="$(awk '
+      NF >= 2 && $1 != "<none>" {
+        if (!total[$1]++) order[++n] = $1
+        if ($2 == "Succeeded") done[$1]++
+      }
+      END {
+        for (i = 1; i <= n; i++) {
+          stage = order[i]
+          printf "%s%s %d/%d", (i > 1 ? " • " : ""), stage, done[stage], total[stage]
+        }
+      }' <<<"${data}")"
+    __demo_heartbeat 'scan/%s stages: %s • elapsed %ss' \
+      "${scan_name}" "${stages:-pending}" "${elapsed}"
   } 1>&2
 }
-
-DEMO_WAIT_STATUS_HOOK=_security_stage_status
 
 demo_event "🔎" "Waiting for the scan to surface the top-ranked open finding…"
 if [[ -n "${DEMO_SECURITY_FINDING_ID:-}" ]]; then
   security_finding_id="${DEMO_SECURITY_FINDING_ID}"
 else
-  security_finding_id="$(first_security_finding_id || true)"
-  if [[ -z "${security_finding_id}" ]]; then
-    security_finding_id="$(wait_for_first_security_finding "${DEMO_SECURITY_FINDING_TIMEOUT:-1800}")" \
-      || die "no open findings were discovered for ${DEMO_SECURITY_SCAN_NAME}"
-  fi
+  security_finding_id="$(DEMO_WAIT_STATUS_HOOK=_security_stage_status wait_for_first_security_finding "${DEMO_SECURITY_FINDING_TIMEOUT:-1800}")" \
+    || die "no open findings were discovered for ${DEMO_SECURITY_SCAN_NAME}"
 fi
 demo_event "🏆" "Top-ranked open finding: ${security_finding_id}"
 
@@ -81,7 +69,7 @@ narrate "Security findings become first-class Kubernetes objects. One POST turns
 chapter "What this demo is doing" "🧑"
 demo_show_full "${DEMO_WORKDIR}/security-story.txt"
 
-narrate "Behind the scenes, the scan ran a 4-stage pipeline: first one threat-model task analyzed the repo (what does this app DO, where are the trust boundaries), then 5 parallel discovery passes — each handed that same threat model as canonical context — scanned scope by scope (auth, data exposure, supply chain, app logic, recent commits), then per-finding validators suppressed false positives. The findings you're about to see are ranked using the repo's own threat model, not just a generic linter ruleset."
+narrate "The progress line counts completed Tasks for each stage reported by the controller. The API lists the findings available for review."
 chapter "Apply the scan + remediation Agents" "🔍"
 demo_event "📥" "Applying analysis + remediation Agents and the RepositoryScan CR — three Kubernetes objects, no other infrastructure."
 log_info "Target: ${DEMO_SECURITY_GIT_REPO} (${DEMO_SECURITY_GIT_BRANCH})"

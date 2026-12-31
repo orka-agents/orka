@@ -357,7 +357,7 @@ payoff_card_pr() {
     return 1
   fi
   local json
-  json="$(summarize_task_run "${task_name}" chat-to-pr 2>/dev/null || printf '{}')"
+  json="$(summarize_task_run "${task_name}" chat-to-pr null 2>/dev/null || printf '{}')"
   local task agent children result pr_url phase
   task="$(printf '%s' "${json}"   | jq -r '.task    // "-"')"
   agent="$(printf '%s' "${json}"  | jq -r '.agent   // "-"')"
