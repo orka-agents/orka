@@ -45,7 +45,7 @@ func TestResponsesRecordsUsage(t *testing.T) {
 					} else {
 						upstreamResponse(w, text)
 					}
-				}, false)
+				})
 				handler.resultStore = backend
 				handler.apiReader = reader
 				require.NoError(t, handler.client.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: defaultNamespace, UID: "stale-namespace"}}))
@@ -80,7 +80,8 @@ func TestResponsesRecordsUsage(t *testing.T) {
 						require.EqualValues(t, 3, *observation.OutputTokens)
 					}
 				}
-				require.Len(t, started, int(calls.Load()), "each billed HTTP call, including probes, needs its own counter")
+				require.EqualValues(t, 1, calls.Load(), "opening a stream must not cost an extra call")
+				require.Len(t, started, int(calls.Load()), "each billed HTTP call needs its own counter")
 				require.Equal(t, started, completed)
 				current, err := backend.LoadUsage(t.Context(), store.UsageFilter{Namespaces: []string{defaultNamespace}, NamespaceUIDs: map[string]string{defaultNamespace: "replacement-namespace"}})
 				require.NoError(t, err)
@@ -97,7 +98,7 @@ func TestResponsesUsageIdentityFailurePreventsProviderCall(t *testing.T) {
 			handler, app := setupResponsesHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
 				calls.Add(1)
 				upstreamResponse(w, "must not be called")
-			}, false)
+			})
 			handler.resultStore = newInternalExecutionEventStore(t)
 			handler.apiReader = testInternalExecutionEventClient(t)
 			require.NoError(t, handler.client.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: defaultNamespace, UID: "stale-namespace"}}))

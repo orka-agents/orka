@@ -111,25 +111,18 @@ func TestUsageProviderSDKRetriesAndCacheSemantics(t *testing.T) {
 					require.NoError(t, err)
 				}
 				got := report()
-				wantCalls, wantReported := 2, 1
-				if providerName == "openai" && streaming {
-					wantCalls, wantReported = 3, 2
-				}
-				require.EqualValues(t, wantCalls, requests.Load())
-				require.Equal(t, wantCalls, got.Summary.Calls)
+				require.EqualValues(t, 2, requests.Load())
+				require.Equal(t, 2, got.Summary.Calls)
 				require.Equal(t, 1, got.Summary.MissingMeasurements)
-				require.Equal(t, wantReported, got.Summary.ReportedMeasurements)
+				require.Equal(t, 1, got.Summary.ReportedMeasurements)
 				require.Equal(t, "partial", got.Summary.Completeness)
 				want := int64(120)
 				if providerName == "anthropic" {
 					want = 170
 				}
-				if providerName == "openai" && streaming {
-					want *= 2
-				}
 				require.Equal(t, want, got.Summary.TotalTokens)
-				require.EqualValues(t, 40*wantReported, got.Summary.CachedInputTokens)
-				require.EqualValues(t, 10*wantReported, got.Summary.CacheWriteInputTokens)
+				require.EqualValues(t, 40, got.Summary.CachedInputTokens)
+				require.EqualValues(t, 10, got.Summary.CacheWriteInputTokens)
 				require.Contains(t, got.Works[0].Models, "served-model")
 			})
 		}
@@ -202,21 +195,8 @@ func TestUsageOpenAIResponsesTerminalAccounting(t *testing.T) {
 			t.Run(status+"/"+tt.name, func(t *testing.T) {
 				ctx, report := usageFixture(t)
 				var requests atomic.Int32
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					requests.Add(1)
-					var body struct {
-						Stream bool `json:"stream"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-						t.Error(err)
-						http.Error(w, "invalid fixture request", http.StatusBadRequest)
-						return
-					}
-					if !body.Stream {
-						w.Header().Set("Content-Type", "application/json")
-						_, _ = fmt.Fprint(w, `{"id":"probe","object":"response","status":"completed","model":"requested-model","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"probe"}]}]}`)
-						return
-					}
 					response := map[string]any{"id": "terminal", "object": "response", "status": status, "model": "served-model", "output": []any{}}
 					if status == "incomplete" {
 						response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
@@ -267,14 +247,14 @@ func TestUsageOpenAIResponsesTerminalAccounting(t *testing.T) {
 					require.Equal(t, "openai", terminal.Provider)
 					require.Equal(t, tt.completeness == "complete", terminal.UsageReported)
 				}
-				require.EqualValues(t, 2, requests.Load())
+				require.EqualValues(t, 1, requests.Load())
 				got := report()
-				require.Equal(t, 2, got.Summary.Calls)
+				require.Equal(t, 1, got.Summary.Calls)
 				require.Len(t, got.Works, 1)
 				require.Len(t, got.Works[0].Tasks, 1)
 				measurements := got.Works[0].Tasks[0].Measurements
-				require.Len(t, measurements, 2)
-				measurement := measurements[1]
+				require.Len(t, measurements, 1)
+				measurement := measurements[0]
 				require.Equal(t, tt.input, measurement.InputTokens)
 				require.Equal(t, tt.output, measurement.OutputTokens)
 				require.Equal(t, tt.cached, measurement.CachedInputTokens)
@@ -325,9 +305,7 @@ func TestUsageOpenAIRejectsCacheBreakdownsExceedingInput(t *testing.T) {
 					}
 					response := map[string]any{"id": "response", "object": "response", "status": "completed", "model": "served-model",
 						"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "ok"}}}}}
-					if !streaming || body.Stream {
-						response["usage"] = map[string]any{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "input_tokens_details": map[string]any{"cached_tokens": 100}}
-					}
+					response["usage"] = map[string]any{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "input_tokens_details": map[string]any{"cached_tokens": 100}}
 					if body.Stream {
 						encoded, err := json.Marshal(response)
 						if err != nil {
@@ -361,7 +339,7 @@ func TestUsageOpenAIRejectsCacheBreakdownsExceedingInput(t *testing.T) {
 				require.False(t, llm.ShouldRetry(err))
 				require.False(t, llm.ShouldFallback(err))
 				wantCalls := 1
-				if chat || streaming {
+				if chat {
 					wantCalls = 2
 				}
 				require.EqualValues(t, wantCalls, requests.Load())

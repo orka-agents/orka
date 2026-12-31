@@ -311,35 +311,36 @@ func TestResponsesProductionIncompleteRefusal(t *testing.T) {
 	}
 }
 
-func TestResponsesProductionCachedStreamNotFound(t *testing.T) {
+func TestResponsesProductionStreamNotFoundUsesChatCompletions(t *testing.T) {
 	t.Parallel()
-	var completions, streams atomic.Int32
+	var responsesStreams, chatStreams atomic.Int32
 	server, token := setupProductionResponses(t, func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/v1/responses", r.URL.Path)
 		var input map[string]any
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&input))
 		require.Equal(t, false, input["store"])
-		require.EqualValues(t, 37, input["max_output_tokens"])
-		if input["stream"] == true {
-			streams.Add(1)
+		if input["stream"] != true {
+			upstreamResponse(w, "buffered answer")
+			return
+		}
+		if r.URL.Path == "/v1/responses" {
+			responsesStreams.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, `{"error":{"message":"route unavailable"}}`)
 			return
 		}
-		completions.Add(1)
-		upstreamResponse(w, "fallback answer")
+		require.Equal(t, "/v1/chat/completions", r.URL.Path)
+		chatStreams.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: "+`{"id":"chat","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{"content":"fallback answer"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
 	})
-	url := listenResponsesApp(t, server.app)
-	status, _, body := productionResponsesRequest(t, url, token, `{"model":"fixture/test-model","store":false,"max_output_tokens":37,"input":"probe"}`, true)
-	require.Equal(t, http.StatusOK, status, string(body))
-	status, _, body = productionResponsesRequest(t, url, token, `{"model":"fixture/test-model","store":false,"max_output_tokens":37,"stream":true,"input":"hello"}`, true)
+	status, _, body := productionResponsesRequest(t, listenResponsesApp(t, server.app), token, `{"model":"fixture/test-model","store":false,"max_output_tokens":37,"stream":true,"input":"hello"}`, true)
 	require.Equal(t, http.StatusOK, status)
 	events := parseResponsesSSE(t, body)
 	require.Equal(t, "response.completed", events[len(events)-1]["type"])
 	require.Equal(t, []string{"fallback answer"}, responsesItemOrder(t, events[len(events)-1]["response"].(map[string]any)["output"].([]any)))
-	require.EqualValues(t, 1, streams.Load())
-	require.EqualValues(t, 2, completions.Load(), "cached probe followed by exactly one completion retry")
+	require.EqualValues(t, 1, responsesStreams.Load())
+	require.EqualValues(t, 1, chatStreams.Load())
 }
 
 func TestResponsesProductionFunctionItemStatus(t *testing.T) {

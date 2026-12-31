@@ -33,19 +33,12 @@ import (
 
 const responsesPath = "/openai/v1/responses"
 
-func setupResponsesHTTP(t testing.TB, upstream http.HandlerFunc, handleProbe ...bool) (*OpenAICompatHandler, *fiber.App) {
+func setupResponsesHTTP(t testing.TB, upstream http.HandlerFunc) (*OpenAICompatHandler, *fiber.App) {
 	t.Helper()
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
-		r.Body = io.NopCloser(strings.NewReader(string(body)))
-		var probe map[string]any
-		require.NoError(t, json.Unmarshal(body, &probe))
-		if probe["max_output_tokens"] == float64(1) && (len(handleProbe) == 0 || handleProbe[0]) {
-			require.Equal(t, false, probe["store"], "API-mode probe must also be stateless")
-			upstreamResponse(w, "probe")
-			return
-		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		upstream(w, r)
 	}))
 	t.Cleanup(fixture.Close)
@@ -447,7 +440,7 @@ func TestResponsesHTTPStoreFalseOnChatFallback(t *testing.T) {
 				_, app := setupResponsesHTTP(t, func(w http.ResponseWriter, r *http.Request) {
 					var request map[string]any
 					require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
-					require.Equal(t, false, request["store"], "including API-mode probes and fallbacks")
+					require.Equal(t, false, request["store"], "including API-mode fallbacks")
 					if strings.HasSuffix(r.URL.Path, "/responses") {
 						w.WriteHeader(404)
 						_, _ = io.WriteString(w, `{"error":{"message":"unsupported endpoint","code":"invalid_url"}}`)
@@ -462,7 +455,7 @@ func TestResponsesHTTPStoreFalseOnChatFallback(t *testing.T) {
 						w.Header().Set("Content-Type", "application/json")
 						_, _ = io.WriteString(w, `{"id":"chat-fixture","choices":[{"index":0,"message":{"role":"assistant","content":"fallback text"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
 					}
-				}, false)
+				})
 				status, body := requestResponses(t, app, fmt.Sprintf(`{"model":"fixture/test-model","store":false,"stream":%t,"input":"hi"}`, stream), disabled)
 				require.Equal(t, 200, status, string(body))
 				require.Contains(t, string(body), "fallback text")

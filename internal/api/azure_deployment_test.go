@@ -70,10 +70,14 @@ func TestAzureDeploymentResolverRouting(t *testing.T) {
 						_, err = provider.Complete(t.Context(), req)
 						require.NoError(t, err)
 					}
+					count := 4
+					if api == "chat" {
+						count = 5
+					}
 					after, err := json.Marshal(req)
 					require.NoError(t, err)
 					assert.JSONEq(t, string(before), string(after), "caller request must remain unchanged")
-					assertAzureRoutingRequests(t, requests, route.providerType, route.wantModel, route.wantVersion, api, 5)
+					assertAzureRoutingRequests(t, requests, route.providerType, route.wantModel, route.wantVersion, api, count)
 				})
 			}
 		}
@@ -169,9 +173,7 @@ func assertAzureRoutingRequests(t *testing.T, requests <-chan azureObservedReque
 		if strings.Contains(got.uri, "/chat/completions") {
 			want = fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}]}`, model)
 		}
-		if got.body["max_output_tokens"] != nil {
-			want = fmt.Sprintf(`{"model":%q,"input":[{"role":"user","content":"hi"}],"max_output_tokens":1}`, model)
-		} else if got.body["stream"] == true {
+		if got.body["stream"] == true {
 			want = strings.TrimSuffix(want, "}") + `,"stream":true}`
 			if strings.Contains(got.uri, "/chat/completions") {
 				want = strings.TrimSuffix(want, "}") + `,"stream_options":{"include_usage":true}}`
