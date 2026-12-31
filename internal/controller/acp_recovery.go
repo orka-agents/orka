@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,6 +42,7 @@ const (
 	acpRestorePostWriteMessage           = "Task incarnation changed during restore after the prompt request-write boundary; outcome is unknown and was not replayed"
 	acpRestoreTerminalPreservedMessage   = "Task incarnation changed during restore after source execution reached a durable terminal state; execution was preserved and was not replayed"
 	agentRuntimeDrainBindingDigestKey    = "bindingDigest"
+	acpStartRecoveryConcurrency          = 16
 )
 
 func acpTaskControlUID(task *corev1alpha1.Task) types.UID {
@@ -141,27 +144,53 @@ func (d *ACPDispatcher) recoverStaleAttempts(ctx context.Context) error {
 	if err := d.Client.List(ctx, &tasks); err != nil {
 		return err
 	}
-	var blocked []error
+	groups := make(map[string][]*corev1alpha1.Task)
 	for i := range tasks.Items {
 		task := &tasks.Items[i]
 		if terminalTaskAwaitsRecordAcknowledgement(task) || !taskDispatchableByACP(task) ||
 			(!acpTaskHasRestoredSourceIdentityBinding(task) && !taskBehindRecoveryEpoch(task, fence)) {
 			continue
 		}
-		recoveryCtx, cancel := context.WithTimeout(ctx, acpPreSubmissionCleanupTimeout)
-		err := d.recoverStaleCandidate(recoveryCtx, task, fence)
-		cancel()
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
+		key := acpStartRecoveryGroupKey(task)
+		groups[key] = append(groups[key], task)
+	}
+	var mu sync.Mutex
+	var blocked []error
+	var workers errgroup.Group
+	workers.SetLimit(acpStartRecoveryConcurrency)
+	for _, group := range groups {
+		workers.Go(func() error {
+			for _, task := range group {
+				recoveryCtx, cancel := context.WithTimeout(ctx, acpPreSubmissionCleanupTimeout)
+				err := d.recoverStaleCandidate(recoveryCtx, task, fence)
+				cancel()
+				if err == nil {
+					continue
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				mu.Lock()
+				blocked = append(blocked, err)
+				mu.Unlock()
 			}
-			blocked = append(blocked, err)
-		}
+			return nil
+		})
+	}
+	if err := workers.Wait(); err != nil {
+		return err
 	}
 	if len(blocked) > 0 {
 		return &acpTaskRecoveryErrors{error: errors.Join(blocked...)}
 	}
 	return nil
+}
+
+func acpStartRecoveryGroupKey(task *corev1alpha1.Task) string {
+	if session := taskSessionName(task); session != "" {
+		return "session/" + task.Namespace + "/" + session
+	}
+	return "task/" + task.Namespace + "/" + task.Name
 }
 
 func (d *ACPDispatcher) scheduleStaleAttemptRecoveries(ctx context.Context, tasks []corev1alpha1.Task, fence store.ControllerEpochFence) {
