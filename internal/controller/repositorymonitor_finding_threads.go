@@ -732,9 +732,7 @@ type repositoryMonitorThreadIndexEntry struct {
 var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^(?:(?:<a href="[^"]+">)?<img alt="P[0-3]"[^>]*>(?:</a>)?\s*\*\*|\*\*P[0-3?]:\s*)(.+)\*\*`)
 
 func repositoryMonitorNormalizeThreadPath(path string) string {
-	path = strings.TrimSpace(path)
-	path = strings.TrimPrefix(path, "./")
-	return strings.TrimPrefix(path, "/")
+	return strings.TrimPrefix(repositoryMonitorDiffPath(path), "/")
 }
 
 func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositoryMonitorRawExternalThread) map[string][]repositoryMonitorThreadIndexEntry {
@@ -743,7 +741,7 @@ func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositor
 		if raw.IsResolved || raw.IsOutdated || strings.TrimSpace(raw.ID) == "" || len(raw.Comments) == 0 {
 			continue
 		}
-		path := repositoryMonitorNormalizeThreadPath(raw.Path)
+		path := raw.Path
 		if path == "" || raw.Line <= 0 {
 			continue
 		}
@@ -848,7 +846,7 @@ func repositoryMonitorDeduplicateInlineFindings(
 	kept := make([]repositoryMonitorReviewFinding, 0, len(findings))
 	var duplicates []repositoryMonitorFindingThreadDuplicate
 	for _, finding := range findings {
-		path := repositoryMonitorNormalizeThreadPath(finding.File)
+		path := repositoryMonitorDiffPath(finding.File)
 		if path == "" || finding.Line <= 0 {
 			kept = append(kept, finding)
 			continue

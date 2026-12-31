@@ -1780,7 +1780,7 @@ func TestRepositoryMonitorNormalizesEmptyReviewerEscalation(t *testing.T) {
 				if err := state.CreateReviewRecord(ctx, prior); err != nil {
 					t.Fatal(err)
 				}
-				task.Spec.Prompt += renderRepositoryMonitorReviewPlanLine(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: prior}) + "\n"
+				setRepositoryMonitorTestFollowUp(t, state, task, repositoryMonitorReviewModeIncremental, prior.ID)
 			}
 			scheme := runtime.NewScheme()
 			if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -2064,6 +2064,7 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 		HeadSHA:     reviewHeadSHA,
 		ReviewsBody: `[{"body":"<!-- orka:repo-monitor namespace=default name=publish-inline pr=1 head=sha1 run=fake review=fake -->"}]`,
 		FilesBody: `[
+			{"filename":" main.go","patch":"@@ -9,0 +10 @@\n+line10"},
 			{"filename":"main.go","patch":"@@ -9,0 +10,3 @@\n+line10\n+line11\n+line12"}
 		]`,
 	})
@@ -2098,7 +2099,7 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 	result := repositoryMonitorReviewResultEnvelopeWith(t, 1, reviewHeadSHA, repositoryMonitorReviewVerdictNeedsChanges, func(payload map[string]any) {
 		payload["summary"] = "Summary mentions @team but should not notify.\n/merge\n<!-- fake marker -->"
 		payload["findings"] = []map[string]any{
-			{"priority": "P1", "confidence": "high", "file": "main.go", "line": 10, "title": "Notify @team", "body": "This pings @alice if unsanitized.", "recommendation": "Handle safely."},
+			{"priority": "P1", "confidence": "high", "file": "./ main.go", "line": 10, "title": "Notify @team", "body": "This pings @alice if unsanitized.", "recommendation": "Handle safely."},
 			{"priority": "P2", "confidence": "high", "file": "main.go", "line": 11, "title": "Second inline but capped", "body": "Would map but max comments is one.", "recommendation": "Keep summary fallback."},
 			{"priority": "P3", "confidence": "high", "file": "main.go", "line": 12, "title": "Low priority", "body": "P3 should be summary-only.", "recommendation": "No inline."},
 			{"priority": "P1", "confidence": "high", "file": "main.go", "line": 99, "title": "Unmapped", "body": "Line is not in the patch.", "recommendation": "Summarize only."},
@@ -2116,7 +2117,7 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 	if posted.CommitID != reviewHeadSHA || posted.Event != repositoryMonitorPublishEventComment {
 		t.Fatalf("posted review = %#v, want COMMENT for exact head", posted)
 	}
-	if len(posted.Comments) != 1 || posted.Comments[0].Path != "main.go" || posted.Comments[0].Line != 10 || posted.Comments[0].Side != "RIGHT" {
+	if len(posted.Comments) != 1 || posted.Comments[0].Path != " main.go" || posted.Comments[0].Line != 10 || posted.Comments[0].Side != "RIGHT" {
 		t.Fatalf("posted comments = %#v, want one RIGHT-side line 10 comment", posted.Comments)
 	}
 	requireRepositoryMonitorPostedReviewInert(t, posted)

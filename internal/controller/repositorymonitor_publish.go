@@ -983,7 +983,7 @@ func repositoryMonitorEligibleInlineFindings(findings []repositoryMonitorReviewF
 	minPriority := effectiveRepositoryMonitorInlineMinPriority(publish)
 	eligible := make([]repositoryMonitorReviewFinding, 0, len(findings))
 	for _, finding := range findings {
-		path := strings.TrimSpace(finding.File)
+		path := repositoryMonitorDiffPath(finding.File)
 		if path == "" || finding.Line <= 0 || !repositoryMonitorPriorityAtOrAbove(finding.Priority, minPriority) {
 			continue
 		}
@@ -1007,7 +1007,7 @@ func repositoryMonitorInlineCommentsForFindings(art repositoryMonitorCommentArt,
 		if len(comments) >= maxComments {
 			break
 		}
-		path := strings.TrimSpace(finding.File)
+		path := repositoryMonitorDiffPath(finding.File)
 		if path == "" || finding.Line <= 0 || !repositoryMonitorPriorityAtOrAbove(finding.Priority, minPriority) || (finding.SecuritySensitive && !publish.PostSecuritySensitive) {
 			continue
 		}
@@ -1134,7 +1134,26 @@ func repositoryMonitorPriorityRank(priority string) (int, bool) {
 }
 
 func sanitizeRepositoryMonitorReviewText(value string, maxRunes int) string {
-	value = redactRepositoryMonitorReviewText(strings.TrimSpace(value))
+	return neutralizeRepositoryMonitorReviewField(redactRepositoryMonitorReviewText(strings.TrimSpace(value)), maxRunes)
+}
+
+func sanitizeRepositoryMonitorReviewPath(path string, maxRunes int) string {
+	return neutralizeRepositoryMonitorReviewField(redactRepositoryMonitorReviewPath(path), maxRunes)
+}
+
+func repositoryMonitorSensitiveAfterWhitespaceFolding(path string) bool {
+	normalized := repositoryMonitorOneLine(path)
+	return normalized != path && redactRepositoryMonitorReviewText(normalized) != normalized
+}
+
+func redactRepositoryMonitorReviewPath(path string) string {
+	if repositoryMonitorSensitiveAfterWhitespaceFolding(path) {
+		return repositoryMonitorEvidenceRedactedLine
+	}
+	return redactRepositoryMonitorReviewText(path)
+}
+
+func neutralizeRepositoryMonitorReviewField(value string, maxRunes int) string {
 	return neutralizeRepositoryMonitorActiveText(neutralizeRepositoryMonitorMentions(boundedString(value, maxRunes)))
 }
 
@@ -1153,7 +1172,7 @@ func repositoryMonitorFilePermalink(blob, path string, line int64) string {
 	if blob == "" || line <= 0 || path == "" || strings.ContainsAny(path, "\r\n\\") {
 		return ""
 	}
-	segments := strings.Split(strings.TrimPrefix(path, "./"), "/")
+	segments := strings.Split(repositoryMonitorDiffPath(path), "/")
 	for index, segment := range segments {
 		if segment == "" || segment == "." || segment == ".." {
 			return ""
@@ -1165,8 +1184,8 @@ func repositoryMonitorFilePermalink(blob, path string, line int64) string {
 
 func repositoryMonitorReviewFindingLocation(finding repositoryMonitorReviewFinding, blob string) string {
 	label := repositoryMonitorFindingLocation(finding)
-	path := strings.TrimSpace(finding.File)
-	if path == redactRepositoryMonitorReviewText(path) {
+	path := finding.File
+	if path == redactRepositoryMonitorReviewPath(path) {
 		if href := repositoryMonitorFilePermalink(blob, path, finding.Line); href != "" {
 			return repositoryMonitorMarkdownLink(label, href)
 		}

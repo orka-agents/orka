@@ -37,14 +37,14 @@ func TestRepositoryMonitorMergeFindingLedger(t *testing.T) {
 		PreviousFindings: []repositoryMonitorReviewPreviousFinding{{ID: "f-fixed", Status: "fixed"}, {ID: "f-open", Status: "open"}, {ID: "f-unknown", Status: "fixed"}},
 		Findings: []repositoryMonitorReviewFinding{
 			{Priority: "P2", File: "b.go", Line: 31, Title: "Missing error-check!", ID: "f-forged", Status: repositoryMonitorFindingStatusFixed},
-			{Priority: "P1", File: "d.go", Line: 7, Title: "Race", OutsideChanges: true},
+			{Priority: "P1", File: "./d.go", Line: 7, Title: "Race", OutsideChanges: true},
 			{Priority: "P2", File: "e.go", Line: 99, Title: "Unrelated nit"},
 		},
 	}
 	changed := repositoryMonitorChangedLines{"d.go": {{1, 30}}, "e.go": {{1, 10}}}
 
 	t.Run("incremental", func(t *testing.T) {
-		ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: previous}, review, "new", "review-new", changed)
+		ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: previous, listedIDs: map[string]bool{"f-fixed": true, "f-open": true}}, review, "new", "review-new", changed)
 		byTitle := map[string]repositoryMonitorReviewFinding{}
 		for _, finding := range ledger {
 			byTitle[finding.Title] = finding
@@ -310,6 +310,60 @@ func assertRepositoryMonitorUnfinishedReviewPlan(t *testing.T, monitor *corev1al
 	}
 }
 
+func TestRepositoryMonitorFindingPathsInLinksAndFollowUps(t *testing.T) {
+	t.Parallel()
+	const blob = "https://github.com/orka-agents/orka/blob/abc"
+	for _, path := range []string{"./main.go", "./main.go ", " main.go", "./two  spaces.go", "./two\u00a0spaces.go"} {
+		finding := ledgerFinding("f-open", "P1", path, 10, "Missing check")
+		want := "[`" + path + ":10`](" + blob + "/" + url.PathEscape(strings.TrimPrefix(path, "./")) + "#L10)"
+		if got := repositoryMonitorReviewFindingLocation(finding, blob); got != want {
+			t.Errorf("location = %q, want %q", got, want)
+		}
+		prompt, omitted := renderRepositoryMonitorOpenFindings([]repositoryMonitorReviewFinding{finding})
+		var listed []repositoryMonitorListedFinding
+		if err := json.Unmarshal([]byte(prompt), &listed); err != nil || omitted != 0 || len(listed) != 1 || listed[0].File != path {
+			t.Errorf("follow-up for %q = %s, omitted %d, error %v", path, prompt, omitted, err)
+		}
+	}
+}
+
+func TestRepositoryMonitorFindingPathRedactionWithUnicodeWhitespace(t *testing.T) {
+	t.Parallel()
+	path := "api_key\u00a0=\u00a0" + strings.Repeat("x", 24)
+	finding := ledgerFinding("f-open", "P1", path, 10, "Missing check")
+	location := repositoryMonitorReviewFindingLocation(finding, "https://github.com/orka-agents/orka/blob/abc")
+	if location != "`[REDACTED]:10`" {
+		t.Error("expected a redacted location without a permalink")
+	}
+	listed, _ := repositoryMonitorListOpenFindings([]repositoryMonitorReviewFinding{finding})
+	if len(listed) != 1 || listed[0].File != "[REDACTED]" {
+		t.Error("expected a redacted filename in the follow-up")
+	}
+	file := repositoryMonitorReviewContextFileIdentity(repositoryMonitorPullRequestFileResponse{Filename: path, PreviousFilename: path}, false)
+	if file.Path != "[REDACTED]" || file.PreviousPath != "[REDACTED]" {
+		t.Error("expected both filenames redacted in the diff context")
+	}
+}
+
+func TestRepositoryMonitorFollowUpPreservesFilenameSpaces(t *testing.T) {
+	t.Parallel()
+	plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{HeadSHA: "reviewed"}}
+	files := []repositoryMonitorPullRequestFileResponse{
+		{Filename: " main.go", PreviousFilename: "old.go ", Status: "renamed", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"},
+		{Filename: "main.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -2 +2 @@\n-x\n+y"},
+	}
+	review := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", repositoryMonitorReviewContextTestPR(), files)
+	prompt := renderRepositoryMonitorFollowUpInstructions(plan, renderRepositoryMonitorReviewDelta(review), false)
+	delta, ok := repositoryMonitorReviewPromptDelta(prompt)
+	if !ok || delta.Truncated.Files || len(delta.Files) != 2 || delta.Files[0].PreviousPath != "old.go " {
+		t.Fatalf("expected complete delta with preserved rename, got %+v", delta)
+	}
+	changed := repositoryMonitorReviewChangedLines(plan, prompt)
+	if !changed.covers("./ main.go", 1) || changed.covers("./ main.go", 2) || !changed.covers("main.go", 2) || changed.covers("main.go", 1) {
+		t.Fatalf("expected distinct changed lines for the two filenames, got %v", changed)
+	}
+}
+
 func TestRepositoryMonitorFollowUpReviewPrompt(t *testing.T) {
 	t.Parallel()
 	monitor := repositoryMonitorInventoryTestMonitor()
@@ -368,7 +422,7 @@ func TestRepositoryMonitorIngestsIncrementalReview(t *testing.T) {
 	ingest := func(taskName, head, mode, reviewerVerdict string) *store.ReviewRecord {
 		t.Helper()
 		task := repositoryMonitorReviewIngestTestTask(taskName, monitor.Name, 91, head)
-		setRepositoryMonitorTestReviewPlan(task, mode, "review-old")
+		setRepositoryMonitorTestFollowUp(t, db, task, mode, "review-old")
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, task).Build()
 		r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db}
 		result := repositoryMonitorReviewResultEnvelopeWith(t, 91, head, reviewerVerdict, func(payload map[string]any) {
@@ -652,7 +706,7 @@ func TestRepositoryMonitorLegacyFindingsGetIDs(t *testing.T) {
 		t.Fatalf("legacy ledger = %+v, want distinct, deterministic IDs", ledger)
 	}
 	review := &repositoryMonitorReviewResult{PreviousFindings: []repositoryMonitorReviewPreviousFinding{{ID: ledger[0].ID, Status: "fixed"}, {ID: "", Status: "fixed"}}}
-	merged := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: legacy, Ledger: ledger}, review, "new", "review-new", nil)
+	merged := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: legacy, Ledger: ledger, listedIDs: map[string]bool{ledger[0].ID: true, ledger[1].ID: true}}, review, "new", "review-new", nil)
 	if merged[0].Status != repositoryMonitorFindingStatusFixed || merged[1].Status != repositoryMonitorFindingStatusOpen {
 		t.Fatalf("merged = %+v, want only the named legacy finding fixed", merged)
 	}
@@ -719,7 +773,7 @@ func TestRepositoryMonitorReviewShownSensitiveFindingStaysUnpublished(t *testing
 		t.Fatal(err)
 	}
 	task := repositoryMonitorReviewIngestTestTask("fixes-it", monitor.Name, 6, "h7")
-	setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, "sensitive-base")
+	setRepositoryMonitorTestFollowUp(t, db, task, repositoryMonitorReviewModeIncremental, "sensitive-base")
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, task).Build()
 	r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db}
 	result := repositoryMonitorReviewResultEnvelopeWith(t, 6, "h7", repositoryMonitorReviewVerdictPassed, func(payload map[string]any) {
@@ -772,7 +826,7 @@ func TestRepositoryMonitorSensitiveReviewRestrictsFindingsItFixes(t *testing.T) 
 		Verdict:          repositoryMonitorReviewVerdictSecuritySensitive,
 		PreviousFindings: []repositoryMonitorReviewPreviousFinding{{ID: "f-carried", Status: repositoryMonitorFindingStatusFixed}},
 	}
-	ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: carried}, review, "new", "review-new", nil)
+	ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: carried, listedIDs: map[string]bool{"f-carried": true}}, review, "new", "review-new", nil)
 	if len(ledger) != 1 || ledger[0].Status != repositoryMonitorFindingStatusFixed || !ledger[0].SecuritySensitive {
 		t.Fatalf("ledger = %+v, want the fixed finding restricted", ledger)
 	}
@@ -841,6 +895,49 @@ func assertRepositoryMonitorExhaustivePassAwaited(t *testing.T, r *RepositoryMon
 	}
 }
 
+func TestRepositoryMonitorIngestUsesFindingsShownBeforeUpgrade(t *testing.T) {
+	t.Parallel()
+	f := newFullReviewLedgerFixture(t, "upgrade-budget")
+	const visible = 32
+	ledger := make([]repositoryMonitorReviewFinding, visible, visible+1)
+	for i := range ledger {
+		ledger[i] = ledgerFinding(fmt.Sprintf("f-%04x", i), "P1", "a.go", 1, "Bug")
+		ledger[i].Body = strings.Repeat("x", 1900)
+	}
+	encoded, omitted := renderRepositoryMonitorOpenFindings(ledger)
+	if omitted != 0 || len(encoded) > repositoryMonitorOpenFindingsMaxBytes {
+		t.Fatal("unexpected starting size for finding list")
+	}
+	for i, remaining := 0, repositoryMonitorOpenFindingsMaxBytes-len(encoded); i < len(ledger) && remaining > 0; i++ {
+		n := min(remaining, 100)
+		ledger[i].Body += strings.Repeat("y", n)
+		remaining -= n
+	}
+	ledger = append(ledger, ledgerFinding("f-hidden", "P1", "b.go", 2, "Not shown"))
+	encoded, omitted = renderRepositoryMonitorOpenFindings(ledger)
+	if omitted != 1 || len(encoded) != repositoryMonitorOpenFindingsMaxBytes {
+		t.Fatal("expected exactly one omitted finding at the byte limit")
+	}
+	base := &store.ReviewRecord{ID: "prior", HeadSHA: "old"}
+	prompt := renderRepositoryMonitorFollowUpPrompt(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger}, "", false)
+	ledger[0].File = " a.go"
+	data, err := repositoryMonitorReviewFindingsJSON(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.record(base.ID, base.HeadSHA, repositoryMonitorReviewVerdictNeedsChanges, "clear", data)
+	record, _, _ := f.ingestEdited("after-upgrade", "new", "", "", func(task *corev1alpha1.Task) {
+		task.Spec.Prompt += prompt
+	}, func(payload map[string]any) {
+		payload["findings"] = []map[string]any{}
+		payload["previousFindings"] = []map[string]any{{"id": ledger[visible-1].ID, "status": "fixed"}, {"id": "f-hidden", "status": "fixed"}}
+	})
+	got := fullReviewLedgerFindings(t, record)
+	if len(got) != len(ledger) || got[visible-1].Status != repositoryMonitorFindingStatusFixed || got[visible].Status != repositoryMonitorFindingStatusOpen {
+		t.Fatal("only the final visible finding should be fixed")
+	}
+}
+
 func TestRepositoryMonitorFollowUpAcceptsFixesOnlyForShownFindings(t *testing.T) {
 	t.Parallel()
 	ledger := make([]repositoryMonitorReviewFinding, 0, 100)
@@ -858,7 +955,9 @@ func TestRepositoryMonitorFollowUpAcceptsFixesOnlyForShownFindings(t *testing.T)
 		{ID: listedID, Status: repositoryMonitorFindingStatusFixed},
 		{ID: omittedID, Status: repositoryMonitorFindingStatusFixed},
 	}}
-	merged := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "base"}, Ledger: ledger}, review, "newer", "record", nil)
+	incremental := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "base"}, Ledger: ledger}
+	incremental.listedIDs = incremental.promptFindingIDs(renderRepositoryMonitorFollowUpPrompt(incremental, "", false))
+	merged := repositoryMonitorMergeFindingLedger(incremental, review, "newer", "record", nil)
 	status := map[string]string{}
 	for _, finding := range merged {
 		status[finding.ID] = finding.Status
@@ -875,6 +974,7 @@ func TestRepositoryMonitorFollowUpAcceptsFixesOnlyForShownFindings(t *testing.T)
 		{Mode: repositoryMonitorReviewModeFull, Base: base, Ledger: ledger},
 		{Mode: repositoryMonitorReviewModeSameHead, Base: base, Ledger: ledger},
 	} {
+		plan.listedIDs = plan.promptFindingIDs(renderRepositoryMonitorFollowUpPrompt(plan, "", false))
 		after := repositoryMonitorMergeFindingLedger(plan, &repositoryMonitorReviewResult{}, "newer", "record", nil)
 		if len(after) != len(ledger) || after[0].OutsideChanges || !after[len(after)-1].OutsideChanges {
 			t.Fatalf("mode %s rescan %v: only visible findings should enter scope", plan.Mode, plan.Rescan)
@@ -1015,7 +1115,7 @@ func TestRepositoryMonitorSensitiveFindingDoesNotTaintLaterHeads(t *testing.T) {
 	ingest := func(name, head, base, verdict string, mutate func(map[string]any)) *store.ReviewRecord {
 		t.Helper()
 		task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, 8, head)
-		setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, base)
+		setRepositoryMonitorTestFollowUp(t, db, task, repositoryMonitorReviewModeIncremental, base)
 		if err := cl.Create(ctx, task); err != nil {
 			t.Fatal(err)
 		}

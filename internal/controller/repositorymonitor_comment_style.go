@@ -195,7 +195,7 @@ func repositoryMonitorHumanize(value string) string {
 }
 
 func repositoryMonitorFindingLocation(finding repositoryMonitorReviewFinding) string {
-	location := sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(finding.File), 300)
+	location := sanitizeRepositoryMonitorReviewPath(finding.File, 300)
 	if location == "" {
 		return ""
 	}

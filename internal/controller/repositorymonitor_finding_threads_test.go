@@ -1041,9 +1041,9 @@ func TestRepositoryMonitorFetchReviewContextThreadsAuthorFilterAndCaps(t *testin
 		switch {
 		case req.Method == http.MethodPost && req.URL.Path == "/graphql":
 			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
-				{"id":"T-writer","isResolved":false,"isOutdated":false,"path":"a.go","line":10,"comments":{"nodes":[{"id":"c1","updatedAt":"2026-01-01T00:00:00Z","url":"https://github.com/orka-agents/orka/pull/1#discussion_r1","body":"` + longBody + `","author":{"__typename":"User","login":"maintainer"}}]}},
+				{"id":"T-writer","isResolved":false,"isOutdated":false,"path":" main.go","line":10,"comments":{"nodes":[{"id":"c1","updatedAt":"2026-01-01T00:00:00Z","url":"https://github.com/orka-agents/orka/pull/1#discussion_r1","body":"` + longBody + `","author":{"__typename":"User","login":"maintainer"}}]}},
 				{"id":"T-read","isResolved":false,"isOutdated":false,"path":"a.go","line":12,"comments":{"nodes":[{"id":"c2","updatedAt":"2026-01-01T00:00:00Z","url":"https://github.com/orka-agents/orka/pull/1#discussion_r2","body":"Untrusted drive-by comment","author":{"__typename":"User","login":"outsider"}}]}},
-				{"id":"T-bot","isResolved":false,"isOutdated":false,"path":"a.go","line":15,"comments":{"nodes":[{"id":"c3","updatedAt":"2026-01-01T00:00:00Z","url":"https://github.com/orka-agents/orka/pull/1#discussion_r3","body":"Copilot finding","author":{"__typename":"Bot","login":"copilot-pull-request-reviewer"}}]}},
+				{"id":"T-bot","isResolved":false,"isOutdated":false,"path":"main.go","line":15,"comments":{"nodes":[{"id":"c3","updatedAt":"2026-01-01T00:00:00Z","url":"https://github.com/orka-agents/orka/pull/1#discussion_r3","body":"Copilot finding","author":{"__typename":"Bot","login":"copilot-pull-request-reviewer"}}]}},
 				{"id":"T-resolved","isResolved":true,"isOutdated":false,"path":"a.go","line":20,"comments":{"nodes":[{"id":"c4","updatedAt":"2026-01-01T00:00:00Z","url":"https://github.com/orka-agents/orka/pull/1#discussion_r4","body":"Resolved thread","author":{"__typename":"User","login":"maintainer"}}]}}
 			],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/collaborators/maintainer/permission":
@@ -1083,6 +1083,12 @@ func TestRepositoryMonitorFetchReviewContextThreadsAuthorFilterAndCaps(t *testin
 	}
 	if len(threadsOn) != 2 || threadsOn[0].ThreadID != "T-writer" || threadsOn[1].ThreadID != "T-bot" {
 		t.Fatalf("threadsOn = %+v, want T-writer and T-bot", threadsOn)
+	}
+	source := repositoryMonitorReviewSource{threads: threadsOn}
+	prompt := renderRepositoryMonitorReviewContext(source.render("orka-agents", "orka", repositoryMonitorPullRequest{Number: 1}, false))
+	parsed, ok := repositoryMonitorReviewPromptContext("\n" + prompt + "\n")
+	if !ok || len(parsed.ExistingThreads) != 2 || parsed.ExistingThreads[0].Path != " main.go" || parsed.ExistingThreads[1].Path != "main.go" {
+		t.Fatal("review prompt did not preserve distinct thread filenames")
 	}
 }
 
@@ -1126,6 +1132,28 @@ func TestRepositoryMonitorDeduplicateInlineFindingsTitleWithAsterisk(t *testing.
 			if len(dups) != 1 || len(kept) != 0 {
 				t.Fatalf("kept=%+v dups=%+v, want the same titled finding suppressed after %q", kept, dups, note)
 			}
+		}
+	}
+}
+
+func TestRepositoryMonitorInlinePathsPreserveSpaces(t *testing.T) {
+	t.Parallel()
+	record := &store.ReviewRecord{ID: "review"}
+	publish := corev1alpha1.RepositoryMonitorReviewPublishSpec{}
+	for _, path := range []string{" main.go", "main.go "} {
+		finding := repositoryMonitorReviewFinding{ID: "f-123abc", File: "./" + path, Line: 10, Priority: "P1", Title: "Missing check"}
+		other := finding
+		other.File, other.ID = "main.go", "f-456def"
+		lines := map[string]map[int64]struct{}{path: {10: {}}, other.File: {10: {}}}
+		eligible := repositoryMonitorEligibleInlineFindings([]repositoryMonitorReviewFinding{finding, other}, lines, publish)
+		comments := repositoryMonitorInlineCommentsForFindings(repositoryMonitorCommentArt{}, record, eligible, lines, publish)
+		if len(comments) != 2 || comments[0].Path != path || comments[1].Path != other.File {
+			t.Fatalf("comments for %q = %+v", path, comments)
+		}
+		thread := repositoryMonitorRawExternalThread{ID: "thread", Path: path, Line: 10, Comments: []repositoryMonitorRawExternalComment{{Body: comments[0].Body}}}
+		kept, duplicates := repositoryMonitorDeduplicateInlineFindings(eligible, []repositoryMonitorRawExternalThread{thread})
+		if len(kept) != 1 || kept[0].ID != other.ID || len(duplicates) != 1 || duplicates[0].FindingID != finding.ID {
+			t.Fatalf("thread on %q: kept %+v, duplicates %+v", path, kept, duplicates)
 		}
 	}
 }

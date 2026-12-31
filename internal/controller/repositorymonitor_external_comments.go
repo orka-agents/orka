@@ -257,7 +257,7 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorExternalReviewThread
 	}
 	return repositoryMonitorExternalReviewThread{
 		ThreadID: strings.TrimSpace(raw.ID),
-		Path:     sanitizeRepositoryMonitorReviewText(raw.Path, 256),
+		Path:     sanitizeRepositoryMonitorReviewPath(raw.Path, 256),
 		Line:     raw.Line,
 		Author:   rootAuthor,
 		IsBot:    rootIsBot || repositoryMonitorExternalBotAllowed(spec, rootAuthor, rootBotActor),
@@ -889,7 +889,7 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorReviewContextThreads
 		out = append(out, repositoryMonitorReviewContextThread{
 			ThreadID: strings.TrimSpace(raw.ID),
 			Author:   author,
-			Path:     sanitizeRepositoryMonitorReviewText(raw.Path, 256),
+			Path:     raw.Path,
 			Line:     raw.Line,
 			Body:     body,
 			URL:      strings.TrimSpace(root.URL),

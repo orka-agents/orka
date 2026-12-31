@@ -632,14 +632,14 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 			return "", false, nil, err
 		}
 	}
-	reviewContext, err := r.buildRepositoryMonitorReviewContext(ctx, owner, repository, token, pr)
+	source, err := r.fetchRepositoryMonitorReviewSource(ctx, owner, repository, token, pr)
 	if err != nil {
 		return "", false, nil, err
 	}
-	if threads, threadErr := r.fetchRepositoryMonitorReviewContextThreads(ctx, monitor, owner, repository, token, pr.Number); threadErr == nil && len(threads) > 0 {
-		reviewContext.ExistingThreads = threads
-		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, repositoryMonitorReviewContextMaxBytes)
+	if threads, threadErr := r.fetchRepositoryMonitorReviewContextThreads(ctx, monitor, owner, repository, token, pr.Number); threadErr == nil {
+		source.threads = threads
 	}
+	reviewContext := source.render(owner, repository, pr, false)
 	var plan repositoryMonitorReviewPlan
 	carried := false
 	if allowCarry {
@@ -651,7 +651,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		if launch != nil && launch.recoverFull {
 			plan, err = r.repositoryMonitorFullReviewPlan(ctx, monitor, pr.Number)
 		} else {
-			plan, err = r.planRepositoryMonitorReview(ctx, monitor, owner, repository, token, pr, repositoryMonitorReviewContextPaths(reviewContext))
+			plan, err = r.planRepositoryMonitorReview(ctx, monitor, owner, repository, token, pr, nil)
 		}
 		if err != nil {
 			return "", false, nil, err
@@ -660,7 +660,8 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		record, err := r.createRepositoryMonitorCarriedReview(ctx, monitor, pr, plan)
 		return "", false, record, err
 	}
-	prompt, plan := repositoryMonitorReviewTaskPrompt(monitor, owner, repository, pr, reviewContext, plan)
+	unfiltered := plan
+	prompt, plan := repositoryMonitorReviewTaskPrompt(monitor, owner, repository, pr, reviewContext, unfiltered.forPaths(monitor, repositoryMonitorReviewContextPaths(reviewContext)))
 	timeout := metav1.Duration{Duration: repositoryMonitorReviewTaskTimeout}
 	priority := repositoryMonitorReviewTaskPriority(run)
 	repoFullName := owner + "/" + repository
@@ -693,10 +694,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		}
 		annotations[labels.AnnotationRepositoryValidationSettings] = settings
 	}
-	if plan.Mode != repositoryMonitorReviewModeFull || plan.Rescan {
-		annotations[repositoryMonitorAnnotationReviewMode] = plan.Mode
-		annotations[repositoryMonitorAnnotationReviewBase] = plan.baseID()
-	}
+	plan.setReviewAnnotations(annotations)
 
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -739,6 +737,12 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		if requestKey != "" {
 			return taskName, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing, authorized)
 		}
+		if launch != nil && launch.retryWithoutReceipt && existing.Spec.Prompt != prompt && plan.Mode != repositoryMonitorReviewModeCarriedForward {
+			if recovered, ok := source.matchRetryPrompt(existing.Spec.Prompt, monitor, owner, repository, pr, unfiltered); ok {
+				task.Spec.Prompt = existing.Spec.Prompt
+				recovered.setReviewAnnotations(task.Annotations)
+			}
+		}
 		if err := validateRepositoryMonitorReviewTaskMatchesExpected(existing, task, monitor, run, owner, repository, pr, plan, reviewContext); err != nil {
 			return "", err
 		}
@@ -777,11 +781,21 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 	return taskName, true, nil, r.retainMonitorUsageTask(ctx, task, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
 }
 
+func (plan repositoryMonitorReviewPlan) setReviewAnnotations(annotations map[string]string) {
+	if plan.Mode == repositoryMonitorReviewModeFull && !plan.Rescan {
+		delete(annotations, repositoryMonitorAnnotationReviewMode)
+		delete(annotations, repositoryMonitorAnnotationReviewBase)
+		return
+	}
+	annotations[repositoryMonitorAnnotationReviewMode] = plan.Mode
+	annotations[repositoryMonitorAnnotationReviewBase] = plan.baseID()
+}
+
 func repositoryMonitorReviewTaskPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) (string, repositoryMonitorReviewPlan) {
 	if plan.Mode == repositoryMonitorReviewModeCarriedForward {
 		return buildRepositoryMonitorCarriedReviewPrompt(monitor, owner, repository, pr, reviewContext, plan), plan
 	}
-	return renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan)
+	return renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan, false)
 }
 
 func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repository string, pr repositoryMonitorPullRequest, requestKey string, task *corev1alpha1.Task, authorized corev1alpha1.TaskSpec) error {
@@ -874,6 +888,34 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 		return fmt.Errorf("existing review task %s/%s spec does not match the expected repository monitor review task", existing.Namespace, existing.Name)
 	}
 	return nil
+}
+
+func (s repositoryMonitorReviewSource) matchRetryPrompt(prompt string, monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) (repositoryMonitorReviewPlan, bool) {
+	stored, ok := repositoryMonitorReviewPromptContext(prompt)
+	if !ok {
+		return repositoryMonitorReviewPlan{}, false
+	}
+	unavailable := repositoryMonitorReviewContextIsUnavailableEnvelope(stored, newRepositoryMonitorReviewContext(owner, repository, pr))
+	if unavailable {
+		s.unavailable = stored.ContextUnavailable
+		if len(stored.ExistingThreads) == 0 {
+			s.threads = nil
+		}
+	} else if stored.MergeBaseSHA == "" && plan.Mode == repositoryMonitorReviewModeFull && !plan.Rescan {
+		s.mergeBaseSHA = ""
+	}
+	for _, trim := range []bool{false, true} {
+		if !trim && !unavailable {
+			continue
+		}
+		current := s.render(owner, repository, pr, trim)
+		candidate := plan.forPaths(monitor, repositoryMonitorReviewContextPaths(current))
+		rebuilt, recovered := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, current, candidate, trim)
+		if prompt == rebuilt {
+			return recovered, true
+		}
+	}
+	return repositoryMonitorReviewPlan{}, false
 }
 
 func repositoryMonitorLegacyFullReviewMatches(prompt string, monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) bool {
@@ -1092,11 +1134,17 @@ func repositoryMonitorDeltaRescan(base *store.ReviewRecord, ledger []repositoryM
 }
 
 func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) string {
-	prompt, _ := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan)
+	prompt, _ := renderRepositoryMonitorPlannedReview(monitor, owner, repository, pr, reviewContext, plan, false)
 	return prompt
 }
 
-func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) (string, repositoryMonitorReviewPlan) {
+func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan, legacyTrimPaths bool) (string, repositoryMonitorReviewPlan) {
+	if legacyTrimPaths {
+		plan.Ledger = slices.Clone(plan.Ledger)
+		for i := range plan.Ledger {
+			plan.Ledger[i].File = strings.TrimSpace(plan.Ledger[i].File)
+		}
+	}
 	payload := map[string]any{
 		schemaVersionField:                  "orka.prReview.input.v1",
 		"repoURL":                           monitor.Spec.RepoURL,
@@ -1132,7 +1180,8 @@ func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonito
 	if plan.Mode == repositoryMonitorReviewModeIncremental && plan.Base != nil {
 		since := pr
 		since.BaseSHA = plan.Base.HeadSHA
-		delta := repositoryMonitorReviewContextBindChangedFileCount(repositoryMonitorReviewContextFromFilesWithin(owner, repository, since, plan.Delta, repositoryMonitorReviewDeltaMaxBytes), len(plan.Delta), 0)
+		delta := newRepositoryMonitorReviewContext(owner, repository, since).withFiles(plan.Delta, repositoryMonitorReviewDeltaMaxBytes, legacyTrimPaths)
+		delta = repositoryMonitorReviewContextBindChangedFileCount(delta, len(plan.Delta), 0)
 		candidate := reviewContext
 		candidate.Files = slices.Clone(reviewContext.Files)
 		candidate, instructions := repositoryMonitorIncrementalReviewPromptContext(monitor, plan, candidate, delta)

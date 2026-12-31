@@ -120,28 +120,67 @@ func newRepositoryMonitorReviewContext(owner, repository string, pr repositoryMo
 	}
 }
 
+type repositoryMonitorReviewSource struct {
+	files        []repositoryMonitorPullRequestFileResponse
+	threads      []repositoryMonitorReviewContextThread
+	mergeBaseSHA string
+	total        int
+	unavailable  string
+}
+
 func (r *RepositoryMonitorReconciler) buildRepositoryMonitorReviewContext(ctx context.Context, owner, repository, token string, pr repositoryMonitorPullRequest) (repositoryMonitorReviewContext, error) {
+	source, err := r.fetchRepositoryMonitorReviewSource(ctx, owner, repository, token, pr)
+	if err != nil {
+		return repositoryMonitorReviewContext{}, err
+	}
+	return source.render(owner, repository, pr, false), nil
+}
+
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorReviewSource(ctx context.Context, owner, repository, token string, pr repositoryMonitorPullRequest) (repositoryMonitorReviewSource, error) {
+	var source repositoryMonitorReviewSource
 	logger := log.FromContext(ctx).WithName("repositorymonitor")
 	comparison, filesErr := r.listRepositoryMonitorCompareFiles(ctx, owner, repository, token, pr.BaseSHA, pr.HeadSHA)
 	current, err := r.fetchRepositoryMonitorPullRequest(ctx, owner, repository, token, pr.Number)
 	if err != nil {
-		reviewContext := newRepositoryMonitorReviewContext(owner, repository, pr)
-		reviewContext.ContextUnavailable = repositoryMonitorReviewContextErrorClass(err)
-		logger.Info("pull request review context unavailable", "pr", pr.Number, "operation", "refetch_pull_request", "errorClass", reviewContext.ContextUnavailable)
-		return reviewContext, nil
+		source.unavailable = repositoryMonitorReviewContextErrorClass(err)
+		logger.Info("pull request review context unavailable", "pr", pr.Number, "operation", "refetch_pull_request", "errorClass", source.unavailable)
+		return source, nil
 	}
 	if driftErr := repositoryMonitorReviewContextDrift(pr, *current); driftErr != nil {
-		return repositoryMonitorReviewContext{}, driftErr
+		return source, driftErr
 	}
 	if filesErr != nil {
-		reviewContext := newRepositoryMonitorReviewContext(owner, repository, pr)
-		reviewContext.ContextUnavailable = repositoryMonitorReviewContextErrorClass(filesErr)
-		logger.Info("pull request review context unavailable", "pr", pr.Number, "operation", "list_files", "errorClass", reviewContext.ContextUnavailable)
-		return reviewContext, nil
+		source.unavailable = repositoryMonitorReviewContextErrorClass(filesErr)
+		logger.Info("pull request review context unavailable", "pr", pr.Number, "operation", "list_files", "errorClass", source.unavailable)
+		return source, nil
 	}
-	reviewContext := repositoryMonitorReviewContextFromFiles(owner, repository, pr, comparison.Files)
-	reviewContext.MergeBaseSHA = strings.TrimSpace(comparison.MergeBase.SHA)
-	return repositoryMonitorReviewContextBindChangedFileCount(reviewContext, len(comparison.Files), current.ChangedFiles), nil
+	source.files = comparison.Files
+	source.mergeBaseSHA = strings.TrimSpace(comparison.MergeBase.SHA)
+	source.total = current.ChangedFiles
+	return source, nil
+}
+
+func (s repositoryMonitorReviewSource) render(owner, repository string, pr repositoryMonitorPullRequest, legacyTrimPaths bool) repositoryMonitorReviewContext {
+	current := newRepositoryMonitorReviewContext(owner, repository, pr)
+	if s.unavailable != "" {
+		current.ContextUnavailable = s.unavailable
+	} else {
+		current = current.withFiles(s.files, repositoryMonitorReviewContextMaxBytes, legacyTrimPaths)
+		current.MergeBaseSHA = s.mergeBaseSHA
+		current = repositoryMonitorReviewContextBindChangedFileCount(current, len(s.files), s.total)
+	}
+	if len(s.threads) == 0 {
+		return current
+	}
+	current.ExistingThreads = slices.Clone(s.threads)
+	for i, thread := range current.ExistingThreads {
+		path := thread.Path
+		if legacyTrimPaths {
+			path = strings.TrimSpace(path)
+		}
+		current.ExistingThreads[i].Path = sanitizeRepositoryMonitorReviewPath(path, 256)
+	}
+	return repositoryMonitorReviewContextWithin(current, repositoryMonitorReviewContextMaxBytes)
 }
 
 func repositoryMonitorReviewContextBindChangedFileCount(reviewContext repositoryMonitorReviewContext, listed, total int) repositoryMonitorReviewContext {
@@ -202,7 +241,10 @@ func repositoryMonitorReviewContextFromFiles(owner, repository string, pr reposi
 }
 
 func repositoryMonitorReviewContextFromFilesWithin(owner, repository string, pr repositoryMonitorPullRequest, files []repositoryMonitorPullRequestFileResponse, maxBytes int) repositoryMonitorReviewContext {
-	reviewContext := newRepositoryMonitorReviewContext(owner, repository, pr)
+	return newRepositoryMonitorReviewContext(owner, repository, pr).withFiles(files, maxBytes, false)
+}
+
+func (reviewContext repositoryMonitorReviewContext) withFiles(files []repositoryMonitorPullRequestFileResponse, maxBytes int, legacyTrimPaths bool) repositoryMonitorReviewContext {
 	reviewContext.ChangedFileCount = len(files)
 	reviewContext.RawPatches = true
 	if len(files) > repositoryMonitorReviewContextMaxFileEntries {
@@ -214,7 +256,7 @@ func repositoryMonitorReviewContextFromFilesWithin(owner, repository string, pr 
 	patches := make([]repositoryMonitorReviewContextFile, 0, min(len(files), repositoryMonitorReviewContextMaxFiles))
 	used := repositoryMonitorReviewContextEncodedSize(reviewContext)
 	for i, file := range files {
-		entry := repositoryMonitorReviewContextFileIdentity(file)
+		entry := repositoryMonitorReviewContextFileIdentity(file, legacyTrimPaths)
 		patch := repositoryMonitorReviewContextSanitize(file.Patch)
 		if entry.Path != file.Filename || entry.PreviousPath != file.PreviousFilename || repositoryMonitorReviewContextDeletedLinesAltered(file.Patch, patch) {
 			reviewContext.Truncated.Files = true
@@ -303,11 +345,11 @@ func repositoryMonitorReviewContextLastPatchIndex(files []repositoryMonitorRevie
 	return -1
 }
 
-func repositoryMonitorReviewContextFileIdentity(file repositoryMonitorPullRequestFileResponse) repositoryMonitorReviewContextFile {
+func repositoryMonitorReviewContextFileIdentity(file repositoryMonitorPullRequestFileResponse, legacyTrimPaths bool) repositoryMonitorReviewContextFile {
 	return repositoryMonitorReviewContextFile{
-		Path:         repositoryMonitorReviewContextBoundedField(file.Filename, repositoryMonitorReviewContextMaxPathBytes),
-		PreviousPath: repositoryMonitorReviewContextBoundedField(file.PreviousFilename, repositoryMonitorReviewContextMaxPathBytes),
-		Status:       repositoryMonitorReviewContextBoundedField(file.Status, repositoryMonitorReviewContextMaxStatusBytes),
+		Path:         repositoryMonitorReviewContextBoundedField(file.Filename, repositoryMonitorReviewContextMaxPathBytes, legacyTrimPaths),
+		PreviousPath: repositoryMonitorReviewContextBoundedField(file.PreviousFilename, repositoryMonitorReviewContextMaxPathBytes, legacyTrimPaths),
+		Status:       repositoryMonitorReviewContextBoundedField(file.Status, repositoryMonitorReviewContextMaxStatusBytes, true),
 		Additions:    max(file.Additions, 0),
 		Deletions:    max(file.Deletions, 0),
 	}
@@ -355,15 +397,20 @@ func repositoryMonitorReviewContextTruncatePatch(patch string, maxEncodedBytes i
 	}
 }
 
-func repositoryMonitorReviewContextBoundedField(value string, maxBytes int) string {
+func repositoryMonitorReviewContextBoundedField(value string, maxBytes int, trim bool) string {
 	shadow := strings.NewReplacer("\n", "", "\t", "").Replace(value)
 	if sanitizedShadow := repositoryMonitorReviewContextSanitize(shadow); shadow == value || sanitizedShadow != shadow {
 		value = sanitizedShadow
 	} else {
 		value = repositoryMonitorReviewContextSanitize(value)
 	}
-	value = strings.TrimSpace(value)
+	if trim {
+		value = strings.TrimSpace(value)
+	}
 	value = strings.ReplaceAll(strings.ReplaceAll(value, "\n", " "), "\t", " ")
+	if repositoryMonitorSensitiveAfterWhitespaceFolding(value) {
+		value = repositoryMonitorEvidenceRedactedLine
+	}
 	if len(value) <= maxBytes {
 		return value
 	}
