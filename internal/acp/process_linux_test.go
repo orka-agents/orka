@@ -3,9 +3,11 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -74,7 +76,88 @@ func cleanupTestExecHelper() {
 	}
 }
 
+func TestProcessDrainsOutputAfterExit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ready := make(chan struct{})
+	resume := make(chan struct{})
+	var received bool
+	uid, gid := os.Getuid(), os.Getgid()
+	if uid == 0 {
+		uid, gid = 65534, 65534
+	}
+	process, err := StartProcess(ProcessConfig{
+		Command: "/bin/true", ExecHelperCommand: testAdapterCommand(t),
+		UID: uid, GID: gid,
+		Paths: SessionPaths{Workspace: "/tmp"}, Environment: []string{"GO_WANT_ACP_DRAIN_HELPER=1"},
+		ClientOptions: Options{NotificationHandler: func(_ context.Context, notification IncomingNotification) {
+			switch notification.Method {
+			case "ready":
+				close(ready)
+				select {
+				case <-resume:
+				case <-ctx.Done():
+				}
+			case "final":
+				received = true
+			}
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = process.cmd.Process.Kill() })
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := process.Client().Notify(ctx, "finish", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := process.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	select {
+	case <-process.Client().Done():
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if !received {
+		t.Fatal("client did not receive the final message after adapter exit")
+	}
+}
+
+func TestProcessReportsOnlyNumericExitStatus(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	uid, gid := os.Getuid(), os.Getgid()
+	if uid == 0 {
+		uid, gid = 65534, 65534
+	}
+	process, err := StartProcess(ProcessConfig{
+		Command: "/bin/true", ExecHelperCommand: testAdapterCommand(t),
+		UID: uid, GID: gid,
+		Paths: SessionPaths{Workspace: "/tmp"}, Environment: []string{"GO_WANT_ACP_EXIT_HELPER=1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := process.Wait(ctx); err == nil || ctx.Err() != nil {
+		t.Fatal("expected a failed exit")
+	}
+	if !strings.Contains(logs.String(), `"exitCode":37`) || strings.Contains(logs.String(), "diagnostic marker") {
+		t.Fatal("expected only the numeric exit status, without adapter text")
+	}
+}
+
 func TestStartProcessAppliesLimitsBeforeAdapterExecutes(t *testing.T) {
+	var reported bool
 	adapter := copyTestExecutableForChild(t)
 	uid, gid := os.Getuid(), os.Getgid()
 	if uid == 0 {
@@ -82,6 +165,9 @@ func TestStartProcessAppliesLimitsBeforeAdapterExecutes(t *testing.T) {
 	}
 	process, err := StartProcess(ProcessConfig{
 		Command: adapter,
+		ClientOptions: Options{NotificationHandler: func(_ context.Context, notification IncomingNotification) {
+			reported = notification.Method == "limits-applied-before-adapter"
+		}},
 		Args: []string{
 			"-test.run=^TestACPProcessLimitReporter$",
 		},
@@ -101,10 +187,15 @@ func TestStartProcessAppliesLimitsBeforeAdapterExecutes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := process.Wait(ctx); err != nil {
-		t.Fatalf("adapter wait: %v; diagnostics: %s", err, process.Diagnostics())
+		t.Fatalf("adapter wait: %v", err)
 	}
-	if !strings.Contains(process.Diagnostics(), "limits-applied-before-adapter") {
-		t.Fatalf("missing pre-exec limit marker in diagnostics: %q", process.Diagnostics())
+	select {
+	case <-process.Client().Done():
+		if !reported {
+			t.Fatal("missing pre-exec limit marker")
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 }
 
@@ -145,7 +236,8 @@ func TestACPProcessLimitReporter(t *testing.T) {
 			t.Fatalf("resource %d limit = %#v, maximum %d", configured.resource, limit, configured.maximum)
 		}
 	}
-	fmt.Fprintln(os.Stderr, "limits-applied-before-adapter")
+	fmt.Println(`{"jsonrpc":"2.0","method":"limits-applied-before-adapter"}`)
+	os.Exit(0)
 }
 
 func TestParseExecHelperInvocationAllowsPIDOneParent(t *testing.T) {
@@ -238,16 +330,22 @@ func TestInspectProcessesForUIDFailsClosedOnStatusErrors(t *testing.T) {
 	}
 }
 
-func TestInspectProcessesForUIDAllowsOnlyConfirmedENOENTRaces(t *testing.T) {
+func TestInspectProcessesForUIDSkipsVanishedEntries(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "101"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFakeProcStatus(t, root, 400, "State:\tS (sleeping)\nUid:\t2000 2000 2000 2000\n")
 	writeFakeProcStatus(t, root, 300, "State:\tS (sleeping)\nUid:\t2000 2000 2000 2000\n")
 	writeFakeProcStatus(t, root, 200, "State:\tR (running)\nUid:\t1000 1000 1000 1000\n")
 	writeFakeProcStatus(t, root, 150, "State:\tT (stopped)\nUid:\t1000 1000 1000 1000\n")
 
-	processes, supported := inspectProcessesForUIDAt(root, 1000, -1)
+	processes, supported := inspectProcessesForUIDWithReader(root, 1000, -1, func(path string) ([]byte, error) {
+		if path == filepath.Join(root, "300", "status") {
+			return nil, &os.PathError{Op: "read", Path: path, Err: syscall.ESRCH}
+		}
+		return os.ReadFile(path)
+	})
 	if !supported {
 		t.Fatal("inventory unexpectedly unproven")
 	}
@@ -334,7 +432,7 @@ func TestStopEscalatesDetachedDescendantAfterLeaderExit(t *testing.T) {
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer waitCancel()
 	if err := process.Wait(waitCtx); err != nil {
-		t.Fatalf("adapter leader wait: %v; diagnostics: %s", err, process.Diagnostics())
+		t.Fatalf("adapter leader wait: %v", err)
 	}
 	descendantPID := readPIDMarker(t, markerPath)
 	if err := syscall.Kill(descendantPID, 0); err != nil {
@@ -573,7 +671,7 @@ func TestThawRejectsStoppedDetachedDescendantWithoutUIDScope(t *testing.T) {
 		}
 		select {
 		case <-process.Done():
-			t.Fatalf("adapter exited before detached descendant became ready: %s", process.Diagnostics())
+			t.Fatal("adapter exited before detached descendant became ready")
 		default:
 		}
 		if time.Now().After(deadline) {

@@ -3,9 +3,7 @@
 package acp
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -214,6 +212,10 @@ func processesForUID(uid int) ([]int, bool) {
 }
 
 func inspectProcessesForUIDAt(procRoot string, uid, selfPID int) ([]procProcess, bool) {
+	return inspectProcessesForUIDWithReader(procRoot, uid, selfPID, os.ReadFile)
+}
+
+func inspectProcessesForUIDWithReader(procRoot string, uid, selfPID int, readFile func(string) ([]byte, error)) ([]procProcess, bool) {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return nil, false
@@ -231,8 +233,8 @@ func inspectProcessesForUIDAt(procRoot string, uid, selfPID int) ([]procProcess,
 		if pid == selfPID {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "status"))
-		if errors.Is(err, fs.ErrNotExist) {
+		data, err := readFile(filepath.Join(procRoot, entry.Name(), "status"))
+		if procEntryGone(err) {
 			continue
 		}
 		if err != nil {
