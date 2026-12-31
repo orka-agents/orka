@@ -15,6 +15,10 @@ import (
 const (
 	repositoryMonitorCommandReasonPermission = "actor_permission_not_allowed"
 	repositoryMonitorCommandReasonGuardLabel = "guard_label"
+	repositoryMonitorCommandReasonRequester  = "comment_requester_not_admitted"
+
+	repositoryMonitorCommentRequestersPolicy = "spec.triggers.github.comments.requesters"
+	repositoryMonitorCommandErrorRequester   = "comment author is not admitted by " + repositoryMonitorCommentRequestersPolicy
 
 	repositoryMonitorCommandReasonTargetNotOpen        = "target_not_open"
 	repositoryMonitorCommandReasonIssueTargetsDisabled = "issue_targets_disabled"
@@ -44,9 +48,13 @@ func (h *Handlers) recordRepositoryMonitorCommandDecision(ctx context.Context, m
 		eventType, outcome = store.RepositoryMonitorEventCommandAccepted, "accepted"
 	case githubCommandStatusRejected:
 		eventType, outcome = store.RepositoryMonitorEventCommandRejected, "rejected"
-		if command.Error == store.RepositoryMonitorCommandRecordingInterrupted {
+		switch command.Error {
+		case store.RepositoryMonitorCommandRecordingInterrupted:
 			reason = store.RepositoryMonitorCommandRecordingInterruptedReason
-		} else {
+		case repositoryMonitorCommandErrorRequester:
+			reason = repositoryMonitorCommandReasonRequester
+			policy = repositoryMonitorCommentRequestersPolicy
+		default:
 			reason = repositoryMonitorCommandReasonPermission
 			policy = repositoryMonitorCommandPermissionPolicy(monitor, command)
 		}

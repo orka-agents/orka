@@ -302,6 +302,11 @@ type RepositoryMonitorGitHubCommentTriggers struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
 	Commands []RepositoryMonitorGitHubCommentCommand `json:"commands,omitempty"`
+
+	// Requesters restricts all comment commands to named team members or
+	// repository code owners who also pass the permission check. A lookup
+	// failure blocks admission. Label commands use separate settings.
+	Requesters *RepositoryMonitorReviewRequestersSpec `json:"requesters,omitempty"`
 }
 
 // RepositoryMonitorGitHubCommentCommand maps one comment command word to an intent.
@@ -595,9 +600,9 @@ type RepositoryMonitorReviewSpec struct {
 // source admits it.
 // +kubebuilder:validation:XValidation:rule="has(self.codeOwners) || (has(self.teams) && size(self.teams) > 0)",message="requesters must set codeOwners or at least one team"
 type RepositoryMonitorReviewRequestersSpec struct {
-	// CodeOwners admits code owners from the CODEOWNERS file on the pull
-	// request's base branch (.github/CODEOWNERS, CODEOWNERS, then
-	// docs/CODEOWNERS). Repository admits an account named as an owner on any
+	// CodeOwners reads CODEOWNERS on the monitored base branch for pull
+	// requests and the repository default branch for issue comments. It
+	// checks .github/CODEOWNERS, CODEOWNERS, then docs/CODEOWNERS. Repository admits an account named as an owner on any
 	// rule, or an active member of a team named as an owner on any rule, when
 	// that account has write, maintain or admin permission on the repository.
 	// Email owners are ignored. Reading the file requires Contents read

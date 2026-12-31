@@ -234,6 +234,7 @@ type repositoryMonitorCommandIntake struct {
 	AuthorAssociation string
 	DedupeKey         string
 	PermissionAllowed func(permission string) bool
+	RequesterAdmitted func(ctx context.Context) (bool, error)
 	Metadata          map[string]any
 }
 
@@ -272,6 +273,16 @@ func (h *Handlers) recordRepositoryMonitorCommand(c fiber.Ctx, monitor *corev1al
 		if guard := repositoryMonitorCommandGuardLabel(monitor, target.Labels); guard != "" {
 			status = githubCommandStatusBlocked
 			errorMessage = fmt.Sprintf("target has guard label %q", guard)
+		}
+	}
+	if status == githubCommandStatusAccepted && intake.RequesterAdmitted != nil {
+		admitted, err := intake.RequesterAdmitted(c.Context())
+		if err != nil {
+			return nil, false, fiber.NewError(fiber.StatusServiceUnavailable, "failed to verify comment requester")
+		}
+		if !admitted {
+			status = githubCommandStatusRejected
+			errorMessage = repositoryMonitorCommandErrorRequester
 		}
 	}
 	if status == githubCommandStatusAccepted && intake.Metadata != nil {

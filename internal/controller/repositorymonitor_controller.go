@@ -1367,10 +1367,13 @@ func (r *RepositoryMonitorReconciler) updateStatusWithRetry(ctx context.Context,
 		}
 		patch := current.DeepCopy()
 		mutate(patch)
+		if !patch.Spec.Triggers.GitHub.Comments.Enabled || patch.Spec.Triggers.GitHub.Comments.Requesters == nil {
+			meta.RemoveStatusCondition(&patch.Status.Conditions, RepositoryMonitorCommentRequestersConditionType)
+		}
 		if reflect.DeepEqual(current.Status, patch.Status) {
 			return nil
 		}
-		return r.Status().Patch(ctx, patch, client.MergeFrom(current))
+		return r.Status().Patch(ctx, patch, client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{}))
 	})
 }
 

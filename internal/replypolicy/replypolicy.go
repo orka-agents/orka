@@ -172,8 +172,12 @@ func (p *Policy) admitsAgentConfiguration(input Input) bool {
 }
 
 func hasCredential(input Input) bool {
+	sensitive := func(text string) bool { return redact.SensitiveText(text) != text || security.LooksLikeSecret(text) }
 	for _, text := range []string{input.Raw, input.Posted} {
-		if redact.SensitiveText(text) != text || security.LooksLikeSecret(text) {
+		if sensitive(text) {
+			return true
+		}
+		if normalized := foldLines(text); normalized != text && sensitive(normalized) {
 			return true
 		}
 	}
@@ -252,6 +256,14 @@ func invalidEntry(key string, index int) error {
 
 func foldTerm(text string) string {
 	return strings.ToLower(fold(text))
+}
+
+func foldLines(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = fold(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func fold(text string) string {

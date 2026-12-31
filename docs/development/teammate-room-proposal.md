@@ -24,7 +24,7 @@ a model to decide when to wake up.
 ## Test setup
 
 1. Upgrade all writers and the storage provider. This branch needs contract
-   revision 21, wire revision 15 and SQLite schema 12. Do not run mixed writers.
+   revision 22, wire revision 16 and SQLite schema 13. Do not run mixed writers.
 2. Enable Gateways and Teammates. Enroll the owner. Wait for the private
    Teammate to hold its claim. Use the live claim generations, never the
    Teammate status as a grant.

@@ -16,6 +16,9 @@ func TestRejectReservedTaskMetadataPrefixes(t *testing.T) {
 	const reservedValue = "reserved-value"
 	for _, key := range []string{
 		"orka.ai/requested-by",
+		"orka.ai/bot",
+		"orka.ai/monitor-ask-command-id",
+		"orka.ai/monitor-ask-reply-policy",
 		"acp.workspace.orka.ai/workspace-settled",
 		"acp.workspace.orka.ai/execution-workspace",
 	} {
