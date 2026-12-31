@@ -1229,7 +1229,7 @@ func TestCreateScanRunBlocksCancellationObservedDuringTaskLookup(t *testing.T) {
 	requested := false
 	reader := interceptor.NewClient(base, interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			if _, ok := list.(*corev1alpha1.TaskList); ok && !requested {
+			if _, ok := list.(*metav1.PartialObjectMetadataList); ok && !requested {
 				requested = true
 				if err := db.RequestScanRunCancellation(ctx, old, "concurrent late Task cleanup"); err != nil {
 					return err

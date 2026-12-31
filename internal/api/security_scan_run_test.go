@@ -265,6 +265,65 @@ func TestCreateManualSecurityScanDoesNotProjectStatusOntoEditedScan(t *testing.T
 	require.False(t, retired.CancellationPending)
 }
 
+func TestCreateManualSecurityScanCancelsObsoleteTasksHiddenByAStaleCache(t *testing.T) {
+	t.Parallel()
+	for _, cachedPhase := range []corev1alpha1.TaskPhase{"", corev1alpha1.TaskPhaseSucceeded} {
+		t.Run("cached phase "+string(cachedPhase), func(t *testing.T) {
+			ctx := t.Context()
+			provider := newTestOIDCProvider(t)
+			config := testContextTokenConfig(t, provider, "")
+			scan := &corev1alpha1.RepositoryScan{
+				ObjectMeta: metav1.ObjectMeta{Name: "stale-cache-scan", Namespace: "demo", UID: "scan-uid", Generation: 2},
+				Spec: corev1alpha1.RepositoryScanSpec{
+					RepoURL: securityTestRepoURL, AnalysisAgentRef: corev1alpha1.AgentReference{Name: "analysis"},
+				},
+			}
+			obsolete := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "obsolete", Namespace: scan.Namespace, UID: "obsolete-uid", ResourceVersion: "20",
+					Labels: map[string]string{
+						labels.LabelSecurityTarget: scan.Name, labels.LabelSecurityScanID: "scan_old", labels.LabelSecurityStage: security.StageReview,
+					},
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind("RepositoryScan"))},
+				},
+				Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
+			}
+			app, handlers := setupSecurityHandlersWithAuthzFixture(t, config, ContextTokenAuthorizationModeEnforce, scan, obsolete, securityRuntimeTestAgent(scan.Spec.AnalysisAgentRef.Name))
+			live, ok := handlers.client.(client.WithWatch)
+			require.True(t, ok)
+			handlers.apiReader = live
+			handlers.client = interceptor.NewClient(live, interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					tasks, ok := list.(*corev1alpha1.TaskList)
+					if !ok {
+						return c.List(ctx, list, opts...)
+					}
+					if cachedPhase != "" {
+						stale := obsolete.DeepCopy()
+						stale.ResourceVersion, stale.Status.Phase = "10", cachedPhase
+						tasks.Items = []corev1alpha1.Task{*stale}
+					}
+					return nil
+				},
+			})
+			require.NoError(t, handlers.securityStore.CreateScanRun(ctx, &store.ScanRun{
+				ID: "scan_old", Namespace: scan.Namespace, RepositoryScan: scan.Name,
+				RepositoryScanUID: string(scan.UID), RepositoryScanGeneration: 1, Phase: "failed",
+			}))
+			token := issueTestContextToken(t, provider, nil, map[string]any{"scope": ContextTokenScopeSecurityWrite})
+			for _, want := range []int{http.StatusConflict, http.StatusCreated} {
+				request := httptest.NewRequest(http.MethodPost, "/security/repositories/stale-cache-scan/scans?namespace=demo", nil)
+				request.Header.Set(TransactionTokenHeaderName, token)
+				response, err := app.Test(request)
+				require.NoError(t, err)
+				require.NoError(t, response.Body.Close())
+				require.Equal(t, want, response.StatusCode)
+				require.True(t, apierrors.IsNotFound(live.Get(ctx, client.ObjectKeyFromObject(obsolete), &corev1alpha1.Task{})))
+			}
+		})
+	}
+}
+
 func TestCreateManualSecurityScanKeepsItsRunAcrossASchedulingEdit(t *testing.T) {
 	t.Parallel()
 	provider := newTestOIDCProvider(t)
