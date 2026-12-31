@@ -374,18 +374,25 @@ func handleToolResultEvent(data client.SSEEventData, verbosity int) {
 	switch data.Name {
 	case "check_task_progress", "wait_for_task":
 		var result map[string]any
-		if json.Unmarshal(data.Result, &result) == nil {
-			if phase, ok := result["phase"].(string); ok {
-				taskName, _ := result["name"].(string)
-				elapsed, _ := result["duration"].(string)
-				if taskName == "" {
-					taskName = cliTaskCommand
-				}
-				if verbosity < VerbosityVV {
-					fmt.Fprintf(os.Stderr, "  ↻ %s: %s %s\n", taskName, phase, elapsed)
-				}
-			}
+		if verbosity >= VerbosityVV || json.Unmarshal(data.Result, &result) != nil {
+			return
 		}
+		if payload, ok := result["data"].(map[string]any); ok {
+			result = payload
+		}
+		phase, _ := result["phase"].(string)
+		if phase == "" {
+			return
+		}
+		taskName, _ := result["name"].(string)
+		if taskName == "" {
+			taskName = cliTaskCommand
+		}
+		elapsed, _ := result["duration"].(string)
+		if elapsed == "" {
+			elapsed, _ = result["elapsed"].(string)
+		}
+		fmt.Fprintf(os.Stderr, "  ↻ %s: %s %s\n", taskName, phase, elapsed)
 	case "fetch_task_output":
 		if verbosity >= VerbosityV {
 			fmt.Fprintf(os.Stderr, "✓ Result received\n")

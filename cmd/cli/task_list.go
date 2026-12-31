@@ -136,6 +136,9 @@ func fetchTaskList(ctx context.Context, c *client.Client, opts taskListOptions, 
 			LabelSelector: opts.selector,
 		})
 	}
+	if opts.continueToken != "" {
+		return nil, fmt.Errorf("--continue and --cursor cannot be used with --status, --transaction or --since; increase --limit to see more matches")
+	}
 	tasks, truncated, err := listFilteredTasksWithSelector(ctx, c, c.Namespace, opts.limit, opts.selector, func(t client.TaskSummary) bool {
 		if opts.status != "" && !strings.EqualFold(t.Phase, opts.status) {
 			return false
