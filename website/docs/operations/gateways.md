@@ -33,7 +33,11 @@ Defaults:
 | Default persistent volume request | 1Gi |
 
 Controller flags use the `--gateway-*` prefix. Helm values are under `controller.gateway`. Gateway dispatch, delivery, and retention maintenance run only on the elected controller leader; SQLite claims preserve crash recovery while leader election makes namespace task-capacity checks replica-safe.
-Gateway ingress is enabled by default, so the Helm chart also enables the SQLite PVC by default. Helm rejects `controller.gateway.enabled=true` with `store.persistence.enabled=false` unless `controller.gateway.allowEphemeralStore=true` is explicitly set for disposable development; acknowledged events on an ephemeral store are not durable across Pod replacement.
+
+The staged `harness-v2` Helm chart requires `store.persistence.enabled=true` (the default), even when gateways are disabled. Persistent storage keeps acknowledged events and pending deliveries across Pod replacements.
+
+Chart `0.1.1` still allows `controller.gateway.allowEphemeralStore=true` with `store.persistence.enabled=false` for disposable development. This uses an `emptyDir`, so replacing the Pod loses acknowledged events and pending deliveries. The override has no effect in the `harness-v2` chart.
+
 For offline GitOps rendering, apply the bundled Task/Gateway CRDs separately and set `controller.gateway.crdsReadyOverride: true`; live Helm installs normally discover the CRDs with `lookup`.
 
 ## Readiness

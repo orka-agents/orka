@@ -217,8 +217,6 @@ controller:
   # Provider-neutral external gateway plane.
   gateway:
     enabled: true
-    # Disposable development only: allow gateways to acknowledge work on an emptyDir-backed store.
-    allowEphemeralStore: false
     # Set true only when an offline renderer cannot use lookup and CRDs are applied separately.
     crdsReadyOverride: false
     pendingPerSession: 100
