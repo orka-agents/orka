@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: pr_snapshot.sh [--repo PATH] [--github-repo OWNER/REPO] [--pr NUMBER_OR_URL] [--summary] [--compact]
+Usage: pr_snapshot.sh [--repo PATH] [--github-repo OWNER/REPO] [--pr NUMBER_OR_URL] [--summary] [--comments] [--compact]
 
 Capture a read-only GitHub PR closeout snapshot as JSON by default.
 
@@ -12,6 +12,8 @@ Options:
   --github-repo OWNER/REPO GitHub repository override for --pr (default: gh repo view)
   --pr NUMBER_OR_URL       PR number or URL (default: current branch PR in local checkout)
   --summary                Print a concise human-readable summary instead of JSON
+  --comments               Include the PR description, conversation comments, review
+                           texts, and every comment in unresolved threads
   --compact                Print compact JSON instead of pretty JSON
   -h, --help               Show this help
 
@@ -25,6 +27,7 @@ github_repo=""
 github_repo_explicit=0
 pr_selector=""
 summary=0
+comments=false
 compact=0
 
 while [[ $# -gt 0 ]]; do
@@ -47,6 +50,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --summary)
       summary=1
+      shift
+      ;;
+    --comments)
+      comments=true
       shift
       ;;
     --compact)
@@ -95,6 +102,7 @@ if [[ "$github_repo" != */* || -z "$owner" || -z "$repo" ]]; then
 fi
 
 pr_fields='number,url,title,state,isDraft,baseRefName,headRefName,headRefOid,mergeStateStatus,reviewDecision,updatedAt,author,headRepositoryOwner'
+if [[ "$comments" == true ]]; then pr_fields+=',body,comments,reviews'; fi
 if [[ -n "$pr_selector" ]]; then
   pr_json="$(gh pr view "$pr_selector" --repo "$github_repo" --json "$pr_fields")"
 else
@@ -161,13 +169,13 @@ while :; do
       -f repo="$repo" \
       -F number="$pr_number" \
       -f after="$threads_cursor" \
-      -f query='query($owner:String!, $repo:String!, $number:Int!, $after:String) { repository(owner:$owner, name:$repo) { pullRequest(number:$number) { reviewThreads(first:100, after:$after) { nodes { id isResolved isOutdated comments(last:1) { nodes { author { login } path line url createdAt } } } pageInfo { hasNextPage endCursor } } } } }')"
+      -f query='query($owner:String!, $repo:String!, $number:Int!, $after:String) { repository(owner:$owner, name:$repo) { pullRequest(number:$number) { reviewThreads(first:100, after:$after) { nodes { id isResolved isOutdated path line comments(last:100) { totalCount nodes { databaseId author { login } body url createdAt } } } pageInfo { hasNextPage endCursor } } } } }')"
   else
     page_json="$(gh api graphql \
       -f owner="$owner" \
       -f repo="$repo" \
       -F number="$pr_number" \
-      -f query='query($owner:String!, $repo:String!, $number:Int!) { repository(owner:$owner, name:$repo) { pullRequest(number:$number) { reviewThreads(first:100) { nodes { id isResolved isOutdated comments(last:1) { nodes { author { login } path line url createdAt } } } pageInfo { hasNextPage endCursor } } } } }')"
+      -f query='query($owner:String!, $repo:String!, $number:Int!) { repository(owner:$owner, name:$repo) { pullRequest(number:$number) { reviewThreads(first:100) { nodes { id isResolved isOutdated path line comments(last:100) { totalCount nodes { databaseId author { login } body url createdAt } } } pageInfo { hasNextPage endCursor } } } } }')"
   fi
 
   page_nodes="$(jq '.data.repository.pullRequest.reviewThreads.nodes' <<<"$page_json")"
@@ -181,7 +189,7 @@ while :; do
   fi
 done
 
-unresolved_threads_json="$(jq '[.[] | select(.isResolved == false) | {id, isOutdated, path:((.comments.nodes | last).path // null), line:((.comments.nodes | last).line // null), url:((.comments.nodes | last).url // null), author:((.comments.nodes | last).author.login // null)}]' <<<"$threads_json")"
+unresolved_threads_json="$(jq '[.[] | select(.isResolved == false) | {id, isOutdated, path, line, url:((.comments.nodes | last).url // null), author:((.comments.nodes | last).author.login // null)} + (if $comments then {commentsOmitted:(.comments.totalCount - (.comments.nodes | length)), comments:[.comments.nodes[] | {id:.databaseId, author:.author.login, body}]} else {} end)]' --argjson comments "$comments" <<<"$threads_json")"
 
 read_checks() {
   local mode="$1"
@@ -264,8 +272,8 @@ local_json="$(jq -n \
   '{currentBranch:$currentBranch, headOid:$headOid, upstream:$upstream, dirty:$dirty, branchMatchesPrHead:$branchMatches, headMatchesPrHeadOid:$headMatches, prUpdatedAgeSeconds:$prUpdatedAgeSeconds, statusShort:$statusShort}')"
 
 unresolved_count="$(jq 'length' <<<"$unresolved_threads_json")"
-failing_count="$(jq '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length' <<<"$required_checks_json")"
-pending_count="$(jq '[.[] | select(.bucket == "pending")] | length' <<<"$required_checks_json")"
+failing_count="$(jq '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length' <<<"$checks_json")"
+pending_count="$(jq '[.[] | select(.bucket == "pending")] | length' <<<"$checks_json")"
 
 if [[ "$review_decision" == "CHANGES_REQUESTED" || "$review_decision" == "REVIEW_REQUIRED" ]]; then
   review_blocking=true
@@ -304,10 +312,10 @@ fi
 snapshot="$(jq -n \
   --arg generatedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg repository "$github_repo" \
-  --argjson pr "$pr_json" \
+  --slurpfile pr <(printf '%s' "$pr_json") \
   --argjson local "$local_json" \
-  --argjson unresolvedThreads "$unresolved_threads_json" \
-  --argjson checks "$checks_json" \
+  --slurpfile unresolvedThreads <(printf '%s' "$unresolved_threads_json") \
+  --slurpfile checks <(printf '%s' "$checks_json") \
   --argjson checksSummary "$required_checks_summary_json" \
   --argjson allChecksSummary "$checks_summary_json" \
   --arg checksCommandError "$checks_error" \
@@ -327,7 +335,8 @@ snapshot="$(jq -n \
   --argjson failingChecks "$failing_checks" \
   --argjson pendingChecks "$pending_checks" \
   --argjson unresolvedReviewThreads "$unresolved_threads" \
-  '{generatedAt:$generatedAt, repository:$repository, local:$local, pr:$pr, reviewThreads:{unresolvedCount:($unresolvedThreads|length), unresolved:$unresolvedThreads}, checks:{summary:$checksSummary, requiredSummary:$checksSummary, allSummary:$allChecksSummary, commandExitCode:$checksCommandExitCode, requiredCommandExitCode:$requiredChecksCommandExitCode, commandError:$checksCommandError, requiredCommandError:$requiredChecksCommandError, lookupFailed:($checksLookupFailed or $requiredChecksLookupFailed), requiredLookupFailed:$requiredChecksLookupFailed, allNoChecksReported:$allChecksNoChecksReported, allNoChecksPending:$allChecksNoChecksPending, requiredNoChecksReported:$requiredChecksNoChecksReported, requiredNoChecksPending:$requiredChecksNoChecksPending, items:$checks, requiredItems:$requiredChecks}, blockers:{wrongHeadBranch:($local.branchMatchesPrHead|not), wrongHeadSha:($local.headMatchesPrHeadOid|not), dirtyWorktree:$local.dirty, prStateBlocking:$prStateBlocking, mergeStateBlocking:$mergeStateBlocking, reviewDecisionBlocking:$reviewDecisionBlocking, unresolvedReviewThreads:$unresolvedReviewThreads, checksLookupFailed:($checksLookupFailed or $requiredChecksLookupFailed), failingChecks:$failingChecks, pendingChecks:$pendingChecks}}')"
+  '$pr[0] as $pr | $unresolvedThreads[0] as $unresolvedThreads | $checks[0] as $checks |
+    {generatedAt:$generatedAt, repository:$repository, local:$local, pr:$pr, reviewThreads:{unresolvedCount:($unresolvedThreads|length), unresolved:$unresolvedThreads}, checks:{summary:$checksSummary, requiredSummary:$checksSummary, allSummary:$allChecksSummary, commandExitCode:$checksCommandExitCode, requiredCommandExitCode:$requiredChecksCommandExitCode, commandError:$checksCommandError, requiredCommandError:$requiredChecksCommandError, lookupFailed:($checksLookupFailed or $requiredChecksLookupFailed), requiredLookupFailed:$requiredChecksLookupFailed, allNoChecksReported:$allChecksNoChecksReported, allNoChecksPending:$allChecksNoChecksPending, requiredNoChecksReported:$requiredChecksNoChecksReported, requiredNoChecksPending:$requiredChecksNoChecksPending, items:$checks, requiredItems:$requiredChecks}, blockers:{wrongHeadBranch:($local.branchMatchesPrHead|not), wrongHeadSha:($local.headMatchesPrHeadOid|not), dirtyWorktree:$local.dirty, prStateBlocking:$prStateBlocking, mergeStateBlocking:$mergeStateBlocking, reviewDecisionBlocking:$reviewDecisionBlocking, unresolvedReviewThreads:$unresolvedReviewThreads, checksLookupFailed:($checksLookupFailed or $requiredChecksLookupFailed), failingChecks:$failingChecks, pendingChecks:$pendingChecks}}')"
 
 if [[ "$summary" -eq 1 ]]; then
   jq -r '
@@ -338,10 +347,20 @@ if [[ "$summary" -eq 1 ]]; then
     "State: \(.pr.state)",
     "Merge state: \(.pr.mergeStateStatus)",
     "Review decision: \(.pr.reviewDecision // "")",
+    (def text: gsub("\r|<!--[\\s\\S]*?-->"; "") | if length > 2000 then .[:2000] + " [cut, read the rest on GitHub]" else . end | gsub("\n"; "\n    ");
+      (select((.pr.body // "") != "") | "Description:", "    \(.pr.body | text)"),
+      ((.pr.comments // [])[] | "Comment by @\(.author.login) at \(.createdAt):", "    \(.body | text)"),
+      ((.pr.reviews // [])[] | select((.body // "") != "") | "Review by @\(.author.login), \(.state), on \((.commit.oid // "?")[0:8]):", "    \(.body | text)")),
     "Unresolved review threads: \(.reviewThreads.unresolvedCount)",
+    (.reviewThreads.unresolved[]
+      | "  \(.id) \(.path):\(.line // "?") @\(.author)\(if .isOutdated then " (outdated)" else "" end) \(.url)",
+        (select((.commentsOmitted // 0) > 0) | "    [\(.commentsOmitted) earlier comments are only on GitHub]"),
+        ((.comments // [])[] | "    @\(.author) [\(.id)]: \(.body | gsub("\n"; "\n      "))")),
     "Required checks: total=\(.checks.requiredSummary.total // 0) pass=\(.checks.requiredSummary.pass // 0) pending=\(.checks.requiredSummary.pending // 0) fail=\(.checks.requiredSummary.fail // 0) cancel=\(.checks.requiredSummary.cancel // 0) noChecksPending=\(.checks.requiredNoChecksPending) lookupFailed=\(.checks.requiredLookupFailed) exit=\(.checks.requiredCommandExitCode)",
     "All checks: total=\(.checks.allSummary.total // 0) pass=\(.checks.allSummary.pass // 0) pending=\(.checks.allSummary.pending // 0) fail=\(.checks.allSummary.fail // 0) cancel=\(.checks.allSummary.cancel // 0) noChecksPending=\(.checks.allNoChecksPending) lookupFailed=\(.checks.lookupFailed) exit=\(.checks.commandExitCode)",
-    "Blockers: \(.blockers)"
+    ([.checks.requiredItems[].name] as $required | .checks.items[] | select(.bucket != "pass" and .bucket != "skipping")
+      | "  \(.bucket): \(.name)\(if .name | IN($required[]) then " (required)" else "" end) \(.link)"),
+    "Blockers: \(.blockers | to_entries | map(select(.value) | .key) | join(", ") | if . == "" then "none" else . end)"
   ' <<<"$snapshot"
 elif [[ "$compact" -eq 1 ]]; then
   jq -c . <<<"$snapshot"

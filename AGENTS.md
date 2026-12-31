@@ -16,7 +16,12 @@ Orka is a Kubernetes-native task execution platform.
 - `make manifests generate` after `*_types.go` or marker edits; `make verify-generated` before pushing.
 - `make lint-fix && make test` after Go edits (`go test ./internal/tools -run TestToolEvalSchemaLimitsEnforced` after tool schema edits); `cd ui && bun run lint && bun run test` after UI edits.
 - Use `orka.ai`/`ai.orka.*` domains; `go test -count=1 ./hack/repocheck` also enforces no binaries and skill symlinks.
-- Run `$autoreview` before landing non-trivial code changes and `$pr-closeout` after creating or updating an agent-authored PR unless the human opts out.
+- Run `$autoreview` before landing non-trivial code changes unless the human opts out.
+
+## Pull requests
+
+- Read checks, review threads and readiness with `.agents/skills/pr-closeout/scripts/pr_snapshot.sh --pr <number> --summary --comments`, not with your own `gh` queries.
+- Any push to a PR takes on the whole PR, even when the request names one check or one comment. Follow `$pr-closeout`: run the snapshot after the push, fix or answer every open thread, reply before resolving, and repeat until nothing is open or failing.
 
 ## High-risk areas
 

@@ -13,6 +13,7 @@ Drive the current GitHub PR from “has feedback or failing checks” to “curr
 - Reject stale, duplicate, speculative, invalid, or regression-causing feedback with concise GitHub evidence instead of making unnecessary changes.
 - Prefer small fixes at the right ownership boundary. Do not do unrelated cleanup or broad refactors.
 - If CI/comment-triggered fixes change code, rerun relevant local checks, push, and rerun the closeout snapshot until no current actionable blockers remain.
+- Fixing one failing check or one comment on a PR is not the end of the work: every push needs a new snapshot, and new threads and checks count too.
 - Stop when the PR currently has no merge conflicts, required checks are green, no unresolved actionable review threads remain, and `reviewDecision` is non-blocking. Do not keep polling just to get nicer wording.
 
 ## Guardrails
@@ -29,16 +30,16 @@ Drive the current GitHub PR from “has feedback or failing checks” to “curr
 Use the Bash helper for the first state read and after every push or GitHub write batch:
 
 ```bash
-.agents/skills/pr-closeout/scripts/pr_snapshot.sh --summary
+.agents/skills/pr-closeout/scripts/pr_snapshot.sh --summary --comments
 ```
 
 For a specific PR:
 
 ```bash
-.agents/skills/pr-closeout/scripts/pr_snapshot.sh --pr 123 --summary
+.agents/skills/pr-closeout/scripts/pr_snapshot.sh --pr 123 --summary --comments
 ```
 
-The helper is read-only and reports local branch/head state, PR metadata, unresolved review threads, all-check buckets, required-check buckets, PR state, and blocker booleans. `failingChecks`/`pendingChecks` are based on required-check buckets, while `mergeStateBlocking` captures GitHub aggregate non-green states such as optional check failures so the closeout goal can still require green CI. Review-comment bodies are intentionally omitted from helper output to avoid logging secrets. If all-check or required-check lookup reports no checks on a recently updated PR, the helper treats that as pending/unknown so post-push CI attachment races do not look green. Non-open PRs and non-green merge states such as `UNSTABLE` are blockers. It requires `git`, `gh`, and `jq`. If it fails because of auth, missing tools, or unsupported `gh` behavior, report the blocker and fall back to explicit `gh pr view`, `gh pr checks`, and GraphQL review-thread reads.
+The helper is read-only and reports local branch/head state, PR metadata, every unresolved review thread with its ID and location, every check that has not passed, and the blockers. Do not write your own `reviewThreads` or `gh pr checks` queries for this. `failingChecks` and `pendingChecks` count all checks, required or not. `--comments` adds the PR description, the conversation comments, the review texts and the text of the unresolved threads. Requests and records of earlier tests or reviews are often only there. If all-check or required-check lookup reports no checks on a recently updated PR, the helper treats that as pending/unknown so post-push CI attachment races do not look green. Non-open PRs and non-green merge states such as `UNSTABLE` are blockers. It requires `git`, `gh`, and `jq`. If it fails because of auth, missing tools, or unsupported `gh` behavior, report the blocker and fall back to explicit `gh pr view`, `gh pr checks`, and GraphQL review-thread reads.
 
 ## Pick PR Target
 
@@ -118,4 +119,5 @@ Include:
 - Review threads addressed, pushed back, resolved, or left open with reasons.
 - Local verification commands run.
 - `$autoreview` status if it was required and run, or why it was intentionally not run.
+- The commit that was last tested live and the commit `$autoreview` last covered, next to the head SHA. If either is older than the head, say what changed since. If it never happened, say so.
 - Current merge-readiness status, including review-decision state, and any remaining human/external blockers.
