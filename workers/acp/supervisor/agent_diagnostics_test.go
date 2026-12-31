@@ -20,9 +20,9 @@ var copilotObservedStartupDiagnostics = []string{
 }
 
 var copilotPinnedStartupDiagnostics = map[bool][]string{
-	true: {"Info: Disabled tools: list_agents, read_agent, sql, task, write_agent"},
+	true: {"Info: Disabled tools: dynamic_workflows_manage, list_agents, read_agent, run_dynamic_workflow, semantic_code_search, session_store_sql, skill, sql, task, write_agent"},
 	false: {
-		"Info: Disabled tools: apply_patch, bash, glob, list_agents, list_bash, read_agent, read_bash, sql, stop_bash, task, web_fetch, write_agent",
+		"Info: Disabled tools: apply_patch, bash, dynamic_workflows_manage, glob, list_agents, list_bash, read_agent, read_bash, run_dynamic_workflow, semantic_code_search, session_store_sql, skill, sql, stop_bash, task, web_fetch, write_agent",
 		`Info: Unknown tool name in the tool excludedlist: "write_bash"`,
 		`Info: Unknown tool name in the tool excludedlist: "web_search"`,
 	},
@@ -232,9 +232,9 @@ func TestCopilotProjectionDeclaresDiagnosticFilterForSessionExclusions(t *testin
 }
 
 func TestCopilotAlwaysExcludedToolIDsMatchPinnedCLICatalog(t *testing.T) {
-	want := "list_agents,read_agent,skill,sql,task,write_agent"
+	want := "dynamic_workflows_manage,list_agents,read_agent,run_dynamic_workflow,semantic_code_search,session_store_sql,skill,sql,task,write_agent"
 	if got := strings.Join(copilotAlwaysExcludedToolIDs, ","); got != want {
-		t.Fatalf("copilotAlwaysExcludedToolIDs = %s, want %s (verified against Copilot CLI 1.0.96)", got, want)
+		t.Fatalf("copilotAlwaysExcludedToolIDs = %s, want %s (verified against Copilot CLI 1.0.118)", got, want)
 	}
 }
 

@@ -12,21 +12,21 @@ RUN set -eu; \
     mkdir -p /artifacts /opt/copilot/bin; \
     case "$TARGETARCH" in \
       amd64) \
-        copilot_url="https://github.com/github/copilot-cli/releases/download/v1.0.96/copilot-linux-x64.tar.gz"; \
-        copilot_sha="66b60b58b14d72390f30d6d7f8480d18a0f05c111d132e4ff8f92ae637d413f8" ;; \
+        copilot_url="https://github.com/github/copilot-cli/releases/download/v1.0.118/copilot-linux-x64.tar.gz"; \
+        copilot_sha="71d6821a726f2ed911a5faecf5f8b26e9a288a6d31a8d6dfeae404177c3a33d7" ;; \
       arm64) \
-        copilot_url="https://github.com/github/copilot-cli/releases/download/v1.0.96/copilot-linux-arm64.tar.gz"; \
-        copilot_sha="5073e1ee39fab0c724d10e6fc852977830b5196aa9b66cde934a65faa8010d6b" ;; \
+        copilot_url="https://github.com/github/copilot-cli/releases/download/v1.0.118/copilot-linux-arm64.tar.gz"; \
+        copilot_sha="1b61f524955f48a1dd1f7dd5d4a50483d24f21904e3a95e60df3a0be318eeb6c" ;; \
       *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     artifact-tool download \
-      "$copilot_url" "$copilot_sha" /artifacts/copilot.tgz 134217728; \
+      "$copilot_url" "$copilot_sha" /artifacts/copilot.tgz 201326592; \
     test "$(tar -tzf /artifacts/copilot.tgz)" = "copilot"; \
     tar -xzf /artifacts/copilot.tgz -C /opt/copilot/bin; \
     test -f /opt/copilot/bin/copilot; \
     chmod 0755 /opt/copilot/bin/copilot; \
     artifact-tool download \
-      "https://raw.githubusercontent.com/github/copilot-cli/dcdc0273c0250d8b32677ca99bc0e1f5006daa89/LICENSE.md" \
+      "https://raw.githubusercontent.com/github/copilot-cli/9e146c6ea96281685b20fb0f6fc2996d3e854882/LICENSE.md" \
       "c694e2d9b3f3bb40704ca9bdc823dc90269999ab4c013dfd8a52c407046074b4" \
       /artifacts/copilot-LICENSE.md 65536
 
@@ -53,14 +53,14 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 # official Copilot binary. Node and its package managers are removed below.
 FROM --platform=$TARGETPLATFORM docker.io/library/node:22.24.0-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1
 LABEL org.opencontainers.image.title="Orka ACP GitHub Copilot runtime" \
-      org.opencontainers.image.description="Orka harness v2 ACP supervisor with GitHub Copilot CLI 1.0.96" \
+      org.opencontainers.image.description="Orka harness v2 ACP supervisor with GitHub Copilot CLI 1.0.118" \
       org.opencontainers.image.source="https://github.com/orka-agents/orka" \
       org.opencontainers.image.licenses="MIT AND LicenseRef-GitHub-Copilot-CLI" \
       ai.orka.acp.provider="copilot" \
-      ai.orka.acp.adapter.version="1.0.96" \
-      ai.orka.acp.adapter.revision="dcdc0273c0250d8b32677ca99bc0e1f5006daa89" \
-      ai.orka.acp.adapter.digest.amd64="sha256:66b60b58b14d72390f30d6d7f8480d18a0f05c111d132e4ff8f92ae637d413f8" \
-      ai.orka.acp.adapter.digest.arm64="sha256:5073e1ee39fab0c724d10e6fc852977830b5196aa9b66cde934a65faa8010d6b"
+      ai.orka.acp.adapter.version="1.0.118" \
+      ai.orka.acp.adapter.revision="9e146c6ea96281685b20fb0f6fc2996d3e854882" \
+      ai.orka.acp.adapter.digest.amd64="sha256:71d6821a726f2ed911a5faecf5f8b26e9a288a6d31a8d6dfeae404177c3a33d7" \
+      ai.orka.acp.adapter.digest.arm64="sha256:1b61f524955f48a1dd1f7dd5d4a50483d24f21904e3a95e60df3a0be318eeb6c"
 ENV HOME=/root \
     ORKA_ACP_PROVIDER=copilot \
     SSL_CERT_DIR=/etc/ssl/certs \

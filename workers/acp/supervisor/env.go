@@ -714,7 +714,10 @@ var copilotToolIDs = map[string][]string{
 	providerToolWrite:     {"create"},
 }
 
-var copilotAlwaysExcludedToolIDs = []string{"list_agents", "read_agent", "skill", "sql", "task", "write_agent"}
+var copilotAlwaysExcludedToolIDs = []string{
+	"dynamic_workflows_manage", "list_agents", "read_agent", "run_dynamic_workflow",
+	"semantic_code_search", "session_store_sql", "skill", "sql", "task", "write_agent",
+}
 
 func copilotSessionProjection(
 	request harnessv2.CreateRuntimeSessionRequest,
@@ -877,7 +880,7 @@ func providerProfile(
 		}
 		return ProviderProfile{
 			Kind: kind, Model: model, Command: "/opt/copilot/bin/copilot",
-			Args:        []string{"--acp", "--stdio", "--no-auto-update", "--disable-builtin-mcps", "--no-custom-instructions", "--no-experimental", "--no-remote", "--no-remote-export", "--no-ask-user", "--no-bash-env", "--disallow-temp-dir", "--no-color", "--log-level", "none"},
+			Args:        []string{"--acp", "--stdio", "--no-auto-update", "--disable-builtin-mcps", "--no-custom-instructions", "--no-experimental", "--sync-session=off", "--no-ask-user", "--no-bash-env", "--disallow-temp-dir", "--no-color", "--log-level", "none"},
 			AdapterName: adapterName, AdapterDigest: adapterDigest,
 			ProjectSession: func(request harnessv2.CreateRuntimeSessionRequest, paths acp.SessionPaths, proxy ProviderProxyBinding) (ProviderSessionProjection, error) {
 				return copilotSessionProjection(request, paths, proxy, model)

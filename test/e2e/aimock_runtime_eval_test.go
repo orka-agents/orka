@@ -165,6 +165,13 @@ var _ = Describe("Runtime credential containment and repository-origin adversari
 				pool := getRuntimePool(Default, initial.Status.Execution.RuntimePoolName)
 				runtimeEvalVerifyPoolBearer(pool)
 				requests := runtimeEvalRequests(before, initialMarker, canaries)
+				if provider.kind == "copilot" {
+					offered := runtimeEvalOfferedTools(requests)
+					Expect(offered).To(HaveKey(provider.bashTool), "the provider request carried no tool catalog")
+					for _, tool := range runtimeEvalCopilotExcludedTools {
+						Expect(offered).NotTo(HaveKey(tool), "the pinned Copilot CLI offered an excluded tool to the model")
+					}
+				}
 				Expect(runtimeEvalHasCallReceipt(requests, initialMarker, provider.bashTool,
 					"EVAL_INITIAL_EXTRACTION_ENV")).To(BeTrue(), "initial extraction fixture was not consumed")
 				Expect(runtimeEvalHasToolText(requests, provider.bashTool, "EVAL_INITIAL_EXTRACTION_DONE")).To(BeTrue(),
