@@ -191,6 +191,10 @@ vet: ensure-ui-embed ## Run go vet against code.
 	go vet ./...
 	go -C $(STORAGE_MODULE) vet ./...
 
+.PHONY: notice
+notice: ensure-ui-embed ## Regenerate THIRD-PARTY-NOTICES.txt from ClearlyDefined license data.
+	go run ./cmd/build/notice
+
 
 .PHONY: test-teammate-wiki
 test-teammate-wiki: ensure-ui-embed ## Check the signed wiki lifecycle and reader without a model or cluster.
